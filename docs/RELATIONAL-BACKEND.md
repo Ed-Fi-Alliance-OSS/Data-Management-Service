@@ -557,12 +557,32 @@ nullable. In the Sample extension, `OnBusRoute` becomes `NOT NULL` in
 extensions change the same way.
 
 Neither change bumps `RelationalMappingVersion` (`v3`) or changes `EffectiveSchemaHash` for the
-same inputs. Provisioning is [create-only](#create-only-guardrails-and-reruns), so an existing
-database keeps its nullable columns. To find affected columns, run `ddl emit` for the database's
-exact core and extension schema set with the 8.1.1 tool and with the build that provisioned it,
-and compare the extension tables. Check those columns for NULLs before carrying data forward.
-Then, to enforce the constraints, provision a fresh database or restore a compatible template
-rebuilt for 8.1.1 (see [reprovisioning](#reprovisioning-and-legacy-data-carry-forward)).
+same inputs, so startup validation accepts a database provisioned before 8.1.1, and
+[create-only](#create-only-guardrails-and-reruns) provisioning leaves its tables unchanged. To
+find what differs, run `ddl emit` for the database's engine and exact core and extension schema
+set with the 8.1.1 tool and with the build that provisioned the database. Then compare the
+`CREATE TABLE` statements of the extension tables. Two kinds of difference can appear:
+
+- **Nullability only.** A column is `NULL` in the old output and `NOT NULL` in the 8.1.1 output,
+  and is otherwise unchanged. The 8.1.1 runtime reads and writes it correctly, but the database
+  does not enforce the constraint. Check those columns for NULLs before carrying data forward.
+- **A removed presence flag.** A required member that shares storage with another member of its
+  row through an equality constraint is a computed alias of a shared canonical column. Before
+  8.1.1, an optional ancestor made the member nullable, so the old output has a synthetic
+  `<Member>_Present` column and gates the alias on it:
+  `CASE WHEN <Member>_Present IS NULL THEN NULL ELSE <Canonical> END`. The 8.1.1 output has no
+  `_Present` column for the member, its alias selects the canonical column directly, and the
+  canonical column can also change from `NULL` to `NOT NULL`. The 8.1.1 runtime does not write the
+  old flag. On the old database, every extension row it inserts leaves
+  the flag NULL, the alias returns NULL, and GET responses omit the required value without an
+  error.
+
+Do not run the 8.1.1 runtime against a database with a removed presence flag. Before upgrading,
+provision a fresh database from the 8.1.1 DDL, or restore a template rebuilt for 8.1.1 and
+verified against that DDL, and carry the data forward into it (see
+[reprovisioning](#reprovisioning-and-legacy-data-carry-forward)). For nullability-only
+differences, reprovision the same way to enforce the constraints. The bundled Sample extension
+has only nullability differences.
 
 ### Descriptor catalog checks and template handoff
 

@@ -754,11 +754,13 @@ internal static class InlinedObjectExtensionTestSchemas
 {
     /// <summary>
     /// Builds the Sample School resource extension for the supplied insert schema, with an optional
-    /// SchoolTypeDescriptor reference at <paramref name="descriptorPath"/>.
+    /// SchoolTypeDescriptor reference at <paramref name="descriptorPath"/> and an optional
+    /// <paramref name="equalityConstraint"/>.
     /// </summary>
     internal static JsonObject BuildSchoolExtensionSchema(
         string jsonSchemaForInsert,
-        string? descriptorPath = null
+        string? descriptorPath = null,
+        (string SourceJsonPath, string TargetJsonPath)? equalityConstraint = null
     )
     {
         var documentPathsMapping = new JsonObject();
@@ -776,7 +778,7 @@ internal static class InlinedObjectExtensionTestSchemas
             };
         }
 
-        return new JsonObject
+        var schema = new JsonObject
         {
             ["resourceName"] = "School",
             ["isDescriptor"] = false,
@@ -789,13 +791,38 @@ internal static class InlinedObjectExtensionTestSchemas
             ["identityJsonPaths"] = new JsonArray(),
             ["jsonSchemaForInsert"] = JsonNode.Parse(jsonSchemaForInsert),
         };
+
+        if (equalityConstraint is { } constraint)
+        {
+            schema["equalityConstraints"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["sourceJsonPath"] = constraint.SourceJsonPath,
+                    ["targetJsonPath"] = constraint.TargetJsonPath,
+                },
+            };
+        }
+
+        return schema;
     }
 
     /// <summary>
     /// Builds the core and Sample projects through the default pass list, which indexes each resource's
     /// tables by name after extension derivation.
     /// </summary>
-    internal static DerivedRelationalModelSet BuildDefault(JsonObject schoolExtensionSchema)
+    internal static DerivedRelationalModelSet BuildDefault(JsonObject schoolExtensionSchema) =>
+        new DerivedRelationalModelSetBuilder(RelationalModelSetPasses.CreateDefault()).Build(
+            BuildSchemaSet(schoolExtensionSchema),
+            SqlDialect.Pgsql,
+            new PgsqlDialectRules()
+        );
+
+    /// <summary>
+    /// Builds the effective schema set of the core and Sample projects, with
+    /// <paramref name="schoolExtensionSchema"/> as the Sample School resource extension.
+    /// </summary>
+    internal static EffectiveSchemaSet BuildSchemaSet(JsonObject schoolExtensionSchema)
     {
         var extensionProjectSchema = new JsonObject
         {
@@ -808,7 +835,7 @@ internal static class InlinedObjectExtensionTestSchemas
         // The default pass list validates descriptors against the dms.Descriptor contract.
         coreProjectSchema["resourceSchemas"]!["schoolTypeDescriptors"] =
             CommonInventoryTestSchemaBuilder.BuildDescriptorSchemaNamed("SchoolTypeDescriptor");
-        var schemaSet = EffectiveSchemaSetFixtureBuilder.CreateEffectiveSchemaSet([
+        return EffectiveSchemaSetFixtureBuilder.CreateEffectiveSchemaSet([
             EffectiveSchemaSetFixtureBuilder.CreateEffectiveProjectSchema(
                 coreProjectSchema,
                 isExtensionProject: false
@@ -818,11 +845,5 @@ internal static class InlinedObjectExtensionTestSchemas
                 isExtensionProject: true
             ),
         ]);
-
-        return new DerivedRelationalModelSetBuilder(RelationalModelSetPasses.CreateDefault()).Build(
-            schemaSet,
-            SqlDialect.Pgsql,
-            new PgsqlDialectRules()
-        );
     }
 }

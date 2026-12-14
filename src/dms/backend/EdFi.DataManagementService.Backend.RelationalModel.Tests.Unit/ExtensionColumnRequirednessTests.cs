@@ -3,7 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.Ddl;
 using FluentAssertions;
 using NUnit.Framework;
 
@@ -248,4 +248,158 @@ public class Given_Required_Members_Of_An_Inlined_Object_Extension_Inside_The_Re
             .IsNullable.Should()
             .BeFalse();
     }
+}
+
+/// <summary>
+/// Test fixture for the DDL of a required extension member key-unified with an optional member of the
+/// same extension row, where the row's <c>_ext</c> and project object are optional. The required member's
+/// alias has no synthetic presence flag; a database provisioned before 8.1.1 still has one.
+/// </summary>
+[TestFixture(SqlDialect.Pgsql)]
+[TestFixture(SqlDialect.Mssql)]
+public class Given_A_Required_Extension_Member_Unified_With_An_Optional_Member_Of_Its_Row(SqlDialect dialect)
+{
+    private DbTableModel _extension = default!;
+    private string _sql = default!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var extensionSchema = InlinedObjectExtensionTestSchemas.BuildSchoolExtensionSchema(
+            """
+            {
+              "type": "object",
+              "properties": {
+                "_ext": {
+                  "type": "object",
+                  "properties": {
+                    "sample": {
+                      "type": "object",
+                      "properties": {
+                        "localFiscalYear": { "type": "integer" },
+                        "reportingFiscalYear": { "type": "integer" }
+                      },
+                      "required": ["localFiscalYear"]
+                    }
+                  }
+                }
+              }
+            }
+            """,
+            equalityConstraint: ("$._ext.sample.localFiscalYear", "$._ext.sample.reportingFiscalYear")
+        );
+
+        var sqlDialect = SqlDialectFactory.Create(dialect);
+        var modelSet = new DerivedRelationalModelSetBuilder(RelationalModelSetPasses.CreateDefault()).Build(
+            InlinedObjectExtensionTestSchemas.BuildSchemaSet(extensionSchema),
+            dialect,
+            sqlDialect.Rules
+        );
+        _sql = new RelationalModelDdlEmitter(sqlDialect).Emit(modelSet);
+        _extension = modelSet
+            .ConcreteResourcesInNameOrder.Single(model =>
+                model.ResourceKey.Resource.ProjectName == "Ed-Fi"
+                && model.ResourceKey.Resource.ResourceName == "School"
+            )
+            .RelationalModel.TablesInDependencyOrder.Single(table =>
+                table.Table.Schema.Value == "sample" && table.Table.Name == "SchoolExtension"
+            );
+    }
+
+    [Test]
+    public void It_should_make_the_shared_storage_column_not_null()
+    {
+        Column("LocalFiscalYear_Unified").IsNullable.Should().BeFalse();
+    }
+
+    [Test]
+    public void It_should_emit_the_shared_storage_column_not_null()
+    {
+        TableDefinitionLines().Should().Contain(Expected.SharedColumn);
+    }
+
+    [Test]
+    public void It_should_alias_the_required_member_to_the_shared_column_without_a_presence_flag()
+    {
+        var storage = Column("LocalFiscalYear")
+            .Storage.Should()
+            .BeOfType<ColumnStorage.UnifiedAlias>()
+            .Subject;
+
+        storage.CanonicalColumn.Should().Be(new DbColumnName("LocalFiscalYear_Unified"));
+        storage.PresenceColumn.Should().BeNull();
+        _extension
+            .Columns.Should()
+            .NotContain(column => column.ColumnName.Value == "LocalFiscalYear_Present");
+    }
+
+    [Test]
+    public void It_should_emit_the_required_member_alias_without_a_presence_flag()
+    {
+        TableDefinitionLines().Should().Contain(Expected.RequiredAlias);
+        TableDefinitionLines().Should().NotContain(line => line.Contains("LocalFiscalYear_Present"));
+    }
+
+    [Test]
+    public void It_should_keep_the_optional_member_alias_gated_by_its_presence_flag()
+    {
+        var storage = Column("ReportingFiscalYear")
+            .Storage.Should()
+            .BeOfType<ColumnStorage.UnifiedAlias>()
+            .Subject;
+
+        storage.CanonicalColumn.Should().Be(new DbColumnName("LocalFiscalYear_Unified"));
+        storage.PresenceColumn.Should().Be(new DbColumnName("ReportingFiscalYear_Present"));
+    }
+
+    [Test]
+    public void It_should_emit_the_optional_member_alias_gated_by_its_presence_flag()
+    {
+        TableDefinitionLines().Should().Contain([Expected.OptionalPresenceFlag, Expected.OptionalAlias]);
+    }
+
+    private ExpectedColumnDefinitions Expected =>
+        dialect switch
+        {
+            SqlDialect.Pgsql => new(
+                SharedColumn: "\"LocalFiscalYear_Unified\" integer NOT NULL",
+                RequiredAlias: "\"LocalFiscalYear\" integer GENERATED ALWAYS AS (\"LocalFiscalYear_Unified\") STORED",
+                OptionalPresenceFlag: "\"ReportingFiscalYear_Present\" boolean NULL",
+                OptionalAlias: "\"ReportingFiscalYear\" integer GENERATED ALWAYS AS (CASE WHEN \"ReportingFiscalYear_Present\" IS NULL THEN NULL ELSE \"LocalFiscalYear_Unified\" END) STORED"
+            ),
+            SqlDialect.Mssql => new(
+                SharedColumn: "[LocalFiscalYear_Unified] int NOT NULL",
+                RequiredAlias: "[LocalFiscalYear] AS ([LocalFiscalYear_Unified]) PERSISTED",
+                OptionalPresenceFlag: "[ReportingFiscalYear_Present] bit NULL",
+                OptionalAlias: "[ReportingFiscalYear] AS (CASE WHEN [ReportingFiscalYear_Present] IS NULL THEN NULL ELSE [LocalFiscalYear_Unified] END) PERSISTED"
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(dialect), dialect, "Unsupported dialect"),
+        };
+
+    private DbColumnModel Column(string columnName) =>
+        _extension.Columns.Single(column => column.ColumnName.Value == columnName);
+
+    /// <summary>
+    /// Returns the trimmed lines of the <c>sample.SchoolExtension</c> CREATE TABLE statement, without
+    /// trailing commas.
+    /// </summary>
+    private string[] TableDefinitionLines()
+    {
+        var header =
+            dialect == SqlDialect.Pgsql
+                ? "CREATE TABLE IF NOT EXISTS \"sample\".\"SchoolExtension\""
+                : "CREATE TABLE [sample].[SchoolExtension]";
+        var start = _sql.IndexOf(header, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, "the DDL should create {0}", header);
+        var end = _sql.IndexOf("\n);", start, StringComparison.Ordinal);
+
+        return _sql[start..end].Split('\n').Select(line => line.Trim().TrimEnd(',')).ToArray();
+    }
+
+    private sealed record ExpectedColumnDefinitions(
+        string SharedColumn,
+        string RequiredAlias,
+        string OptionalPresenceFlag,
+        string OptionalAlias
+    );
 }
