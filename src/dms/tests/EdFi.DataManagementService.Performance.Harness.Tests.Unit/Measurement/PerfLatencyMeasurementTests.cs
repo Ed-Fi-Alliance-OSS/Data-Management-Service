@@ -6,6 +6,7 @@
 using EdFi.DataManagementService.Performance.Harness.Measurement;
 using EdFi.DataManagementService.Performance.Harness.Results;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Measurement;
 
@@ -194,17 +195,31 @@ public class Given_Slow_Iteration_Hooks
     [Test]
     public async Task It_keeps_the_hook_time_out_of_the_samples()
     {
-        PerfLatencySummary summary = await PerfLatencyMeasurement.MeasureAsync(
-            _ => Task.CompletedTask,
+        var clock = new FakeTimeProvider();
+        Task RunHookAsync(int _)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(300));
+            return Task.CompletedTask;
+        }
+
+        // Keep the first operation pending until MeasureAsync has returned its task.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<PerfLatencySummary> measurement = PerfLatencyMeasurement.MeasureAsync(
+            clock,
+            async iteration =>
+            {
+                await release.Task;
+                clock.Advance(TimeSpan.FromMilliseconds(iteration == 0 ? 7 : 3));
+            },
             warmupIterations: 0,
             measuredIterations: 2,
-            beforeIterationAsync: _ => Task.Delay(300),
-            afterIterationAsync: _ => Task.Delay(300)
+            beforeIterationAsync: RunHookAsync,
+            afterIterationAsync: RunHookAsync
         );
 
-        // The timed operation is a no-op; the 300 ms hooks must not appear in the samples.
-        // The wide margin keeps scheduler noise from ever flaking this.
-        summary.SamplesMs.Should().OnlyContain(sample => sample < 250.0);
+        release.SetResult();
+        PerfLatencySummary summary = await measurement;
+        summary.SamplesMs.Should().Equal(7.0, 3.0);
     }
 }
 

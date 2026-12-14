@@ -41,9 +41,9 @@ public sealed class Given_Postgresql_EducationOrganizationProjectionWriteImpact
                     ScalarAsync<string>("""SELECT "EffectiveSchemaHash" FROM "dms"."EffectiveSchema";"""),
                 DeadlocksAsync: async () =>
                 {
-                    // Statistics reach pg_stat_database when a backend reports them, at most about a
-                    // second later.
-                    await Task.Delay(TimeSpan.FromSeconds(2));
+                    // PostgreSQL backends flush statistics to pg_stat_database on their own
+                    // cadence (about a second), independently of the API host's clock.
+                    await Task.Delay(TimeSpan.FromSeconds(2), TimeProvider.System);
                     return await ScalarAsync<long>(
                         "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database();"
                     );

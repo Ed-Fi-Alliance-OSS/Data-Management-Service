@@ -206,7 +206,8 @@ public abstract class MssqlConcurrentWriteLoadTestBase : MssqlApiIntegrationTest
         }
 
         string sessionName = _deadlockSessionName;
-        await Task.Delay(DeadlockDispatchDrainDelay);
+        // SQL Server dispatches Extended Events independently of the API host's clock.
+        await Task.Delay(DeadlockDispatchDrainDelay, TimeProvider.System);
 
         var (targetData, droppedEvents) = await ReadDeadlockRingBufferAsync(sessionName);
         await StopDeadlockCaptureAsync();

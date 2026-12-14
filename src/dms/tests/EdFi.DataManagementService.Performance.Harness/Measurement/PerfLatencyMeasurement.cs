@@ -3,14 +3,13 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
 using EdFi.DataManagementService.Performance.Harness.Results;
 
 namespace EdFi.DataManagementService.Performance.Harness.Measurement;
 
 /// <summary>
 /// Warm steady-state latency measurement with the same semantics as the repo's existing write
-/// measurement — unmeasured warmups first, one Stopwatch reading per iteration, nearest-rank
+/// measurement — unmeasured warmups first, one elapsed time per iteration, nearest-rank
 /// percentiles — but retaining every raw sample so artifacts let a later comparison recompute
 /// any statistic. The operation must throw on failure; nothing here judges elapsed time,
 /// because a timing assertion would be flaky on shared hardware and would not be evidence.
@@ -23,12 +22,29 @@ public static class PerfLatencyMeasurement
     /// after) must not contribute to the samples, which represent the operation alone.
     /// A hook failure aborts the measurement like an operation failure does.
     /// </summary>
-    public static async Task<PerfLatencySummary> MeasureAsync(
+    public static Task<PerfLatencySummary> MeasureAsync(
         Func<int, Task> operationAsync,
         int warmupIterations,
         int measuredIterations,
         Func<int, Task>? beforeIterationAsync = null,
         Func<int, Task>? afterIterationAsync = null
+    ) =>
+        MeasureAsync(
+            TimeProvider.System,
+            operationAsync,
+            warmupIterations,
+            measuredIterations,
+            beforeIterationAsync,
+            afterIterationAsync
+        );
+
+    internal static async Task<PerfLatencySummary> MeasureAsync(
+        TimeProvider clock,
+        Func<int, Task> operationAsync,
+        int warmupIterations,
+        int measuredIterations,
+        Func<int, Task>? beforeIterationAsync,
+        Func<int, Task>? afterIterationAsync
     )
     {
         ArgumentOutOfRangeException.ThrowIfNegative(warmupIterations);
@@ -49,7 +65,6 @@ public static class PerfLatencyMeasurement
         }
 
         double[] samplesMs = new double[measuredIterations];
-        Stopwatch stopwatch = new();
         for (int iteration = 0; iteration < measuredIterations; iteration++)
         {
             int absoluteIteration = warmupIterations + iteration;
@@ -58,10 +73,9 @@ public static class PerfLatencyMeasurement
                 await beforeIterationAsync(absoluteIteration);
             }
 
-            stopwatch.Restart();
+            long start = clock.GetTimestamp();
             await operationAsync(absoluteIteration);
-            stopwatch.Stop();
-            samplesMs[iteration] = stopwatch.Elapsed.TotalMilliseconds;
+            samplesMs[iteration] = clock.GetElapsedTime(start).TotalMilliseconds;
             if (afterIterationAsync is not null)
             {
                 await afterIterationAsync(absoluteIteration);

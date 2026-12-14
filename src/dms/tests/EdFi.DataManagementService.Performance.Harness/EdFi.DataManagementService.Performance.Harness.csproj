@@ -26,6 +26,9 @@
         <ProjectReference Include="..\EdFi.DataManagementService.Tests.Integration\EdFi.DataManagementService.Tests.Integration.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="EdFi.DataManagementService.Performance.Harness.Tests.Unit" />
+    </ItemGroup>
+    <ItemGroup>
         <None Update="Configuration\benchmark-profile.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>

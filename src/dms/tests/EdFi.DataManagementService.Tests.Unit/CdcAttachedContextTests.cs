@@ -54,22 +54,24 @@ public class Given_CdcRuntimeOwnership
     [TestCase(true)]
     public async Task It_ends_hold_lifetimes_without_cancelling_the_background_runtime(bool failPhase)
     {
-        using var execution = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var execution = new CancellationTokenSource();
         CancellationToken hold = default;
         Func<Task> phase = () =>
-            _owner.InPhaseAsync(
-                token =>
-                {
-                    token.Should().Be(execution.Token);
-                    hold = _owner.HoldToken;
-                    hold.CanBeCanceled.Should().BeTrue();
-                    hold.IsCancellationRequested.Should().BeFalse();
-                    return failPhase
-                        ? Task.FromException<bool>(new InvalidOperationException("phase failed"))
-                        : Task.FromResult(true);
-                },
-                execution.Token
-            );
+            _owner
+                .InPhaseAsync(
+                    token =>
+                    {
+                        token.Should().Be(execution.Token);
+                        hold = _owner.HoldToken;
+                        hold.CanBeCanceled.Should().BeTrue();
+                        hold.IsCancellationRequested.Should().BeFalse();
+                        return failPhase
+                            ? Task.FromException<bool>(new InvalidOperationException("phase failed"))
+                            : Task.FromResult(true);
+                    },
+                    execution.Token
+                )
+                .WaitAsync(TimeSpan.FromSeconds(30));
         if (failPhase)
         {
             await phase.Should().ThrowAsync<InvalidOperationException>().WithMessage("phase failed");
