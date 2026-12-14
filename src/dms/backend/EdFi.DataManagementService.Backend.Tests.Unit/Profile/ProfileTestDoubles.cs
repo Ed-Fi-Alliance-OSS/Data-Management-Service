@@ -1395,6 +1395,69 @@ internal static class ProfileTestDoubles
         return (plan, canonicalBindingIndex, presenceBindingIndicesByRelativePath);
     }
 
+    /// <summary>
+    /// Adds a non-nullable canonical column, bound last, unifying a required fiscalYear member
+    /// whose alias column is not bound.
+    /// </summary>
+    internal static TableWritePlan WithRequiredKeyUnifiedFiscalYear(TableWritePlan tablePlan)
+    {
+        var int32Type = new RelationalScalarType(ScalarKind.Int32);
+        var fiscalYearPath = new JsonPathExpression(
+            "$.fiscalYear",
+            [new JsonPathSegment.Property("fiscalYear")]
+        );
+        var canonicalColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("FiscalYear_Unified"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: int32Type,
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var memberColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("FiscalYear"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: int32Type,
+            IsNullable: false,
+            SourceJsonPath: fiscalYearPath,
+            TargetResource: null
+        );
+        return tablePlan with
+        {
+            TableModel = tablePlan.TableModel with
+            {
+                Columns = [.. tablePlan.TableModel.Columns, canonicalColumn, memberColumn],
+            },
+            ColumnBindings =
+            [
+                .. tablePlan.ColumnBindings,
+                new WriteColumnBinding(
+                    canonicalColumn,
+                    new WriteValueSource.Precomputed(),
+                    canonicalColumn.ColumnName.Value
+                ),
+            ],
+            KeyUnificationPlans =
+            [
+                new KeyUnificationWritePlan(
+                    CanonicalColumn: canonicalColumn.ColumnName,
+                    CanonicalBindingIndex: tablePlan.ColumnBindings.Length,
+                    MembersInOrder:
+                    [
+                        new KeyUnificationMemberWritePlan.ScalarMember(
+                            MemberPathColumn: memberColumn.ColumnName,
+                            RelativePath: fiscalYearPath,
+                            ScalarType: int32Type,
+                            PresenceColumn: null,
+                            PresenceBindingIndex: null,
+                            PresenceIsSynthetic: false
+                        ),
+                    ]
+                ),
+            ],
+        };
+    }
+
     // ── Resolver-context builders ─────────────────────────────────────────
 
     /// <summary>

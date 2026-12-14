@@ -2452,7 +2452,9 @@ public class Given_RelationalWriteFlattener
             writePlan,
             JsonNode.Parse("{}")!,
             CreateResolvedReferenceSet(),
-            deferRootNonNullableKeyUnificationCheck: deferCheck
+            deferRootNonNullableKeyUnificationCheck: deferCheck,
+            // The extension flag does not defer the root row.
+            deferExtensionNonNullableKeyUnificationCheck: true
         );
 
         var act = () => _sut.Flatten(flatteningInput);
@@ -2530,6 +2532,73 @@ public class Given_RelationalWriteFlattener
         act.Should()
             .Throw<InvalidOperationException>()
             .WithMessage("*'School_RefIsActiveCanonical'*is not nullable but resolved to null*");
+    }
+
+    [TestCase(DbTableKind.RootExtension, true)]
+    [TestCase(DbTableKind.RootExtension, false)]
+    [TestCase(DbTableKind.CollectionExtensionScope, true)]
+    [TestCase(DbTableKind.CollectionExtensionScope, false)]
+    public void It_leaves_a_null_non_nullable_extension_canonical_to_the_profile_merge_only_when_deferred(
+        DbTableKind extensionTableKind,
+        bool deferCheck
+    )
+    {
+        // A profile that hides a required key-unified extension member sends a shaped body without
+        // it; the merge then takes the canonical value from a stored extension row, checks a new
+        // one, or refuses it as not creatable.
+        var writePlan = WithRequiredKeyUnifiedFiscalYear(_fixture.WritePlan, extensionTableKind);
+        var flatteningInput = new FlatteningInput(
+            RelationalWriteOperationKind.Put,
+            new RelationalWriteTargetContext.ExistingDocument(345L, _fixture.DocumentUuid),
+            writePlan,
+            JsonNode.Parse(
+                """
+                {
+                  "_ext": {
+                    "sample": {
+                      "favoriteColor": "Green"
+                    }
+                  },
+                  "addresses": [
+                    {
+                      "addressType": "Home",
+                      "addressLine1": "1 Main St",
+                      "_ext": {
+                        "sample": {
+                          "favoriteColor": "Purple"
+                        }
+                      }
+                    }
+                  ]
+                }
+                """
+            )!,
+            FlattenerFixture.CreateEmptyResolvedReferences(),
+            emitEmptyExtensionBuffers: true,
+            // The root flag does not defer an extension row.
+            deferRootNonNullableKeyUnificationCheck: true,
+            deferExtensionNonNullableKeyUnificationCheck: deferCheck
+        );
+
+        var act = () => _sut.Flatten(flatteningInput);
+
+        if (deferCheck)
+        {
+            var result = act();
+            var extensionValues =
+                extensionTableKind is DbTableKind.RootExtension
+                    ? result
+                        .RootRow.RootExtensionRows.Single(row => row.TableWritePlan.KeyUnificationPlans.Any())
+                        .Values
+                    : result.RootRow.CollectionCandidates.Single().AttachedAlignedScopeData.Single().Values;
+            extensionValues[^1].Should().Be(new FlattenedWriteValue.Literal(null));
+        }
+        else
+        {
+            act.Should()
+                .Throw<InvalidOperationException>()
+                .WithMessage("*'FiscalYear_Unified'*is not nullable but resolved to null*");
+        }
     }
 
     [Test]
@@ -2871,6 +2940,24 @@ public class Given_RelationalWriteFlattener
                 ),
             ]
         );
+    }
+
+    /// <summary>
+    /// Replaces the first table of <paramref name="tableKind"/> with one carrying a non-nullable
+    /// canonical column for a required fiscalYear member (see
+    /// <see cref="Profile.ProfileTestDoubles.WithRequiredKeyUnifiedFiscalYear"/>).
+    /// </summary>
+    private static ResourceWritePlan WithRequiredKeyUnifiedFiscalYear(
+        ResourceWritePlan writePlan,
+        DbTableKind tableKind
+    )
+    {
+        var tablePlans = writePlan.TablePlansInDependencyOrder.ToArray();
+        var index = Array.FindIndex(tablePlans, plan =>
+            plan.TableModel.IdentityMetadata.TableKind == tableKind
+        );
+        tablePlans[index] = Profile.ProfileTestDoubles.WithRequiredKeyUnifiedFiscalYear(tablePlans[index]);
+        return writePlan with { TablePlansInDependencyOrder = [.. tablePlans] };
     }
 
     private static ResourceWritePlan CreateReferenceDerivedKeyUnificationValueOnlyWritePlan(

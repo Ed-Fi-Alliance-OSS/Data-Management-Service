@@ -709,4 +709,77 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
             )
             .MustHaveHappenedOnceExactly();
     }
+
+    [Test]
+    public void It_defers_the_extension_non_nullable_key_unification_check_for_an_existing_or_new_document()
+    {
+        A.CallTo(() =>
+                _harness.Flattener.Flatten(
+                    A<FlatteningInput>.That.Matches(input =>
+                        input.DeferExtensionNonNullableKeyUnificationCheck
+                    )
+                )
+            )
+            .MustHaveHappenedOnceExactly();
+    }
+}
+
+[TestFixture(true)]
+[TestFixture(false)]
+public class Given_RelationalWriteMergeOrchestrator_without_a_profile_write_context_for_an_existing_or_new_document(
+    bool documentExists
+)
+{
+    private RelationalWriteMergeOrchestratorTestSupport.Harness _harness = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _harness = RelationalWriteMergeOrchestratorTestSupport.CreateHarness();
+        RelationalWriteTargetContext targetContext = documentExists
+            ? new RelationalWriteTargetContext.ExistingDocument(345L, new DocumentUuid(Guid.NewGuid()), 44L)
+            : _harness.Request.TargetContext;
+        var currentState = documentExists
+            ? new RelationalWriteCurrentState(
+                new DocumentMetadataRow(
+                    345L,
+                    Guid.NewGuid(),
+                    44L,
+                    new DateTimeOffset(2026, 4, 2, 12, 0, 0, TimeSpan.Zero),
+                    1
+                ),
+                [
+                    new HydratedTableRows(
+                        _harness.Request.WritePlan.Model.Root,
+                        [
+                            [345L, 155901, "Lincoln High"],
+                        ]
+                    ),
+                ],
+                []
+            )
+            : null;
+
+        _harness.Sut.Resolve(
+            _harness.Request,
+            targetContext,
+            currentState,
+            RelationalWriteMergeOrchestratorTestSupport.CreateResolvedReferences(),
+            allowMissingDocumentReferencesForPrecedence: false
+        );
+    }
+
+    [Test]
+    public void It_defers_no_non_nullable_key_unification_check()
+    {
+        A.CallTo(() =>
+                _harness.Flattener.Flatten(
+                    A<FlatteningInput>.That.Matches(input =>
+                        !input.DeferRootNonNullableKeyUnificationCheck
+                        && !input.DeferExtensionNonNullableKeyUnificationCheck
+                    )
+                )
+            )
+            .MustHaveHappenedOnceExactly();
+    }
 }

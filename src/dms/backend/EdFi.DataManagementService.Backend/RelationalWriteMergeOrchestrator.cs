@@ -183,7 +183,11 @@ internal sealed class RelationalWriteMergeOrchestrator(
                 // A hidden key-unification member is absent from the shaped request, so for an
                 // existing document the merge takes its value from the stored row and checks
                 // the final canonical value itself.
-                deferRootNonNullableKeyUnificationCheck: currentState is not null
+                deferRootNonNullableKeyUnificationCheck: currentState is not null,
+                // Only the merge knows whether an extension row updates a stored row, is inserted
+                // or is refused as not creatable, a create included, and it checks each extension
+                // row it writes.
+                deferExtensionNonNullableKeyUnificationCheck: true
             )
         );
 

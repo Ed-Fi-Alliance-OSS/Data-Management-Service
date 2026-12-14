@@ -667,8 +667,15 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
             valueAssigned,
             deferredMissingReferenceByBinding,
             flatteningInput.AllowMissingDocumentReferencesForPrecedence,
-            deferNonNullableCanonicalCheck: flatteningInput.DeferRootNonNullableKeyUnificationCheck
-                && tableWritePlan.TableModel.IdentityMetadata.TableKind is DbTableKind.Root
+            // The profile merge checks the final root and extension rows again; collection rows keep
+            // the check here.
+            deferNonNullableCanonicalCheck: tableWritePlan.TableModel.IdentityMetadata.TableKind switch
+            {
+                DbTableKind.Root => flatteningInput.DeferRootNonNullableKeyUnificationCheck,
+                DbTableKind.RootExtension or DbTableKind.CollectionExtensionScope =>
+                    flatteningInput.DeferExtensionNonNullableKeyUnificationCheck,
+                _ => false,
+            }
         );
         ApplyCollectionKeyPreallocationValue(tableWritePlan, values, valueAssigned);
         EnsureAllBindingsAssigned(tableWritePlan, values, valueAssigned);

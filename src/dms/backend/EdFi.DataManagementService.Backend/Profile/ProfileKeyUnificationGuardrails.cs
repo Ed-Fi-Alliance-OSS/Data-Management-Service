@@ -59,13 +59,25 @@ internal static class ProfileKeyUnificationGuardrails
             }
         }
 
+        if (!allowNullCanonicalForDeferredMissingReference)
+        {
+            ValidateNonNullableCanonical(tableWritePlan, keyUnificationPlan, canonicalValue);
+        }
+    }
+
+    /// <summary>
+    /// Fails when the canonical column of <paramref name="keyUnificationPlan"/> is not nullable
+    /// but <paramref name="canonicalValue"/> is null.
+    /// </summary>
+    internal static void ValidateNonNullableCanonical(
+        TableWritePlan tableWritePlan,
+        KeyUnificationWritePlan keyUnificationPlan,
+        object? canonicalValue
+    )
+    {
         var canonicalBinding = tableWritePlan.ColumnBindings[keyUnificationPlan.CanonicalBindingIndex];
 
-        if (
-            !canonicalBinding.Column.IsNullable
-            && canonicalValue is null
-            && !allowNullCanonicalForDeferredMissingReference
-        )
+        if (!canonicalBinding.Column.IsNullable && canonicalValue is null)
         {
             throw new InvalidOperationException(
                 $"Key-unification canonical column '{canonicalBinding.Column.ColumnName.Value}' on table "
