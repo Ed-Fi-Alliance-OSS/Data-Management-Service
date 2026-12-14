@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using EdFi.DataManagementService.Core.Configuration;
@@ -21,6 +20,8 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Security;
 
 public class ClaimSetCacheServiceTests
 {
+    private static readonly TimeSpan Failsafe = TimeSpan.FromSeconds(10);
+
     protected static IMemoryCache CreateMemoryCache() => new MemoryCache(new MemoryCacheOptions());
 
     protected static CacheSettings CreateCacheSettings() => new();
@@ -469,6 +470,16 @@ public class ClaimSetCacheServiceTests
         }
     }
 
+    private static async Task AssertCancelledWaitAsync(Task caller, CancellationTokenSource cancellation)
+    {
+        caller.IsCompleted.Should().BeFalse();
+        await cancellation.CancelAsync().WaitAsync(Failsafe);
+        Func<Task> wait = () => caller.WaitAsync(Failsafe);
+        (await wait.Should().ThrowAsync<OperationCanceledException>())
+            .Which.CancellationToken.Should()
+            .Be(cancellation.Token);
+    }
+
     [TestFixture]
     [Parallelizable]
     public class Given_An_Aborted_Waiter_On_A_Shared_Fill : ClaimSetCacheServiceTests
@@ -476,58 +487,36 @@ public class ClaimSetCacheServiceTests
         [Test]
         public async Task It_Stops_Waiting_On_The_Fill_While_A_Live_Waiter_Still_Completes()
         {
-            var securityMetadataProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-            var gate = new TaskCompletionSource();
-            var liveClaims = new List<ClaimSet> { new("LiveClaimSet", []) };
+            IList<ClaimSet> claims = [new("LiveClaimSet", [])];
+            var provider = new GatedClaimSetProvider(claims);
+            var service = CreateService(provider, CreateMemoryCache(), new FakeTimeProvider());
+            using var aborted = new CancellationTokenSource();
 
-            A.CallTo(() =>
-                    securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .ReturnsLazily(async () =>
-                {
-                    await gate.Task;
-                    return (IList<ClaimSet>)liveClaims;
-                });
+            Task<IList<ClaimSet>> holder = service.GetAllClaimSets();
+            Task<IList<ClaimSet>> liveWaiter;
+            try
+            {
+                CancellationToken fillToken = await provider.Entered.WaitAsync(Failsafe);
+                // Each call joins the in-flight fill before returning its pending wait.
+                Task<IList<ClaimSet>> waiter = service.GetAllClaimSets(cancellationToken: aborted.Token);
+                liveWaiter = service.GetAllClaimSets();
 
-            var service = new CachedClaimSetProvider(
-                securityMetadataProvider,
-                CreateMemoryCache(),
-                CreateCacheSettings(),
-                TimeProvider.System,
-                NullLogger<CachedClaimSetProvider>.Instance
-            );
+                await AssertCancelledWaitAsync(waiter, aborted);
 
-            // Holder: starts the shared fill, which blocks inside the fetch until the gate opens.
-            Task<IList<ClaimSet>> holderTask = service.GetAllClaimSets();
-            await Task.Delay(50);
+                fillToken.IsCancellationRequested.Should().BeFalse();
+                holder.IsCompleted.Should().BeFalse();
+                liveWaiter.IsCompleted.Should().BeFalse();
+                provider.Calls.Should().Be(1);
+            }
+            finally
+            {
+                provider.Release();
+            }
 
-            // Aborted waiter: joins the same fill and stops waiting when cancelled.
-            using var abortedCts = new CancellationTokenSource();
-            Task<IList<ClaimSet>> abortedWaiterTask = service.GetAllClaimSets(
-                cancellationToken: abortedCts.Token
-            );
-            await Task.Delay(50);
-
-            // Live waiter: also joins the fill, without cancelling.
-            Task<IList<ClaimSet>> liveWaiterTask = service.GetAllClaimSets();
-            await Task.Delay(50);
-
-            var stopwatch = Stopwatch.StartNew();
-            await abortedCts.CancelAsync();
-
-            Func<Task> act = async () => await abortedWaiterTask;
-            await act.Should().ThrowAsync<OperationCanceledException>();
-            stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
-
-            // The live waiter is still waiting on the fill - the aborted waiter leaving does not
-            // complete it early or abort the fetch it still needs.
-            liveWaiterTask.IsCompleted.Should().BeFalse();
-
-            gate.SetResult();
-
-            IList<ClaimSet> liveResult = await liveWaiterTask;
-            liveResult.Should().BeEquivalentTo(liveClaims);
-            await holderTask;
+            (await holder.WaitAsync(Failsafe)).Should().BeSameAs(claims);
+            (await liveWaiter.WaitAsync(Failsafe)).Should().BeSameAs(claims);
+            (await service.GetAllClaimSets().WaitAsync(Failsafe)).Should().BeSameAs(claims);
+            provider.Calls.Should().Be(1);
         }
     }
 
@@ -538,61 +527,33 @@ public class ClaimSetCacheServiceTests
         [Test]
         public async Task It_Keeps_The_Shared_Fill_Running_For_A_Live_Waiter()
         {
-            var securityMetadataProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-            var gate = new TaskCompletionSource();
-            var liveClaims = new List<ClaimSet> { new("LiveClaimSet", []) };
-            var fillTokens = new List<CancellationToken>();
+            IList<ClaimSet> claims = [new("LiveClaimSet", [])];
+            var provider = new GatedClaimSetProvider(claims);
+            var service = CreateService(provider, CreateMemoryCache(), new FakeTimeProvider());
+            using var aborted = new CancellationTokenSource();
 
-            A.CallTo(() =>
-                    securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .ReturnsLazily(
-                    async (string? _, CancellationToken token) =>
-                    {
-                        fillTokens.Add(token);
-                        await gate.Task.WaitAsync(token);
-                        return (IList<ClaimSet>)liveClaims;
-                    }
-                );
+            Task<IList<ClaimSet>> holder = service.GetAllClaimSets(cancellationToken: aborted.Token);
+            Task<IList<ClaimSet>> liveWaiter;
+            try
+            {
+                CancellationToken fillToken = await provider.Entered.WaitAsync(Failsafe);
+                liveWaiter = service.GetAllClaimSets();
+                liveWaiter.IsCompleted.Should().BeFalse();
 
-            var service = new CachedClaimSetProvider(
-                securityMetadataProvider,
-                CreateMemoryCache(),
-                CreateCacheSettings(),
-                TimeProvider.System,
-                NullLogger<CachedClaimSetProvider>.Instance
-            );
+                await AssertCancelledWaitAsync(holder, aborted);
 
-            // Holder: starts the fill and blocks inside it until the gate opens.
-            using var abortedHolderCts = new CancellationTokenSource();
-            Task<IList<ClaimSet>> abortedHolderTask = service.GetAllClaimSets(
-                cancellationToken: abortedHolderCts.Token
-            );
-            await Task.Delay(50);
+                fillToken.IsCancellationRequested.Should().BeFalse();
+                liveWaiter.IsCompleted.Should().BeFalse();
+                provider.Calls.Should().Be(1);
+            }
+            finally
+            {
+                provider.Release();
+            }
 
-            // Live waiter: needs the same tenant's claim sets and does not cancel.
-            Task<IList<ClaimSet>> liveWaiterTask = service.GetAllClaimSets();
-            await Task.Delay(50);
-
-            var stopwatch = Stopwatch.StartNew();
-            await abortedHolderCts.CancelAsync();
-
-            Func<Task> act = async () => await abortedHolderTask;
-            await act.Should().ThrowAsync<OperationCanceledException>();
-            stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
-
-            // The holder leaving did not cancel the fetch the live waiter still needs.
-            fillTokens.Should().ContainSingle().Which.IsCancellationRequested.Should().BeFalse();
-            liveWaiterTask.IsCompleted.Should().BeFalse();
-
-            gate.SetResult();
-
-            IList<ClaimSet> liveResult = await liveWaiterTask.WaitAsync(TimeSpan.FromSeconds(2));
-            liveResult.Should().BeEquivalentTo(liveClaims);
-            A.CallTo(() =>
-                    securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .MustHaveHappenedOnceExactly();
+            (await liveWaiter.WaitAsync(Failsafe)).Should().BeSameAs(claims);
+            (await service.GetAllClaimSets().WaitAsync(Failsafe)).Should().BeSameAs(claims);
+            provider.Calls.Should().Be(1);
         }
     }
 
@@ -676,37 +637,31 @@ public class ClaimSetCacheServiceTests
     {
         private readonly List<ClaimSet> _preReloadClaims = [new("PreReload", [])];
         private readonly List<ClaimSet> _postReloadClaims = [new("PostReload", [])];
-        private IConfigurationServiceClaimSetProvider _securityMetadataProvider = null!;
+        private GatedClaimSetProvider _provider = null!;
         private IList<ClaimSet> _afterReload = null!;
 
         [SetUp]
         public async Task Setup()
         {
-            _securityMetadataProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-            var gate = new TaskCompletionSource();
-            A.CallTo(() =>
-                    _securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .ReturnsLazily(async () =>
-                {
-                    await gate.Task;
-                    return (IList<ClaimSet>)_preReloadClaims;
-                })
-                .Once()
-                .Then.Returns(Task.FromResult<IList<ClaimSet>>(_postReloadClaims));
+            _provider = new GatedClaimSetProvider(_preReloadClaims, _postReloadClaims);
+            var service = CreateService(_provider, CreateMemoryCache(), new FakeTimeProvider());
 
-            var service = CreateService(_securityMetadataProvider, CreateMemoryCache(), TimeProvider.System);
-
-            // A fill starts before the reload and is still fetching when the reload invalidates.
             Task<IList<ClaimSet>> preReloadFill = service.GetAllClaimSets();
-            await Task.Delay(50);
-            await service.InvalidateCacheAsync();
+            try
+            {
+                await _provider.Entered.WaitAsync(Failsafe);
+                await service.InvalidateCacheAsync().WaitAsync(Failsafe);
+                preReloadFill.IsCompleted.Should().BeFalse();
+                _provider.Calls.Should().Be(1);
+            }
+            finally
+            {
+                _provider.Release();
+            }
 
-            // The pre-reload fill finishes after the invalidation, before anything reads again.
-            gate.SetResult();
-            await preReloadFill;
-
-            _afterReload = await service.GetAllClaimSets();
+            // Finish the invalidated fetch before the next read can populate the cache.
+            (await preReloadFill.WaitAsync(Failsafe)).Should().BeSameAs(_preReloadClaims);
+            _afterReload = await service.GetAllClaimSets().WaitAsync(Failsafe);
         }
 
         [Test]
@@ -718,10 +673,7 @@ public class ClaimSetCacheServiceTests
         [Test]
         public void It_fetches_again_after_the_reload()
         {
-            A.CallTo(() =>
-                    _securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .MustHaveHappenedTwiceExactly();
+            _provider.Calls.Should().Be(2);
         }
     }
 
@@ -733,35 +685,32 @@ public class ClaimSetCacheServiceTests
         private readonly List<ClaimSet> _postReloadClaims = [new("PostReload", [])];
         private IList<ClaimSet> _reloadResult = null!;
         private IList<ClaimSet> _afterBothFills = null!;
+        private int _fetches;
 
         [SetUp]
         public async Task Setup()
         {
-            var securityMetadataProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-            var gate = new TaskCompletionSource();
-            A.CallTo(() =>
-                    securityMetadataProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._)
-                )
-                .ReturnsLazily(async () =>
-                {
-                    await gate.Task;
-                    return (IList<ClaimSet>)_preReloadClaims;
-                })
-                .Once()
-                .Then.Returns(Task.FromResult<IList<ClaimSet>>(_postReloadClaims));
-
-            var service = CreateService(securityMetadataProvider, CreateMemoryCache(), TimeProvider.System);
+            var provider = new GatedClaimSetProvider(_preReloadClaims, _postReloadClaims);
+            var service = CreateService(provider, CreateMemoryCache(), new FakeTimeProvider());
 
             Task<IList<ClaimSet>> preReloadFill = service.GetAllClaimSets();
-            await Task.Delay(50);
-            await service.InvalidateCacheAsync();
-            _reloadResult = await service.GetAllClaimSets();
+            try
+            {
+                await provider.Entered.WaitAsync(Failsafe);
+                await service.InvalidateCacheAsync().WaitAsync(Failsafe);
+                _reloadResult = await service.GetAllClaimSets().WaitAsync(Failsafe);
+                provider.Calls.Should().Be(2);
+                preReloadFill.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                provider.Release();
+            }
 
             // The pre-reload fill finishes last and must not overwrite the reload's entry.
-            gate.SetResult();
-            await preReloadFill;
-
-            _afterBothFills = await service.GetAllClaimSets();
+            (await preReloadFill.WaitAsync(Failsafe)).Should().BeSameAs(_preReloadClaims);
+            _afterBothFills = await service.GetAllClaimSets().WaitAsync(Failsafe);
+            _fetches = provider.Calls;
         }
 
         [Test]
@@ -774,6 +723,7 @@ public class ClaimSetCacheServiceTests
         public void It_keeps_the_post_reload_result_cached()
         {
             _afterBothFills.Should().BeEquivalentTo(_postReloadClaims);
+            _fetches.Should().Be(2);
         }
     }
 

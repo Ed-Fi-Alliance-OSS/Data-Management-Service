@@ -104,7 +104,8 @@ public class CachedProfileServiceTests
         IProfileDataValidator? profileDataValidator = null,
         IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null,
         ILogger<CachedProfileService>? logger = null,
-        IProfileCollectionItemKeyProvider? collectionItemKeyProvider = null
+        IProfileCollectionItemKeyProvider? collectionItemKeyProvider = null,
+        Action<CancellationToken>? profileFetchStarted = null
     )
     {
         // Default validator returns success for all profiles
@@ -146,7 +147,10 @@ public class CachedProfileServiceTests
             cache ?? CreateHybridCache(),
             new CacheSettings { ProfileCacheExpirationSeconds = 1800 },
             logger ?? NullLogger<CachedProfileService>.Instance
-        );
+        )
+        {
+            ProfileFetchStarted = profileFetchStarted,
+        };
     }
 
     /// <summary>The packaged Data Standard 5.2 schema with the staged TPDM extension.</summary>
@@ -1544,12 +1548,15 @@ public class CachedProfileServiceTests
         protected const string SchoolProfilePath = "/v3/profiles/6";
         protected const string ApplicationPath = "/v3/applications/7";
         protected const long ApplicationId = 7;
+        protected static readonly TimeSpan Failsafe = TimeSpan.FromSeconds(10);
 
         private protected CmsProfileHttpDouble Cms { get; private set; } = null!;
 
         protected HybridCache Cache { get; private set; } = null!;
 
         private protected CachedProfileService Service { get; private set; } = null!;
+
+        protected virtual Action<CancellationToken>? ProfileFetchStarted => null;
 
         private protected static CmsReply InternalServerError =>
             CmsReply.Status(HttpStatusCode.InternalServerError);
@@ -1572,7 +1579,7 @@ public class CachedProfileServiceTests
             );
 
             Cache = CreateHybridCache();
-            Service = CreateService(Cms.CreateProvider(), Cache);
+            Service = CreateService(Cms.CreateProvider(), Cache, profileFetchStarted: ProfileFetchStarted);
 
             await Act();
         }
@@ -1712,21 +1719,15 @@ public class CachedProfileServiceTests
         }
     }
 
-    /// <summary>
-    /// The catalog is all-or-nothing, so its per-profile fetches are bounded: a catalog larger than the
-    /// bound never has more than the bound in flight against CMS, and still loads completely.
-    /// </summary>
-    [TestFixture]
-    public class Given_A_Catalog_Larger_Than_The_Fetch_Bound : Given_A_Cms_Backed_Profile_Service
+    public abstract class Given_A_Gated_Catalog : Given_A_Cms_Backed_Profile_Service
     {
-        private const int ProfileCount = CachedProfileService.MaxConcurrentProfileFetches * 3;
+        protected const int Bound = CachedProfileService.MaxConcurrentProfileFetches;
+        protected const int ProfileCount = Bound * 3;
+        protected readonly List<string> DetailPaths = [];
 
-        private int _inFlightWhileHeld;
-        private IReadOnlyList<string> _profileNames = [];
-        private readonly List<string> _detailPaths = [];
-
-        protected override async Task Act()
+        private protected List<(CmsGate Gate, CmsReply Reply)> GateCatalog()
         {
+            DetailPaths.Clear();
             List<object> listed = [];
             List<(CmsGate Gate, CmsReply Reply)> gates = [];
             for (int index = 0; index < ProfileCount; index++)
@@ -1735,7 +1736,7 @@ public class CachedProfileServiceTests
                 string name = $"Profile{index}";
                 string path = $"/v3/profiles/{id}";
                 listed.Add(new { id, name });
-                _detailPaths.Add(path);
+                DetailPaths.Add(path);
                 CmsReply reply = CmsReply.Json(
                     JsonSerializer.Serialize(
                         new
@@ -1750,45 +1751,59 @@ public class CachedProfileServiceTests
                 gates.Add((Cms.GateNext(path), reply));
             }
             Cms.Serve(CatalogPath, CmsReply.Json(JsonSerializer.Serialize(listed)));
-
-            Task<IReadOnlyList<string>> load = Service.GetProfileNamesAsync(null);
-
-            // Wait for the bound to fill, then give an unbounded fan-out time to exceed it.
-            await WaitUntil(() => Cms.InFlight >= CachedProfileService.MaxConcurrentProfileFetches);
-            await Task.Delay(TimeSpan.FromMilliseconds(250));
-            _inFlightWhileHeld = Cms.InFlight;
-
-            foreach ((CmsGate gate, CmsReply reply) in gates)
-            {
-                gate.Release(reply);
-            }
-            _profileNames = await load;
+            return gates;
         }
 
-        private static async Task WaitUntil(Func<bool> condition)
+        private protected async Task WaitForFullBatch(IReadOnlyList<(CmsGate Gate, CmsReply Reply)> gates)
         {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
-            while (!condition())
+            await Task.WhenAll(gates.Take(Bound).Select(item => item.Gate.Observed)).WaitAsync(Failsafe);
+            Cms.InFlight.Should().Be(Bound);
+            gates.Skip(Bound).Should().OnlyContain(item => !item.Gate.Observed.IsCompleted);
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Catalog_Larger_Than_The_Fetch_Bound : Given_A_Gated_Catalog
+    {
+        private IReadOnlyList<string> _profileNames = [];
+
+        protected override async Task Act()
+        {
+            var gates = GateCatalog();
+            Task<IReadOnlyList<string>> load = Service.GetProfileNamesAsync(null);
+            try
             {
-                if (DateTime.UtcNow > deadline)
+                await WaitForFullBatch(gates);
+                // Free one slot at a time. Each replacement must arrive while the other slots stay full.
+                for (int next = Bound; next < ProfileCount; next++)
                 {
-                    throw new TimeoutException("The catalog fetch never reached the fetch bound.");
+                    (CmsGate gate, CmsReply reply) = gates[next - Bound];
+                    gate.Release(reply);
+                    await gates[next].Gate.Observed.WaitAsync(Failsafe);
+                    Cms.InFlight.Should().Be(Bound);
+                    load.IsCompleted.Should().BeFalse();
                 }
-                await Task.Delay(10);
             }
+            finally
+            {
+                foreach ((CmsGate gate, CmsReply reply) in gates)
+                {
+                    gate.Release(reply);
+                }
+            }
+            _profileNames = await load.WaitAsync(Failsafe);
         }
 
         [Test]
         public void It_holds_no_more_than_the_bound_in_flight()
         {
-            _inFlightWhileHeld.Should().Be(CachedProfileService.MaxConcurrentProfileFetches);
-            Cms.MaxInFlight.Should().Be(CachedProfileService.MaxConcurrentProfileFetches);
+            Cms.MaxInFlight.Should().Be(Bound);
         }
 
         [Test]
         public void It_fetches_every_listed_profile()
         {
-            _detailPaths.Should().OnlyContain(path => Cms.RequestCount(path) == 1);
+            DetailPaths.Should().OnlyContain(path => Cms.RequestCount(path) == 1);
         }
 
         [Test]
@@ -1798,83 +1813,42 @@ public class CachedProfileServiceTests
         }
     }
 
-    /// <summary>
-    /// Once one definition fetch fails, the attempt starts no further fetches: only the requests
-    /// already in flight finish, so a failing attempt never sends every listed profile's request to a
-    /// struggling CMS. A bound that queued every fetch up front (a semaphore around Task.WhenAll)
-    /// would still send all of them.
-    /// </summary>
     [TestFixture]
-    public class Given_A_Catalog_Larger_Than_The_Fetch_Bound_Whose_First_Fetch_Fails
-        : Given_A_Cms_Backed_Profile_Service
+    public class Given_A_Catalog_Larger_Than_The_Fetch_Bound_Whose_First_Fetch_Fails : Given_A_Gated_Catalog
     {
-        private const int ProfileCount = CachedProfileService.MaxConcurrentProfileFetches * 3;
-
-        private readonly List<string> _detailPaths = [];
+        private TaskCompletionSource<CancellationToken> _loopToken = null!;
         private Exception? _failure;
+
+        protected override Action<CancellationToken> ProfileFetchStarted =>
+            token => _loopToken.TrySetResult(token);
 
         protected override async Task Act()
         {
-            // SetUp runs once per test on the same fixture instance.
-            _detailPaths.Clear();
-            List<object> listed = [];
-            List<(CmsGate Gate, CmsReply Reply)> gates = [];
-            for (int index = 0; index < ProfileCount; index++)
+            _loopToken = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gates = GateCatalog();
+            Task<IReadOnlyList<string>> load = Service.GetProfileNamesAsync(null);
+            try
             {
-                long id = 100 + index;
-                string name = $"Profile{index}";
-                string path = $"/v3/profiles/{id}";
-                listed.Add(new { id, name });
-                _detailPaths.Add(path);
-                CmsReply reply = CmsReply.Json(
-                    JsonSerializer.Serialize(
-                        new
-                        {
-                            id,
-                            name,
-                            definition = SchoolProfileXml.Replace("SchoolProfile", name),
-                        }
-                    )
-                );
-                Cms.Serve(path, reply);
-
-                if (index == 0)
+                await WaitForFullBatch(gates);
+                // Wait for the parallel loop to record the failure before any successful fetch can
+                // claim another profile. Observing the HTTP response alone would still race that step.
+                var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                CancellationToken loopToken = await _loopToken.Task.WaitAsync(Failsafe);
+                loopToken.IsCancellationRequested.Should().BeFalse();
+                using var registration = loopToken.Register(() => stopped.TrySetResult());
+                gates[0].Gate.Release(InternalServerError);
+                await stopped.Task.WaitAsync(Failsafe);
+                Cms.InFlight.Should().Be(Bound - 1);
+                load.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                foreach ((CmsGate gate, CmsReply reply) in gates)
                 {
-                    // The first listed profile fails at once; every other one is held.
-                    Cms.FailTimes(path, InternalServerError, times: 1);
-                }
-                else
-                {
-                    gates.Add((Cms.GateNext(path), reply));
+                    gate.Release(reply);
                 }
             }
-            Cms.Serve(CatalogPath, CmsReply.Json(JsonSerializer.Serialize(listed)));
-
-            Task<Exception?> load = CaptureFailure(() => Service.GetProfileNamesAsync(null));
-
-            // Let the failure be recorded while the other fetches are still held, so a released
-            // fetch cannot race ahead of it and claim another profile.
-            await WaitUntil(() => Cms.RequestCount(_detailPaths[0]) == 1);
-            await Task.Delay(TimeSpan.FromMilliseconds(250));
-
-            foreach ((CmsGate gate, CmsReply reply) in gates)
-            {
-                gate.Release(reply);
-            }
-            _failure = await load;
-        }
-
-        private static async Task WaitUntil(Func<bool> condition)
-        {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
-            while (!condition())
-            {
-                if (DateTime.UtcNow > deadline)
-                {
-                    throw new TimeoutException("The failing definition fetch was never requested.");
-                }
-                await Task.Delay(10);
-            }
+            _failure = await CaptureFailure(() => load.WaitAsync(Failsafe));
         }
 
         [Test]
@@ -1886,10 +1860,8 @@ public class CachedProfileServiceTests
         [Test]
         public void It_starts_no_fetch_after_the_failure()
         {
-            _detailPaths
-                .Sum(path => Cms.RequestCount(path))
-                .Should()
-                .BeLessThanOrEqualTo(CachedProfileService.MaxConcurrentProfileFetches);
+            DetailPaths.Take(Bound).Should().OnlyContain(path => Cms.RequestCount(path) == 1);
+            DetailPaths.Skip(Bound).Should().OnlyContain(path => Cms.RequestCount(path) == 0);
         }
     }
 
@@ -1912,17 +1884,26 @@ public class CachedProfileServiceTests
             CmsGate gate = Cms.GateNext(StudentProfilePath);
 
             Task<Exception?> implicitCall = CaptureFailure(() => ImplicitGet());
-            await gate.Observed;
-            // Joins the application-profile fetch that is waiting on the gated catalog fetch.
-            Task<Exception?> explicitCall = CaptureFailure(() => ExplicitGet());
-            gate.Release(InternalServerError);
+            Task<Exception?> explicitCall;
+            try
+            {
+                await gate.Observed.WaitAsync(Failsafe);
+                explicitCall = CaptureFailure(() => ExplicitGet());
+                implicitCall.IsCompleted.Should().BeFalse();
+                explicitCall.IsCompleted.Should().BeFalse();
+                Cms.RequestCount(StudentProfilePath).Should().Be(1);
+            }
+            finally
+            {
+                gate.Release(InternalServerError);
+            }
 
-            _implicitFailure = await implicitCall;
-            _explicitFailure = await explicitCall;
+            _implicitFailure = await implicitCall.WaitAsync(Failsafe);
+            _explicitFailure = await explicitCall.WaitAsync(Failsafe);
             _catalogRequestsDuringFailure = Cms.RequestCount(CatalogPath);
             _applicationRequestsDuringFailure = Cms.RequestCount(ApplicationPath);
 
-            _recoveredResult = await ImplicitGet();
+            _recoveredResult = await ImplicitGet().WaitAsync(Failsafe);
         }
 
         [Test]
@@ -1945,10 +1926,12 @@ public class CachedProfileServiceTests
         }
 
         [Test]
-        public void It_fetches_again_after_the_failure()
+        public async Task It_retries_once_and_caches_the_recovered_catalog()
         {
             AssertImplicitStudentProfile(_recoveredResult);
+            AssertImplicitStudentProfile(await ImplicitGet().WaitAsync(Failsafe));
             Cms.RequestCount(CatalogPath).Should().Be(2);
+            Cms.RequestCount(StudentProfilePath).Should().Be(2);
         }
     }
 

@@ -148,6 +148,11 @@ internal class CachedProfileService(
     /// The most profile-definition fetches one catalog build keeps in flight against CMS.
     /// </summary>
     internal const int MaxConcurrentProfileFetches = 8;
+
+    // The loop cancels this token when a fetch fails and it stops admitting new work.
+    // Already-started CMS calls still run to completion.
+    internal Action<CancellationToken>? ProfileFetchStarted { get; init; }
+
     private readonly ProfileOpenApiSpecificationFilter profileFilter = new(logger);
 
     private static string GetApplicationCacheKey(string? tenantId, long applicationId)
@@ -926,8 +931,9 @@ internal class CachedProfileService(
                 await Parallel.ForEachAsync(
                     Enumerable.Range(0, profiles.Count),
                     new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentProfileFetches },
-                    async (index, _) =>
+                    async (index, loopToken) =>
                     {
+                        ProfileFetchStarted?.Invoke(loopToken);
                         long profileId = profiles[index].Id;
                         fetchResults[index] = (
                             profileId,
