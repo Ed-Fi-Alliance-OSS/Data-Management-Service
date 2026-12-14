@@ -133,3 +133,39 @@ when CI runs are available.
 
 Remove the temporary edits even if a check fails. Confirm that `git diff -- src/dms` is empty and
 `dotnet build src/dms/EdFi.DataManagementService.sln -c Release` passes.
+
+## Verify CMS enforcement
+
+Start with a clean `src/config` tree and a passing CMS build. Save a copy of
+`src/config/Directory.Build.props`. For each edit below, run both commands independently.
+Restore the saved props after every `BuildAndPublish` attempt, even if compilation fails.
+
+```sh
+pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-config.ps1 BuildAndPublish -Configuration Release -LockedMode
+```
+
+1. **EDFI1001** — Add a static helper as the first member of
+   [JobDatabaseSessionTests](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/Jobs/JobDatabaseSessionTests.cs).
+   The helper has no clock in scope. The analyzer checks it even if no test calls it.
+
+   ```csharp
+   public static Task TimingProbeAsync() => Task.Delay(1);
+   ```
+
+2. **EDFI1002** — Remove the helper, then add this statement at the start of
+   [JobScheduleDispatcherService.ExecuteAsync](../../config/backend/EdFi.DmsConfigurationService.Backend/Jobs/JobScheduleDispatcherService.cs).
+   The delay accepts `stoppingToken` but bypasses the primary constructor's `timeProvider`.
+
+   ```csharp
+   await Task.Delay(1, stoppingToken);
+   ```
+
+For each edit, both commands should restore successfully and fail in `Compile` with only the expected
+diagnostic on the new line. Publishing should never start. Record the exit code, file, line, ID and
+full message for each run. When [CMS workflow](../../../.github/workflows/on-config-pullrequest.yml)
+logs are available, compare the diagnostics with `Build` in `run-unit-tests` and `BuildAndPublish`
+in the `verify-secrets-contract` versioning tests.
+
+Remove all temporary edits even if a check fails. Confirm that `git diff -- src/config` is empty and
+`dotnet build src/config/EdFi.DmsConfigurationService.sln -c Release` passes.
