@@ -28,6 +28,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Polly;
 
@@ -99,36 +100,41 @@ public class IdentityCmsCancellationTests
                 cancelledCallerSource.Token
             );
 
-            await handler.GateReached.WaitAsync(TimeSpan.FromSeconds(5));
+            TimeSpan failsafe = TimeSpan.FromSeconds(5);
+            Task<IFrontendResponse> liveWaiterTask;
+            try
+            {
+                CancellationToken lookupToken = await handler.GateReached.WaitAsync(failsafe);
+                cancelledCallerTask.IsCompleted.Should().BeFalse();
 
-            // Started while the gate is held, so this paired request joins the same in-flight CMS
-            // lookup (or the same shared cache fill) rather than starting an independent one.
-            Task<IFrontendResponse> liveWaiterTask = apiService.IdentityGetById(
-                BuildFrontendRequest("uid-live"),
-                "uid-live",
-                CancellationToken.None
-            );
+                // JWT validation and all preceding lookups are already complete or cached. The
+                // second request runs up to the same pending fill before returning to this test.
+                liveWaiterTask = apiService.IdentityGetById(
+                    BuildFrontendRequest("uid-live"),
+                    "uid-live",
+                    CancellationToken.None
+                );
+                liveWaiterTask.IsCompleted.Should().BeFalse();
+                handler.GatedRequests.Should().Be(1);
 
-            // A short real-time settle so the live waiter has genuinely joined before the gate is
-            // cancelled and released, matching the interleaving-wait precedent in
-            // CachedApplicationContextProviderTests and IdentityTenantSnapshotTests.
-            await Task.Delay(TimeSpan.FromMilliseconds(200));
+                await cancelledCallerSource.CancelAsync();
+                Func<Task> cancelledAct = () => cancelledCallerTask.WaitAsync(failsafe);
+                var cancellation = await cancelledAct.Should().ThrowAsync<OperationCanceledException>();
+                cancellation.Which.CancellationToken.Should().Be(cancelledCallerSource.Token);
 
-            await cancelledCallerSource.CancelAsync();
+                lookupToken.IsCancellationRequested.Should().BeFalse();
+                liveWaiterTask.IsCompleted.Should().BeFalse();
+                A.CallTo(identityService).MustNotHaveHappened();
+            }
+            finally
+            {
+                handler.ReleaseGate();
+            }
 
-            Func<Task> cancelledAct = async () => await cancelledCallerTask;
-            await cancelledAct.Should().ThrowAsync<OperationCanceledException>();
-
-            // The cancelled caller never reached the capability gate, so the identity service was
-            // never touched - not even its Capabilities getter.
-            A.CallTo(identityService).MustNotHaveHappened();
-
-            handler.ReleaseGate();
-
-            IFrontendResponse liveResponse = await liveWaiterTask.WaitAsync(TimeSpan.FromSeconds(5));
-
-            liveResponse.Should().NotBeNull();
-            A.CallTo(() => identityService.Capabilities).MustHaveHappened();
+            IFrontendResponse liveResponse = await liveWaiterTask.WaitAsync(failsafe);
+            handler.GatedRequests.Should().Be(1, "the live waiter must finish on the original lookup");
+            liveResponse.StatusCode.Should().Be(404, "the provider advertises no identity capabilities");
+            A.CallTo(() => identityService.Capabilities).MustHaveHappenedOnceExactly();
         }
 
         /// <summary>
@@ -177,10 +183,11 @@ public class IdentityCmsCancellationTests
                 new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(CmsBaseAddress) }
             );
 
+            var clock = new FakeTimeProvider();
             var tokenHandler = new ConfigurationServiceTokenHandler(
                 grantClient,
                 Options.Create(new ConfigurationServiceTokenCacheOptions()),
-                TimeProvider.System,
+                clock,
                 NullLogger<ConfigurationServiceTokenHandler>.Instance
             );
 
@@ -216,7 +223,7 @@ public class IdentityCmsCancellationTests
                 claimSetProvider,
                 memoryCache,
                 cacheSettings,
-                TimeProvider.System,
+                clock,
                 NullLogger<CachedClaimSetProvider>.Instance
             );
 
@@ -259,7 +266,7 @@ public class IdentityCmsCancellationTests
 
             var identityTenantSnapshot = new IdentityTenantSnapshot(
                 dataStoreProvider,
-                TimeProvider.System,
+                clock,
                 lifetime,
                 NullLogger<IdentityTenantSnapshot>.Instance
             );
@@ -443,15 +450,16 @@ public class IdentityCmsCancellationTests
             Func<HttpRequestMessage, HttpResponseMessage> respond
         ) : HttpMessageHandler
         {
-            private readonly TaskCompletionSource _gateReached = new(
+            private int _gatedRequests;
+            private readonly TaskCompletionSource<CancellationToken> _gateReached = new(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
             private readonly TaskCompletionSource _gateReleased = new(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
 
-            /// <summary>Completes the first time a request matching the gate substring arrives.</summary>
-            public Task GateReached => _gateReached.Task;
+            public int GatedRequests => Volatile.Read(ref _gatedRequests);
+            public Task<CancellationToken> GateReached => _gateReached.Task;
 
             /// <summary>Releases every request currently blocked at the gate, and every later one.</summary>
             public void ReleaseGate() => _gateReleased.TrySetResult();
@@ -465,8 +473,10 @@ public class IdentityCmsCancellationTests
 
                 if (path.Contains(gateUrlSubstring, StringComparison.Ordinal))
                 {
-                    _gateReached.TrySetResult();
-                    await _gateReleased.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    Interlocked.Increment(ref _gatedRequests);
+                    Task pending = _gateReleased.Task.WaitAsync(cancellationToken);
+                    _gateReached.TrySetResult(cancellationToken);
+                    await pending.ConfigureAwait(false);
                 }
 
                 return respond(request);

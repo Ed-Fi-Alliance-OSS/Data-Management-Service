@@ -315,7 +315,7 @@ public class ConfigurationServiceTokenHandlerTests
     internal static ScriptedTransport Answering(HttpStatusCode statusCode, string body) =>
         new((_, _) => Task.FromResult(JsonResponse(statusCode, body)));
 
-    /// <summary>Real-time failsafe so a regression hangs a single assertion, not the run.</summary>
+    /// <summary>A hung operation fails setup. Let the guard's TimeoutException escape capture helpers.</summary>
     internal static readonly TimeSpan Failsafe = TimeSpan.FromSeconds(10);
 
     internal static async Task<Exception?> CaptureFailure(Func<Task> act)
@@ -325,7 +325,7 @@ public class ConfigurationServiceTokenHandlerTests
             await act().WaitAsync(Failsafe);
             return null;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not TimeoutException)
         {
             return exception;
         }
@@ -1086,7 +1086,6 @@ public class ConfigurationServiceTokenHandlerTests
         {
             _listener.Start();
             int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-            Task<string> server = ReplyWithMalformedHeaderAsync();
             _logs = new RecordingLoggerProvider();
             _provider = BuildRegisteredProvider(
                 _logs,
@@ -1097,26 +1096,35 @@ public class ConfigurationServiceTokenHandlerTests
                 baseAddress: $"http://127.0.0.1:{port}/"
             );
 
-            _failure = await CaptureFailure(async () =>
+            // Only guard against hung loopback I/O. A timeout must fail setup even when
+            // the client also reports the expected transport failure.
+            using var stopServer = new CancellationTokenSource();
+            Task<string> server = ReplyWithMalformedHeaderAsync(stopServer.Token).WaitAsync(Failsafe);
+            try
             {
-                if (duringGrant)
+                _failure = await CaptureFailure(async () =>
                 {
-                    await RequestToken(_provider);
-                }
-                else
-                {
-                    var services = new ConfigurationServiceAuthenticatedReadTests.ReadServices(_provider);
-                    await services.Profiles.GetProfilesAsync(null);
-                }
-            });
-            _receivedRequest = await server.WaitAsync(Failsafe);
+                    if (duringGrant)
+                    {
+                        await RequestToken(_provider);
+                    }
+                    else
+                    {
+                        var services = new ConfigurationServiceAuthenticatedReadTests.ReadServices(_provider);
+                        await services.Profiles.GetProfilesAsync(null);
+                    }
+                });
+                _receivedRequest = await server;
+            }
+            finally
+            {
+                await stopServer.CancelAsync();
+            }
         }
 
-        private async Task<string> ReplyWithMalformedHeaderAsync()
+        private async Task<string> ReplyWithMalformedHeaderAsync(CancellationToken cancellationToken)
         {
-            // A failsafe only; the request and complete response determine ordering.
-            using var deadline = new CancellationTokenSource(Failsafe);
-            using TcpClient client = await _listener.AcceptTcpClientAsync(deadline.Token);
+            using TcpClient client = await _listener.AcceptTcpClientAsync(cancellationToken);
             await using NetworkStream stream = client.GetStream();
             using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
             var request = new StringBuilder();
@@ -1124,7 +1132,7 @@ public class ConfigurationServiceTokenHandlerTests
 
             while (true)
             {
-                string line = await reader.ReadLineAsync(deadline.Token)
+                string line = await reader.ReadLineAsync(cancellationToken)
                     ?? throw new IOException("The CMS request ended before its headers.");
                 request.AppendLine(line);
                 if (line.Length == 0)
@@ -1143,13 +1151,13 @@ public class ConfigurationServiceTokenHandlerTests
             if (contentLength > 0)
             {
                 char[] body = new char[contentLength];
-                int read = await reader.ReadBlockAsync(body.AsMemory(), deadline.Token);
+                int read = await reader.ReadBlockAsync(body.AsMemory(), cancellationToken);
                 request.Append(body, 0, read);
             }
             byte[] response = Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\n{SecretSentinel} {TokenSentinel}: echoed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
-            await stream.WriteAsync(response, deadline.Token);
+            await stream.WriteAsync(response, cancellationToken);
             return request.ToString();
         }
 
@@ -1674,20 +1682,8 @@ public class ConfigurationServiceTokenHandlerTests
 
         public int Count => Volatile.Read(ref _count);
 
-        /// <summary>Waits for the next request, or returns null when none arrives by the failsafe.</summary>
-        public async Task<PendingRequest?> NextAsync()
-        {
-            using var failsafe = new CancellationTokenSource(Failsafe);
-
-            try
-            {
-                return await _arrivals.Reader.ReadAsync(failsafe.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return null;
-            }
-        }
+        /// <summary>Every caller expects a grant. Fail the test if the transport never receives it.</summary>
+        public Task<PendingRequest> NextAsync() => _arrivals.Reader.ReadAsync().AsTask().WaitAsync(Failsafe);
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -1935,7 +1931,7 @@ public class ConfigurationServiceTokenHandlerTests
             );
 
             Task<string> first = RequestToken(_provider);
-            PendingRequest firstGrant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest firstGrant = await _transport.NextAsync();
             fakeTime.Advance(TimeSpan.FromSeconds(10));
             firstGrant.Answer(HttpStatusCode.OK, ValidGrantBody("slow-token-1", 600));
             _firstToken = await first.WaitAsync(Failsafe);
@@ -1946,9 +1942,9 @@ public class ConfigurationServiceTokenHandlerTests
 
             fakeTime.Advance(OneTick);
             Task<string> atCutoff = RequestToken(_provider);
-            PendingRequest? replacement = await _transport.NextAsync();
+            PendingRequest replacement = await _transport.NextAsync();
             _attemptsAtCutoff = _transport.Count;
-            replacement?.Answer(HttpStatusCode.OK, ValidGrantBody("slow-token-2", 600));
+            replacement.Answer(HttpStatusCode.OK, ValidGrantBody("slow-token-2", 600));
             _tokenAtCutoff = (await CaptureResult(atCutoff)).Token;
         }
 
@@ -2006,7 +2002,7 @@ public class ConfigurationServiceTokenHandlerTests
             );
 
             Task<string> first = RequestToken(_provider);
-            PendingRequest firstGrant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest firstGrant = await _transport.NextAsync();
             fakeTime.Advance(TimeSpan.FromSeconds(grantSeconds));
             firstGrant.Answer(HttpStatusCode.OK, ValidGrantBody("capped-slow-token-1", lifetimeSeconds));
             _first = await CaptureResult(first);
@@ -2017,9 +2013,9 @@ public class ConfigurationServiceTokenHandlerTests
 
             fakeTime.Advance(OneTick);
             Task<string> atCutoff = RequestToken(_provider);
-            PendingRequest? replacement = await _transport.NextAsync();
+            PendingRequest replacement = await _transport.NextAsync();
             _attemptsAtCutoff = _transport.Count;
-            replacement?.Answer(HttpStatusCode.OK, ValidGrantBody("capped-slow-token-2", lifetimeSeconds));
+            replacement.Answer(HttpStatusCode.OK, ValidGrantBody("capped-slow-token-2", lifetimeSeconds));
             await CaptureResult(atCutoff);
         }
 
@@ -2050,7 +2046,7 @@ public class ConfigurationServiceTokenHandlerTests
         {
             return (await call.WaitAsync(Failsafe), null);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not TimeoutException)
         {
             return (null, exception);
         }
@@ -2370,7 +2366,7 @@ public class ConfigurationServiceTokenHandlerTests
 
             // A 10-second lifetime gives a 9-second window from grant start.
             Task<string> first = RequestToken(_provider);
-            PendingRequest exhausted = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest exhausted = await _transport.NextAsync();
             fakeTime.Advance(TimeSpan.FromSeconds(9));
             exhausted.Answer(HttpStatusCode.OK, GrantBody(TokenSentinel, "10"));
             _failure = await CaptureFailure(() => first);
@@ -2381,9 +2377,9 @@ public class ConfigurationServiceTokenHandlerTests
 
             fakeTime.Advance(OneTick);
             Task<string> atBoundary = RequestToken(_provider);
-            PendingRequest? replacement = await _transport.NextAsync();
+            PendingRequest replacement = await _transport.NextAsync();
             _attemptsAtWindowBoundary = _transport.Count;
-            replacement?.Answer(HttpStatusCode.OK, ValidGrantBody("after-exhaustion-token", 600));
+            replacement.Answer(HttpStatusCode.OK, ValidGrantBody("after-exhaustion-token", 600));
             _tokenAtWindowBoundary = (await CaptureResult(atBoundary)).Token;
         }
 
@@ -2511,7 +2507,7 @@ public class ConfigurationServiceTokenHandlerTests
             [
                 .. Enumerable.Range(0, Callers).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest failing = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest failing = await _transport.NextAsync();
             failing.Answer(statusCode, TokenShapedBody);
             _overlappingFailures = await Task.WhenAll(overlapping.Select(call => CaptureFailure(() => call)));
             _attemptsForOverlappingCallers = _transport.Count;
@@ -2528,9 +2524,9 @@ public class ConfigurationServiceTokenHandlerTests
             [
                 .. Enumerable.Range(0, Callers).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest? replacement = await _transport.NextAsync();
+            PendingRequest replacement = await _transport.NextAsync();
             _attemptsAtCooldownBoundary = _transport.Count;
-            replacement?.Answer(HttpStatusCode.OK, ValidGrantBody(ReplacementBearer, 600));
+            replacement.Answer(HttpStatusCode.OK, ValidGrantBody(ReplacementBearer, 600));
             _boundaryResults = await Task.WhenAll(atBoundary.Select(CaptureResult));
         }
 
@@ -2721,7 +2717,7 @@ public class ConfigurationServiceTokenHandlerTests
             );
 
             Task<string> pending = RequestToken(_provider);
-            _ = await transport.NextAsync() ?? throw new TimeoutException();
+            await transport.NextAsync();
             await _stopped.CancelAsync();
             _pendingFailure = await CaptureFailure(() => pending);
 

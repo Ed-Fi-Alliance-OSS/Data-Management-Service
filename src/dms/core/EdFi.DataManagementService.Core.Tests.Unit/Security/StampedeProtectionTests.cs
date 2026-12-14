@@ -276,7 +276,7 @@ public class StampedeProtectionTests
             [
                 .. Enumerable.Range(0, CallersPerWave).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest firstGrant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest firstGrant = await _transport.NextAsync();
             _attemptsWhileFirstWavePending = _transport.Count;
             firstGrant.Answer(HttpStatusCode.OK, ValidGrantBody("first-wave-token", 600));
             _firstWave = await Task.WhenAll(firstWave).WaitAsync(Failsafe);
@@ -290,9 +290,9 @@ public class StampedeProtectionTests
             [
                 .. Enumerable.Range(0, CallersPerWave).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest? secondGrant = await _transport.NextAsync();
+            PendingRequest secondGrant = await _transport.NextAsync();
             _attemptsWhileSecondWavePending = _transport.Count;
-            secondGrant?.Answer(HttpStatusCode.OK, ValidGrantBody("second-wave-token", 600));
+            secondGrant.Answer(HttpStatusCode.OK, ValidGrantBody("second-wave-token", 600));
             _secondWave = await Task.WhenAll(secondWave.Select(CaptureResult));
             _attemptsAfterSecondWave = _transport.Count;
         }
@@ -360,7 +360,7 @@ public class StampedeProtectionTests
 
             Task<string> canceled = RequestToken(_provider, waiterCancellation.Token);
             Task<string> remaining = RequestToken(_provider);
-            PendingRequest grant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest grant = await _transport.NextAsync();
 
             await waiterCancellation.CancelAsync();
             _canceledFailure = await CaptureFailure(() => canceled);
