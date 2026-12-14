@@ -35,7 +35,8 @@ internal sealed record DmsSchemaSet(
     int ResourceKeyCount,
     string ResourceKeySeedHash,
     IReadOnlyList<DmsSchemaComponent> SchemaComponents,
-    string? IndexInventory = null
+    string? IndexInventory = null,
+    short? SchoolYearResourceKeyId = null
 )
 {
     internal DmsIndexChanges? LoadIndexChanges(DatabaseProvider provider)

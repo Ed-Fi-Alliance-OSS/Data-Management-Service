@@ -231,6 +231,7 @@ internal static class DmsSchoolYears
         DbConnection connection,
         DatabaseProvider provider,
         DmsSchoolYearRange range,
+        short? resourceKeyId,
         DbTransaction? transaction = null
     )
     {
@@ -268,7 +269,17 @@ internal static class DmsSchoolYears
             .ToArray();
         string summary = FormatSummary(range, missing);
 
-        short? resourceKeyId;
+        if (resourceKeyId is null)
+        {
+            return new(
+                new(
+                    UpgradeState.Blocked,
+                    $"{summary} The release inventory is missing the Ed-Fi SchoolYearType ResourceKeyId."
+                ),
+                missing
+            );
+        }
+
         try
         {
             var keys = connection
@@ -296,7 +307,16 @@ internal static class DmsSchoolYears
                     missing
                 );
             }
-            resourceKeyId = match.ResourceKeyId;
+            if (match.ResourceKeyId != resourceKeyId)
+            {
+                return new(
+                    new(
+                        UpgradeState.Blocked,
+                        $"{summary} Ed-Fi SchoolYearType ResourceKeyId is {match.ResourceKeyId} in dms.ResourceKey, expected {resourceKeyId} for the approved schema set."
+                    ),
+                    missing
+                );
+            }
         }
         catch (DbException)
         {

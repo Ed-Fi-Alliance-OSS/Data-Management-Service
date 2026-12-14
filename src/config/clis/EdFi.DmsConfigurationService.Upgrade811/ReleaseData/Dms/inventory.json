@@ -17,6 +17,7 @@
       "apiSchemaFormatVersion": "1.0.0",
       "resourceKeyCount": 398,
       "resourceKeySeedHash": "f529cb6d901b693f23930fe1f289b06142cb0af511d0ab28069e3d98ecc58f9d",
+      "schoolYearResourceKeyId": 250,
       "schemaComponents": [
         {
           "projectEndpointName": "ed-fi",
@@ -51,6 +52,7 @@
       "apiSchemaFormatVersion": "1.0.0",
       "resourceKeyCount": 488,
       "resourceKeySeedHash": "2542420fdfa557a3482cdb54f9de9ad689a923bbed69b3bb6748e7938d807713",
+      "schoolYearResourceKeyId": 351,
       "schemaComponents": [
         {
           "projectEndpointName": "ed-fi",

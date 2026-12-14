@@ -2,14 +2,16 @@
 
 The pilot upgrades 8.1.0 (`v8.1.0`, `59937bba5`) to EdFi.Api and EdFi.Api.SchemaTools `8.1.1-alpha.0.52` (`dms-pre-8.1.1-alpha.0.52`, `583a09b9c`). Both releases use the seven standard ApiSchema packages at `1.0.335`. The release record pins the full commits, NuGet and DLL digests, API and database image digests, engine builds, schema payloads and provisioned catalog observations. [Approved identities](inventory.json) · [Builds and database observations](references.json)
 
-| Settings schemaSet | Data Standard | Extension projects |
-| --- | --- | --- |
-| `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 |
-| `ds-6.1-sample-homograph` | 6.1.0 | Sample 1.0.0, Homograph 1.0.0 |
+| Settings schemaSet | Data Standard | Extension projects | Ed-Fi SchoolYearType ResourceKeyId |
+| --- | --- | --- | --- |
+| `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 | 250 |
+| `ds-6.1-sample-homograph` | 6.1.0 | Sample 1.0.0, Homograph 1.0.0 | 351 |
 
 ## Catalog and seed comparison
 
 We provisioned eight independent databases, one for each build, set and provider. Both builds produced the same effective schema hash, schema components and resource keys for each set at mapping version `v3`. On PostgreSQL 18.6 the only catalog differences were the DMS-1722 indexes described below. Both releases use a validated object check on the `jsonb NOT NULL` cache.
+
+The IDs above come from the `dms.ResourceKey` row with `ProjectName = 'Ed-Fi'` and `ResourceName = 'SchoolYearType'` in each reference database. Both sets also contain a Homograph SchoolYearType. Preflight and the primary transaction check the live Ed-Fi mapping because the stored seed hash can remain unchanged after a key swap.
 
 On SQL Server 2025 CU11 the index changes accompany DMS-1328. The built-in `nvarchar(max) NOT NULL` column and its legacy object check become built-in `json NOT NULL` with the trusted `ISJSON(DocumentJson, OBJECT) = 1` check. The target adds `dms.MssqlPhysicalSchema` with its clustered primary key, singleton check and row `(1, 'v2')`. The cache definitions are in `cacheCatalogs`. All other shipped indexes and triggers matched across builds.
 

@@ -180,6 +180,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
             WHERE "ProjectName" = 'Homograph' AND "ResourceName" = 'SchoolYearType'
             """
         );
+        edFiKeyId.Should().Be(inventory.SchemaSets[SchemaSet52].SchoolYearResourceKeyId!.Value);
         edFiKeyId.Should().NotBe(homographKeyId);
 
         var added = afterEdFi.Where(r => expectedMissing.Contains(r.SchoolYear)).ToArray();
@@ -244,6 +245,66 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         after.Result.State.Should().Be(UpgradeState.Target, after.Result.Detail);
         after.MissingSchoolYears.Should().BeEmpty();
         after.Result.Detail.Should().Contain("Missing Ed-Fi school years (2038-2050): none.");
+    }
+
+    [TestCase(null)]
+    [TestCase(351)]
+    public void It_requires_the_correct_pin_even_when_no_school_years_are_missing(short? resourceKeyId)
+    {
+        ResetTargetPrimary(_targetPrimary);
+        _targetPrimary.SeedRequiredSchoolYears();
+        var inspection = DmsSchoolYears.Inspect(
+            _targetPrimary.Connection,
+            provider,
+            DmsReleaseInventory.Load().SchoolYears!,
+            resourceKeyId
+        );
+        inspection.Result.State.Should().Be(UpgradeState.Blocked);
+        inspection
+            .Result.Detail.Should()
+            .Contain("Ed-Fi SchoolYearType ResourceKeyId")
+            .And.Contain("2038-2050): none.");
+    }
+
+    [Test]
+    public void It_blocks_a_swapped_school_year_key_in_preflight_and_the_primary_transaction()
+    {
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        ResetTargetPrimaries();
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var last = _secondTargetPrimary;
+        var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary, last.Primary]);
+        var pending = RunCommand(UpgradeMode.DryRun, selection, identity);
+        pending.Exit.Should().Be(0, pending.Output + pending.Error);
+        pending.Output.Should().Contain("last [Pending]");
+
+        // Exchange two valid Ed-Fi mappings without changing the count or the EffectiveSchema stamp.
+        const string swap = """
+            UPDATE dms."ResourceKey" SET "ResourceName" = 'SwapSchool'
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'School';
+            UPDATE dms."ResourceKey" SET "ResourceName" = 'School'
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'SchoolYearType';
+            UPDATE dms."ResourceKey" SET "ResourceName" = 'SchoolYearType'
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'SwapSchool';
+            """;
+        last.Connection.Execute(swap).Should().Be(3);
+        try
+        {
+            const string reason =
+                "Ed-Fi SchoolYearType ResourceKeyId is 244 in dms.ResourceKey, expected 250";
+            AssertLastPrimaryBlocksSelection(cms, selection, identity, reason);
+            var recheck = new DmsPrimaryUpgrade(identity).Apply(last.Primary);
+            recheck.State.Should().Be(UpgradeState.Blocked);
+            recheck.Detail.Should().Contain(reason).And.Contain("2038, 2039");
+            last.Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """).Should().Be(0);
+            ReadEdFiSchoolYears(last.Connection).Should().BeEmpty();
+        }
+        finally
+        {
+            last.Connection.Execute(swap);
+        }
     }
 
     [TestCase("missing-cache-state", "DocumentCacheState")]
@@ -496,6 +557,11 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         migratedYears.Single(r => r.SchoolYear == 2041).Should().Be(originalYears.Single());
         var added = migratedYears.Where(r => r.SchoolYear != 2041).ToArray();
         added.Should().HaveCount(12);
+        added
+            .Should()
+            .OnlyContain(row =>
+                row.ResourceKeyId == inventory.SchemaSets[SchemaSet61].SchoolYearResourceKeyId
+            );
         var work = ReadProjectionWork(primary.Connection);
         work.Select(w => (w.DocumentId, w.RequiredContentVersion))
             .Should()

@@ -106,6 +106,7 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
                     connection,
                     database.Provider,
                     schoolYearRange,
+                    set.SchoolYearResourceKeyId,
                     transaction
                 );
             }

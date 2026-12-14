@@ -52,6 +52,7 @@ internal class Given_the_pilot_dms_release_inventory
         legacy.MssqlCacheTarget.Should().Be(MssqlCacheTarget.Legacy);
         legacy.SchoolYears.Should().BeNull();
         legacy.SchemaSets.Should().ContainKey("ds-5.2-sample");
+        legacy.SchemaSets.Values.Should().OnlyContain(set => !set.SchoolYearResourceKeyId.HasValue);
     }
 
     [Test]
@@ -74,16 +75,19 @@ internal class Given_the_pilot_dms_release_inventory
     [TestCase(
         "ds-5.2-tpdm-sample-homograph",
         "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
+        250,
         "ed-fi,homograph,sample,tpdm"
     )]
     [TestCase(
         "ds-6.1-sample-homograph",
         "bb9270317c2ea6eb30e1399dcae310d07c1934969792a380547276a1d8161112",
+        351,
         "ed-fi,homograph,sample"
     )]
     public void It_approves_the_schema_identity_observed_on_both_builds_and_providers(
         string schemaSet,
         string hash,
+        short schoolYearResourceKeyId,
         string endpoints
     )
     {
@@ -93,6 +97,7 @@ internal class Given_the_pilot_dms_release_inventory
         inventory.RelationalMappingVersion.Should().Be("v3");
         set.SourceEffectiveSchemaHash.Should().Be(hash);
         set.TargetEffectiveSchemaHash.Should().Be(hash);
+        set.SchoolYearResourceKeyId.Should().Be(schoolYearResourceKeyId);
         set.SchemaComponents.Select(c => c.ProjectEndpointName).Should().Equal(endpoints.Split(','));
     }
 }
