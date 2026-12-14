@@ -97,7 +97,9 @@ public partial class Given_DescriptorReadHandler
             // The selection SQL occurs once, before both version boundaries and the owner query.
             string sql = executor.Commands[0].CommandText;
             sql.Split("OFFSET", StringSplitOptions.None).Should().HaveCount(2);
-            sql.IndexOf("INSERT INTO", StringComparison.Ordinal)
+            int selecting = sql.IndexOf(SelectingStatementFragment(dialect), StringComparison.Ordinal);
+            selecting.Should().BeGreaterThanOrEqualTo(0);
+            selecting
                 .Should()
                 .BeLessThan(sql.IndexOf("-- Descriptor acquisition: leading", StringComparison.Ordinal));
         }
@@ -286,7 +288,16 @@ public partial class Given_DescriptorReadHandler
         sql.Should().Contain($"SELECT MAX({quoted}) AS");
         int boundaryQuery = sql.IndexOf("-- Descriptor page selection boundary", StringComparison.Ordinal);
         int leading = sql.IndexOf("-- Descriptor acquisition: leading", StringComparison.Ordinal);
-        boundaryQuery.Should().BeGreaterThan(sql.IndexOf("INSERT INTO", StringComparison.Ordinal));
+        int selecting = sql.IndexOf(SelectingStatementFragment(dialect), StringComparison.Ordinal);
+        selecting.Should().BeGreaterThanOrEqualTo(0);
+        if (dialect is SqlDialect.Mssql)
+        {
+            selecting.Should().BeLessThan(boundaryQuery);
+        }
+        else
+        {
+            selecting.Should().BeGreaterThan(boundaryQuery).And.BeLessThan(leading);
+        }
         boundaryQuery.Should().BeLessThan(leading);
         sql[boundaryQuery..leading].Should().NotContain("JOIN");
     }

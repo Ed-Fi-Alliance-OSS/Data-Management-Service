@@ -16,6 +16,15 @@ public partial class Given_DescriptorReadHandler
     private static string PageSelectionPagingFragment(SqlDialect dialect) =>
         dialect == SqlDialect.Mssql ? "FETCH NEXT" : "LIMIT @";
 
+    private static string SelectingStatementFragment(SqlDialect dialect) =>
+        dialect == SqlDialect.Mssql ? "FOR JSON PATH" : "set_config(";
+
+    private static void AssertSelectingStatementSelectsNothing(string sql, SqlDialect dialect)
+    {
+        sql.Should().Contain(SelectingStatementFragment(dialect));
+        sql.Should().Contain("WHERE 1 = 0");
+    }
+
     private static DescriptorReadCommandExecutor CreateLimitZeroExecutor(
         SqlDialect dialect,
         bool totalCount
@@ -49,7 +58,7 @@ public partial class Given_DescriptorReadHandler
         await sut.HandleQueryAsync(CreateQueryRequest(dialect, totalCount: true, limit: 0));
 
         string sql = commandExecutor.Commands.Should().ContainSingle().Subject.CommandText;
-        sql.Should().NotContain("INSERT INTO");
+        AssertSelectingStatementSelectsNothing(sql, dialect);
         sql.Should().NotContain(PageSelectionPagingFragment(dialect));
         sql.Should().Contain("COUNT(");
     }
@@ -64,7 +73,7 @@ public partial class Given_DescriptorReadHandler
         await sut.HandleQueryAsync(CreateQueryRequest(dialect, totalCount: false, limit: 0));
 
         string sql = commandExecutor.Commands.Should().ContainSingle().Subject.CommandText;
-        sql.Should().NotContain("INSERT INTO");
+        AssertSelectingStatementSelectsNothing(sql, dialect);
         sql.Should().NotContain(PageSelectionPagingFragment(dialect));
     }
 
@@ -104,7 +113,7 @@ public partial class Given_DescriptorReadHandler
         success.TotalCount.Should().Be(7);
         selectionResult.Should().BeOfType<DocumentCacheReadAccelerationQuerySelectionResult.Complete>();
         string sql = commandExecutor.Commands.Should().ContainSingle().Subject.CommandText;
-        sql.Should().NotContain("INSERT INTO");
+        AssertSelectingStatementSelectsNothing(sql, dialect);
         sql.Should().NotContain(PageSelectionPagingFragment(dialect));
     }
 
@@ -120,7 +129,7 @@ public partial class Given_DescriptorReadHandler
         await sut.HandleQueryAsync(CreateQueryRequest(dialect, limit: 25));
 
         string sql = commandExecutor.Commands.Should().ContainSingle().Subject.CommandText;
-        sql.Should().Contain("INSERT INTO");
+        sql.Should().Contain(SelectingStatementFragment(dialect));
         sql.Should().Contain(PageSelectionPagingFragment(dialect));
     }
 }

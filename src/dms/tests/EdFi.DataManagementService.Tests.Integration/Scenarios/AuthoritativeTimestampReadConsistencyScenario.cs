@@ -40,6 +40,11 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
     // Above any ContentVersion a leased database reaches, so the window admits the inserted descriptor.
     private const long UnreachableMaxChangeVersion = 999_999_999L;
 
+    // Carries the SQL Server descriptor page's JSON variable across a split descriptor command.
+    private const string MssqlCarrier = "@" + KeysetTableConventions.MssqlCarrierVariableName;
+    private const string CarriedKeysetColumn = "CarriedPageKeyset";
+    private const string CarriedKeysetParameter = "carriedPageKeyset";
+
     public static void Configure(IServiceCollection services, string connectionString, bool postgresql)
     {
         ServiceDescriptor hydrator = services.Last(service =>
@@ -812,23 +817,42 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
                             : "-- Descriptor acquisition: owner rows",
                         StringComparison.Ordinal
                     );
-                    dbCommand.CommandText = command.CommandText[..split];
-                    if (
+                    string firstHalf = command.CommandText[..split];
+                    string secondHalf = command.CommandText[split..];
+                    // A descriptor page's SQL Server carrier is a batch variable, so it ends with the first
+                    // command. Return its value from the first half and declare it again, bound to that
+                    // value, at the start of the second. A GET-by-id command declares no carrier, and the
+                    // PostgreSQL carrier is transaction-local and survives the split on its own.
+                    bool carriesKeyset =
                         !boundary.Postgresql
-                        && dbCommand.CommandText.Contains("CREATE TABLE", StringComparison.Ordinal)
-                    )
+                        && firstHalf.Contains(
+                            $"DECLARE {MssqlCarrier} nvarchar(max);",
+                            StringComparison.Ordinal
+                        );
+                    if (carriesKeyset)
                     {
-                        int create = dbCommand.CommandText.IndexOf("CREATE TABLE", StringComparison.Ordinal);
-                        int preludeEnd = dbCommand.CommandText.IndexOf(';', create) + 1;
-                        await using DbCommand prelude = connection.CreateCommand();
-                        prelude.Transaction = transaction;
-                        prelude.CommandText = dbCommand.CommandText[..preludeEnd];
-                        await prelude.ExecuteNonQueryAsync(cancellationToken);
-                        dbCommand.CommandText = dbCommand.CommandText[preludeEnd..];
+                        firstHalf += $"\nSELECT {MssqlCarrier} AS [{CarriedKeysetColumn}];";
+                        secondHalf =
+                            $"DECLARE {MssqlCarrier} nvarchar(max) = @{CarriedKeysetParameter};\n{secondHalf}";
                     }
+                    dbCommand.CommandText = firstHalf;
                     List<DataTable> tables = await BoundaryHydrator.BufferAsync(dbCommand, cancellationToken);
+                    if (carriesKeyset)
+                    {
+                        DataTable carried = tables[^1];
+                        tables.RemoveAt(tables.Count - 1);
+                        carried.Columns.Count.Should().Be(1);
+                        carried.Columns[0].ColumnName.Should().Be(CarriedKeysetColumn);
+                        carried.Rows.Count.Should().Be(1);
+                        dbCommand.Parameters.Add(
+                            new SqlParameter($"@{CarriedKeysetParameter}", SqlDbType.NVarChar, -1)
+                            {
+                                Value = carried.Rows[0][0],
+                            }
+                        );
+                    }
                     await boundary.Gate.WaitIfArmedAsync();
-                    dbCommand.CommandText = command.CommandText[split..];
+                    dbCommand.CommandText = secondHalf;
                     tables.AddRange(await BoundaryHydrator.BufferAsync(dbCommand, cancellationToken));
                     await transaction.CommitAsync(cancellationToken);
                     await using var reader = new DbRelationalCommandReader(
