@@ -119,17 +119,21 @@ internal sealed class ClockScope(
 
     private bool HasCapturedLocal(IMethodSymbol function)
     {
-        // Local function bodies have their own definite assignment state. Check the enclosing
-        // scope at the function declaration to find the locals available for capture there.
         var declaration = function.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
         if (declaration is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
         {
             return false;
         }
 
+        // Local functions have their own definite assignment state. Check the enclosing scope
+        // at declaration and the callback body for captures assigned before the timer.
         var owner = function.ContainingSymbol;
-        var flow = model.AnalyzeDataFlow(declaration);
-        return flow?.DefinitelyAssignedOnEntry.OfType<ILocalSymbol>()
+        return HasAssignedClock(declaration) || HasAssignedClock(timer);
+
+        bool HasAssignedClock(SyntaxNode node) =>
+            model
+                .AnalyzeDataFlow(node)
+                ?.DefinitelyAssignedOnEntry.OfType<ILocalSymbol>()
                 .Any(local =>
                     local.RefKind == RefKind.None
                     && SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, owner)

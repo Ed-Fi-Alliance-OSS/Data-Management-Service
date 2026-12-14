@@ -236,6 +236,51 @@ public class Given_clock_scope_at_an_implicit_timer
     }
 
     [Test]
+    public async Task It_recognizes_a_captured_clock_only_where_the_callback_has_definitely_assigned_it()
+    {
+        const string Source = """
+            class Worker
+            {
+                static Func<Task> Callback()
+                {
+                    TimeProvider clock;
+                    return async () =>
+                    {
+                        await Task.Delay(1);
+                        clock = new FakeTimeProvider();
+                        _ = clock.GetTimestamp();
+                        await Task.Delay(2);
+                    };
+                }
+
+                static Task LocalFunction(bool initialize)
+                {
+                    TimeProvider clock;
+                    async Task Run()
+                    {
+                        if (initialize)
+                        {
+                            clock = new FakeTimeProvider();
+                            _ = clock.GetTimestamp();
+                            await Task.Delay(3);
+                        }
+                        await Task.Delay(4);
+                    }
+                    return Run();
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1001", "Task.Delay(1)"),
+            ("EDFI1002", "Task.Delay(2)"),
+            ("EDFI1002", "Task.Delay(3)"),
+            ("EDFI1001", "Task.Delay(4)")
+        );
+    }
+
+    [Test]
     public async Task It_requires_an_output_parameter_to_be_readable_at_the_timer()
     {
         const string Source = """
