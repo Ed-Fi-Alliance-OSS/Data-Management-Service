@@ -90,3 +90,46 @@ The [DMS workflow](../../../.github/workflows/on-dms-pullrequest.yml) runs the s
 TRX report with at least one test and every test passing. The
 [CMS workflow](../../../.github/workflows/on-config-pullrequest.yml) compiles the analyzer in
 `run-unit-tests`. An analyzer compilation error blocks both builds.
+
+## Verify DMS enforcement
+
+Start with a clean `src/dms` tree and a passing DMS build. Save a copy of `src/dms/Directory.Build.props`.
+Try the edits below **one at a time**. For each edit, run both commands independently.
+`BuildAndPublish` rewrites the props file before compilation, so restore the copy after each publish attempt.
+
+```sh
+pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-dms.ps1 BuildAndPublish -Configuration Release -LockedMode
+```
+
+Both commands should restore packages successfully and fail in `Compile` with only the expected ID
+on the new `Task.Delay` line. Record each exit code and the full diagnostic, including the file,
+line number and suggested fix. Compare with the `build-dms-solution` and `verify-dms-packages` logs
+when CI runs are available.
+
+1. **EDFI1001** — Add this method as the first member of
+   [CdcDeploymentRequestTestData](../../dms/backend/EdFi.DataManagementService.Backend.Cdc.Tests.Unit/CdcDeploymentRequestTestData.cs).
+
+   ```csharp
+   public static Task TimingProbeAsync() => Task.Delay(1);
+   ```
+
+   With the method still present, build each consumer separately. Both unit builds should report
+   EDFI1001 on the same line in `CdcDeploymentRequestTestData.cs`. The integration build should pass.
+
+   ```sh
+   dotnet build src/dms/backend/EdFi.DataManagementService.Backend.Cdc.Tests.Unit -c Release
+   dotnet build src/dms/clis/EdFi.DataManagementService.SchemaTools.Tests.Unit -c Release
+   dotnet build src/dms/backend/EdFi.DataManagementService.Backend.Cdc.Tests.Integration -c Release
+   ```
+
+2. **EDFI1002** — Remove the helper, then add this statement at the start of
+   [CdcManagedLifecycle.ExecuteAsync](../../dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcManagedLifecycle.cs).
+   The method can access `_time`, so the implicit timer should trigger EDFI1002.
+
+   ```csharp
+   await Task.Delay(1, cancellationToken);
+   ```
+
+Remove the temporary edits even if a check fails. Confirm that `git diff -- src/dms` is empty and
+`dotnet build src/dms/EdFi.DataManagementService.sln -c Release` passes.
