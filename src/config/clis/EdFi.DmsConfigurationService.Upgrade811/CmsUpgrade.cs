@@ -161,37 +161,17 @@ internal sealed class CmsUpgrade(
 
     private static DatabaseInspection DeploymentFailure(DatabaseProvider provider, Exception? error)
     {
-        string? code = null;
-        string? script = null;
+        var detail = ProviderError.AppendCode("The CMS database deployer failed.", error);
         for (; error is not null; error = error.InnerException)
         {
-            code ??= error switch
-            {
-                SqlException sql => $"SQL Server error {sql.Number}",
-                PostgresException { SqlState: { Length: 5 } state }
-                    when state.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c)) =>
-                    $"PostgreSQL SQLSTATE {state}",
-                _ => null,
-            };
             // DbUp 5.0.87 uses this exact key, including its trailing space.
             if (
-                script is null
-                && error.Data["Error occurred in script: "] is string name
+                error.Data["Error occurred in script: "] is string name
                 && CmsJournal.DeployableResourceNames(provider).Contains(name, StringComparer.Ordinal)
             )
             {
-                script = name;
+                return new(UpgradeState.Blocked, $"{detail} Script: {name}.");
             }
-        }
-
-        var detail = "The CMS database deployer failed.";
-        if (code is not null)
-        {
-            detail += $" {code}.";
-        }
-        if (script is not null)
-        {
-            detail += $" Script: {script}.";
         }
         return new(UpgradeState.Blocked, detail);
     }

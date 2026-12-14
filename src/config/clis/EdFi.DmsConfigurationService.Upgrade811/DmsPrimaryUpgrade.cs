@@ -20,12 +20,15 @@ internal sealed class DmsPrimaryUpgrade(
     internal DatabaseInspection Apply(DatabaseSelection database)
     {
         bool commitAttempted = false;
+        string step = "Primary connection";
         try
         {
             using var connection = ConnectedDatabaseInspector.CreateConnection(database);
             string expectedDatabase = connection.Database;
             connection.Open();
+            step = "Starting the primary transaction";
             using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+            step = "Primary recheck";
             var facts = ConnectedDatabaseInspector.InspectDatabaseFacts(
                 connection,
                 expectedDatabase,
@@ -44,11 +47,13 @@ internal sealed class DmsPrimaryUpgrade(
 
             if (source.ConvertCache)
             {
+                step = "Cache conversion";
                 MssqlCacheUpgrade.Convert(connection, transaction);
             }
             IReadOnlyList<InsertedSchoolYear> insertedYears = [];
             if (source.MissingSchoolYears.Count > 0)
             {
+                step = "School-year migration";
                 var (inserted, yearInsertFailure) = DmsSchoolYears.Insert(
                     connection,
                     database.Provider,
@@ -62,12 +67,14 @@ internal sealed class DmsPrimaryUpgrade(
                 }
                 insertedYears = inserted;
             }
+            step = "Index migration";
             if (source.PendingIndexes?.Apply(connection, database.Provider, transaction) is { } indexFailure)
             {
                 return indexFailure;
             }
             if (source.ConvertCache)
             {
+                step = "Cache conversion verification";
                 beforeComparison?.Invoke(transaction);
                 if (MssqlCacheUpgrade.VerifyRows(connection, transaction) is { } cacheFailure)
                 {
@@ -77,6 +84,7 @@ internal sealed class DmsPrimaryUpgrade(
                     );
                 }
             }
+            step = "School-year verification";
             if (
                 insertedYears.Count > 0
                 && DmsSchoolYears.Verify(
@@ -92,12 +100,14 @@ internal sealed class DmsPrimaryUpgrade(
             {
                 return yearVerifyFailure;
             }
+            step = "Primary verification";
             var target = schema.InspectPrimary(connection, database, transaction).Result;
             if (target.State != UpgradeState.Target)
             {
                 return new(UpgradeState.Blocked, $"Primary verification failed. {target.Detail}");
             }
 
+            step = "Final primary checks";
             beforeCommit?.Invoke(transaction);
             commitAttempted = true;
             _commit(transaction);
@@ -105,10 +115,13 @@ internal sealed class DmsPrimaryUpgrade(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Disposal rolls back precommit failures. Once commit starts, only a fresh inspection can resolve the outcome.
-            return commitAttempted
-                ? new(UpgradeState.CommitOutcomeUnknown, "The primary upgrade commit outcome is unknown.")
-                : new(UpgradeState.Blocked, "The primary upgrade failed before commit.");
+            return Failure(ex);
         }
+
+        // Disposal rolls back precommit failures. Once commit starts, only a fresh inspection can resolve the outcome.
+        DatabaseInspection Failure(Exception error) =>
+            commitAttempted
+                ? new(UpgradeState.CommitOutcomeUnknown, "The primary upgrade commit outcome is unknown.")
+                : new(UpgradeState.Blocked, ProviderError.AppendCode($"{step} failed before commit.", error));
     }
 }

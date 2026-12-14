@@ -462,6 +462,51 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
     }
 
     [Test]
+    public void It_reports_the_rejected_school_year_and_rolls_back_before_the_next_primary()
+    {
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        CmsUpgrade.Deploy(cms.Selection);
+        ResetTargetPrimaries();
+        var connection = _targetPrimary.Connection;
+        connection.Execute(
+            """
+            UPDATE dms."DocumentCacheState" SET "ProjectionLifecycleState" = 'Tracking' WHERE "StateId" = 1;
+            ALTER TABLE edfi."SchoolYearType" ADD CONSTRAINT private_year_rule CHECK ("SchoolYear" <> 2047);
+            """
+        );
+        try
+        {
+            var selection = new UpgradeSelection(
+                cms.Selection,
+                [_targetPrimary.Primary, _secondTargetPrimary.Primary]
+            );
+            var failed = RunCommand(UpgradeMode.Apply, selection, new(DmsReleaseInventory.Load()));
+            string code = Postgres ? "PostgreSQL SQLSTATE 23514" : "SQL Server error 547";
+            failed.Exit.Should().Be(1, failed.Output + failed.Error);
+            failed
+                .Error.Should()
+                .Contain(
+                    $"district [Stopped] School-year migration failed before commit at school year 2047. {code}."
+                )
+                .And.Contain("Still pending after the stopped database: last");
+            (failed.Output + failed.Error).Should().NotContain("private_year_rule");
+            foreach (var db in new[] { _targetPrimary, _secondTargetPrimary })
+            {
+                db.Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """).Should().Be(0);
+                db.Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                    .Should()
+                    .Be(0);
+                ReadProjectionWork(db.Connection).Should().BeEmpty();
+            }
+        }
+        finally
+        {
+            connection.Execute("""ALTER TABLE edfi."SchoolYearType" DROP CONSTRAINT private_year_rule""");
+        }
+    }
+
+    [Test]
     public void It_rolls_back_and_recovers_combined_index_cache_and_school_year_changes_atomically()
     {
         using var cms = new CmsTestDatabase(provider);

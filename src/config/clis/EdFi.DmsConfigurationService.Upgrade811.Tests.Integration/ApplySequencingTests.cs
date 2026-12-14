@@ -277,8 +277,57 @@ internal class Given_a_pending_cms_and_ordered_primaries
         }
     }
 
-    [TestCase("before commit", "west", "before commit", "cms", "east, north")]
-    [TestCase("after first commit", "east", "before commit", "cms, west", "north")]
+    [TestCase(false, "Cache conversion failed before commit. SQL Server error 50002.")]
+    [TestCase(true, "Cache conversion verification failed before commit. SQL Server error 208.")]
+    public void It_reports_the_failed_cache_step_and_rolls_back_before_the_next_primary(
+        bool failVerification,
+        string expected
+    )
+    {
+        DmsPrimaryUpgrade? writer = null;
+        if (failVerification)
+        {
+            writer = new(_schema, beforeComparison: tx =>
+                tx.Connection!.Execute("DROP TABLE #OriginalCache", transaction: tx)
+            );
+        }
+        else
+        {
+            _west.Connection.Execute(
+                """
+                CREATE TRIGGER reject_conversion ON DATABASE FOR ALTER_TABLE AS
+                THROW 50002, 'private conversion error', 1;
+                """
+            );
+        }
+
+        var failed = Run(UpgradeMode.Apply, writer);
+        failed.Exit.Should().Be(1, failed.Output + failed.Error);
+        failed
+            .Error.Should()
+            .Contain($"west [Stopped] {expected}")
+            .And.Contain("Completed in this apply: cms")
+            .And.Contain("Still pending after the stopped database: east, north");
+        (failed.Output + failed.Error)
+            .Should()
+            .NotContain("private conversion error")
+            .And.NotContain("#OriginalCache")
+            .And.NotContain(Document);
+        _writes.Should().Equal("cms", "west");
+        foreach (var db in Primaries)
+        {
+            VerifyCache(db, false);
+        }
+    }
+
+    [TestCase("before commit", "west", "Final primary checks failed before commit.", "cms", "east, north")]
+    [TestCase(
+        "after first commit",
+        "east",
+        "Final primary checks failed before commit.",
+        "cms, west",
+        "north"
+    )]
     [TestCase("verification failure", "east", "StreamEtag bytes changed", "cms, west", "north")]
     [TestCase("lost acknowledgement", "west", "commit outcome is unknown", "cms", "east, north")]
     public void It_stops_reports_and_recovers_from_the_observed_commit_boundary(
@@ -296,7 +345,9 @@ internal class Given_a_pending_cms_and_ordered_primaries
                 var stopAt = fault == "before commit" ? _west : _east;
                 if (tx.Connection!.Database == stopAt.Connection.Database)
                 {
-                    throw new IOException();
+                    var failure = new IOException("private connection details");
+                    failure.Data["SqlState"] = "42P01";
+                    throw failure;
                 }
             }),
             "lost acknowledgement" => new DmsPrimaryUpgrade(_schema, commit: tx =>
@@ -326,6 +377,11 @@ internal class Given_a_pending_cms_and_ordered_primaries
             .And.Contain($"Still pending after the stopped database: {pending}{Environment.NewLine}")
             .And.Contain("Keep services offline and rerun dry-run over the whole selection.")
             .And.Contain("retry apply for the pending work");
+        if (fault == "lost acknowledgement")
+        {
+            failed.Error.Should().NotContain("before commit");
+        }
+        failed.Error.Should().NotContain("private").And.NotContain("42P01");
         IEnumerable<string> attempted = stopped == "east" ? ["cms", "west", "east"] : ["cms", "west"];
         _writes.Should().Equal(attempted);
         var targetJournal = Journal();

@@ -318,12 +318,15 @@ internal static class DmsSchoolYears
                 );
             }
         }
-        catch (DbException)
+        catch (DbException ex)
         {
             return new(
                 new(
                     UpgradeState.Blocked,
-                    $"{summary} Unable to read dms.ResourceKey for Ed-Fi SchoolYearType."
+                    ProviderError.AppendCode(
+                        $"{summary} Unable to read dms.ResourceKey for Ed-Fi SchoolYearType.",
+                        ex
+                    )
                 ),
                 missing
             );
@@ -453,13 +456,16 @@ internal static class DmsSchoolYears
                 );
                 inserted.Add(new(year, documentId, documentUuid, contentVersion, description));
             }
-            catch (DbException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 return (
                     inserted,
                     new(
                         UpgradeState.Blocked,
-                        $"School-year migration failed before commit at school year {year}."
+                        ProviderError.AppendCode(
+                            $"School-year migration failed before commit at school year {year}.",
+                            ex
+                        )
                     )
                 );
             }

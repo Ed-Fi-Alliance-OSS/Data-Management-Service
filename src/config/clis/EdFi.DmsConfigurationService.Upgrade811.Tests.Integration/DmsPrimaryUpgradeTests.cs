@@ -251,10 +251,10 @@ internal class Given_a_pilot_primary_upgrade
         var failAt = changes.TargetOnly[^2];
         var removed = changes.TargetOnly[0];
         string pgFault = rejectDdl
-            ? "RAISE EXCEPTION 'interrupted'"
+            ? "RAISE EXCEPTION 'private index error'"
             : $"DROP INDEX \"{removed.Schema}\".\"{removed.Name}\"";
         string msFault = rejectDdl
-            ? "THROW 50001, 'interrupted', 1"
+            ? "THROW 50001, 'private index error', 1"
             : $"DROP INDEX \"{removed.Name}\" ON \"{removed.Schema}\".\"{removed.Table}\"";
         source.Connection.Execute(
             postgres
@@ -283,6 +283,14 @@ internal class Given_a_pilot_primary_upgrade
             .And.Contain(rejectDdl ? failAt.QualifiedName : removed.QualifiedName)
             .And.Contain("Completed in this apply: cms")
             .And.Contain("rerun dry-run over the whole selection");
+        if (rejectDdl)
+        {
+            string code = postgres ? "PostgreSQL SQLSTATE P0001" : "SQL Server error 50001";
+            failed
+                .Log.Should()
+                .Contain($"CREATE INDEX failed before commit at {failAt.QualifiedName}. {code}.")
+                .And.NotContain("private index error");
+        }
         changes.Inspect(source.Connection, provider).State.Should().Be(UpgradeState.Pending);
         source
             .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)

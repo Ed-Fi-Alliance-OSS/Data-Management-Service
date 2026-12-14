@@ -252,6 +252,11 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
 internal class Given_a_cms_deployer_exception_with_an_unrecognized_script
 {
     [TestCase("23514", " PostgreSQL SQLSTATE 23514.")]
+    [TestCase("42P01", " PostgreSQL SQLSTATE 42P01.")]
+    [TestCase("42p01", "")]
+    [TestCase("42P0\u0661", "")]
+    [TestCase("42P0\n", "")]
+    [TestCase("42P0", "")]
     [TestCase("private_invalid_code", "")]
     public void It_reports_only_a_valid_provider_code(string sqlState, string expectedDetail)
     {

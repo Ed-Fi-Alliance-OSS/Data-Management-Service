@@ -173,7 +173,7 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
             string sql = postgres
                 ? $"DROP INDEX {Quote(index.Schema)}.{Quote(index.Name)}"
                 : $"DROP INDEX {Quote(index.Name)} ON {Quote(index.Schema)}.{Quote(index.Table)}";
-            if (Execute(sql, index) is { } failure)
+            if (Execute("DROP INDEX", sql, index) is { } failure)
             {
                 return failure;
             }
@@ -182,25 +182,28 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
         {
             string sql =
                 $"CREATE INDEX {Quote(index.Name)} ON {Quote(index.Schema)}.{Quote(index.Table)} ({Quote(index.FirstKey)}, {Quote(index.SecondKey)})";
-            if (Execute(sql, index) is { } failure)
+            if (Execute("CREATE INDEX", sql, index) is { } failure)
             {
                 return failure;
             }
         }
         return null;
 
-        DatabaseInspection? Execute(string sql, DmsReleaseIndex index)
+        DatabaseInspection? Execute(string operation, string sql, DmsReleaseIndex index)
         {
             try
             {
                 connection.Execute(sql, transaction: transaction, commandTimeout: 0);
                 return null;
             }
-            catch (DbException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 return new(
                     UpgradeState.Blocked,
-                    $"Index migration failed before commit at {index.QualifiedName}."
+                    ProviderError.AppendCode(
+                        $"{operation} failed before commit at {index.QualifiedName}.",
+                        ex
+                    )
                 );
             }
         }
