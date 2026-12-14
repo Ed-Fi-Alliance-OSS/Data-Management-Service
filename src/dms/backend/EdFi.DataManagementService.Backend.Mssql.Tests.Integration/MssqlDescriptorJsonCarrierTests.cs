@@ -84,7 +84,10 @@ public class Given_A_Mssql_Descriptor_Page_On_A_Json_Carrier
         ("a temp table name", new Regex("#", RegexOptions.CultureInvariant)),
         (
             "a table variable",
-            new Regex(@"\bDECLARE\s+@\w+\s+TABLE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            new Regex(
+                @"\bDECLARE\s+@\w+\s+(?:AS\s+)?TABLE\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+            )
         ),
         ("CREATE", new Regex(@"\bCREATE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
         ("DROP", new Regex(@"\bDROP\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
@@ -241,11 +244,10 @@ public class Given_A_Mssql_Descriptor_Page_On_A_Json_Carrier
         var batch = await ExecuteAsync(connection, transaction, Plan(shape), projection, commandText =>
         {
             Occurrences(commandText, BoundaryMarker).Should().Be(1);
+            var fill = commandText.IndexOf(FillStatement, StringComparison.Ordinal);
+            fill.Should().BeGreaterThanOrEqualTo(0, "the batch fills the carrier");
             var boundary = commandText.IndexOf(BoundaryMarker, StringComparison.Ordinal);
-            boundary
-                .Should()
-                .BeGreaterThan(commandText.IndexOf(FillStatement, StringComparison.Ordinal))
-                .And.BeGreaterThan(0);
+            boundary.Should().BeGreaterThan(fill, "the boundary is read after the carrier is filled");
             return commandText.Insert(
                 boundary,
                 $"DELETE FROM [dms].[Descriptor] WHERE [DocumentId] IN ({selectedIds});\nDELETE FROM [dms].[Document] WHERE [DocumentId] IN ({selectedIds});\n"
