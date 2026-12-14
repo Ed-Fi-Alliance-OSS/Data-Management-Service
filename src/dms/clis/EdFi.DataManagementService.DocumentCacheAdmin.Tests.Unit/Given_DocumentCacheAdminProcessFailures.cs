@@ -276,11 +276,12 @@ public sealed class Given_DocumentCacheAdminProcessFailures
     }
 
     [Test]
+    [Category("Timeout")]
     public async Task It_preserves_the_restamp_result_when_cli_timeout_conversion_reclassifies_cancellation()
     {
+        using CancellationTokenSource caller = new();
         Guid operationId = Guid.NewGuid();
-        DelayedReturningMutatingCommandDispatcher dispatcher = new(
-            TimeSpan.FromMilliseconds(50),
+        TimeoutAwareMutatingCommandDispatcher dispatcher = new(
             Result(
                 DocumentCacheAdministrativeCommandStatus.IncompleteRetryable,
                 DocumentCacheAdministrativeCommandClassification.CancellationAfterMutation,
@@ -290,6 +291,7 @@ public sealed class Given_DocumentCacheAdminProcessFailures
             )
         );
         await using ServiceProvider serviceProvider = new ServiceCollection()
+            .AddSingleton<TimeProvider>(dispatcher.Clock)
             .AddSingleton<IDocumentCacheAdminMutatingCommandDispatcher>(dispatcher)
             .BuildServiceProvider();
         using var stdout = new StringWriter();
@@ -313,12 +315,23 @@ public sealed class Given_DocumentCacheAdminProcessFailures
             InvocationTarget(),
             serviceProvider,
             stdout,
-            stderr
+            stderr,
+            caller.Token
         );
 
+        dispatcher.CancelledBeforeExpiry.Should().BeFalse();
+        dispatcher.CancelledAtExpiry.Should().BeTrue();
+        caller.IsCancellationRequested.Should().BeFalse();
         exitCode.Should().Be(DocumentCacheAdminExitCodes.IncompleteRetryable);
         JsonObject result = ParseSingleJsonResult(stdout);
+        result["status"]!.GetValue<string>().Should().Be("incompleteRetryable");
         result["classification"]!.GetValue<string>().Should().Be("workflowTimeout");
+        result["mutated"]!.GetValue<bool>().Should().BeTrue();
+        result["phaseDiagnostics"]![0]!["diagnosticCategory"]!.GetValue<string>().Should().Be("cancellation");
+        result["phaseDiagnostics"]![1]!["diagnosticCategory"]!
+            .GetValue<string>()
+            .Should()
+            .Be("workflowTimeout");
         result["result"]!["operationId"]!.GetValue<Guid>().Should().Be(operationId);
         result["result"]!["committedDocumentCount"]!.GetValue<long>().Should().Be(2);
         result["result"]!["claimLevel"]!.GetValue<string>().Should().Be("incomplete");
@@ -468,21 +481,6 @@ public sealed class Given_DocumentCacheAdminProcessFailures
         {
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(result);
-        }
-    }
-
-    private sealed class DelayedReturningMutatingCommandDispatcher(
-        TimeSpan delay,
-        DocumentCacheAdministrativeCommandResult result
-    ) : IDocumentCacheAdminMutatingCommandDispatcher
-    {
-        public async Task<DocumentCacheAdministrativeCommandResult> ExecuteAsync(
-            DocumentCacheAdminMutatingCommandRequest commandRequest,
-            CancellationToken cancellationToken = default
-        )
-        {
-            await Task.Delay(delay).ConfigureAwait(false);
-            return result;
         }
     }
 
