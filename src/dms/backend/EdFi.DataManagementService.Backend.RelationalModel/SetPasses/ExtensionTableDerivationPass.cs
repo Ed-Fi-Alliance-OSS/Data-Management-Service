@@ -103,7 +103,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 overrideProvider,
                 $"{resource.ProjectName}:{resource.ResourceName}",
                 baseModel.RelationalModel,
-                resourceContext.Project.ProjectSchema
+                resourceContext.Project.ProjectSchema,
+                context.Dialect
             );
 
             if (extensionResult.Tables.Count == 0 && extensionResult.DescriptorEdgeSources.Count == 0)
@@ -174,7 +175,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         INameOverrideProvider overrideProvider,
         string resourceLabel,
         RelationalResourceModel baseModel,
-        ProjectSchemaInfo extensionProject
+        ProjectSchemaInfo extensionProject,
+        SqlDialect dialect
     )
     {
         var jsonSchemaForInsert = extensionContext.JsonSchemaForInsert
@@ -196,7 +198,12 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             StringComparer.Ordinal
         );
         var extensionTablesByScope = new Dictionary<string, ExtensionTableBuilder>(StringComparer.Ordinal);
-        var sharedBaseTableScopes = FindSharedBaseTableScopes(rootSchema, extensionProject);
+        var referenceObjectPaths = BuildReferenceObjectPathSet(extensionContext.DocumentReferenceMappings);
+        var sharedBaseTableScopes = FindSharedBaseTableScopes(
+            rootSchema,
+            extensionProject,
+            referenceObjectPaths
+        );
 
         var identityPaths = new HashSet<string>(
             extensionContext.IdentityJsonPaths.Select(path => path.Canonical),
@@ -205,7 +212,6 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         var referenceIdentityPaths = RelationalModelSetSchemaHelpers.BuildReferenceIdentityPathSet(
             extensionContext.DocumentReferenceMappings
         );
-        var referenceObjectPaths = BuildReferenceObjectPathSet(extensionContext.DocumentReferenceMappings);
         var usedDescriptorPaths = new HashSet<string>(StringComparer.Ordinal);
         List<DescriptorEdgeSource> descriptorEdgeSources = [];
 
@@ -236,33 +242,41 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             .ThenBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
             .ToArray();
 
-        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel);
+        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel, dialect);
 
         return new ExtensionDerivationResult(orderedTables, descriptorEdgeSources.ToArray());
     }
 
     /// <summary>
     /// Fails when two extension scopes of one resource extension derive the same physical table name, before
-    /// later passes index the resource's tables by name.
+    /// later passes index the resource's tables by name. All of them are in the extension project's schema.
+    /// SQL Server's default collations compare names without case, so names that differ only in case also
+    /// collide there; PostgreSQL's quoted names stay distinct. A collision is reported under the first name in
+    /// table order, with each scope whose name differs from it only in case.
     /// </summary>
     private static void ThrowIfDuplicateExtensionTableNames(
         IReadOnlyList<DbTableModel> tables,
-        string resourceLabel
+        string resourceLabel,
+        SqlDialect dialect
     )
     {
+        var nameComparer =
+            dialect == SqlDialect.Mssql ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var duplicates = tables
-            .GroupBy(table => table.Table)
+            .GroupBy(table => table.Table.Name, nameComparer)
             .Where(group => group.Count() > 1)
-            .OrderBy(group => group.Key.Schema.Value, StringComparer.Ordinal)
-            .ThenBy(group => group.Key.Name, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group =>
-                $"table '{group.Key.Schema.Value}.{group.Key.Name}' for scopes "
+                $"table '{group.First().Table.Schema.Value}.{group.Key}' for scopes "
                 + string.Join(
                     ", ",
                     group
-                        .Select(table => table.JsonScope.Canonical)
-                        .Order(StringComparer.Ordinal)
-                        .Select(scope => $"'{scope}'")
+                        .OrderBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
+                        .Select(table =>
+                            string.Equals(table.Table.Name, group.Key, StringComparison.Ordinal)
+                                ? $"'{table.JsonScope.Canonical}'"
+                                : $"'{table.JsonScope.Canonical}' (as '{table.Table.Name}')"
+                        )
                 )
             )
             .ToArray();
@@ -287,12 +301,19 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
     /// </summary>
     private static HashSet<string> FindSharedBaseTableScopes(
         JsonObject rootSchema,
-        ProjectSchemaInfo extensionProject
+        ProjectSchemaInfo extensionProject,
+        IReadOnlySet<string> referenceObjectPaths
     )
     {
         Dictionary<string, int> siteCountsByBaseTableScope = new(StringComparer.Ordinal);
 
-        CountExtensionSites(rootSchema, [], extensionProject, siteCountsByBaseTableScope);
+        CountExtensionSites(
+            rootSchema,
+            [],
+            extensionProject,
+            referenceObjectPaths,
+            siteCountsByBaseTableScope
+        );
 
         return siteCountsByBaseTableScope
             .Where(entry => entry.Value > 1)
@@ -303,12 +324,13 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
     /// <summary>
     /// Counts the project's extension sites under a schema node by the base table scope each maps to,
     /// following the same object properties, object array items and project subtrees as the walk, with
-    /// node kinds resolved by the same convention.
+    /// node kinds resolved by the same convention, and skipping the reference links the walk skips.
     /// </summary>
     private static void CountExtensionSites(
         JsonObject schema,
         List<JsonPathSegment> pathSegments,
         ProjectSchemaInfo extensionProject,
+        IReadOnlySet<string> referenceObjectPaths,
         Dictionary<string, int> siteCountsByBaseTableScope
     )
     {
@@ -325,6 +347,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                     itemsSchema,
                     [.. pathSegments, new JsonPathSegment.AnyArrayElement()],
                     extensionProject,
+                    referenceObjectPaths,
                     siteCountsByBaseTableScope
                 );
             }
@@ -337,6 +360,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             return;
         }
 
+        var scopePath = JsonPathExpressionCompiler.FromSegments(pathSegments).Canonical;
+
         foreach (var property in propertiesObject)
         {
             if (property.Value is not JsonObject propertySchema)
@@ -346,10 +371,16 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
             if (!string.Equals(property.Key, ExtensionPropertyName, StringComparison.Ordinal))
             {
+                if (IsReferenceLink(referenceObjectPaths, scopePath, property.Key))
+                {
+                    continue;
+                }
+
                 CountExtensionSites(
                     propertySchema,
                     BuildPropertySegments(pathSegments, property.Key),
                     extensionProject,
+                    referenceObjectPaths,
                     siteCountsByBaseTableScope
                 );
                 continue;
@@ -378,10 +409,22 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 projectSchema,
                 BuildPropertySegments(BuildPropertySegments(pathSegments, ExtensionPropertyName), projectKey),
                 extensionProject,
+                referenceObjectPaths,
                 siteCountsByBaseTableScope
             );
         }
     }
+
+    /// <summary>
+    /// Whether a property is the <c>link</c> of a reference object, which extension derivation skips.
+    /// </summary>
+    private static bool IsReferenceLink(
+        IReadOnlySet<string> referenceObjectPaths,
+        string scopePath,
+        string propertyKey
+    ) =>
+        string.Equals(propertyKey, "link", StringComparison.Ordinal)
+        && referenceObjectPaths.Contains(scopePath);
 
     /// <summary>
     /// Merges derived extension tables and descriptor edge sources into the base resource model.
@@ -472,7 +515,6 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             schema,
             pathSegments
         );
-        var isReferenceScope = ctx.ReferenceObjectPaths.Contains(scopePath);
 
         foreach (var property in propertiesObject.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
@@ -491,7 +533,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 continue;
             }
 
-            if (isReferenceScope && string.Equals(property.Key, "link", StringComparison.Ordinal))
+            if (IsReferenceLink(ctx.ReferenceObjectPaths, scopePath, property.Key))
             {
                 continue;
             }
