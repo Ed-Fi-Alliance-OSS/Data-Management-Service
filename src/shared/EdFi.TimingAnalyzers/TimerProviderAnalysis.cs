@@ -74,7 +74,10 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             {
                 case IConversionOperation conversion
                     when conversion.Conversion.IsIdentity
-                        || conversion.Conversion is { IsReference: true, IsImplicit: true }:
+                        || conversion.Conversion is { IsReference: true, IsImplicit: true }
+                        // Roslyn wraps target-typed new() in a separate implicit conversion.
+                        || conversion
+                            is { IsImplicit: true, OperatorMethod: null, Operand: IObjectCreationOperation }:
                     value = conversion.Operand;
                     break;
                 case ILocalReferenceOperation local
@@ -98,7 +101,8 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
 
     internal static IOperation? UnchangedValue(
         ILocalReferenceOperation reference,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool allowLaterAssignment = false
     )
     {
         var local = reference.Local;
@@ -122,7 +126,19 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                 return null;
             }
 
-            var assignment = FindAssignment(block, reference, cancellationToken);
+            // A local function can precede the sole assignment to a captured duration.
+            // C# requires assignment before the call. Provider aliases must always lead backwards.
+            int searchEnd = reference.Syntax.SpanStart;
+            if (
+                allowLaterAssignment
+                && reference.Syntax.FirstAncestorOrSelf<LocalFunctionStatementSyntax>() is { } function
+                && block.Syntax.Span.Contains(function.Span)
+            )
+            {
+                searchEnd = block.Syntax.Span.End;
+            }
+
+            var assignment = FindAssignment(block, local, searchEnd, cancellationToken);
             return
                 assignment is not null
                 && NoWritesOutside(assignment.Syntax)
@@ -168,15 +184,16 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
 
     private static ISimpleAssignmentOperation? FindAssignment(
         IBlockOperation block,
-        ILocalReferenceOperation reference,
+        ILocalSymbol local,
+        int searchEnd,
         CancellationToken cancellationToken
     )
     {
-        // Only follow standalone assignments in the declaring block that finish before this read.
+        // Only follow standalone assignments in the declaring block.
         foreach (var candidate in block.Operations.OfType<IExpressionStatementOperation>())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (candidate.Syntax.Span.End > reference.Syntax.SpanStart)
+            if (candidate.Syntax.Span.End > searchEnd)
             {
                 break;
             }
@@ -184,7 +201,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             if (
                 candidate.Operation is ISimpleAssignmentOperation { IsRef: false } assignment
                 && assignment.Target is ILocalReferenceOperation target
-                && SymbolEqualityComparer.Default.Equals(target.Local, reference.Local)
+                && SymbolEqualityComparer.Default.Equals(target.Local, local)
             )
             {
                 return assignment;

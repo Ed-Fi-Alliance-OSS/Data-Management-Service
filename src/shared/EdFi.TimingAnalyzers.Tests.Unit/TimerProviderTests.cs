@@ -78,6 +78,8 @@ public class Given_an_explicit_timer_provider
                 {
                     TimeProvider local = new {{name}}();
                     _ = Task.Delay(delay, local);
+                    {{name}} targetTyped = new();
+                    _ = Task.Delay(delay, targetTyped);
                     _ = Task.Delay(delay, clock);
                     using var deadline = new CancellationTokenSource(delay, new Derived());
                 }
@@ -91,6 +93,7 @@ public class Given_an_explicit_timer_provider
                 :
                 [
                     ("Task.Delay", "Task.Delay(delay, local)"),
+                    ("Task.Delay", "Task.Delay(delay, targetTyped)"),
                     ("Task.Delay", "Task.Delay(delay, clock)"),
                     ("CancellationTokenSource", "new CancellationTokenSource(delay, new Derived())"),
                 ]

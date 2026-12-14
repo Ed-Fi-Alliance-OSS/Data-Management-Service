@@ -1848,7 +1848,7 @@ public class CachedProfileServiceTests
                     gate.Release(reply);
                 }
             }
-            _failure = await CaptureFailure(() => load.WaitAsync(Failsafe));
+            _failure = await CaptureFailure(() => load).WaitAsync(Failsafe);
         }
 
         [Test]

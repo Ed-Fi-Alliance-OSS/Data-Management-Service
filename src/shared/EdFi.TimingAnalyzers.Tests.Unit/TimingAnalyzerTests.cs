@@ -254,6 +254,49 @@ public class Given_direct_waits_and_deadlines
         );
     }
 
+    [TestCase("CancellationToken token", "EDFI1001")]
+    [TestCase("TimeProvider clock, CancellationToken token", "EDFI1002")]
+    public async Task It_checks_durations_assigned_after_the_local_function_that_captures_them(
+        string parameters,
+        string rule
+    )
+    {
+        var source = $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                static Task Run({{parameters}})
+                {
+                    TimeSpan forever, finite, changed, escaped;
+                    Task Wait() => Task.WhenAll(
+                        Task.Delay(forever, token),
+                        Task.Delay(finite, token),
+                        Task.Delay(changed, token),
+                        Task.Delay(escaped, token));
+                    forever = Timeout.InfiniteTimeSpan;
+                    finite = TimeSpan.Zero;
+                    changed = Timeout.InfiniteTimeSpan;
+                    changed = finite;
+                    escaped = Timeout.InfiniteTimeSpan;
+                    ref var alias = ref escaped;
+                    alias = finite;
+                    return Wait();
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            source,
+            (rule, "Task.Delay", "Task.Delay(finite, token)"),
+            (rule, "Task.Delay", "Task.Delay(changed, token)"),
+            (rule, "Task.Delay", "Task.Delay(escaped, token)")
+        );
+    }
+
     [Test]
     public async Task It_skips_only_unchanged_infinite_assignments_with_a_clock_in_scope()
     {
