@@ -33,16 +33,10 @@ source ./compose-files.sh
 # working .env credentials (see compose-files.sh).
 refuse_reader_override_placeholders || exit 1
 
-# The PostgreSQL 18 image keeps its cluster in a versioned PGDATA directory below a volume mounted at
-# /var/lib/postgresql. A volume created before that layout holds its cluster at the volume root (it
-# was mounted at /var/lib/postgresql/data), which PostgreSQL 18 ignores: recreating the container
-# would start an empty cluster beside it, init-databases.sh would create empty databases, and the
-# configuration-service rows behind the API keys would be gone from the running stack. Read the
-# volume's own root PG_VERSION -- not the container's image tag, and also after a plain ./down.sh
-# removed the container -- and refuse before deployment images are refreshed or containers recreated.
-# The read-only helper container may fetch the configured PostgreSQL image; the volume is never
-# changed. Any root PG_VERSION, even an empty one, is the old layout. FAIL CLOSED when the volume
-# cannot be listed or read.
+# PostgreSQL 18+ stores the cluster in <major>/docker under the volume root. Older deployments
+# stored it at the root. Check the volume even after down.sh has removed the container, before
+# recreating a working server with an image that cannot use its data. The read-only probe may
+# fetch the configured image. Its PG_MAJOR identifies the directory the new server will use.
 postgres_volume="dms-security-review_dms-sec-postgres"
 if ! volumes="$(docker volume ls --quiet)"; then
   echo "ERROR: cannot list Docker volumes, so the PostgreSQL volume layout cannot be checked." >&2
@@ -53,31 +47,41 @@ if grep -qxF "$postgres_volume" <<<"$volumes"; then
   postgres_image="$(docker compose "${compose_files[@]}" --env-file .env config --images | grep -m1 -E '(^|/)postgres[:@]' || true)"
   layout=""
   if [ -n "$postgres_image" ]; then
-    # Prints "absent", or "legacy" followed by the file's first line; exits non-zero if unreadable.
+    # pg_upgrade can leave the previous cluster beside the current one. Prefer the target
+    # directory in that case, but always refuse the legacy root layout.
     layout="$(docker run --rm --network none --volume "$postgres_volume:/volume:ro" \
-      --entrypoint sh "$postgres_image" -c \
-      'if [ -e /volume/PG_VERSION ]; then v="$(head -n1 /volume/PG_VERSION)" || exit 3; echo "legacy $v"; else echo absent; fi')" ||
+      --workdir /volume --entrypoint sh "$postgres_image" -c '
+        target="${PG_MAJOR:?}/docker/PG_VERSION"
+        for file in PG_VERSION "$target" */docker/PG_VERSION; do
+          [ -e "$file" ] || continue
+          version="$(head -n1 "$file")" || exit 3
+          if [ "$file" = "$target" ] && [ "$version" = "$PG_MAJOR" ]; then
+            echo current
+          else
+            echo "incompatible $version"
+          fi
+          exit 0
+        done
+        echo absent')" ||
       layout=""
   fi
   case "$layout" in
-    absent) ;;
-    legacy*)
-      legacy_version="${layout#legacy}"
-      legacy_version="${legacy_version# }"
-      echo "ERROR: the PostgreSQL volume $postgres_volume holds a PostgreSQL ${legacy_version:-(unknown version)} cluster in" >&2
-      echo "       the layout used before PostgreSQL 18. The PostgreSQL 18 image this update deploys would ignore" >&2
-      echo "       it and start an empty cluster, so the databases and the API keys would not carry over." >&2
+    absent|current) ;;
+    incompatible\ *)
+      version="${layout#incompatible }"
+      echo "ERROR: the PostgreSQL volume $postgres_volume holds a PostgreSQL ${version:-(unknown version)} cluster" >&2
+      echo "       that $postgres_image cannot use in place." >&2
       echo "       No deployment images were refreshed, no containers were recreated, and the volume is unchanged." >&2
       echo "       Back up every database (pg_dump edfi_st_config, edfi_mt_config, edfi_st, edfi_mt and" >&2
       echo "       edfi_mt_t2) and the Keycloak volume as in provision/UPDATE.md Part A, then either migrate" >&2
-      echo "       the cluster to PostgreSQL 18 deliberately (pg_upgrade, or dump and restore into the new" >&2
+      echo "       the cluster to the configured major version (pg_upgrade, or dump and restore into the new" >&2
       echo "       layout) or follow provision/REDEPLOY.md for a clean redeploy, which issues new API keys." >&2
       echo "       Removing the volume does not keep the keys. See docs/OPERATIONS.md \"Database versions\"." >&2
       exit 1
       ;;
     *)
       echo "ERROR: cannot read the layout of the PostgreSQL volume $postgres_volume." >&2
-      echo "       Refusing to update: a pre-18 cluster in it would be replaced by an empty one." >&2
+      echo "       Refusing to update without confirming that the PostgreSQL image can use the volume." >&2
       echo "       No containers were recreated." >&2
       exit 1
       ;;

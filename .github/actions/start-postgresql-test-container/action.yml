@@ -14,7 +14,7 @@ inputs:
     description: Docker memory and memory-swap limit.
     required: true
   tmpfs-size:
-    description: tmpfs size for the PostgreSQL 18 data directory, /var/lib/postgresql/18/docker.
+    description: tmpfs size for the PostgreSQL data volume, /var/lib/postgresql.
     required: true
   image:
     description: PostgreSQL container image.
@@ -45,7 +45,7 @@ runs:
         $containerId = docker run --detach --name $env:CONTAINER_NAME `
           --memory $env:CONTAINER_MEMORY `
           --memory-swap $env:CONTAINER_MEMORY `
-          --tmpfs "/var/lib/postgresql/18/docker:rw,size=$($env:POSTGRES_TMPFS_SIZE),mode=0700" `
+          --tmpfs "/var/lib/postgresql:rw,size=$($env:POSTGRES_TMPFS_SIZE),mode=0755" `
           --env POSTGRES_HOST_AUTH_METHOD=trust `
           @initdbArgs `
           --publish "$($env:HOST_PORT):5432" `

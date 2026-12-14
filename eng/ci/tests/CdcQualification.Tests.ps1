@@ -24,6 +24,14 @@ Describe 'CDC qualification PostgreSQL image selection' {
             $env:POSTGRES_IMAGE = $savedImage
         }
     }
+    It 'backs every PostgreSQL major version with tmpfs in <File>' -ForEach @(
+        @{ File = 'eng/docker-compose/postgresql-tmpfs.yml' },
+        @{ File = '.github/actions/start-postgresql-test-container/action.yml' }
+    ) {
+        $content = Get-Content (Join-Path $PSScriptRoot "../../../$File") -Raw
+        $content | Should -Match '/var/lib/postgresql:rw,size=[^,\r\n]+,mode=0755' `
+            -Because 'postgres must traverse the root-owned mount to reach its private major-version directory'
+    }
     It 'rejects a <Fault> Compose default before any image pull' -ForEach @(
         @{ Fault = 'legacy version'; Image = 'postgres:16@sha256:' + ('a' * 64) },
         @{ Fault = 'version below the floor'; Image = 'postgres:17@sha256:' + ('a' * 64) },

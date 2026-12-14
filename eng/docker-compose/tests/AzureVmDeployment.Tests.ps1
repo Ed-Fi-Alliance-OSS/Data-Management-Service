@@ -17,7 +17,7 @@ Describe "Azure VM lifecycle safety" {
         $script:composeFilesSource = Join-Path $script:azureVmRoot "compose/compose-files.sh"
         # Matches the pin in compose/keycloak.compose.yml, as `docker compose config --images` and
         # `docker inspect --format {{.Config.Image}}` both report a tag@digest reference.
-        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
+        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43"
     }
 
     BeforeEach {
@@ -55,11 +55,11 @@ Describe "Azure VM lifecycle safety" {
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 
 state="${DOCKER_STATE_DIR:?}"
-configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
-deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
+configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
+deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
 
 if [ "${1:-}" = "compose" ] && [[ "$*" == *" config --images"* ]]; then
-  printf '%s\n' "$configured" "${DOCKER_CONFIGURED_POSTGRES-postgres:18.6-alpine}"
+  printf '%s\n' "$configured" "${DOCKER_CONFIGURED_POSTGRES-postgres:19.0-alpine}"
   exit 0
 fi
 # The PostgreSQL volume is modeled as a directory: present when it exists, holding whatever files a
@@ -72,13 +72,10 @@ if [ "${1:-}" = "volume" ] && [ "${2:-}" = "ls" ]; then
 fi
 if [ "${1:-}" = "run" ] && [[ "$*" == *"dms-security-review_dms-sec-postgres:/volume:ro"* ]]; then
   [ "${DOCKER_RUN_FAIL:-0}" = "1" ] && exit 125
-  # Answers the guard's probe the way its helper script does: "legacy <first line>" or "absent".
-  if [ -e "$state/postgres-volume/PG_VERSION" ]; then
-    printf 'legacy %s\n' "$(head -n1 "$state/postgres-volume/PG_VERSION")"
-  else
-    printf 'absent\n'
-  fi
-  exit 0
+  # Run the actual read-only probe against the fixture with the configured image's major version.
+  [[ "$*" == *" --workdir /volume "* ]] || exit 1
+  cd "$state/postgres-volume" || exit 1
+  PG_MAJOR=19 exec sh -c "${!#}"
 fi
 if [ "${1:-}" = "inspect" ] && [[ "$*" == *"dms-sec-keycloak"* ]]; then
   [ -f "$state/keycloak-present" ] || exit 1
@@ -505,7 +502,7 @@ services:
         & bash (Join-Path $script:composeRoot "up.sh") 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
 
-        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-3@sha256:$('0' * 64)"
+        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-4@sha256:$('0' * 64)"
         $env:SKIP_GIT = "1"
         Set-Content -LiteralPath $script:dockerLog -Value "" -NoNewline
 
@@ -601,11 +598,30 @@ services:
             Get-Content -LiteralPath $script:dockerLog -Raw | Should -Not -Match "compose .* pull"
         }
 
-        It "updates a volume already in the PostgreSQL 18 layout" {
-            # The current image keeps its cluster in a versioned subdirectory, never at the volume root.
-            $cluster = Join-Path $script:postgresVolume "versioned-pgdata"
+        It "refuses a PostgreSQL 18 cluster before pulling or recreating containers for 19" {
+            $cluster = Join-Path $script:postgresVolume "18/docker"
             New-Item -ItemType Directory -Path $cluster -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $cluster "PG_VERSION") -Value "18`n" -NoNewline
+
+            $output = & bash (Join-Path $script:composeRoot "update.sh") 2>&1
+
+            $LASTEXITCODE | Should -Be 1
+            $output | Out-String | Should -Match "holds a PostgreSQL 18 cluster"
+            $output | Out-String | Should -Match "pg_upgrade"
+            Get-Content -LiteralPath $script:dockerLog -Raw | Should -Not -Match "compose .* (pull|up |restart)"
+        }
+
+        It "updates a PostgreSQL 19 cluster <Layout> a retained PostgreSQL 18 cluster" -ForEach @(
+            @{ Layout = "without" },
+            @{ Layout = "with" }
+        ) {
+            if ($Layout -eq "with") {
+                $old = New-Item -ItemType Directory -Path (Join-Path $script:postgresVolume "18/docker") -Force
+                Set-Content -LiteralPath (Join-Path $old.FullName "PG_VERSION") -Value "18`n" -NoNewline
+            }
+            $cluster = Join-Path $script:postgresVolume "19/docker"
+            New-Item -ItemType Directory -Path $cluster -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $cluster "PG_VERSION") -Value "19`n" -NoNewline
 
             $output = & bash (Join-Path $script:composeRoot "update.sh") 2>&1
 
@@ -1219,7 +1235,7 @@ Describe "Azure VM Swagger UI" {
         $compose = Get-Content -LiteralPath (Join-Path $script:azureVmRoot "compose/docker-compose.yml") -Raw
         $service = [regex]::Match($compose, "(?ms)^  swagger-ui:\s*\n(.*?)(?=^  \S|^\S)").Groups[1].Value
         $service | Should -Match '<<: \*app-defaults' -Because "the service needs the shared logging cap and network"
-        $service | Should -Match 'image: nginx:1\.30-alpine'
+        $service | Should -Match 'image: nginx:1\.31-alpine'
         $service | Should -Match '\.\./\.\./docker-compose/custom-swagger-ui:[^\s]*:ro'
         $service | Should -Match '\./swagger-ui:[^\s]*:ro'
 

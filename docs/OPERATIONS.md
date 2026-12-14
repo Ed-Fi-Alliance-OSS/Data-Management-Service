@@ -73,15 +73,14 @@ PostgreSQL cannot change the encoding of an existing database. A database that
 is not UTF-8 must be re-created as UTF-8 and its data moved into it, for example
 with `pg_dump` and `pg_restore`, before DMS is upgraded.
 
-**Docker volumes created before PostgreSQL 18.** From PostgreSQL 18 the official
-`postgres` image keeps its cluster in a versioned directory below a volume mounted
-at `/var/lib/postgresql`, where earlier images mounted the volume at
-`/var/lib/postgresql/data`. A PostgreSQL 16 volume mounted at the new location is
-not read: PostgreSQL 18 initializes a new, empty cluster beside the old files.
-Before the first start on 18, either remove the old volume (its data is lost) or
-upgrade it with `pg_upgrade`. This applies to developer volumes from
-`eng/docker-compose/postgresql.compose.yml`. The security-review VM's `update.sh` refuses
-to update such a volume; see
+**Existing PostgreSQL Docker volumes.** The local and Azure VM Compose files now
+default to PostgreSQL 19. Since PostgreSQL 18, the official image stores each
+cluster under `/var/lib/postgresql/<major>/docker`. Older images mounted the volume
+at `/var/lib/postgresql/data` and kept the cluster at the volume root.
+Changing the image does not upgrade an existing cluster. Before starting 19,
+back up any data you need and migrate it with `pg_upgrade` or dump and restore.
+For a disposable developer database, you can instead start with a fresh volume.
+The security-review VM's `update.sh` stops if the volume requires migration. See
 [its update runbook](../eng/azure-vm/provision/UPDATE.md#part-b-update-to-a-newer-build--bash).
 
 A later PostgreSQL major upgrade can change how `pg_c_utf8` folds case. Follow
@@ -251,9 +250,9 @@ services:
   fetch-plugins:
     # Pinned by digest, as every third-party image in this directory already is. An operator may
     # re-pin to an image they have approved; a mutable tag would leave the step that verifies the
-    # package digest running on bytes nobody pinned. This one is alpine:3.24.4, carrying BusyBox
-    # 1.37.0, which supplies wget, sha256sum and unzip.
-    image: alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    # package digest running on bytes nobody pinned. This one is alpine:3.25.0, carrying BusyBox
+    # 1.38.0, which supplies wget, sha256sum and unzip.
+    image: alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     environment:
       PLUGIN_PACKAGE_URL: ${PLUGIN_PACKAGE_URL:?set the .nupkg download address}
       PLUGIN_PACKAGE_SHA256: ${PLUGIN_PACKAGE_SHA256:?set the SHA-256 of the pinned .nupkg}
@@ -368,7 +367,7 @@ spec:
   initContainers:
     - name: fetch-plugins
       # Pinned by digest for the same reason the Compose recipe pins it.
-      image: alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      image: alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
       env:
         # Supply these from a ConfigMap, or from a Secret when the feed address
         # carries credentials. They are the deployment's own values, exactly as the
