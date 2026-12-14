@@ -500,6 +500,7 @@ function Resolve-WrapperSmokeTestSummary {
     environment read, validation, or formatting. Throws a value-free contract error when the result
     carries no usable SmokeTestCredential.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ConfigureResult', Justification = 'ConfigureResult is read inside the $readProperty script block, which the analyzer does not track.')]
     param(
         [Parameter(Mandatory)]
         $ConfigureResult,
