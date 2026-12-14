@@ -11,7 +11,8 @@
 # What is left here is the wiring itself - which trigger types fire, which jobs consume which
 # output, and whether the aggregate gate still reports - and that wiring has no runtime seam: it is
 # declarative YAML evaluated by GitHub, so a mistake shows up as a lane that silently never runs
-# behind a green required check. Scope is deliberately narrow: only the decisions DMS-1474 makes.
+# behind a green required check. For the timing analyzer and aggregate gate we also run the steps'
+# PowerShell against controlled inputs.
 #
 # No YAML parser is available in this lane, so (following DmsPullRequestMssqlWorkflow.Tests.ps1)
 # named blocks are extracted by their two-space job key and invariants are asserted inside them.
@@ -295,6 +296,14 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
 
             return $chunks.ToArray()
         }
+
+        function Get-StepScript([string] $JobName, [string] $StepName) {
+            $step = @(Get-StepChunk $JobName | Where-Object { $_ -match "(?m)^      - name: $([regex]::Escape($StepName))$" })
+            $step | Should -HaveCount 1
+            $body = [regex]::Match($step[0], '(?ms)^        run: \|\n(?<body>.+)').Groups['body'].Value
+            $body | Should -Not -BeNullOrEmpty
+            [scriptblock]::Create(($body -replace '(?m)^          ', ''))
+        }
     }
 
     Context "Pull request trigger types" {
@@ -562,6 +571,20 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
             Get-JobBlock 'dms-ci-gate' | Should -Match "\`$result -ne 'success' -and \`$result -ne 'skipped'"
         }
 
+        It "fails when the solution build or the timing analyzer tests fail before staging" {
+            (Get-JobBlock 'dms-ci-gate') -split "`n" | Should -Contain '          NEEDS_JSON: ${{ toJSON(needs) }}'
+            $gate = Get-StepScript 'dms-ci-gate' 'Verify all required jobs succeeded'
+            $oldNeeds = $env:NEEDS_JSON
+            try {
+                $env:NEEDS_JSON = @{
+                    'build-dms-solution' = @{ result = 'failure' }
+                    'run-unit-tests' = @{ result = 'skipped' }
+                } | ConvertTo-Json
+                { & $gate } | Should -Throw '*build-dms-solution (failure)*'
+            }
+            finally { $env:NEEDS_JSON = $oldNeeds }
+        }
+
         It "depends only on jobs that exist" {
             # A dependency naming a job that is not defined makes the whole workflow invalid, and a
             # renamed job silently dropping out of the gate would make the gate green while its
@@ -630,8 +653,62 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
             $block | Should -Match 'compression-level: 0'
         }
 
-        It "build-dms-solution runs on DMS relevance" {
-            Get-JobIfCondition -JobName 'build-dms-solution' | Should -Match 'dms_relevant'
+        It "build-dms-solution runs on relevant PRs and every merge group" {
+            Get-TriggerBlock | Should -Match '(?m)^  merge_group:\s+types:\s+- checks_requested$'
+            Get-JobIfCondition -JobName 'build-dms-solution' |
+                Should -Be "github.event_name != 'pull_request' || needs.detect-fresh-build-changes.outputs.dms_relevant == 'true'"
+        }
+
+        It "runs the shared timing tests once after Build and before staging, with both steps required" {
+            $command = 'dotnet test src/shared/EdFi\.TimingAnalyzers\.Tests\.Unit\b'
+            @($script:lines -match $command) | Should -HaveCount 1
+            $steps = [string[]](Get-StepChunk 'build-dms-solution')
+            $build = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'run: \./build-dms\.ps1 Build\b' })
+            $test = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match $command })
+            $stage = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'name: Stage DMS Build Output' })
+            $build | Should -BeGreaterThan -1
+            $test | Should -BeGreaterThan $build
+            $stage | Should -BeGreaterThan $test
+            $steps[$build] -split "`n" | Should -Contain '        run: ./build-dms.ps1 Build -Configuration ${{ env.CONFIGURATION }}'
+            $steps[$test] | Should -Match '--configuration \$env:CONFIGURATION --no-build --no-restore'
+            $steps[$test] | Should -Match '--logger "trx;LogFileName=timing-analyzers\.trx"'
+            $steps[$test] | Should -Match '--results-directory \$env:RUNNER_TEMP'
+            $steps[$build,$test] | Should -Not -Match '(?m)^        if:'
+            Get-JobBlock 'build-dms-solution' | Should -Not -Match 'continue-on-error:'
+        }
+
+        It "checks the timing test exit code and fresh TRX for <Outcome>" -ForEach @(
+            @{ Outcome = 'all passed'; ExitCode = 0; Total = 2; Passed = 2; Failure = $null }
+            @{ Outcome = 'nonzero exit'; ExitCode = 7; Total = 2; Passed = 2; Failure = '*exited with 7*' }
+            @{ Outcome = 'missing results'; ExitCode = 0; Total = $null; Passed = $null; Failure = '*timing-analyzers.trx*' }
+            @{ Outcome = 'empty TRX'; ExitCode = 0; Total = $null; Passed = $null; Failure = '*reported no tests*' }
+            @{ Outcome = 'zero tests'; ExitCode = 0; Total = 0; Passed = 0; Failure = '*reported no tests*' }
+            @{ Outcome = 'skipped test'; ExitCode = 0; Total = 2; Passed = 1; Failure = '*passed 1 of 2*' }
+        ) {
+            $runTests = Get-StepScript 'build-dms-solution' 'Run Timing Analyzer Tests'
+            $oldTemp = $env:RUNNER_TEMP
+            $oldExit = $global:LASTEXITCODE
+            try {
+                $env:RUNNER_TEMP = $TestDrive
+                $report = Join-Path $TestDrive 'timing-analyzers.trx'
+                # A previous success must never count when the runner writes no new report.
+                Set-Content $report '<TestRun><ResultSummary><Counters total="1" passed="1"/></ResultSummary></TestRun>'
+                function dotnet {
+                    $global:LASTEXITCODE = $ExitCode
+                    if ($Outcome -eq 'empty TRX') {
+                        Set-Content $report '' -NoNewline
+                    }
+                    elseif ($null -ne $Total) {
+                        Set-Content $report "<TestRun><ResultSummary><Counters total='$Total' passed='$Passed'/></ResultSummary></TestRun>"
+                    }
+                }
+                if ($Failure) { { & $runTests } | Should -Throw $Failure }
+                else { { & $runTests } | Should -Not -Throw }
+            }
+            finally {
+                $env:RUNNER_TEMP = $oldTemp
+                $global:LASTEXITCODE = $oldExit
+            }
         }
 
         It "<JobName> depends on build-dms-solution" -ForEach $buildOutputConsumer {

@@ -70,15 +70,15 @@ bash "$CLASSIFIER"
             $match.Value
         }
 
-        function Invoke-ConfigGate([string] $Result) {
+        function Invoke-ConfigGate([string] $PackageResult = 'success', [string] $UnitResult = 'success') {
             $job = Get-JobBlock 'config-ci-gate'
             $body = [regex]::Match($job, '(?ms)^        run: \|\r?\n(?<body>(?:          .*\r?\n|\r?\n)+)').Groups['body'].Value
             if ([string]::IsNullOrWhiteSpace($body)) { throw 'Missing gate script' }
             $oldNeeds = $env:NEEDS_JSON
             try {
                 $env:NEEDS_JSON = @{
-                    'verify-security-metadata-tools' = @{ result = $Result }
-                    'run-unit-tests' = @{ result = 'success' }
+                    'verify-security-metadata-tools' = @{ result = $PackageResult }
+                    'run-unit-tests' = @{ result = $UnitResult }
                 } | ConvertTo-Json
                 & ([scriptblock]::Create(($body -replace '(?m)^          ', '')))
             }
@@ -89,6 +89,9 @@ bash "$CLASSIFIER"
     It 'runs config checks for a PR changing only <Path>' -ForEach @(
         @{ Path = 'package-helpers.psm1' }
         @{ Path = 'build-config.ps1' }
+        @{ Path = 'src/.editorconfig' }
+        @{ Path = 'src/shared/EdFi.TimingAnalyzers/TimingAnalyzer.cs' }
+        @{ Path = 'src/shared/EdFi.TimingAnalyzers/TimingAnalyzers.targets' }
         @{ Path = 'src/config/clis/EdFi.DmsConfigurationService.SecurityMetadataTools/CommandHost.cs' }
         @{ Path = 'src/config/clis/EdFi.DmsConfigurationService.SecurityMetadataTools.Tests.Unit/Fixtures/OdsSecurityMetadata/representative.xml' }
         @{ Path = '.github/workflows/on-config-pullrequest.yml' }
@@ -182,6 +185,18 @@ bash "$CLASSIFIER"
         $job = Get-JobBlock 'detect-fresh-build-changes'
         $job | Should -Match 'run: bash eng/ci/detect-config-changes\.sh'
         $job | Should -Match 'MERGE_GROUP_BASE_SHA: \$\{\{ github\.event\.merge_group\.base_sha \}\}'
+    }
+
+    It 'builds CMS before unit tests on relevant PRs and merge groups, leaving shared tests to DMS' {
+        $script:workflow | Should -Match '(?m)^  merge_group:\s+types:\s+- checks_requested$'
+        $script:workflow | Should -Not -Match 'dotnet test .*EdFi\.TimingAnalyzers\.Tests\.Unit'
+        $lines = (Get-JobBlock 'run-unit-tests') -split '\r?\n'
+        $build = $lines.IndexOf('        run: ./build-config.ps1 Build -Configuration ${{ env.CONFIGURATION }}')
+        $test = $lines.IndexOf('        run: ./build-config.ps1 UnitTest -Configuration ${{ env.CONFIGURATION }}')
+        $build | Should -BeGreaterThan 0
+        $lines[$build - 1] | Should -Be '      - name: Build'
+        $test | Should -BeGreaterThan $build
+        $lines | Should -Not -Match 'continue-on-error:'
     }
 
     It '<Job> consumes config relevance and is required by the gate' -ForEach @(
@@ -400,13 +415,20 @@ bash "$CLASSIFIER"
         @{ Result = 'failure' }
         @{ Result = 'cancelled' }
     ) {
-        { Invoke-ConfigGate $Result } | Should -Throw '*verify-security-metadata-tools*'
+        { Invoke-ConfigGate -PackageResult $Result } | Should -Throw '*verify-security-metadata-tools*'
+    }
+
+    It 'fails the actual aggregate gate when the CMS build job fails' {
+        $gate = (Get-JobBlock 'config-ci-gate') -split '\r?\n'
+        $gate | Should -Contain '    if: always() && github.event.pull_request.draft != true'
+        $gate | Should -Contain '          NEEDS_JSON: ${{ toJSON(needs) }}'
+        { Invoke-ConfigGate -UnitResult 'failure' } | Should -Throw '*run-unit-tests (failure)*'
     }
 
     It 'accepts <Result> from the package job' -ForEach @(
         @{ Result = 'success' }
         @{ Result = 'skipped' }
     ) {
-        { Invoke-ConfigGate $Result } | Should -Not -Throw
+        { Invoke-ConfigGate -PackageResult $Result } | Should -Not -Throw
     }
 }
