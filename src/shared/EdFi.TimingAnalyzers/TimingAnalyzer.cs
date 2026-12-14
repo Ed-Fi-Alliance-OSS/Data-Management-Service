@@ -142,7 +142,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
             }
 
             var rule =
-                operation != Sleep && HasClockParameter(context) ? _bypassedClock
+                operation != Sleep && ClockScope.HasClock(context, _timeProvider) ? _bypassedClock
                 : _isUnitProject ? _realTime
                 : null;
             if (rule is not null)
@@ -151,17 +151,6 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                     Diagnostic.Create(rule, context.Operation.Syntax.GetLocation(), operation)
                 );
             }
-        }
-
-        private bool HasClockParameter(OperationAnalysisContext context)
-        {
-            var operation = context.Operation;
-            var enclosing = operation.SemanticModel?.GetEnclosingSymbol(
-                operation.Syntax.SpanStart,
-                context.CancellationToken
-            );
-            return enclosing is IMethodSymbol method
-                && method.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, _timeProvider));
         }
 
         private bool IsInfinite(IOperation duration)
