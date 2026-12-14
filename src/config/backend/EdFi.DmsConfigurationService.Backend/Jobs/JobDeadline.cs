@@ -3,8 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
-
 namespace EdFi.DmsConfigurationService.Backend.Jobs;
 
 /// <summary>
@@ -14,14 +12,21 @@ namespace EdFi.DmsConfigurationService.Backend.Jobs;
 /// </summary>
 public readonly record struct JobDeadline(long Started, TimeSpan Budget)
 {
-    public static JobDeadline Start(TimeSpan budget) => new(Stopwatch.GetTimestamp(), budget);
+    private TimeProvider? ClockOverride { get; init; }
+
+    internal TimeProvider Clock => ClockOverride ?? TimeProvider.System;
+
+    public static JobDeadline Start(TimeSpan budget) => new(TimeProvider.System.GetTimestamp(), budget);
+
+    internal static JobDeadline Start(TimeSpan budget, TimeProvider clock) =>
+        new(clock.GetTimestamp(), budget) { ClockOverride = clock };
 
     /// <summary>The time left, never negative.</summary>
     public TimeSpan Remaining
     {
         get
         {
-            TimeSpan remaining = Budget - Stopwatch.GetElapsedTime(Started);
+            TimeSpan remaining = Budget - Clock.GetElapsedTime(Started);
             return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
     }
@@ -38,7 +43,7 @@ public readonly record struct JobDeadline(long Started, TimeSpan Budget)
     /// A token cancelled when the time left runs out or <paramref name="cancellationToken"/> is cancelled.
     /// </summary>
     public JobDeadlineCancellation CreateCancellation(CancellationToken cancellationToken) =>
-        new(Remaining, cancellationToken);
+        new(this, cancellationToken);
 }
 
 /// <summary>
@@ -49,15 +54,15 @@ public readonly record struct JobDeadline(long Started, TimeSpan Budget)
 public sealed class JobDeadlineCancellation : IDisposable
 {
     private readonly CancellationTokenSource _source;
-    private readonly Timer _timer;
+    private readonly ITimer _timer;
 
-    internal JobDeadlineCancellation(TimeSpan remaining, CancellationToken cancellationToken)
+    internal JobDeadlineCancellation(JobDeadline deadline, CancellationToken cancellationToken)
     {
         _source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _timer = new Timer(
+        _timer = deadline.Clock.CreateTimer(
             static state => CancelQuietly((CancellationTokenSource)state!),
             _source,
-            remaining,
+            deadline.Remaining,
             Timeout.InfiniteTimeSpan
         );
     }

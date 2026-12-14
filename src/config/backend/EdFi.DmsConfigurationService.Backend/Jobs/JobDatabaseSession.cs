@@ -107,7 +107,7 @@ public sealed class JobDatabaseSession(DbConnection connection, JobDatabaseSessi
         Task<T> pending = InvokeAsync(name, operation, operationCancellation.Token);
         try
         {
-            T result = await pending.WaitAsync(deadline.Remaining, cancellationToken);
+            T result = await pending.WaitAsync(deadline.Remaining, deadline.Clock, cancellationToken);
             operationCancellation.Dispose();
             return result;
         }
