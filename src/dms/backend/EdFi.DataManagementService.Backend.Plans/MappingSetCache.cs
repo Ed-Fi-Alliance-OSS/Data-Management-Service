@@ -49,12 +49,12 @@ public sealed class MappingSetCache(
         CancellationToken cancellationToken = default
     )
     {
-        var createdEntry = new CacheEntry(FailurePublished);
+        var createdEntry = new CacheEntry();
         var cacheEntry = _cache.GetOrAdd(key, createdEntry);
 
         if (ReferenceEquals(cacheEntry, createdEntry))
         {
-            cacheEntry.StartCompilation(key, _compileAsync, _cache, _failureCooldown);
+            cacheEntry.StartCompilation(key, this);
         }
         else
         {
@@ -64,9 +64,11 @@ public sealed class MappingSetCache(
         return await cacheEntry.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    internal TimeProvider CooldownClock { get; init; } = TimeProvider.System;
     internal Action? FailurePublished { get; init; }
+    internal Action? CooldownEvicted { get; init; }
 
-    private sealed class CacheEntry(Action? failurePublished)
+    private sealed class CacheEntry
     {
         private readonly TaskCompletionSource<MappingSet> _completionSource = new(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -76,76 +78,56 @@ public sealed class MappingSetCache(
         public Task<MappingSet> WaitAsync(CancellationToken cancellationToken) =>
             _completionSource.Task.WaitAsync(cancellationToken);
 
-        public void StartCompilation(
-            MappingSetKey key,
-            Func<MappingSetKey, CancellationToken, Task<MappingSet>> compileAsync,
-            ConcurrentDictionary<MappingSetKey, CacheEntry> cache,
-            TimeSpan failureCooldown
-        )
+        public void StartCompilation(MappingSetKey key, MappingSetCache owner)
         {
-            ArgumentNullException.ThrowIfNull(compileAsync);
-
             if (Interlocked.Exchange(ref _compilationStarted, 1) != 0)
             {
                 throw new InvalidOperationException("Cache entry compilation was already started.");
             }
 
-            _ = CompileAndPublishAsync(key, compileAsync, cache, failureCooldown);
+            _ = CompileAndPublishAsync(key, owner);
         }
 
         /// <summary>
-        /// Compiles a mapping set. On failure, the faulted entry is evicted after
-        /// <paramref name="failureCooldown"/> (default zero = immediate) so a fresh
-        /// retry can happen.
+        /// Publishes the result to waiters and evicts failures after the configured cooldown.
         /// </summary>
-        private async Task CompileAndPublishAsync(
-            MappingSetKey key,
-            Func<MappingSetKey, CancellationToken, Task<MappingSet>> compileAsync,
-            ConcurrentDictionary<MappingSetKey, CacheEntry> cache,
-            TimeSpan failureCooldown
-        )
+        private async Task CompileAndPublishAsync(MappingSetKey key, MappingSetCache owner)
         {
             try
             {
                 // CancellationToken.None: compilation is shared across callers and must not
                 // be cancelled by any single waiter.
-                var mappingSet = await compileAsync(key, CancellationToken.None).ConfigureAwait(false);
+                var mappingSet = await owner._compileAsync(key, CancellationToken.None).ConfigureAwait(false);
                 _completionSource.TrySetResult(mappingSet);
             }
             catch (OperationCanceledException ex)
             {
                 // Cancellation is transient — evict immediately so retries can start fresh.
-                cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
+                owner._cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
                 _completionSource.TrySetCanceled(ex.CancellationToken);
             }
             catch (Exception ex)
             {
-                if (failureCooldown <= TimeSpan.Zero)
+                if (owner._failureCooldown <= TimeSpan.Zero)
                 {
                     // Evict synchronously so the very next call retries immediately.
-                    cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
+                    owner._cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
                 }
 
                 _completionSource.TrySetException(ex);
-                failurePublished?.Invoke();
+                owner.FailurePublished?.Invoke();
 
-                if (failureCooldown > TimeSpan.Zero)
+                if (owner._failureCooldown > TimeSpan.Zero)
                 {
                     // Keep the faulted entry cached for the cooldown period to prevent
                     // retry storms, then evict so a fresh retry can happen.
-                    _ = EvictAfterCooldownAsync(key, cache, failureCooldown);
+                    await Task.Delay(owner._failureCooldown, owner.CooldownClock).ConfigureAwait(false);
+                    if (owner._cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this)))
+                    {
+                        owner.CooldownEvicted?.Invoke();
+                    }
                 }
             }
-        }
-
-        private async Task EvictAfterCooldownAsync(
-            MappingSetKey key,
-            ConcurrentDictionary<MappingSetKey, CacheEntry> cache,
-            TimeSpan cooldown
-        )
-        {
-            await Task.Delay(cooldown).ConfigureAwait(false);
-            cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
         }
     }
 }
