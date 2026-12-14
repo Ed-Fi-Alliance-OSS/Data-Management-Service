@@ -123,10 +123,21 @@ internal static class CancellationSourceAnalysis
             value = assignment.Value;
         }
 
-        // Without an initializer, C# requires assignment before a capturing local function can run,
-        // even if declared earlier. A null initializer allows an earlier no-op conditional reset.
-        // An assignment used as the receiver produces its value at the end of the expression.
-        return initializer is null || value?.Syntax.Span.End <= receiver.Syntax.Span.End ? value : null;
+        // C# enforces definite assignment for uninitialized locals. An assignment used as
+        // the receiver produces its value at the end of the expression.
+        if (initializer is null || value is null || value.Syntax.Span.End <= receiver.Syntax.Span.End)
+        {
+            return value;
+        }
+
+        // An earlier conditional reset is a no-op in the same body. A callback declared
+        // before the assignment can run afterward and reset the only non-null source.
+        var callback = receiver
+            .Syntax.Ancestors()
+            .FirstOrDefault(node =>
+                node is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax
+            );
+        return callback is not null && !callback.Span.Contains(value.Syntax.Span) ? value : null;
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)

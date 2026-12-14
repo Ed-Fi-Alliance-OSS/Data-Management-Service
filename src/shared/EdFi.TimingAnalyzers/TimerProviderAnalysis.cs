@@ -136,11 +136,11 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             return null;
         }
 
-        // WrittenOutside excludes the entire statement. A later initializer can still
-        // overwrite this local or pass it by reference.
+        // WrittenOutside excludes the entire statement. Check callbacks in this local's
+        // own initializer as well as writes and ref escapes in later initializers.
         foreach (var sibling in statement.Declaration.Variables)
         {
-            if (sibling.SpanStart < declaration.Span.End || sibling.Initializer is null)
+            if (sibling.SpanStart < declaration.SpanStart || sibling.Initializer is null)
             {
                 continue;
             }

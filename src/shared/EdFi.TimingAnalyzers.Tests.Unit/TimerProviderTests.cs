@@ -182,6 +182,11 @@ public class Given_an_explicit_timer_provider
                     nested = new RealClock(() => nested = new FakeTimeProvider());
                     ((RealClock)nested).Replace();
                     _ = Task.Delay(delay, nested);
+                    TimeProvider initialized = new RealClock(() => initialized = new FakeTimeProvider());
+                    ((RealClock)initialized).Replace();
+                    _ = Task.Delay(delay, initialized);
+                    TimeProvider unchanged = new RealClock(() => { });
+                    _ = Task.Delay(delay, unchanged);
                     TimeProvider escaped;
                     escaped = TimeProvider.System;
                     ref var target = ref escaped;
@@ -199,7 +204,11 @@ public class Given_an_explicit_timer_provider
             }
             """;
 
-        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, alias)"));
+        await VerifyAsync(
+            Source,
+            ("Task.Delay", "Task.Delay(delay, alias)"),
+            ("Task.Delay", "Task.Delay(delay, unchanged)")
+        );
     }
 
     [Test]

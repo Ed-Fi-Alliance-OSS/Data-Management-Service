@@ -212,6 +212,51 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_nullable_sources_captured_before_their_only_assignment(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? source = null;
+                    void Reset() => source?.CancelAfter(1);
+                    source = new();
+                    Reset();
+
+                    Source? pending = null;
+                    Action reset = () => pending?.CancelAfter(2);
+                    pending ??= new();
+                    reset();
+
+                    Source? controlled = null;
+                    Action renew = () => controlled?.CancelAfter(3);
+                    controlled = new(Timeout.InfiniteTimeSpan, new FakeTimeProvider());
+                    renew();
+
+                    Source? early = null;
+                    void Initialize()
+                    {
+                        early?.CancelAfter(4);
+                        early = new();
+                    }
+                    Initialize();
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "source?.CancelAfter(1)"),
+            (id, Reset, "pending?.CancelAfter(2)")
+        );
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_checks_only_resets_after_a_null_coalescing_assignment(string parameter, string id)
     {
         var code = $$"""
