@@ -42,4 +42,10 @@ public sealed class Given_Mssql_InlinedCommonExtension : MssqlApiIntegrationTest
         InlinedCommonExtensionScenario.It_rejects_a_class_ranking_extension_without_its_required_descriptor(
             Harness
         );
+
+    [Test]
+    public Task It_stores_the_required_class_ranking_extension_descriptor_in_a_not_null_column() =>
+        InlinedCommonExtensionScenario.It_stores_the_required_class_ranking_extension_descriptor_in_a_not_null_column(
+            Harness
+        );
 }

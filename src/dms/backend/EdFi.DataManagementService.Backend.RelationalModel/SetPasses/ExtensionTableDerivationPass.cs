@@ -487,14 +487,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
             if (string.Equals(property.Key, ExtensionPropertyName, StringComparison.Ordinal))
             {
-                HandleExtensionProperty(
-                    propertySchema,
-                    pathSegments,
-                    schemaPath,
-                    requiredProperties,
-                    hasOptionalAncestor,
-                    ctx
-                );
+                HandleExtensionProperty(propertySchema, pathSegments, schemaPath, ctx);
                 continue;
             }
 
@@ -561,14 +554,15 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
     /// <summary>
     /// Handles an <c>_ext</c> property by selecting the matching extension project subtree and walking it into
-    /// an extension table aligned to the owning base scope.
+    /// an extension table aligned to the owning base scope. The project object is a materialized row, so its
+    /// columns take requiredness from inside it, as references and child collection rows do: whether
+    /// <c>_ext</c>, the project object or the enclosing objects are optional decides only whether the row
+    /// exists.
     /// </summary>
     private static void HandleExtensionProperty(
         JsonObject extensionSchema,
         List<JsonPathSegment> owningScopeSegments,
         string schemaPath,
-        HashSet<string> requiredProperties,
-        bool hasOptionalAncestor,
         ExtensionWalkContext ctx
     )
     {
@@ -614,28 +608,14 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
         var extensionPathSegments = BuildPropertySegments(owningScopeSegments, ExtensionPropertyName);
         var extensionPath = JsonPathExpressionCompiler.FromSegments(extensionPathSegments);
-        var isExtensionRequired = requiredProperties.Contains(ExtensionPropertyName);
-        var isExtensionXNullable = JsonSchemaRequirednessConventions.IsXNullable(
-            extensionSchema,
-            extensionPath.Canonical
-        );
-        var extensionHasOptionalAncestor =
-            hasOptionalAncestor || !isExtensionRequired || isExtensionXNullable;
-
-        var extensionRequiredProperties = JsonSchemaRequirednessConventions.GetRequiredProperties(
-            extensionSchema,
-            extensionPathSegments
-        );
         var projectPathSegments = BuildPropertySegments(extensionPathSegments, projectKey);
         var projectPath = JsonPathExpressionCompiler.FromSegments(projectPathSegments);
         var projectSchemaPath = $"{schemaPath}.properties.{ExtensionPropertyName}.properties.{projectKey}";
-        var isProjectRequired = extensionRequiredProperties.Contains(projectKey);
-        var isProjectXNullable = JsonSchemaRequirednessConventions.IsXNullable(
-            projectSchema,
-            projectPath.Canonical
-        );
-        var projectHasOptionalAncestor =
-            extensionHasOptionalAncestor || !isProjectRequired || isProjectXNullable;
+
+        // These keywords govern only whether the row exists; they are still validated.
+        _ = JsonSchemaRequirednessConventions.IsXNullable(extensionSchema, extensionPath.Canonical);
+        _ = JsonSchemaRequirednessConventions.GetRequiredProperties(extensionSchema, extensionPathSegments);
+        _ = JsonSchemaRequirednessConventions.IsXNullable(projectSchema, projectPath.Canonical);
 
         JsonSchemaUnsupportedKeywordValidator.Validate(projectSchema, projectSchemaPath);
 
@@ -663,7 +643,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             projectPathSegments,
             [],
             projectSchemaPath,
-            projectHasOptionalAncestor,
+            hasOptionalAncestor: false,
             ctx
         );
     }

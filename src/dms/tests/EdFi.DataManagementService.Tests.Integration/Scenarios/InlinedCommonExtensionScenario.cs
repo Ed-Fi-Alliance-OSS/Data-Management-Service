@@ -26,6 +26,7 @@ internal static class InlinedCommonExtensionScenario
     private const string ExtensionSchema = "samplestudenttranscript";
     private const string ResourceExtensionTable = "StudentAcademicRecordExtension";
     private const string ClassRankingExtensionTable = "StudentAcademicRecordExtensionClassRanking";
+    private const string GraduationStatusColumn = "SpecialEducationGraduationStatusDescriptor_DescriptorId";
     private const string InstitutionName = "Example University";
 
     private const string GraduatedStatus =
@@ -129,6 +130,21 @@ internal static class InlinedCommonExtensionScenario
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         body.Should().Contain("specialEducationGraduationStatusDescriptor");
         await AssertRowCountsAsync(harness, resourceExtensionRows: 0, classRankingExtensionRows: 0);
+    }
+
+    public static async Task It_stores_the_required_class_ranking_extension_descriptor_in_a_not_null_column(
+        ApiIntegrationHarness harness
+    )
+    {
+        await using DbCommand command = harness.DbConnection.CreateCommand();
+        command.CommandText = $"""
+            SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = '{ExtensionSchema}'
+                AND TABLE_NAME = '{ClassRankingExtensionTable}'
+                AND COLUMN_NAME = '{GraduationStatusColumn}'
+            """;
+
+        (await command.ExecuteScalarAsync()).Should().Be("NO");
     }
 
     private static JsonObject Record(

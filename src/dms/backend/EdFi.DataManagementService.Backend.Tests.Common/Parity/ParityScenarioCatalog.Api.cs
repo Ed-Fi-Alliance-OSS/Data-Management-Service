@@ -869,6 +869,11 @@ public static partial class ParityScenarioCatalog
             "A POST whose ClassRanking common extension omits its required descriptor is rejected with 400 and stores no extension row.",
             "It_rejects_a_class_ranking_extension_without_its_required_descriptor"
         ),
+        InlinedCommonExtension(
+            "RequiredDescriptorColumnNotNull",
+            "The provisioned ClassRanking common extension table stores its required descriptor in a NOT NULL column, although ClassRanking, _ext and the project object are optional.",
+            "It_stores_the_required_class_ranking_extension_descriptor_in_a_not_null_column"
+        ),
         Api(
             "Api/RejectedProfile/NamedRejectedProfileRefused",
             "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",

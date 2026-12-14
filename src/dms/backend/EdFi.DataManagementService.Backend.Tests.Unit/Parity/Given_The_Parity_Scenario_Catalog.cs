@@ -189,6 +189,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/InlinedCommonExtension/ClassRankingExtensionRemoved",
         "Api/InlinedCommonExtension/ClassRankingRemoved",
         "Api/InlinedCommonExtension/RequiredDescriptorMissing",
+        "Api/InlinedCommonExtension/RequiredDescriptorColumnNotNull",
         "Api/RejectedProfile/NamedRejectedProfileRefused",
     ];
 
