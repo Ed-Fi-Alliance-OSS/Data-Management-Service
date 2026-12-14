@@ -153,7 +153,8 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -DatabaseEn
 
 `Features/Authorization/PublisherReaderSurveys61.feature` verifies the shipped Reader's namespace-filtered
 reads and changes, plus write denial, across all nine DS 6.1 survey routes. Rebuild images after changing
-containerized code and use a fresh CMS catalog or upgrade its persisted policy with migration `0043`.
+containerized code. These commands validate a fresh catalog: the default local runner removes the Compose
+database volume before startup, so they do not exercise the in-place `0043` upgrade.
 
 ```pwsh
 # PostgreSQL, DS 6.1:
@@ -163,7 +164,8 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
 
-For existing-catalog upgrade behavior, see the Configuration Service backend integration tests and
+For in-place upgrade coverage of an existing catalog, see the Configuration Service backend provider
+integration tests and
 [claims upgrade guidance](../../../../docs/CLAIMS-LOADING-GUIDE.md).
 
 #### DS 5.2 inheritance

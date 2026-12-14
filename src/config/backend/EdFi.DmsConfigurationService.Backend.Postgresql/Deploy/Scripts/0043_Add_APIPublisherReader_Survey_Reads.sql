@@ -28,14 +28,16 @@
 -- independent of the database collation, and a name with any non-ASCII character never matches.
 -- Action and strategy names are exact and case-sensitive.
 --
--- The hierarchy is locked EXCLUSIVE and the catalog SHARE before anything is read, so a concurrent
--- writer is serialized and its committed change is what this script classifies. A changed hierarchy
+-- The catalog is locked SHARE and then the hierarchy EXCLUSIVE before anything is read, so a
+-- concurrent writer is serialized and its committed change is what this script classifies. The
+-- order matches CMS claims writes, which change ClaimSet before ClaimsHierarchy, so the script
+-- cannot deadlock with them. A changed hierarchy
 -- advances LastModifiedDate (the optimistic concurrency token) strictly above its previous value,
 -- so a writer holding the pre-upgrade hierarchy fails with a conflict instead of removing the grant.
 -- A no-op touches no row.
 BEGIN;
-LOCK TABLE "dmscs"."ClaimsHierarchy" IN EXCLUSIVE MODE;
 LOCK TABLE "dmscs"."ClaimSet" IN SHARE MODE;
+LOCK TABLE "dmscs"."ClaimsHierarchy" IN EXCLUSIVE MODE;
 DO $migration$
 DECLARE
     c_script constant text := '0043_Add_APIPublisherReader_Survey_Reads';
@@ -336,8 +338,8 @@ BEGIN
 
         FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
             IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
-                RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %, action %)',
-                    c_script, hierarchy_id, loc, act.value ->> 'name';
+                RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
+                    c_script, hierarchy_id, loc;
             END IF;
             IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
                AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
@@ -443,8 +445,8 @@ BEGIN
         -- with exactly NamespaceBased.
         SELECT array_agg(k ORDER BY k) INTO names FROM jsonb_object_keys(granted) k;
         IF names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
-            RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %, actions %)',
-                c_script, hierarchy_id, leaf.path::text, COALESCE(array_to_string(names, ','), '');
+            RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %)',
+                c_script, hierarchy_id, leaf.path::text;
         END IF;
 
         FOREACH expected_name IN ARRAY names LOOP

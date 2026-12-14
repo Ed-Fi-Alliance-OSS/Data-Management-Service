@@ -28,9 +28,10 @@
 -- ignoring trailing spaces. JSON keys, action names and strategy names use binary comparisons
 -- plus DATALENGTH equality, including action grouping, so trailing spaces remain significant.
 --
--- The hierarchy is locked exclusively and the catalog shared before anything is read, inside one
--- script-owned transaction, so a concurrent writer is serialized and its committed change is what
--- is classified. A changed hierarchy advances LastModifiedDate (the optimistic concurrency token)
+-- The catalog is locked shared and then the hierarchy exclusively before anything is read, inside
+-- one script-owned transaction, so a concurrent writer is serialized and its committed change is
+-- what is classified. The order matches CMS claims writes, which change ClaimSet before
+-- ClaimsHierarchy, so the script cannot deadlock with them. A changed hierarchy advances LastModifiedDate (the optimistic concurrency token)
 -- strictly above its previous value. A no-op updates no row.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -55,8 +56,8 @@ BEGIN TRY
     DECLARE @detail NVARCHAR(200);
     DECLARE @changed BIT = 0;
 
-    SELECT @hierarchyRows = COUNT_BIG(*) FROM dmscs.ClaimsHierarchy WITH (TABLOCKX, HOLDLOCK);
     SELECT @claimSetRows = COUNT_BIG(*) FROM dmscs.ClaimSet WITH (TABLOCK, HOLDLOCK);
+    SELECT @hierarchyRows = COUNT_BIG(*) FROM dmscs.ClaimsHierarchy WITH (TABLOCKX, HOLDLOCK);
 
     IF @hierarchyRows = 0 AND @claimSetRows = 0
     BEGIN
@@ -561,7 +562,7 @@ BEGIN TRY
         ORDER BY a.ActIdx;
         IF @detail IS NOT NULL
         BEGIN
-            SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+            SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N')');
             THROW 50000, @msg, 1;
         END;
 
@@ -712,7 +713,7 @@ BEGIN TRY
     ORDER BY x.LeafPath, x.ActName;
     IF @loc IS NOT NULL
     BEGIN
-        SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');
+        SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N')');
         THROW 50000, @msg, 1;
     END;
 

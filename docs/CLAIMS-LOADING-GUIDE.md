@@ -758,6 +758,9 @@ from which the Reader already inherits `Read` and `ReadChanges`.
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
 adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+A non-empty Reader override directly on the root survey domain stops deployment, even one that
+specifies `NamespaceBased`; overrides on descendant claims are accepted when the Reader's effective
+policy for each leaf is still exactly `NamespaceBased`.
 Empty catalogs use the configured source on first load. Catalogs without the survey domain or Reader
 identity, and DS 5.2 nested survey domains, are left unchanged with a diagnostic.
 
@@ -784,8 +787,11 @@ starts from the corrected embedded base.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data
 Management Service caches it per process and tenant. A changed Reader policy takes effect when that
-cache expires (600 seconds by default), when the process restarts, or after the role-protected
-`POST /management/reload-claimsets` on each relevant process and tenant.
+cache expires (600 seconds by default), when the process restarts, or after a reload
+on each relevant process and tenant: `POST /management/reload-claimsets` in single-tenant mode, or
+`POST /management/{tenant}/reload-claimsets` in multi-tenant mode (the unscoped route returns 404
+there). The route requires `ManagementEndpoints:Enabled` and a bearer carrying the configured
+`ManagementEndpoints:RequiredRole`; see [Configuration](./CONFIGURATION.md).
 
 ### Upgrading an Existing Deployment: Fragment Grant Names
 

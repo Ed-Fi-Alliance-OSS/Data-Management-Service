@@ -1088,6 +1088,7 @@ public class Given_PublisherReaderSurvey_a_concurrent_writer
             if (conflicting)
             {
                 ErrorText(result).Should().Contain("reader-action-unsupported");
+                ErrorText(result).Should().NotContain("Create", "stored action names stay out of the log");
                 JsonNode
                     .DeepEquals(after, committed)
                     .Should()
@@ -1103,6 +1104,44 @@ public class Given_PublisherReaderSurvey_a_concurrent_writer
                     .Should()
                     .Equal("Read", "ReadChanges");
             }
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_does_not_deadlock_with_a_writer_that_changes_the_catalog_then_the_hierarchy()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            JsonArray committed = await catalog.RootsAsync();
+            committed.Add(new JsonObject { ["name"] = "http://example.org/identity/claims/custom/ordered" });
+
+            // The CMS claims write order: ClaimSet first, then ClaimsHierarchy.
+            await using SqlConnection writer = await catalog.OpenAsync();
+            await using DbTransaction transaction = await writer.BeginTransactionAsync();
+            await writer.ExecuteAsync(
+                """INSERT INTO dmscs.ClaimSet (ClaimSetName, IsSystemReserved) VALUES (N'Ordered', 0);""",
+                transaction: transaction
+            );
+
+            Task<DatabaseDeployResult> deployment = Task.Run(catalog.Deploy);
+            await WaitUntilBlockedAsync(catalog, deployment);
+            await writer.ExecuteAsync(
+                """UPDATE dmscs.ClaimsHierarchy SET Hierarchy = @Hierarchy;""",
+                new { Hierarchy = committed.ToJsonString() },
+                transaction
+            );
+            await transaction.CommitAsync();
+
+            (await deployment).Should().BeOfType<DatabaseDeployResult.DatabaseDeploySuccess>();
+            AllClaims(await catalog.RootsAsync())
+                .Should()
+                .Contain(c => NameOf(c) == "http://example.org/identity/claims/custom/ordered");
         }
         finally
         {
