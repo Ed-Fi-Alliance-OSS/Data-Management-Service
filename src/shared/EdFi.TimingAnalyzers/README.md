@@ -230,3 +230,81 @@ in the `verify-secrets-contract` versioning tests.
 
 Remove all temporary edits even if a check fails. Confirm that `git diff -- src/config` is empty and
 `dotnet build src/config/EdFi.DmsConfigurationService.sln -c Release` passes.
+
+### CMS examples and exceptions
+
+- [HostedServiceProbe](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/Jobs/HostedServiceProbe.cs)
+  signals each timer registration. Worker tests wait for the poll timer and handler starts, advance
+  through a poll at capacity, then release one job and check that exactly one more starts.
+- [JobDatabaseSession](../../config/backend/EdFi.DmsConfigurationService.Backend/Jobs/JobDatabaseSession.cs)
+  waits on the same clock that measures the remaining job budget. The
+  [session tests](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/Jobs/JobDatabaseSessionTests.cs)
+  hold the operation and its cancellation callback independently. At expiry the session passes to
+  cleanup once. The connection stays open until both finish.
+- [SQL Server termination tests](../../config/backend/EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration/DataStoreProvisioning/MssqlSessionTerminationTests.cs)
+  check that the batch is running before advancing the deadline. Independent system timers fail
+  the fixture if the driver stalls while fake time is frozen.
+
+Four CMS operations suppress EDFI1001 locally. Each deals with a process or platform that fake
+time cannot advance.
+
+- [ManagedDataStoreWorkerProcess](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/ManagedDataStores/ManagedDataStoreWorkerProcess.cs)
+  uses one guard factory on both ends of the pipe. A blocked read or write fails on expiry.
+- [FakePsql](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/DataStoreProvisioning/Postgresql/FakePsql.cs)
+  retries reading a renamed signal file and deleting replay files on Windows. The OS provides no
+  notification when the other process releases its handle. Persistent sharing violations fail the test.
+- [PostgresqlAdminConnectionTests](../../config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/DataStoreProvisioning/Postgresql/PostgresqlAdminConnectionTests.cs)
+  retries certificate chain construction while the platform reloads its intermediate store. Only a
+  successful chain build proves the certificate is visible.
+
+### Check CMS release artifacts
+
+Start with clean build and publish directories. Set aside old test results, coverage files and
+CMS packages in the repository root. Run this from the root in Bash. If overriding `TMPDIR` on
+Linux, use a private directory created with `mktemp -d`. The provisioning tests reject a
+group-writable ancestor without the sticky bit.
+
+```sh
+(
+  set -e
+  dotnet tool restore
+  pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
+  pwsh -File ./build-config.ps1 UnitTest -Configuration Release
+  marker=$(mktemp)
+  trap 'rm "$marker"' EXIT
+  (
+    props=src/config/Directory.Build.props
+    backup=$(mktemp)
+    cp "$props" "$backup"
+    trap 'cp "$backup" "$props" && rm "$backup"' EXIT
+    pwsh -File ./build-config.ps1 BuildAndPublish -Configuration Release -LockedMode
+    touch "$marker"
+    pwsh -File ./build-config.ps1 Package -Configuration Release -LockedMode
+    test -s EdFi.Api.ConfigurationService.*.nupkg
+    test EdFi.Api.ConfigurationService.*.nupkg -nt "$marker"
+  )
+  git diff --exit-code -- src/config/Directory.Build.props
+  touch "$marker"
+  pwsh -File ./build-config.ps1 Package -PackageTarget SecurityMetadataTools -Configuration Release -LockedMode
+  test -s EdFi.Api.SecurityMetadataTools.*.nupkg
+  test EdFi.Api.SecurityMetadataTools.*.nupkg -nt "$marker"
+  docker buildx build --load --build-context parentdir=src -f src/config/Dockerfile \
+    -t edfi-config:timing-check src/config
+  docker image inspect --format '{{.Id}}' edfi-config:timing-check
+)
+```
+
+Require nonzero passing test counts. The marker checks catch a successful command that left a
+stale package behind. Verify the package ID, version and application DLL in each archive. Neither
+the frontend `publish` directory nor the tool's `bin/Release/<framework>/publish` directory should
+contain `EdFi.TimingAnalyzers`. Check for the analyzer in both archives, their `.nuspec` dependencies,
+the runtime manifests and the image's `/app` tree as well.
+
+Run `verify-secrets-contract` from the [CMS workflow](../../../.github/workflows/on-config-pullrequest.yml)
+with fresh feed, package cache and extraction directories. Use
+[Invoke-SecretsConsumerCheck.ps1](../../../eng/verification/Invoke-SecretsConsumerCheck.ps1)
+to compile the consumer and examples, then run
+[Assert-SecretsPackage.ps1](../../../eng/verification/Assert-SecretsPackage.ps1) on the same
+`EdFi.Api.Secrets` archive. Require zero dependencies and all
+[versioning tests](../../../eng/ci/tests/ConfigSecretsContractVersioning.Tests.ps1) to pass.
+Those tests rebuild and replace the frontend publish output, so inspect release artifacts first.
