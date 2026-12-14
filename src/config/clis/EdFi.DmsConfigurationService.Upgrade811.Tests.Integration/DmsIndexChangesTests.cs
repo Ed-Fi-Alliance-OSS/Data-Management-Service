@@ -369,13 +369,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
                 reader.QuerySingle<string>("SELECT USER_NAME()").Should().Be(login);
             }
 
-            (int, string, DateTime)[] Journal() =>
-                cms
-                    .Connection.Query<(int, string, DateTime)>(
-                        $"SELECT Id, ScriptName, Applied FROM {cms.JournalTable} ORDER BY Id"
-                    )
-                    .ToArray();
-            var baseline = Journal();
+            var baseline = Journal(cms);
             var names = _changes
                 .SourceOnly.Concat(_changes.TargetOnly)
                 .Select(i => i.QualifiedName)
@@ -408,7 +402,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
                 int exit = command.Run(UpgradeMode.DryRun, selection);
                 string diagnostic = output.ToString();
                 TestContext.Out.Write(diagnostic);
-                Journal().Should().Equal(baseline);
+                Journal(cms).Should().Equal(baseline);
                 ReleaseIndexes().Should().Equal(sourceIndexes);
                 exit.Should().Be(expectedExit, "{0}", diagnostic);
                 diagnostic.Should().Contain("cms [Pending]");
@@ -491,17 +485,9 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     [TestCase("numeric forceseek", "synonym")]
     public void It_blocks_the_whole_selection_for_an_index_hint(string hintKind, string reference)
     {
-        using var cms = new CmsTestDatabase(DatabaseProvider.Mssql);
-        cms.Create();
-        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
-        string[] Journal() =>
-            cms
-                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
-                .ToArray();
-        var baseline = Journal();
         var db = _source.Connection;
         string table = $"[{_index.Schema}].[{_index.Table}]";
-        int indexId = SourceIndexId();
+        int indexId = EnabledSourceIndexId();
         string database = reference == "database-qualified synonym" ? $"[{db.Database}]." : "";
         string source = reference == "table" ? table : "dbo.operator_synonym";
         db.Execute($"CREATE SYNONYM dbo.operator_synonym FOR {database}{table}");
@@ -516,43 +502,75 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
                 "numeric forceseek" => $"FORCESEEK({indexId} ([{_index.FirstKey}]))",
                 _ => throw new ArgumentOutOfRangeException(nameof(hintKind)),
             };
-            db.Execute($"CREATE {view} WITH ({hint}) WHERE t.[{_index.FirstKey}] = 1");
-            int ReadView() => db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view");
-            ReadView().Should().Be(0);
-
-            var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
-            var selection = new UpgradeSelection(cms.Selection, [_source.Primary]);
-            using var output = new StringWriter();
-            var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
-            foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
-            {
-                output.GetStringBuilder().Clear();
-                command.Run(mode, selection).Should().Be(1, "{0}", output);
-                output
-                    .ToString()
-                    .Should()
-                    .Contain("cms [Pending]")
-                    .And.Contain("8.1.0 [Blocked]")
-                    .And.Contain(_index.QualifiedName);
-                Journal().Should().Equal(baseline);
-                db.QuerySingle<int>(
-                        "SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = @Name AND is_disabled = 0",
-                        new { table, _index.Name }
-                    )
-                    .Should()
-                    .Be(1);
-                ReadView().Should().Be(0);
-            }
-
-            db.Execute($"ALTER {view}");
-            output.GetStringBuilder().Clear();
-            command.Run(UpgradeMode.DryRun, selection).Should().Be(0, "{0}", output);
-            output.ToString().Should().Contain("8.1.0 [Pending]");
+            string predicate = $"WHERE t.[{_index.FirstKey}] = 1";
+            db.Execute($"CREATE {view} WITH ({hint}) {predicate}");
+            AssertHintBlocksUpgrade($"{view} {predicate}", () =>
+                db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view").Should().Be(0)
+            );
         }
         finally
         {
             db.Execute("DROP VIEW IF EXISTS dbo.operator_view; DROP SYNONYM dbo.operator_synonym;");
         }
+    }
+
+    [Test]
+    public void It_blocks_an_index_hint_in_a_database_ddl_trigger_before_any_writes()
+    {
+        var db = _source.Connection;
+        // Replacing indexes does not fire CREATE_VIEW. The next view creation would fail after the drop.
+        string trigger = $"""
+            TRIGGER operator_trigger ON DATABASE FOR CREATE_VIEW AS
+            DECLARE @rows bigint;
+            SELECT @rows = COUNT_BIG(*) FROM [{_index.Schema}].[{_index.Table}]
+            """;
+        db.Execute($"CREATE {trigger} WITH (INDEX([{_index.Name}]))");
+        try
+        {
+            AssertHintBlocksUpgrade(trigger, () =>
+            {
+                db.Execute("CREATE VIEW dbo.trigger_probe AS SELECT 1 AS id");
+                db.Execute("DROP VIEW dbo.trigger_probe");
+            });
+        }
+        finally
+        {
+            db.Execute("DROP TRIGGER operator_trigger ON DATABASE; DROP VIEW IF EXISTS dbo.trigger_probe;");
+        }
+    }
+
+    private void AssertHintBlocksUpgrade(string unhintedModule, Action exerciseModule)
+    {
+        using var cms = new CmsTestDatabase(DatabaseProvider.Mssql);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        var baseline = Journal(cms);
+        int indexId = EnabledSourceIndexId();
+        exerciseModule();
+
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var selection = new UpgradeSelection(cms.Selection, [_source.Primary]);
+        using var output = new StringWriter();
+        var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
+        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+        {
+            output.GetStringBuilder().Clear();
+            command.Run(mode, selection).Should().Be(1, "{0}", output);
+            output
+                .ToString()
+                .Should()
+                .Contain("cms [Pending]")
+                .And.Contain("8.1.0 [Blocked]")
+                .And.Contain(_index.QualifiedName);
+            Journal(cms).Should().Equal(baseline);
+            EnabledSourceIndexId().Should().Be(indexId);
+            exerciseModule();
+        }
+
+        _source.Connection.Execute($"ALTER {unhintedModule}");
+        output.GetStringBuilder().Clear();
+        command.Run(UpgradeMode.DryRun, selection).Should().Be(0, "{0}", output);
+        output.ToString().Should().Contain("8.1.0 [Pending]");
     }
 
     [Test]
@@ -599,7 +617,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         var db = _source.Connection;
         using var tx = db.BeginTransaction();
         string table = $"[{_index.Schema}].[{_index.Table}]";
-        int indexId = SourceIndexId(tx);
+        int indexId = EnabledSourceIndexId(tx);
         CreateOperatorTable(tx, indexId);
         db.Execute($"CREATE SYNONYM dbo.operator_synonym FOR {table}", transaction: tx);
         db.Execute(
@@ -650,7 +668,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     {
         var db = _source.Connection;
         using var tx = db.BeginTransaction();
-        int indexId = SourceIndexId(tx);
+        int indexId = EnabledSourceIndexId(tx);
         db.Execute(
             $"CREATE SYNONYM dbo.operator_synonym FOR [{_index.Schema}].[{_index.Table}]",
             transaction: tx
@@ -763,9 +781,16 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         }
     }
 
-    private int SourceIndexId(DbTransaction? transaction = null) =>
+    private static (int, string, DateTime)[] Journal(CmsTestDatabase cms) =>
+        cms
+            .Connection.Query<(int, string, DateTime)>(
+                $"SELECT Id, ScriptName, Applied FROM {cms.JournalTable} ORDER BY Id"
+            )
+            .ToArray();
+
+    private int EnabledSourceIndexId(DbTransaction? transaction = null) =>
         _source.Connection.QuerySingle<int>(
-            "SELECT index_id FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = @Name",
+            "SELECT index_id FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = @Name AND is_disabled = 0",
             new { table = $"[{_index.Schema}].[{_index.Table}]", _index.Name },
             transaction
         );

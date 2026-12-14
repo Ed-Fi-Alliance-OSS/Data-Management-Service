@@ -139,7 +139,8 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
         ), referencingModules AS (
             SELECT DISTINCT a.pos, a.index_id, a.owner_id, a.object_id, d.referencing_id FROM dependencyTargets a
             JOIN sys.sql_expression_dependencies d ON d.referenced_id = a.object_id AND d.referenced_class = 1
-            WHERE d.referencing_class = 1 AND d.referencing_minor_id = 0
+            -- Both schema-scoped objects (1) and database DDL triggers (12) can contain index hints.
+            WHERE d.referencing_class IN (1, 12) AND d.referencing_minor_id = 0
         )
         SELECT a.pos, a.index_id AS IndexId, a.object_id AS OwnerId, a.object_id AS ReferencedId, 0 AS ModuleId,
                CAST(0 AS bit) AS QuotedIdentifier, CAST(NULL AS nvarchar(max)) AS Definition
