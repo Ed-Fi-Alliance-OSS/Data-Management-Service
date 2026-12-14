@@ -11,8 +11,14 @@ public sealed class DocumentCacheDirectFillTimeoutRecorder
 {
     private readonly object _lock = new();
     private readonly List<DocumentCacheReadTelemetryRecord> _telemetryRecords = [];
+    private readonly TaskCompletionSource<CancellationToken> _materializationStarted = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _materializationAttempts;
     private int _materializationCancellations;
+
+    internal Task<CancellationToken> MaterializationStarted => _materializationStarted.Task;
 
     public int MaterializationAttempts
     {
@@ -47,13 +53,19 @@ public sealed class DocumentCacheDirectFillTimeoutRecorder
         }
     }
 
-    internal void RecordMaterializationAttempt()
+    internal Task WaitForCancellationAsync(CancellationToken cancellationToken)
     {
         lock (_lock)
         {
             _materializationAttempts++;
         }
+
+        Task pending = _release.Task.WaitAsync(cancellationToken);
+        _materializationStarted.TrySetResult(cancellationToken);
+        return pending;
     }
+
+    internal void ReleaseMaterialization() => _release.TrySetResult();
 
     internal void RecordMaterializationCancellation()
     {
@@ -96,16 +108,9 @@ internal sealed class TimingOutDocumentCacheMaterializer(DocumentCacheDirectFill
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        _recorder.RecordMaterializationAttempt();
-        using var safetyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var linkedTimeout = CancellationTokenSource.CreateLinkedTokenSource(
-            request.CancellationToken,
-            safetyTimeout.Token
-        );
-
         try
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, linkedTimeout.Token);
+            await _recorder.WaitForCancellationAsync(request.CancellationToken);
         }
         catch (OperationCanceledException) when (request.CancellationToken.IsCancellationRequested)
         {
