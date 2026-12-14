@@ -32,10 +32,16 @@ internal static class CancellationSourceAnalysis
             origin = access.Operation;
         }
 
-        if (origin is ILocalReferenceOperation local)
+        origin = origin switch
         {
-            origin = SingleDefinition(local, cancellationToken);
-        }
+            ILocalReferenceOperation local => SingleDefinition(local.Local, origin, cancellationToken),
+            IAssignmentOperation { Target: ILocalReferenceOperation target } => SingleDefinition(
+                target.Local,
+                origin,
+                cancellationToken
+            ),
+            _ => origin,
+        };
 
         // Roslyn wraps a target-typed new in an implicit conversion.
         if (origin is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion)
@@ -58,16 +64,16 @@ internal static class CancellationSourceAnalysis
     }
 
     private static IOperation? SingleDefinition(
-        ILocalReferenceOperation reference,
+        ILocalSymbol local,
+        IOperation receiver,
         CancellationToken cancellationToken
     )
     {
-        var local = reference.Local;
         if (
             local.RefKind != RefKind.None
             || local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
                 is not VariableDeclaratorSyntax syntax
-            || reference.SemanticModel?.GetOperation(syntax, cancellationToken)
+            || receiver.SemanticModel?.GetOperation(syntax, cancellationToken)
                 is not IVariableDeclaratorOperation declaration
         )
         {
@@ -119,7 +125,8 @@ internal static class CancellationSourceAnalysis
 
         // Without an initializer, C# requires assignment before a capturing local function can run,
         // even if declared earlier. A null initializer allows an earlier no-op conditional reset.
-        return initializer is null || value?.Syntax.Span.End <= reference.Syntax.SpanStart ? value : null;
+        // An assignment used as the receiver produces its value at the end of the expression.
+        return initializer is null || value?.Syntax.Span.End <= receiver.Syntax.Span.End ? value : null;
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)

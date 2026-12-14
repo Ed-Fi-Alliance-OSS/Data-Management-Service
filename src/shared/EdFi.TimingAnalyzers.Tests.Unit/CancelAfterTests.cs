@@ -230,6 +230,72 @@ public class Given_a_cancellation_timer_reset
         await VerifyAsync(code, (id, Reset, "source.CancelAfter(1)"));
     }
 
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_the_result_of_a_single_assignment_at_the_reset(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source first;
+                    (first = new Source()).CancelAfter(1);
+                    Source? pending = null;
+                    pending?.CancelAfter(0);
+                    (pending ??= new()).CancelAfter(2);
+                    pending.CancelAfter(3);
+                    Source? linked = null;
+                    (linked = Source.CreateLinkedTokenSource(CancellationToken.None))?.CancelAfter(4);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "(first = new Source()).CancelAfter(1)"),
+            (id, Reset, "(pending ??= new()).CancelAfter(2)"),
+            (id, Reset, "pending.CancelAfter(3)"),
+            (id, Reset, "(linked = Source.CreateLinkedTokenSource(CancellationToken.None))?.CancelAfter(4)")
+        );
+    }
+
+    [Test]
+    public async Task It_preserves_the_assigned_provider_and_skips_ambiguous_assignment_receivers()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(FakeTimeProvider fake, Source? supplied)
+                {
+                    Source? real = null;
+                    (real ??= new(Timeout.InfiniteTimeSpan, TimeProvider.System)).CancelAfter(1);
+                    Source controlled;
+                    (controlled = new(Timeout.InfiniteTimeSpan, fake)).CancelAfter(2);
+                    Source? deferred = null;
+                    (deferred ??= new(Timeout.InfiniteTimeSpan, fake)).CancelAfter(3);
+                    Source? unknown = supplied;
+                    (unknown ??= new()).CancelAfter(4);
+                    Source? changed = null;
+                    (changed ??= new()).CancelAfter(5);
+                    changed = new(Timeout.InfiniteTimeSpan, fake);
+                    Source escaped;
+                    (escaped = new()).CancelAfter(6);
+                    ref var alias = ref escaped;
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            (
+                "EDFI1001",
+                Reset,
+                "(real ??= new(Timeout.InfiniteTimeSpan, TimeProvider.System)).CancelAfter(1)"
+            )
+        );
+    }
+
     [Test]
     public async Task It_preserves_the_provider_of_an_unchanged_deadline_captured_by_a_callback()
     {
