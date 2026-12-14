@@ -19,7 +19,7 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 /// fake's stop file exists; a fake that exits while a child keeps its pipes starts that child on the same
 /// wait (the child signals its start and writes a tick to standard error on every poll) and exits.
 /// Every wait loop records its process id on Unix before signalling. Disposal writes the stop file, waits for
-/// evidence that every recorded process is gone (killing a survivor itself, so the cleanup does not depend
+/// evidence that every recorded process has exited (killing a survivor itself, so the cleanup does not depend
 /// on the code under test), and only then removes the directory: on Unix a running script does not keep
 /// its directory from being deleted, and deleting the stop file early would leave the loop running. On
 /// Windows a running batch file keeps its directory undeletable, so the deletion retries are the evidence.
@@ -233,7 +233,7 @@ internal sealed class FakePsql : IAsyncDisposable
     }
 
     /// <summary>
-    /// Waits for every process id a wait loop recorded to disappear; a process still alive past the bound
+    /// Waits for each recorded process to exit. A process still alive past the bound
     /// is killed here, so the cleanup never depends on the kill the code under test performed.
     /// </summary>
     private async Task WaitForRecordedProcessesToExitAsync()
@@ -253,10 +253,10 @@ internal sealed class FakePsql : IAsyncDisposable
             }
         }
 
-        await Task.WhenAll(pids.Select(WaitForExitAsync));
+        await Task.WhenAll(pids.Select(pid => WaitForExitAsync(pid, TimeProvider.System)));
     }
 
-    private static async Task WaitForExitAsync(int pid)
+    internal static async Task WaitForExitAsync(int pid, TimeProvider clock)
     {
         Process process;
         try
@@ -274,18 +274,41 @@ internal sealed class FakePsql : IAsyncDisposable
             Task exited = process.WaitForExitAsync();
             try
             {
-                await exited.WaitAsync(_exitEvidenceBound);
+                await exited.WaitAsync(_exitEvidenceBound, clock);
             }
             catch (TimeoutException)
             {
+                // .NET can still see an exited Linux pipe holder until its parent reaps it.
+                if (OperatingSystem.IsLinux() && HasExitedOnLinux(pid, File.ReadAllText))
+                {
+                    return;
+                }
+
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);
+                    // Bound the actual kill independently of the clock that triggered it.
                     await exited.WaitAsync(_exitEvidenceBound);
                 }
 
                 throw;
             }
+        }
+    }
+
+    internal static bool HasExitedOnLinux(int pid, Func<string, string> readStat)
+    {
+        try
+        {
+            string stat = readStat($"/proc/{pid}/stat");
+            // The process name in parentheses may itself contain spaces and parentheses.
+            return stat[stat.LastIndexOf(')') + 2] is 'Z' or 'X' or 'x';
+        }
+        catch (IOException exception)
+            when (exception is FileNotFoundException or DirectoryNotFoundException || exception.HResult == 3)
+        {
+            // Reaped before open, or ESRCH if the process vanished during the read.
+            return true;
         }
     }
 
