@@ -82,7 +82,7 @@ The role is cluster wide, so on PostgreSQL it can be created after the restore.
 ```sql
 CREATE ROLE <reader> LOGIN PASSWORD '<RO_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 REVOKE ALL ON DATABASE <snapshot_db> FROM PUBLIC;
-GRANT CONNECT, TEMPORARY ON DATABASE <snapshot_db> TO <reader>;
+GRANT CONNECT ON DATABASE <snapshot_db> TO <reader>;
 GRANT USAGE ON SCHEMA dms, edfi, tpdm, auth, tracked_changes_edfi, tracked_changes_tpdm TO <reader>;
 GRANT SELECT ON ALL TABLES IN SCHEMA dms, edfi, tpdm, auth, tracked_changes_edfi, tracked_changes_tpdm TO <reader>;
 GRANT SELECT ON SEQUENCE dms."ChangeVersionSequence" TO <reader>;
@@ -98,18 +98,15 @@ SELECT nspname FROM pg_namespace WHERE nspname IN ('dms','edfi','tpdm','auth') O
 The minimum grant set for DMS reads on PostgreSQL is:
 
 - `CONNECT` on the database.
-- `TEMPORARY` on the database.
-  `PUBLIC` holds it by default, so it only becomes a required grant after `REVOKE ALL ... FROM PUBLIC`, as in the recipe.
 - `USAGE` on each schema and `SELECT` on its tables.
 - `SELECT` on the sequence `dms."ChangeVersionSequence"`.
   `GRANT SELECT ON ALL TABLES` does not cover a sequence.
 - `EXECUTE` on `dms."GetMaxChangeVersion"()`, which `PUBLIC` holds by default.
 
-If a grant is missing, the affected read answers `500` and the DMS log carries one of these errors.
+If a grant is missing, the affected read answers `500` and the DMS log carries an error like this one.
 
 | Missing grant | Surface that fails | Error in the DMS log |
 | --- | --- | --- |
-| `TEMPORARY` on the database | GET-many | `42501: permission denied to create temporary tables in database "<snapshot_db>"` |
 | `SELECT` on `dms."ChangeVersionSequence"` | `/changeQueries/v1/availableChangeVersions` | `42501: permission denied for sequence ChangeVersionSequence` |
 
 `availableChangeVersions` is the surface that exposes a missing sequence grant, and the other reads pass without it.

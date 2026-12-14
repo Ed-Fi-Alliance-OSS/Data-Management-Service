@@ -99,6 +99,10 @@ $cs = "edfialliance/ed-fi-api-configuration-service@sha256:" +
     -DmsImageTag 8.1.0-beta2.28 -ConfigurationServiceImage $cs
 ```
 
+On PostgreSQL the harness grants the snapshot reader `CONNECT` only, not `TEMPORARY`, because DMS no longer creates temporary tables on a GET-many.
+A published image that predates that change, such as the 8.1.0 image above, still does, so its GET-many fails with `42501` against this harness.
+Validate such an image from the checkout of its own release tag.
+
 Without `-DmsImageTag`, the harness runs the locally built `ed-fi-api-local` and `ed-fi-api-config-local` images, and `-Rebuild` builds them first.
 That is useful while changing the harness, but it is not release evidence, because of the Discovery version.
 

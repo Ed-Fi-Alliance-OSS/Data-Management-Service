@@ -771,9 +771,10 @@ function Assert-InteropSqlPassword {
     Builds the PostgreSQL statements that create the read-only role and grant it the minimum DMS needs.
 
 .DESCRIPTION
-    Run as the administrator inside the restored snapshot database. PUBLIC is revoked, so TEMPORARY has
-    to be granted back (DMS creates temp tables on a GET-many); the sequence needs its own SELECT because
-    SELECT ON ALL TABLES does not cover it, and /changeQueries/v1/availableChangeVersions reads it.
+    Run as the administrator inside the restored snapshot database. PUBLIC is revoked, and only CONNECT
+    is granted back, beside USAGE on each schema and SELECT on its tables; the sequence needs its own
+    SELECT because SELECT ON ALL TABLES does not cover it, and /changeQueries/v1/availableChangeVersions
+    reads it.
 #>
 function Get-InteropPostgresReadOnlySql {
     [CmdletBinding()]
@@ -806,7 +807,7 @@ function Get-InteropPostgresReadOnlySql {
     return @(
         "CREATE ROLE $LoginName LOGIN PASSWORD '$Password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;"
         "REVOKE ALL ON DATABASE $DatabaseName FROM PUBLIC;"
-        "GRANT CONNECT, TEMPORARY ON DATABASE $DatabaseName TO $LoginName;"
+        "GRANT CONNECT ON DATABASE $DatabaseName TO $LoginName;"
         "GRANT USAGE ON SCHEMA $schemaList TO $LoginName;"
         "GRANT SELECT ON ALL TABLES IN SCHEMA $schemaList TO $LoginName;"
         "GRANT SELECT ON SEQUENCE dms.""ChangeVersionSequence"" TO $LoginName;"
