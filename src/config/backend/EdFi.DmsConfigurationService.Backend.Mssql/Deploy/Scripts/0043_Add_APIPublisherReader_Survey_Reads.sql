@@ -9,15 +9,17 @@
 -- observable behavior; see that script for the classification table.
 --
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
---   * A populated catalog without the survey domain or Reader catalog identity is not applicable
---     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
---     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2).
+--   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
+--     domain or without the Reader catalog identity is not applicable and is left unchanged with a
+--     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
+--     directly under relationshipBasedData (DS 5.2) or at a custom placement.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
---   * For a root domain, every domain leaf and shipped survey resource (including custom
---     placements) must have exactly Read and ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
+--   * Custom placement: nothing is patched; the existing policy must already pass the check below.
+--   * For a root or custom domain, every domain leaf and every shipped survey resource that exists
+--     (including custom placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
 --     rules. Anything else raises an error naming a stable reason and JSON location, writes
 --     nothing and is not journaled.
 --
@@ -66,10 +68,13 @@ BEGIN TRY
         RETURN;
     END;
 
+    -- CMS starts without a stored hierarchy (authorization metadata answers 404 until one is
+    -- loaded), so a populated catalog without one has no survey policy to migrate.
     IF @hierarchyRows = 0
     BEGIN
-        SET @msg = CONCAT(@script, N': hierarchy-missing (a populated catalog has no stored claims hierarchy)');
-        THROW 50000, @msg, 1;
+        PRINT CONCAT(@script, N': hierarchy-missing; no stored claims hierarchy to migrate, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
     END;
 
     IF @hierarchyRows > 1
@@ -94,8 +99,9 @@ BEGIN TRY
 
     IF NOT EXISTS (SELECT 1 FROM OPENJSON(@doc))
     BEGIN
-        SET @msg = CONCAT(@script, N': hierarchy-empty (hierarchy ', @hierarchyId, N', location root)');
-        THROW 50000, @msg, 1;
+        PRINT CONCAT(@script, N': hierarchy-empty; no claims to migrate, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
     END;
 
     DROP TABLE IF EXISTS #Nodes;
@@ -116,6 +122,7 @@ BEGIN TRY
         ClaimsType INT NULL,
         NameType INT NULL,
         NameValue NVARCHAR(4000) NULL,
+        NameSkeleton NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
         ClaimSetsType INT NULL,
         DefaultType INT NULL,
         DefaultActionsType INT NULL,
@@ -177,6 +184,19 @@ BEGIN TRY
         SET @depth = @depth + 1;
     END;
 
+    -- DMS matches resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce. The
+    -- skeleton drops non-ASCII characters (ignorable characters) after folding the long s and the
+    -- Kelvin sign to s and k, so a name that DMS could treat as a survey resource is also selected
+    -- as one. That can only over-select; it never hides a claim that DMS would apply.
+    UPDATE #Nodes
+    SET NameSkeleton = REPLACE(REPLACE(NameValue COLLATE Latin1_General_100_BIN2, NCHAR(383), N's'), NCHAR(8490), N'k')
+    WHERE NameType = 1;
+
+    WHILE EXISTS (SELECT 1 FROM #Nodes WHERE PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0)
+        UPDATE #Nodes
+        SET NameSkeleton = STUFF(NameSkeleton, PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton), 1, N'')
+        WHERE PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0;
+
     -- Structure that every classification relies on, wherever the node is.
     SELECT TOP (1) @loc = Path FROM #Nodes WHERE NodeType <> 5 ORDER BY Path;
     IF @loc IS NOT NULL
@@ -237,7 +257,8 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Placement: the DS 6.1 root, or directly beneath a root relationshipBasedData (DS 5.2).
+    -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
+    -- custom placement whose existing policy is validated but never changed.
     DECLARE @placement NVARCHAR(10);
     DECLARE @domainParent NVARCHAR(400);
     DECLARE @domainDepth INT;
@@ -254,10 +275,7 @@ BEGIN TRY
     )
         SET @placement = N'nested';
     ELSE
-    BEGIN
-        SET @msg = CONCAT(@script, N': survey-domain-placement (hierarchy ', @hierarchyId, N', location ', @dp, N')');
-        THROW 50000, @msg, 1;
-    END;
+        SET @placement = N'custom';
 
     IF @placement = N'nested'
     BEGIN
@@ -267,14 +285,15 @@ BEGIN TRY
     END;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
-    IF @readerRows > 1
+    IF @placement = N'root' AND @readerRows > 1
     BEGIN
         SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
         THROW 50000, @msg, 1;
     END;
 
-    -- Every domain leaf and every shipped survey resource is a target, including custom
-    -- placements. Include its ancestors, whose grants and defaults determine effective policy.
+    -- Every domain leaf and every shipped survey resource that exists is a target, including custom
+    -- placements; an intentionally omitted resource is left alone. Include its ancestors, whose
+    -- grants and defaults determine effective policy.
     DECLARE @resources TABLE (Name NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL);
     INSERT INTO @resources (Name) VALUES
         (N'http://ed-fi.org/identity/claims/ed-fi/survey'),
@@ -287,31 +306,14 @@ BEGIN TRY
         (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation'),
         (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse');
 
-    -- Missing or duplicate shipped claims cannot be certified by a successful root patch.
-    SELECT TOP (1) @detail = r.Name
-    FROM @resources r
-    WHERE (
-        SELECT COUNT(*) FROM #Nodes n
-        WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
-          AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
-          AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name)
-    ) <> 1
-    ORDER BY r.Name;
-    IF @detail IS NOT NULL
-    BEGIN
-        SET @msg = CONCAT(@script, N': survey-resource-count (hierarchy ', @hierarchyId, N', location root, expected resource ', @detail, N')');
-        THROW 50000, @msg, 1;
-    END;
-
     CREATE TABLE #Targets (Path NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY);
     INSERT INTO #Targets (Path)
     SELECT n.Path FROM #Nodes n
     WHERE (n.ChildCount = 0 AND (n.Path = @dp OR LEFT(n.Path, LEN(@dp) + 1) = @dp + N'.'))
        OR EXISTS (
            SELECT 1 FROM @resources r
-           WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
-             AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
-             AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name)
+           WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(r.Name)
+             AND UPPER(n.NameSkeleton) = UPPER(r.Name)
        );
 
     SELECT TOP (1) @loc = t.Path FROM #Targets t JOIN #Nodes n ON n.Path = t.Path
@@ -373,6 +375,7 @@ BEGIN TRY
         StratJson NVARCHAR(MAX) NULL,
         StratCount INT NOT NULL DEFAULT 0,
         StratInvalid INT NOT NULL DEFAULT 0,
+        NameType INT NULL,
         FirstStrat NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL
     );
 
@@ -384,11 +387,15 @@ BEGIN TRY
 
     UPDATE d
     SET ActName = JSON_VALUE(d.ActValue, N'$.name'),
+        NameType = x.NameType,
         StratType = x.StratType,
         StratJson = x.StratJson
     FROM #DefActs d
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[type] END) AS NameType,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategies')
                 THEN o.[type] END) AS StratType,
@@ -400,7 +407,7 @@ BEGIN TRY
     WHERE d.ActType = 5;
 
     SELECT TOP (1) @loc = NodePath FROM #DefActs
-    WHERE ActType <> 5 OR ActName IS NULL OR (StratType IS NOT NULL AND StratType <> 4)
+    WHERE ActType <> 5 OR ActName IS NULL OR NameType <> 1 OR (StratType IS NOT NULL AND StratType <> 4)
     ORDER BY NodePath;
     IF @loc IS NOT NULL
     BEGIN
@@ -412,7 +419,11 @@ BEGIN TRY
     SET StratCount = (SELECT COUNT(*) FROM OPENJSON(d.StratJson)),
         StratInvalid = (
             SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
-            WHERE s.[type] <> 5 OR JSON_VALUE(s.[value], N'$.name') IS NULL
+            WHERE s.[type] <> 5 OR NOT EXISTS (
+                SELECT 1 FROM OPENJSON(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END) o
+                WHERE o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                  AND DATALENGTH(o.[key]) = DATALENGTH(N'name') AND o.[type] = 1
+            )
         ),
         FirstStrat = (
             SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(d.StratJson) s
@@ -434,6 +445,7 @@ BEGIN TRY
         GrantType INT NOT NULL,
         GrantValue NVARCHAR(MAX) NULL,
         GrantName NVARCHAR(4000) NULL,
+        GrantNameType INT NULL,
         ActionsType INT NULL,
         ActionsJson NVARCHAR(MAX) NULL,
         IsReader BIT NOT NULL DEFAULT 0
@@ -447,11 +459,15 @@ BEGIN TRY
 
     UPDATE g
     SET GrantName = JSON_VALUE(g.GrantValue, N'$.name'),
+        GrantNameType = x.NameType,
         ActionsType = x.ActionsType,
         ActionsJson = x.ActionsJson
     FROM #Grants g
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[type] END) AS NameType,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'actions')
                 THEN o.[type] END) AS ActionsType,
@@ -463,7 +479,7 @@ BEGIN TRY
     WHERE g.GrantType = 5;
 
     SELECT TOP (1) @loc = NodePath FROM #Grants
-    WHERE GrantType <> 5 OR GrantName IS NULL OR (ActionsType IS NOT NULL AND ActionsType <> 4)
+    WHERE GrantType <> 5 OR GrantName IS NULL OR GrantNameType <> 1 OR (ActionsType IS NOT NULL AND ActionsType <> 4)
     ORDER BY NodePath;
     IF @loc IS NOT NULL
     BEGIN
@@ -484,6 +500,7 @@ BEGIN TRY
         ActType INT NOT NULL,
         ActValue NVARCHAR(MAX) NULL,
         ActName NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        NameType INT NULL,
         OverridesType INT NULL,
         OverridesJson NVARCHAR(MAX) NULL,
         OverridesCount INT NOT NULL DEFAULT 0,
@@ -499,11 +516,15 @@ BEGIN TRY
 
     UPDATE a
     SET ActName = JSON_VALUE(a.ActValue, N'$.name'),
+        NameType = x.NameType,
         OverridesType = x.OverridesType,
         OverridesJson = x.OverridesJson
     FROM #Actions a
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[type] END) AS NameType,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategyOverrides')
                 THEN o.[type] END) AS OverridesType,
@@ -515,7 +536,7 @@ BEGIN TRY
     WHERE a.ActType = 5;
 
     SELECT TOP (1) @loc = NodePath FROM #Actions
-    WHERE ActType <> 5 OR ActName IS NULL OR (OverridesType IS NOT NULL AND OverridesType <> 4)
+    WHERE ActType <> 5 OR ActName IS NULL OR NameType <> 1 OR (OverridesType IS NOT NULL AND OverridesType <> 4)
     ORDER BY NodePath;
     IF @loc IS NOT NULL
     BEGIN
@@ -527,7 +548,11 @@ BEGIN TRY
     SET OverridesCount = (SELECT COUNT(*) FROM OPENJSON(a.OverridesJson)),
         OverridesInvalid = (
             SELECT COUNT(*) FROM OPENJSON(a.OverridesJson) s
-            WHERE s.[type] <> 5 OR JSON_VALUE(s.[value], N'$.name') IS NULL
+            WHERE s.[type] <> 5 OR NOT EXISTS (
+                SELECT 1 FROM OPENJSON(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END) o
+                WHERE o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                  AND DATALENGTH(o.[key]) = DATALENGTH(N'name') AND o.[type] = 1
+            )
         ),
         FirstOverride = (
             SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(a.OverridesJson) s
@@ -566,126 +591,130 @@ BEGIN TRY
 
     SET @patched = @doc;
 
-    -- The domain defaults for the two required actions must each be exactly NamespaceBased.
-    DECLARE @requiredAction NVARCHAR(20);
-    DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
-    OPEN required_actions;
-    FETCH NEXT FROM required_actions INTO @requiredAction;
-    WHILE @@FETCH_STATUS = 0
+    -- Only a root domain is patched; a custom placement is validated as it stands.
+    IF @placement = N'root'
     BEGIN
-        IF (SELECT COUNT(*) FROM #DefActs d
-            WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-              AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
-           OR NOT EXISTS (
-                SELECT 1 FROM #DefActs d
-                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
-                  AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
-                  AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
-           )
-        BEGIN
-            SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
-            THROW 50000, @msg, 1;
-        END;
-
+        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+        DECLARE @requiredAction NVARCHAR(20);
+        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
+        OPEN required_actions;
         FETCH NEXT FROM required_actions INTO @requiredAction;
-    END;
-    CLOSE required_actions;
-    DEALLOCATE required_actions;
-
-    DECLARE @readerIndex INT;
-    DECLARE @domainClaimSetsType INT;
-    DECLARE @readerActionsType INT;
-    DECLARE @hasRead BIT = 0;
-    DECLARE @hasReadChanges BIT = 0;
-    DECLARE @readerPath NVARCHAR(400);
-    DECLARE @assignment NVARCHAR(MAX);
-
-    SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
-    SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
-
-    IF @readerIndex IS NOT NULL
-    BEGIN
-        SELECT TOP (1) @detail = a.ActName
-        FROM #Actions a
-        WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
-          AND NOT (
-                (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
-                OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
-            )
-        ORDER BY a.ActIdx;
-        IF @detail IS NOT NULL
+        WHILE @@FETCH_STATUS = 0
         BEGIN
-            SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N')');
-            THROW 50000, @msg, 1;
-        END;
-
-        SELECT TOP (1) @detail = a.ActName
-        FROM #Actions a
-        WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
-        ORDER BY a.ActIdx;
-        IF @detail IS NOT NULL
-        BEGIN
-            SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
-            THROW 50000, @msg, 1;
-        END;
-
-        IF EXISTS (
-            SELECT 1 FROM #Actions
-            WHERE NodePath = @dp AND GrantIdx = @readerIndex
-              AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
-        )
-            SET @hasRead = 1;
-        IF EXISTS (
-            SELECT 1 FROM #Actions
-            WHERE NodePath = @dp AND GrantIdx = @readerIndex
-              AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
-        )
-            SET @hasReadChanges = 1;
-
-        SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
-
-        IF @hasRead = 0 OR @hasReadChanges = 0
-        BEGIN
-            SET @changed = 1;
-            IF @readerActionsType IS NULL
-                SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'),
-                    JSON_QUERY(N'[{"name":"Read"},{"name":"ReadChanges"}]'));
-            ELSE
+            IF (SELECT COUNT(*) FROM #DefActs d
+                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
+               OR NOT EXISTS (
+                    SELECT 1 FROM #DefActs d
+                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
+                      AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
+                      AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
+               )
             BEGIN
-                IF @hasRead = 0
-                    SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
-                        JSON_QUERY(N'{"name":"Read"}'));
-                IF @hasReadChanges = 0
-                    SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
-                        JSON_QUERY(N'{"name":"ReadChanges"}'));
+                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
+                THROW 50000, @msg, 1;
             END;
 
-            -- The same completion, as the effective policy check below will see it.
-            IF @hasRead = 0
-                INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                VALUES (@dp, @readerIndex, 1000, 5, N'Read');
-            IF @hasReadChanges = 0
-                INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
+            FETCH NEXT FROM required_actions INTO @requiredAction;
         END;
-    END;
-    ELSE
-    BEGIN
-        SET @changed = 1;
-        SET @assignment = JSON_MODIFY(
-            N'{"name":"","actions":[{"name":"Read"},{"name":"ReadChanges"}]}', N'$.name', @readerName);
+        CLOSE required_actions;
+        DEALLOCATE required_actions;
 
-        IF @domainClaimSetsType IS NULL
-            SET @patched = JSON_MODIFY(@patched, CONCAT(@dp, N'.claimSets'),
-                JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+        DECLARE @readerIndex INT;
+        DECLARE @domainClaimSetsType INT;
+        DECLARE @readerActionsType INT;
+        DECLARE @hasRead BIT = 0;
+        DECLARE @hasReadChanges BIT = 0;
+        DECLARE @readerPath NVARCHAR(400);
+        DECLARE @assignment NVARCHAR(MAX);
+
+        SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
+        SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
+
+        IF @readerIndex IS NOT NULL
+        BEGIN
+            SELECT TOP (1) @detail = a.ActName
+            FROM #Actions a
+            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
+              AND NOT (
+                    (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
+                    OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
+                )
+            ORDER BY a.ActIdx;
+            IF @detail IS NOT NULL
+            BEGIN
+                SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            SELECT TOP (1) @detail = a.ActName
+            FROM #Actions a
+            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
+            ORDER BY a.ActIdx;
+            IF @detail IS NOT NULL
+            BEGIN
+                SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            IF EXISTS (
+                SELECT 1 FROM #Actions
+                WHERE NodePath = @dp AND GrantIdx = @readerIndex
+                  AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
+            )
+                SET @hasRead = 1;
+            IF EXISTS (
+                SELECT 1 FROM #Actions
+                WHERE NodePath = @dp AND GrantIdx = @readerIndex
+                  AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
+            )
+                SET @hasReadChanges = 1;
+
+            SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
+
+            IF @hasRead = 0 OR @hasReadChanges = 0
+            BEGIN
+                SET @changed = 1;
+                IF @readerActionsType IS NULL
+                    SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'),
+                        JSON_QUERY(N'[{"name":"Read"},{"name":"ReadChanges"}]'));
+                ELSE
+                BEGIN
+                    IF @hasRead = 0
+                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                            JSON_QUERY(N'{"name":"Read"}'));
+                    IF @hasReadChanges = 0
+                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                            JSON_QUERY(N'{"name":"ReadChanges"}'));
+                END;
+
+                -- The same completion, as the effective policy check below will see it.
+                IF @hasRead = 0
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                    VALUES (@dp, @readerIndex, 1000, 5, N'Read');
+                IF @hasReadChanges = 0
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                    VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
+            END;
+        END;
         ELSE
-            SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @dp, N'.claimSets'), JSON_QUERY(@assignment));
+        BEGIN
+            SET @changed = 1;
+            SET @assignment = JSON_MODIFY(
+                N'{"name":"","actions":[{"name":"Read"},{"name":"ReadChanges"}]}', N'$.name', @readerName);
 
-        INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
-        VALUES (@dp, -1, 5, @readerName, 4, 1);
-        INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-        VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
+            IF @domainClaimSetsType IS NULL
+                SET @patched = JSON_MODIFY(@patched, CONCAT(@dp, N'.claimSets'),
+                    JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+            ELSE
+                SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @dp, N'.claimSets'), JSON_QUERY(@assignment));
+
+            INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
+            VALUES (@dp, -1, 5, @readerName, 4, 1);
+            INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+            VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
+        END;
     END;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:

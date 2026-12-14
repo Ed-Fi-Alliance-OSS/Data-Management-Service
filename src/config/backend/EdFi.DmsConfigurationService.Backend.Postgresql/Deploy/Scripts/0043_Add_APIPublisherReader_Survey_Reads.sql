@@ -10,16 +10,19 @@
 -- catalog keeps its stored hierarchy; this script patches that one stored hierarchy in place.
 --
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
---   * A populated catalog without the survey domain or Reader catalog identity is not applicable
---     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
---     domain, either at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2).
+--   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
+--     domain or without the Reader catalog identity is not applicable and is left unchanged with a
+--     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
+--     directly under relationshipBasedData (DS 5.2) or at a custom placement.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
---   * For a root domain, the resulting effective Reader policy of every domain leaf and every
---     shipped survey resource (including custom placements) must be
+--   * Custom placement: nothing is patched; the existing policy must already pass the check below.
+--   * For a root or custom domain, the resulting effective Reader policy of every domain leaf and
+--     every shipped survey resource that exists (including custom placements; an omitted resource
+--     is not an error) must be
 --     exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union and
 --     nearest-default rules. Any other state is a conflict: the script raises an exception naming a
 --     stable reason and the JSON location, writes nothing and is not journaled.
@@ -81,7 +84,6 @@ DECLARE
     reader_name text;
     reader_rows bigint;
     domain_rows bigint;
-    resource_rows bigint;
     domain_path text[];
     domain_node jsonb;
     placement text;
@@ -110,8 +112,11 @@ BEGIN
         RETURN;
     END IF;
 
+    -- CMS starts without a stored hierarchy (authorization metadata answers 404 until one is
+    -- loaded), so a populated catalog without one has no survey policy to migrate.
     IF hierarchy_rows = 0 THEN
-        RAISE EXCEPTION '%: hierarchy-missing (a populated catalog has no stored claims hierarchy)', c_script;
+        RAISE NOTICE '%: hierarchy-missing; no stored claims hierarchy to migrate, catalog unchanged.', c_script;
+        RETURN;
     END IF;
     IF hierarchy_rows > 1 THEN
         RAISE EXCEPTION '%: multiple-hierarchies (% stored claims hierarchies)', c_script, hierarchy_rows;
@@ -124,7 +129,8 @@ BEGIN
         RAISE EXCEPTION '%: hierarchy-not-array (hierarchy %, location root)', c_script, hierarchy_id;
     END IF;
     IF jsonb_array_length(doc) = 0 THEN
-        RAISE EXCEPTION '%: hierarchy-empty (hierarchy %, location root)', c_script, hierarchy_id;
+        RAISE NOTICE '%: hierarchy-empty; no claims to migrate, catalog unchanged.', c_script;
+        RETURN;
     END IF;
 
     DROP TABLE IF EXISTS pg_temp."dms1677_nodes";
@@ -188,7 +194,8 @@ BEGIN
       AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
     loc := domain_path::text;
 
-    -- Placement: the DS 6.1 root, or directly beneath a root relationshipBasedData (DS 5.2).
+    -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
+    -- custom placement whose existing policy is validated but never changed.
     IF cardinality(domain_path) = 1 THEN
         placement := 'root';
     ELSIF cardinality(domain_path) = 3 AND EXISTS (
@@ -199,7 +206,7 @@ BEGIN
     ) THEN
         placement := 'nested';
     ELSE
-        RAISE EXCEPTION '%: survey-domain-placement (hierarchy %, location %)', c_script, hierarchy_id, loc;
+        placement := 'custom';
     END IF;
 
     IF placement = 'nested' THEN
@@ -208,32 +215,26 @@ BEGIN
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
-    IF reader_rows > 1 THEN
+    IF placement = 'root' AND reader_rows > 1 THEN
         RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
     END IF;
 
-    -- An applicable catalog must expose every shipped survey resource exactly once. Otherwise a
-    -- successful root patch could still leave a route unavailable or its metadata ambiguous.
-    FOREACH expected_name IN ARRAY c_resources LOOP
-        SELECT count(*) INTO resource_rows FROM pg_temp."dms1677_nodes" n
-        WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-          AND upper((n.node ->> 'name') COLLATE "C") = upper(expected_name COLLATE "C");
-        IF resource_rows <> 1 THEN
-            RAISE EXCEPTION '%: survey-resource-count (hierarchy %, location root, expected resource %, matches %)',
-                c_script, hierarchy_id, expected_name, resource_rows;
-        END IF;
-    END LOOP;
-
-    -- Validate every domain leaf and every shipped survey resource, even when a custom
-    -- hierarchy places it elsewhere. Its ancestors supply grants and defaults to the resolver.
+    -- Validate every domain leaf and every shipped survey resource that exists, even when a custom
+    -- hierarchy places it elsewhere; an intentionally omitted resource is left alone. DMS matches
+    -- resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce, so a name is also
+    -- treated as a match when it equals a survey resource once non-ASCII characters are dropped
+    -- (ignorable characters) and the long s and Kelvin sign are folded to s and k. That can only
+    -- over-select, so it never hides a claim that DMS would apply. Ancestors supply grants and
+    -- defaults to the resolver.
     DROP TABLE IF EXISTS pg_temp."dms1677_targets";
     CREATE TEMP TABLE "dms1677_targets" ON COMMIT DROP AS
     SELECT n.path FROM pg_temp."dms1677_nodes" n
     WHERE (n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0)
-       OR (((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-           AND upper((n.node ->> 'name') COLLATE "C") IN (
-               SELECT upper(r COLLATE "C") FROM unnest(c_resources) r
-           ));
+       OR upper(regexp_replace(
+              replace(replace(n.node ->> 'name', chr(383), 's'), chr(8490), 'k'),
+              '[^ -~]', '', 'g') COLLATE "C") IN (
+              SELECT upper(r COLLATE "C") FROM unnest(c_resources) r
+          );
 
     SELECT t.path::text INTO loc FROM pg_temp."dms1677_targets" t
     JOIN pg_temp."dms1677_nodes" n ON n.path = t.path
@@ -349,76 +350,79 @@ BEGIN
 
     patched := doc;
 
-    -- The domain defaults for the two required actions must each be exactly NamespaceBased.
-    FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
-        IF (
-            SELECT count(*) FROM jsonb_array_elements(
-                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-            WHERE a.value ->> 'name' = expected_name
-        ) <> 1 OR NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements(
-                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-            WHERE a.value ->> 'name' = expected_name
-              AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
-              AND jsonb_array_length(a.value -> 'authorizationStrategies') = 1
-              AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
-        ) THEN
-            RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
-                c_script, hierarchy_id, loc, expected_name;
-        END IF;
-    END LOOP;
-
-    -- The existing Reader assignment, if any.
-    SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
-    FROM jsonb_array_elements(
-        CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END
-    ) WITH ORDINALITY g(value, o)
-    WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-      AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
-
-    IF FOUND THEN
-        IF reader_actions IS NULL THEN
-            reader_actions := '[]'::jsonb;
-        END IF;
-
-        FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
-            IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
-                RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
-                    c_script, hierarchy_id, loc;
-            END IF;
-            IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
-               AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
-                RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
-                    c_script, hierarchy_id, loc, act.value ->> 'name';
+    -- Only a root domain is patched; a custom placement is validated as it stands.
+    IF placement = 'root' THEN
+        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+        FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
+            IF (
+                SELECT count(*) FROM jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+                WHERE a.value ->> 'name' = expected_name
+            ) <> 1 OR NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+                WHERE a.value ->> 'name' = expected_name
+                  AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
+                  AND jsonb_array_length(a.value -> 'authorizationStrategies') = 1
+                  AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
+            ) THEN
+                RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, loc, expected_name;
             END IF;
         END LOOP;
 
-        SELECT COALESCE(jsonb_agg(jsonb_build_object('name', r.name) ORDER BY r.ord), '[]'::jsonb)
-        INTO missing
-        FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
-        WHERE NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
-        );
+        -- The existing Reader assignment, if any.
+        SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
+        FROM jsonb_array_elements(
+            CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END
+        ) WITH ORDINALITY g(value, o)
+        WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+          AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
 
-        IF jsonb_array_length(missing) > 0 THEN
+        IF FOUND THEN
+            IF reader_actions IS NULL THEN
+                reader_actions := '[]'::jsonb;
+            END IF;
+
+            FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
+                IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
+                    RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
+                        c_script, hierarchy_id, loc;
+                END IF;
+                IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
+                   AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
+                    RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
+                        c_script, hierarchy_id, loc, act.value ->> 'name';
+                END IF;
+            END LOOP;
+
+            SELECT COALESCE(jsonb_agg(jsonb_build_object('name', r.name) ORDER BY r.ord), '[]'::jsonb)
+            INTO missing
+            FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
+            );
+
+            IF jsonb_array_length(missing) > 0 THEN
+                patched := jsonb_set(
+                    doc,
+                    domain_path || 'claimSets'::text || reader_index::text || 'actions'::text,
+                    reader_actions || missing
+                );
+            END IF;
+        ELSE
             patched := jsonb_set(
                 doc,
-                domain_path || 'claimSets'::text || reader_index::text || 'actions'::text,
-                reader_actions || missing
+                domain_path || 'claimSets'::text,
+                (CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END)
+                || jsonb_build_array(jsonb_build_object(
+                    'name', reader_name,
+                    'actions', '[{"name":"Read"},{"name":"ReadChanges"}]'::jsonb
+                ))
             );
         END IF;
-    ELSE
-        patched := jsonb_set(
-            doc,
-            domain_path || 'claimSets'::text,
-            (CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END)
-            || jsonb_build_array(jsonb_build_object(
-                'name', reader_name,
-                'actions', '[{"name":"Read"},{"name":"ReadChanges"}]'::jsonb
-            ))
-        );
     END IF;
 
     TRUNCATE pg_temp."dms1677_nodes";

@@ -188,18 +188,84 @@ public static class PublisherReaderSurveyPolicy
                 "malformed-policy"
             ),
             new(
-                "survey_resource_missing",
-                roots =>
-                {
-                    JsonObject resource = Claim(roots, Leaf("survey"));
-                    resource.Parent!.AsArray().Remove(resource);
-                },
-                "survey-resource-count"
+                "survey_resource_duplicated_without_a_grant",
+                roots => roots.Add(Claim(roots, Leaf("survey")).DeepClone()),
+                "reader-leaf-not-granted"
             ),
             new(
-                "survey_resource_duplicated",
-                roots => roots.Add(Claim(roots, Leaf("survey")).DeepClone()),
-                "survey-resource-count"
+                "survey_resource_long_s_alias_without_a_grant",
+                roots => roots.Add(new JsonObject { ["name"] = Leaf("\u017Furvey") }),
+                "reader-leaf-not-granted"
+            ),
+            new(
+                "survey_resource_ignorable_character_alias_without_a_grant",
+                roots => roots.Add(new JsonObject { ["name"] = Leaf("sur\u200Bvey") }),
+                "reader-leaf-not-granted"
+            ),
+            new(
+                "numeric_default_action_name",
+                roots =>
+                    Domain(roots)["defaultAuthorization"] = new JsonObject
+                    {
+                        ["actions"] = new JsonArray(new JsonObject { ["name"] = 5 }),
+                    },
+                "malformed-policy"
+            ),
+            new(
+                "numeric_default_strategy_name",
+                roots =>
+                    Domain(roots)["defaultAuthorization"] = new JsonObject
+                    {
+                        ["actions"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["name"] = "Read",
+                                ["authorizationStrategies"] = new JsonArray(new JsonObject { ["name"] = 5 }),
+                            }
+                        ),
+                    },
+                "malformed-policy"
+            ),
+            new(
+                "numeric_claim_set_grant_name",
+                roots =>
+                    ClaimSetsOf(Claim(roots, Leaf("survey")))
+                        .Add(new JsonObject { ["name"] = 5, ["actions"] = new JsonArray() }),
+                "malformed-policy"
+            ),
+            new(
+                "numeric_grant_action_name",
+                roots =>
+                    ClaimSetsOf(Claim(roots, Leaf("survey")))
+                        .Add(
+                            new JsonObject
+                            {
+                                ["name"] = "Other",
+                                ["actions"] = new JsonArray(new JsonObject { ["name"] = 5 }),
+                            }
+                        ),
+                "malformed-policy"
+            ),
+            new(
+                "numeric_override_name",
+                roots =>
+                    ClaimSetsOf(Claim(roots, Leaf("survey")))
+                        .Add(
+                            new JsonObject
+                            {
+                                ["name"] = "Other",
+                                ["actions"] = new JsonArray(
+                                    new JsonObject
+                                    {
+                                        ["name"] = "Read",
+                                        ["authorizationStrategyOverrides"] = new JsonArray(
+                                            new JsonObject { ["name"] = 5 }
+                                        ),
+                                    }
+                                ),
+                            }
+                        ),
+                "malformed-policy"
             ),
             new(
                 "survey_resource_not_a_leaf",
@@ -281,7 +347,7 @@ public static class PublisherReaderSurveyPolicy
                     JsonObject host = Claim(roots, Leaf("student"));
                     host["claims"] = new JsonArray(domain);
                 },
-                "survey-domain-placement"
+                "reader-leaf-not-granted"
             ),
             new("claimSets_is_null", roots => Domain(roots)["claimSets"] = null, "malformed-policy"),
             new(

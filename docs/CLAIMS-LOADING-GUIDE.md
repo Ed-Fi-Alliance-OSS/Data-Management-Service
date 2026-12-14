@@ -377,17 +377,18 @@ success body.
 
 ### Get Current Claims
 
-Retrieve the configured claims source document:
+Retrieve the claims document held by the serving Configuration Service process:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims
 ```
 
-Returns the provider's full Claims.json source document, along with an `X-Reload-Id` response header
-identifying its load. This is the only endpoint that sets that header. The body has the format the
-upload endpoint accepts, but it can differ from the persisted hierarchy after database migrations or
-claim-management edits. Use `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader` to
+Returns the full Claims.json document that process currently holds, along with an `X-Reload-Id`
+response header identifying its load. This is the only endpoint that sets that header. A successful
+upload replaces that document, so it can differ from the configured claims source. It can also differ
+from the persisted hierarchy after database migrations or claim-management edits. The body has the
+format the upload endpoint accepts. Use `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader` to
 verify the Reader's effective persisted grants; this endpoint lists resource leaves rather than domains.
 
 ### Round-Trip: Download and Re-Upload
@@ -397,7 +398,7 @@ uploading, reconcile the source with any persisted policy corrections: uploading
 remove migrated grants, including the Reader survey grant described below.
 
 ```bash
-# Download the configured claims source
+# Download the claims document held by the serving process
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims > claims.json
 
@@ -756,19 +757,23 @@ The embedded DS 6.1 claims grant the shipped `EdFiAPIPublisherReader` claim set 
 overrides. The domain's `NamespaceBased` defaults therefore apply to all nine survey resources, so
 the Reader can read them and their changes only inside its namespaces, and still cannot create,
 update or delete. DS 5.2 is unchanged: its survey domain is nested under `relationshipBasedData`,
-from which the Reader already inherits `Read` and `ReadChanges`.
+from which the Reader already inherits `Read` and `ReadChanges`, and it exposes eight survey leaves
+(the two person-target associations are `tpdm` claims).
 
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
 adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
 A non-empty Reader override directly on the root survey domain stops deployment, even one that
 specifies `NamespaceBased`; overrides on descendant claims are accepted when the Reader's effective
-policy for each leaf is still exactly `NamespaceBased`. All nine shipped survey resource claims must occur once as leaves and are
-checked even if a custom hierarchy places them outside `surveyDomain`; the upgrade stops if their
-effective Reader policy is missing, grants writes, or uses incompatible strategies. It does not move
-resources or add grants outside the root survey domain.
-Empty catalogs use the configured source on first load. Catalogs without the survey domain or Reader
-identity, and DS 5.2 nested survey domains, are left unchanged with a diagnostic.
+policy for each leaf is still exactly `NamespaceBased`. Every shipped survey resource claim that
+exists must be a leaf and is checked even if a custom hierarchy places it outside `surveyDomain`; the
+upgrade stops if its effective Reader policy is missing, grants writes, or uses incompatible
+strategies. A resource a custom catalog intentionally omits is left omitted. A survey domain placed
+under a custom parent is never changed; it is accepted only when its effective Reader policy already
+passes that check. The upgrade does not move resources or add grants outside the root survey domain.
+Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
+empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
+domains, are left unchanged with a diagnostic.
 
 Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
 The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or
@@ -790,10 +795,13 @@ one-time upgrade does not run again (its journal entry exists). A Filesystem or 
 that predates this change removes the Reader's survey grant when applied. Update it to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
 starts from the corrected embedded base, subject to its custom fragments. `GET /management/current-claims`
-returns the provider's source document and may predate the database correction. Verify the persisted
-Reader policy with `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`: all nine shipped
-survey leaves should have exactly `Read` and `ReadChanges`, each with `NamespaceBased` authorization.
-Reconcile any downloaded source before uploading it; a database upgrade does not update that source.
+returns the document held by the serving process, which may predate the database correction or differ
+from the configured source after an upload. Verify the persisted Reader policy with
+`GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. On DS 6.1, all nine shipped
+survey leaves should have exactly `Read` and `ReadChanges`, each with `NamespaceBased` authorization,
+granted directly on the survey domain. On DS 5.2 the same two actions are inherited from
+`relationshipBasedData` and the eight survey leaves keep that inherited policy.
+Reconcile any downloaded document before uploading it; a database upgrade does not update it.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data
 Management Service caches it per process and tenant. A changed Reader policy takes effect when that

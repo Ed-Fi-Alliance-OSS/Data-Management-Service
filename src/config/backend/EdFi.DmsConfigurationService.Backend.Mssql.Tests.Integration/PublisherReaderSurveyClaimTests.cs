@@ -807,6 +807,125 @@ public class Given_PublisherReaderSurvey_a_nonapplicable_catalog
     }
 }
 
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_populated_catalog_without_a_survey_policy
+{
+    [TestCase("missing")]
+    [TestCase("empty")]
+    public async Task It_leaves_the_catalog_unchanged_and_journals_once(string hierarchyState)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.ExecuteAsync(
+                hierarchyState == "missing"
+                    ? """DELETE FROM dmscs.ClaimsHierarchy;"""
+                    : """UPDATE dmscs.ClaimsHierarchy SET Hierarchy = N'[]';"""
+            );
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_compatible_custom_catalog
+{
+    [Test]
+    public async Task It_keeps_an_intentionally_omitted_survey_resource_omitted()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            string omitted = Leaves("6.1")[0];
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject resource = Claim(roots, omitted);
+                resource.Parent!.AsArray().Remove(resource);
+            });
+            JsonArray before = await catalog.RootsAsync();
+            SurveyCatalog.State stateBefore = await catalog.SnapshotAsync();
+
+            catalog.DeployOk();
+
+            JsonArray after = await catalog.RootsAsync();
+            JsonNode.DeepEquals(WithoutReader(after), before).Should().BeTrue();
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            reader.Should().NotContainKey(omitted);
+            foreach (string resource in Leaves("6.1").Where(l => l != omitted))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);
+            }
+            (await catalog.SnapshotAsync())
+                .Journal.Should()
+                .Equal(stateBefore.Journal.Append(SurveyCatalog.ScriptName));
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_keeps_a_domain_under_a_custom_parent_that_retains_the_Reader_policy()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                roots.Remove(domain);
+                roots.Add(
+                    new JsonObject
+                    {
+                        ["name"] = "http://example.org/identity/claims/custom/container",
+                        ["claims"] = new JsonArray(domain),
+                    }
+                );
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);
+            }
+
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
 internal sealed record SurveyConflictCase(
     string Name,
     string Standard,
@@ -943,21 +1062,6 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                         """INSERT INTO dmscs.ClaimsHierarchy (Hierarchy) VALUES (N'[]');"""
                     ),
                 "multiple-hierarchies"
-            ),
-            new SurveyConflictCase(
-                "no_hierarchy_in_a_populated_catalog",
-                "6.1",
-                true,
-                async catalog => await catalog.ExecuteAsync("""DELETE FROM dmscs.ClaimsHierarchy;"""),
-                "hierarchy-missing"
-            ),
-            new SurveyConflictCase(
-                "empty_hierarchy_array_in_a_populated_catalog",
-                "6.1",
-                true,
-                async catalog =>
-                    await catalog.ExecuteAsync("""UPDATE dmscs.ClaimsHierarchy SET Hierarchy = N'[]';"""),
-                "hierarchy-empty"
             ),
             new SurveyConflictCase(
                 "hierarchy_is_not_json",
