@@ -655,8 +655,9 @@ function Get-HoldNote {
 
     $holdNote = @{}
     foreach ($package in @(Get-HeldPackage -Package $Package -RepositoryVariables $RepositoryVariables)) {
-        $note = "publication held until $($package.PublicationHold -join ' and ') are 'true'"
-        foreach ($item in $package.Name, "$($package.Name).Attestation", $package.Sbom, $package.Provenance) {
+        $verb = if (@($package.PublicationHold).Count -eq 1) { 'is' } else { 'are' }
+        $note = "publication held until $($package.PublicationHold -join ' and ') $verb 'true'"
+        foreach ($item in $package.Name, $package.Sbom, $package.Provenance) {
             if ($item) { $holdNote[$item] = $note }
         }
     }
@@ -681,8 +682,7 @@ function Add-HoldNote {
 function Test-ManifestPackageFeed {
     <#
     .SYNOPSIS
-        Returns the Feed rows for every manifest package, and each attestation companion the
-        manifest requires, in one view of the feed.
+        Returns the Feed rows for every manifest package in one view of the feed.
     .DESCRIPTION
         A package whose expected version cannot be derived has a failed row of its own and the
         others are still checked. A failed row of a held package names the hold.
@@ -702,9 +702,6 @@ function Test-ManifestPackageFeed {
         try {
             $version = [string] (& $GetPackageVersion $package $ReleaseVersion)
             [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
-            if ($package.AttestationCompanion -ceq 'Required') {
-                [pscustomobject]@{ Name = "$($package.Name).Attestation"; Version = $version; Error = $null }
-            }
         }
         catch {
             [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
@@ -723,9 +720,7 @@ function Invoke-ReleaseReadiness {
     .SYNOPSIS
         Runs every readiness check for a release tag and returns the result rows.
     .DESCRIPTION
-        Reads what the release produces from Get-ReleaseManifest. A package whose manifest entry
-        requires an attestation companion is expected on the feed together with its .Attestation
-        companion package at the same version, because its promotion refuses to run without it.
+        Reads what the release produces from Get-ReleaseManifest.
 
         A package whose publication is held under RepositoryVariables is expected like any other,
         because the flip promotes it whether or not the hold is still on. Its failed feed and asset
@@ -816,9 +811,8 @@ function Invoke-ReleaseOutcome {
     .DESCRIPTION
         The counterpart of Invoke-ReleaseReadiness for the end of a release. The image X.Y.Z, and X.Y
         while this is the newest full release of its line, must point at the digest of the
-        pre-release image they were promoted from, and every manifest package, with each attestation
-        companion the manifest requires, must be in the feed's Release view at the version it is
-        promoted at.
+        pre-release image they were promoted from, and every manifest package must be in the feed's
+        Release view at the version it is promoted at.
 
         A package whose publication is held under RepositoryVariables is expected like any other,
         exactly as in Invoke-ReleaseReadiness, so the two never disagree about the same release.

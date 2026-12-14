@@ -91,7 +91,7 @@ jobs:
       # promoted at comes from the manifest too: the release tag for the app packages, the SDKs and
       # the templates; the tag's major and minor with the committed patch for the tool; and for each
       # contract the version its own source declares, which deliberately does not move with the
-      # release. A template is promoted after its attestation companion when the feed has one.
+      # release. A template is promoted alone.
       # Every other package has three outcomes: already in the Release view is a no-op; on the feed
       # (its Local view, where every pushed version lives) but not yet released is promoted; and
       # absent from both fails rather than reporting success for a version that is not on the feed
@@ -327,7 +327,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
           MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
-          TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
         run: |
           # A hold is released only by the variables the manifest names, so they are passed as read.
           $parameters = @{
@@ -335,7 +334,6 @@ jobs:
             SourceRoot          = '.'
             RepositoryVariables = @{
               MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED
-              TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
             }
           }
           # Without a variable, the script checks its own default image or feed. The promotion above

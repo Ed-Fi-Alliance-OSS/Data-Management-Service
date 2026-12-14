@@ -15,8 +15,7 @@
 # release tag or a release event, every job that attaches a release asset or holds the feed token,
 # and every package and image promotion in on-release.yml, so a new workflow, publishing job or
 # promotion cannot sit outside the comparison. It also runs the steps that decide what the manifest
-# records: the promotion step, for the packages it promotes, the version of each and whether a
-# template needs its attestation companion; the steps that create the pre-releases; and the steps
+# records: the promotion step, for the packages it promotes and the version of each; the steps that create the pre-releases; and the steps
 # that name the images the flip retags. The workflows are read from the repository the test file
 # sits in, so a copy of the tree can be edited and tested without touching the real one.
 
@@ -352,37 +351,27 @@ Describe 'Get-ReleaseManifest' {
         }
     }
 
-    Context 'template attestation and the first-publication hold' {
+    Context 'the first-publication hold' {
         It 'gives every package entry exactly the documented properties' {
             foreach ($entry in $script:manifest.Packages) {
                 ($entry.PSObject.Properties.Name -join ',') |
-                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion,AttestationCompanion,PublicationHold'
+                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion,PublicationHold'
             }
         }
 
-        It 'requires an attestation companion of each SQL Server template and allows one for each PostgreSQL template' {
-            $templates = @($script:manifest.Packages | Where-Object Kind -eq 'Template')
-            foreach ($entry in $templates | Where-Object Name -like '*.PostgreSql.*') {
-                $entry.AttestationCompanion | Should -BeExactly 'Optional'
-            }
-            foreach ($entry in $templates | Where-Object Name -like '*.MsSql.*') {
-                $entry.AttestationCompanion | Should -BeExactly 'Required'
+        It 'has no companion property on any package entry' {
+            foreach ($entry in $script:manifest.Packages) {
+                @($entry.PSObject.Properties.Name | Where-Object { $_ -like '*Companion*' }) | Should -HaveCount 0 -Because "$($entry.Name) has no companion package"
             }
         }
 
-        It 'gives no non-template package an attestation companion' {
-            foreach ($entry in $script:manifest.Packages | Where-Object Kind -ne 'Template') {
-                $entry.AttestationCompanion | Should -BeExactly 'None'
-            }
-        }
-
-        It 'holds exactly the SQL Server templates, and so exactly their assets, behind the two variables' {
+        It 'holds exactly the SQL Server templates, and so exactly their assets, behind MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED alone' {
             $held = @($script:manifest.Packages | Where-Object { @($_.PublicationHold).Count -gt 0 })
             $sqlServerTemplates = @($script:manifest.Packages | Where-Object Name -like '*.Template.MsSql.*' | ForEach-Object Name)
             $sqlServerTemplates | Should -Not -BeNullOrEmpty
             @($held.Name | Sort-Object) | Should -Be @($sqlServerTemplates | Sort-Object)
             foreach ($entry in $held) {
-                @($entry.PublicationHold) | Should -Be @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED', 'TEMPLATE_ATTESTATION_SIGNING_ENABLED')
+                @($entry.PublicationHold) | Should -Be @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED')
             }
             $heldAssets = @($held | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ })
             $heldAssets | Should -Not -BeNullOrEmpty
@@ -560,35 +549,6 @@ Describe 'The manifest and the workflows' {
                 $job = Get-WorkflowJobText -Workflow $Workflow -Id $id
                 if ($job -match '(?m)^      AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: \$\{\{ secrets\.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN \}\}[ \t]*$') { $job }
             }
-        }
-
-        # Runs a template promotion step in a child process, with the feed answering the probe for
-        # the attestation companion with ProbeStatus and Invoke-Promote recording what it would
-        # promote.
-        function Invoke-TemplatePromotion {
-            param([string] $Script, [string] $Engine, [int] $ProbeStatus)
-            $id = [guid]::NewGuid().ToString('N')
-            $capture = Join-Path $TestDrive "template-$id.txt"
-            $step = Join-Path $TestDrive "template-$id.ps1"
-            $driver = Join-Path $TestDrive "template-$id-driver.ps1"
-            Set-Content -LiteralPath $capture -Value $null
-            Set-Content -LiteralPath $step -Value $Script
-            Set-Content -LiteralPath $driver -Value @"
-`$ErrorActionPreference = 'Stop'
-`$env:RELEASE_REF = 'v8.1.0'
-`$env:DATABASE_ENGINE = '$Engine'
-`$env:ARTIFACTS_USERNAME = 'user'
-`$env:ARTIFACTS_API_KEY = 'key'
-function Save-Probe { param(`$Uri, `$Method, `$Credential, [switch] `$SkipHttpErrorCheck) [pscustomobject]@{ StatusCode = $ProbeStatus } }
-function Save-Promote { param(`$PackagesURL, `$Username, `$ViewId, `$ReleaseRef, `$Password, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value `$PackageName }
-Set-Alias -Name Invoke-WebRequest -Value Save-Probe -Scope Global
-Set-Alias -Name Invoke-Promote -Value Save-Promote -Scope Global
-Set-Location -LiteralPath '$($script:repoRoot)'
-& { . '$step' }
-"@
-            & pwsh -NoProfile -File $driver *> $null
-            $exitCode = $LASTEXITCODE
-            return @{ ExitCode = $exitCode; Promoted = @(Get-Content -LiteralPath $capture | Where-Object { $_ }) }
         }
 
         function Get-ManifestLeg {
@@ -896,26 +856,6 @@ jobs: {}
             }
         }
 
-        # Promotion is decided by the manifest alone: the step of on-release.yml hands each template
-        # the rule of its entry (proved in 'on-release.yml promotion'), and the template promotion
-        # refuses or allows a missing companion by that rule. What ties the rule to the build is
-        # the engine the producer passes to its reusable workflow, which decides whether a
-        # companion is built at all.
-        It 'gives the templates of <Workflow> the companion rule of the engine they are built for' -ForEach @($script:producers | Where-Object { $_.Reusable -ne 'build-sdk-package.yml' }) {
-            $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
-            $publishing | Should -HaveCount 1
-            $engine = [regex]::Match($publishing[0], '(?m)^      database_engine:[ \t]*(\S+)[ \t]*$')
-            $engine.Success | Should -BeTrue -Because "$Workflow must pass its database engine to $Reusable"
-
-            # Every leg of a workflow is built for the same engine, so carries the same rule.
-            $packages = @($script:manifest.Packages | Where-Object Producer -ceq $Workflow)
-            $packages | Should -Not -BeNullOrEmpty
-            $expected = if ($engine.Groups[1].Value -ceq 'mssql') { 'Required' } else { 'Optional' }
-            foreach ($package in $packages) {
-                $package.AttestationCompanion | Should -BeExactly $expected -Because "$($package.Name) is built for $($engine.Groups[1].Value)"
-            }
-        }
-
         It 'has a producer workflow in the manifest for every tag-triggered workflow that calls a reusable build' {
             $callers = foreach ($file in Get-WorkflowFile) {
                 $text = Read-Workflow $file.Name
@@ -1017,7 +957,7 @@ jobs: {}
 
         # The step runs against a release source whose contracts each declare a different version.
         # Each package must be promoted at the version the manifest derives for it, and a template
-        # through the template promotion with the companion rule its entry carries. The release is a
+        # through the template promotion. The release is a
         # pre-release version whose label carries a v, because that is where the version functions
         # differ in how they carry it.
         It 'promotes each package at the version the manifest derives from the release source' {
@@ -1034,7 +974,6 @@ jobs: {}
                 $promoted[$package.Name].Version | Should -BeExactly (Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $source) -Because "on-release.yml must promote $($package.Name) at its manifest version"
                 $expectedPromotion = if ($package.Kind -ceq 'Template') { 'Template' } else { 'Contract' }
                 $promoted[$package.Name].Promotion | Should -BeExactly $expectedPromotion -Because "$($package.Name) is a $($package.Kind) package"
-                $promoted[$package.Name].Companion | Should -BeExactly $(if ($package.Kind -ceq 'Template') { $package.AttestationCompanion } else { $null }) -Because "$($package.Name) promotes with the companion rule of its manifest entry"
             }
         }
     }

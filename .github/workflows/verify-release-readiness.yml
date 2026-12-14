@@ -97,7 +97,6 @@ jobs:
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
           ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
           MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
-          TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
         run: |
           # A hold is released only by the variables the manifest names, so they are passed as read.
           $parameters = @{
@@ -107,7 +106,6 @@ jobs:
             Repository          = $env:REPOSITORY
             RepositoryVariables = @{
               MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED
-              TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
             }
           }
           # Without a variable, the script checks its own default image or feed. The reusable

@@ -17,7 +17,7 @@
                 resolve to the digest of the pre-release image dms-pre-X.Y.Z or cs-pre-X.Y.Z
                 they were promoted from. When a newer full release is published on the line, X.Y
                 belongs to it: its row passes, names that release and reads nothing.
-        Feed:   every package, and each attestation companion the manifest requires, is in the
+        Feed:   every package is in the
                 feed's Release view at its expected version. A package whose publication is held
                 under RepositoryVariables is expected too, exactly as Test-ReleaseReadiness.ps1
                 expects it; its failed rows name the hold.

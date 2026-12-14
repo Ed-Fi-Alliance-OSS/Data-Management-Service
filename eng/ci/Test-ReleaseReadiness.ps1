@@ -20,7 +20,7 @@
         Asset:    every release asset the manifest lists is attached to the GitHub Release and
                   uploaded. An attached asset the manifest does not list is a warning row, not a
                   failure.
-        Feed:     every package, and each attestation companion the manifest requires, is in the
+        Feed:     every package is in the
                   feed's Local view at its expected version. A package whose publication is held
                   under RepositoryVariables is expected too, as the flip promotes it anyway; its
                   failed rows name the hold.

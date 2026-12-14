@@ -22,9 +22,9 @@ $ErrorActionPreference = 'Stop'
 # No -Force, for the reason package-helpers.psm1 gives.
 Import-Module (Join-Path $PSScriptRoot '../../package-helpers.psm1')
 
-# Repository variables that hold the first publication of the SQL Server templates. Both must be
+# Repository variable that holds the first publication of the SQL Server templates. It must be
 # 'true' before a tag push publishes them and attaches their SBOM and provenance assets.
-$script:MssqlTemplateHold = @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED', 'TEMPLATE_ATTESTATION_SIGNING_ENABLED')
+$script:MssqlTemplateHold = @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED')
 
 # Where each package's own version is declared, relative to the root of the release source. These
 # are the paths the release promotion steps read, so the manifest derives the version the release
@@ -49,19 +49,17 @@ function Get-PackageEntry {
         [string] $Sbom,
         [string] $Provenance,
         [string] $DataStandardVersion,
-        [ValidateSet('None', 'Optional', 'Required')] [string] $AttestationCompanion = 'None',
         [string[]] $PublicationHold = @()
     )
 
     [pscustomobject][ordered]@{
-        Name                 = $Name
-        Kind                 = $Kind
-        Producer             = $Producer
-        Sbom                 = if ($Sbom) { $Sbom } else { $null }
-        Provenance           = if ($Provenance) { $Provenance } else { $null }
-        DataStandardVersion  = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
-        AttestationCompanion = $AttestationCompanion
-        PublicationHold      = [string[]] @($PublicationHold | Where-Object { $_ })
+        Name                = $Name
+        Kind                = $Kind
+        Producer            = $Producer
+        Sbom                = if ($Sbom) { $Sbom } else { $null }
+        Provenance          = if ($Provenance) { $Provenance } else { $null }
+        DataStandardVersion = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
+        PublicationHold     = [string[]] @($PublicationHold | Where-Object { $_ })
     }
 }
 
@@ -75,9 +73,7 @@ function Get-ReleaseManifest {
         Packages: every NuGet package of the release. Each has Name; Kind (ReleaseVersion,
         SecurityMetadataTools, Contract, Template or Sdk); Producer, the workflow file that builds
         and publishes it; Sbom and Provenance, the names of its release assets, or $null when it
-        has none; DataStandardVersion; AttestationCompanion (None, Optional or Required, whether
-        an .Attestation companion package at the same version may or must accompany it, Required
-        meaning its promotion refuses to run without one); and PublicationHold, the names of the
+        has none; DataStandardVersion; and PublicationHold, the names of the
         repository variables that must all be 'true' before the package is first published, empty
         for a package that is never held.
 
@@ -143,8 +139,7 @@ function Get-ReleaseManifest {
         }
     }
 
-    # PostgreSQL templates may promote without an attestation companion; SQL Server templates may
-    # not, and are held until both publication variables are 'true'.
+    # SQL Server templates are held until the publication variable is 'true'.
     $templates = @(
         @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Mssql = $false; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
         @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Mssql = $true; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
@@ -157,7 +152,6 @@ function Get-ReleaseManifest {
             $name = "$($template.Base).$standard"
             $packages.Add((Get-PackageEntry -Name $name -Kind Template -Producer $template.Workflow `
                     -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -DataStandardVersion $standard `
-                    -AttestationCompanion $(if ($isMssql) { 'Required' } else { 'Optional' }) `
                     -PublicationHold $(if ($isMssql) { $script:MssqlTemplateHold } else { @() })))
         }
     }
@@ -256,8 +250,7 @@ function Invoke-ReleasePackagePromotion {
     .SYNOPSIS
         Promotes one package of a release into the release view, by the kind of the package.
     .DESCRIPTION
-        A Template is promoted with its attestation companion, by the rule its manifest entry
-        carries. Every other package is promoted by Invoke-ContractPromotion at the version
+        A Template is promoted alone, by Invoke-TemplatePromotion. Every other package is promoted by Invoke-ContractPromotion at the version
         Get-ReleasePackageVersion derives: the release version for ReleaseVersion and Sdk packages,
         and a version that does not move with the release for the Security Metadata Tools package
         and the contracts. That promotion leaves a version already in the release view alone and
@@ -272,8 +265,6 @@ function Invoke-ReleasePackagePromotion {
         The feed's NuGet Packages API URL.
     .PARAMETER ServiceIndexUrl
         The feed's unscoped NuGet v3 service index, which a contract promotion scopes to each view.
-    .PARAMETER Probe
-        Asks the feed whether a package version exists, for a template's companion. Injectable.
     .PARAMETER GetViewVersions
         Lists the versions of a package in a view, for a contract. Injectable.
     .PARAMETER Promote
@@ -315,9 +306,6 @@ function Invoke-ReleasePackagePromotion {
         $ApiKey = '',
 
         [scriptblock]
-        $Probe,
-
-        [scriptblock]
         $GetViewVersions,
 
         [scriptblock]
@@ -343,9 +331,7 @@ function Invoke-ReleasePackagePromotion {
 
     switch ($Package.Kind) {
         'Template' {
-            if ($null -ne $Probe) { $promotion.Probe = $Probe }
-
-            Invoke-TemplatePromotion @promotion -ReleaseVersion $ReleaseVersion -AttestationCompanion $Package.AttestationCompanion
+            Invoke-TemplatePromotion @promotion -ReleaseVersion $ReleaseVersion
         }
         { $_ -in 'ReleaseVersion', 'Sdk', 'SecurityMetadataTools', 'Contract' } {
             if ($null -ne $GetViewVersions) { $promotion.GetViewVersions = $GetViewVersions }

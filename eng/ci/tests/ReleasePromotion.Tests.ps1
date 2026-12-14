@@ -5,14 +5,13 @@
 
 #Requires -Version 7
 
-# Promotion of one package of a release. A template promotes its attestation companion first when
-# the feed has one at the release version, so the template cannot reach the release view without
-# it; a template that must have its companion is refused without one. The dispatcher chooses the
+# Promotion of one package of a release. A template promotes alone: DMS does not sign template
+# packages, so no companion package is probed for or promoted. The dispatcher chooses the
 # promotion by the manifest kind of the package and gives it the version the release promotes.
 # Every package but a template goes through the checked promotion, so a version already in the
 # release view is left alone and a version on no view fails.
 #
-# Every case runs against an injected probe, lookup and promotion, so nothing here reaches a feed
+# Every case runs against an injected lookup and promotion, so nothing here reaches a feed
 # or needs a credential.
 
 BeforeAll {
@@ -35,25 +34,6 @@ BeforeAll {
 
     $script:password = Get-FakePassword
 
-    # A probe that answers the status a case names and records every URI it was asked.
-    function Get-ProbeRecorder {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Read inside the closure, and the closure parameters are the injected seam signature.')]
-        [CmdletBinding()]
-        [OutputType([hashtable])]
-        param([Parameter(Mandatory)] [int] $StatusCode)
-
-        $uris = [System.Collections.Generic.List[string]]::new()
-        @{
-            Uris   = $uris
-            Script = {
-                param([string] $Uri, [pscredential] $Credential)
-
-                $uris.Add($Uri)
-                [pscustomobject]@{ StatusCode = $StatusCode }
-            }.GetNewClosure()
-        }
-    }
-
     # A promotion that records what it was asked to do, in order.
     function Get-PromotionRecorder {
         [CmdletBinding()]
@@ -74,25 +54,19 @@ BeforeAll {
     function Invoke-TemplateCase {
         [CmdletBinding()]
         [OutputType([hashtable])]
-        param(
-            [Parameter(Mandatory)] [int] $StatusCode,
-            [Parameter(Mandatory)] [ValidateSet('Optional', 'Required')] [string] $Companion
-        )
+        param()
 
-        $probe = Get-ProbeRecorder -StatusCode $StatusCode
         $promotion = Get-PromotionRecorder
         $failure = $null
-        $information = @()
         try {
-            $information = Invoke-TemplatePromotion -PackagesURL $script:packagesUrl -Username 'user' -Password $script:password `
-                -PackageName $script:templateName -ReleaseVersion '8.1.0' -AttestationCompanion $Companion `
-                -Probe $probe.Script -Promote $promotion.Script 6>&1
+            Invoke-TemplatePromotion -PackagesURL $script:packagesUrl -Username 'user' -Password $script:password `
+                -PackageName $script:templateName -ReleaseVersion '8.1.0' -Promote $promotion.Script
         }
         catch {
             $failure = $_
         }
 
-        @{ Probe = $probe; Promotion = $promotion; Failure = $failure; Information = ($information | Out-String) }
+        @{ Promotion = $promotion; Failure = $failure }
     }
 
     function New-ReleaseSource {
@@ -118,79 +92,31 @@ BeforeAll {
 }
 
 Describe 'Invoke-TemplatePromotion' {
-    Context 'the companion is on the feed' {
-        It 'promotes the companion first and the template second, both into the release view at the release version (<Companion>)' -ForEach @(
-            @{ Companion = 'Optional' }
-            @{ Companion = 'Required' }
-        ) {
-            $case = Invoke-TemplateCase -StatusCode 200 -Companion $Companion
+    It 'promotes the template alone into the release view at the release version' {
+        $case = Invoke-TemplateCase
 
-            $case.Failure | Should -BeNullOrEmpty
-            $case.Promotion.Calls | Should -HaveCount 2
-            $case.Promotion.Calls[0].PackageName | Should -BeExactly "$script:templateName.Attestation"
-            $case.Promotion.Calls[1].PackageName | Should -BeExactly $script:templateName
-            foreach ($call in $case.Promotion.Calls) {
-                $call.ViewId | Should -BeExactly 'release'
-                $call.ReleaseRef | Should -BeExactly 'v8.1.0'
-                $call.PackagesURL | Should -BeExactly $script:packagesUrl
-                $call.Username | Should -BeExactly 'user'
-            }
-            $case.Information | Should -Not -Match 'Unattested-era release'
-        }
-
-        It 'asks the feed for the companion at the release version' {
-            $case = Invoke-TemplateCase -StatusCode 200 -Companion Optional
-
-            $case.Probe.Uris | Should -HaveCount 1
-            $case.Probe.Uris[0] | Should -BeExactly "$script:packagesUrl/nuget/packages/$script:templateName.Attestation/versions/8.1.0?api-version=5.0-preview.1"
-        }
+        $case.Failure | Should -BeNullOrEmpty
+        $case.Promotion.Calls | Should -HaveCount 1
+        $call = $case.Promotion.Calls[0]
+        $call.PackageName | Should -BeExactly $script:templateName
+        $call.ViewId | Should -BeExactly 'release'
+        $call.ReleaseRef | Should -BeExactly 'v8.1.0'
+        $call.PackagesURL | Should -BeExactly $script:packagesUrl
+        $call.Username | Should -BeExactly 'user'
     }
 
-    Context 'the companion is not on the feed' {
-        It 'promotes the template alone and says the release is from the unattested era when the companion is optional' {
-            $case = Invoke-TemplateCase -StatusCode 404 -Companion Optional
+    It 'has no companion rule and no probe of the feed' {
+        $parameters = (Get-Command Invoke-TemplatePromotion).Parameters.Keys
 
-            $case.Failure | Should -BeNullOrEmpty
-            $case.Promotion.Calls | Should -HaveCount 1
-            $case.Promotion.Calls[0].PackageName | Should -BeExactly $script:templateName
-            $case.Information | Should -Match ([regex]::Escape("::notice title=Unattested-era release::Companion attestation package $script:templateName.Attestation@8.1.0 is not on the feed; promoting the template package only."))
-        }
-
-        It 'refuses to promote a template that requires its companion, and promotes nothing' {
-            $case = Invoke-TemplateCase -StatusCode 404 -Companion Required
-
-            $case.Failure | Should -Not -BeNullOrEmpty
-            $case.Failure.Exception.Message | Should -Match "Cannot promote template $([regex]::Escape($script:templateName))@8\.1\.0 without its published companion attestation"
-            $case.Promotion.Calls | Should -HaveCount 0
-        }
-    }
-
-    Context 'the probe fails' {
-        It 'throws on HTTP <StatusCode> and promotes nothing (<Companion>)' -ForEach @(
-            @{ StatusCode = 500; Companion = 'Optional' }
-            @{ StatusCode = 500; Companion = 'Required' }
-            @{ StatusCode = 401; Companion = 'Optional' }
-            @{ StatusCode = 204; Companion = 'Optional' }
-        ) {
-            $case = Invoke-TemplateCase -StatusCode $StatusCode -Companion $Companion
-
-            $case.Failure | Should -Not -BeNullOrEmpty
-            $case.Failure.Exception.Message | Should -Match "Companion attestation package probe failed with HTTP $StatusCode for $([regex]::Escape($script:templateName)).Attestation@8\.1\.0"
-            $case.Promotion.Calls | Should -HaveCount 0
-        }
-    }
-
-    It 'does not accept a package without a companion rule' {
-        { Invoke-TemplatePromotion -PackagesURL $script:packagesUrl -Username 'user' -Password $script:password -PackageName $script:templateName -ReleaseVersion '8.1.0' -AttestationCompanion None } |
-            Should -Throw
+        @($parameters | Where-Object { $_ -like '*Companion*' }) | Should -HaveCount 0
+        $parameters | Should -Not -Contain 'Probe'
     }
 
     It 'promotes nothing under -WhatIf' {
-        $probe = Get-ProbeRecorder -StatusCode 200
         $promotion = Get-PromotionRecorder
 
         Invoke-TemplatePromotion -PackagesURL $script:packagesUrl -Username 'user' -Password $script:password -PackageName $script:templateName `
-            -ReleaseVersion '8.1.0' -AttestationCompanion Optional -Probe $probe.Script -Promote $promotion.Script -WhatIf | Out-Null
+            -ReleaseVersion '8.1.0' -Promote $promotion.Script -WhatIf | Out-Null
 
         $promotion.Calls | Should -HaveCount 0
     }
@@ -210,13 +136,11 @@ Describe 'Invoke-ReleasePackagePromotion' {
             [OutputType([hashtable])]
             param(
                 [Parameter(Mandatory)] [string] $Name,
-                [int] $ProbeStatus = 200,
                 [string[]] $LocalVersions = @(),
                 [string[]] $ReleaseVersions = @(),
                 [switch] $DryRun
             )
 
-            $probe = Get-ProbeRecorder -StatusCode $ProbeStatus
             $promotion = Get-PromotionRecorder
             $localVersions = $LocalVersions
             $releaseVersions = $ReleaseVersions
@@ -236,9 +160,9 @@ Describe 'Invoke-ReleasePackagePromotion' {
 
             $result = Invoke-ReleasePackagePromotion -Package (Get-Entry $Name) -ReleaseVersion '8.1.0' -SourceRoot $script:source `
                 -PackagesURL $script:packagesUrl -ServiceIndexUrl $script:serviceIndexUrl -Username 'user' -Password $script:password -ApiKey 'key' `
-                -Probe $probe.Script -GetViewVersions $lookup -Promote $promotion.Script -WhatIf:$DryRun 6>$null
+                -GetViewVersions $lookup -Promote $promotion.Script -WhatIf:$DryRun 6>$null
 
-            @{ Probe = $probe; Promotion = $promotion; Result = $result }
+            @{ Promotion = $promotion; Result = $result }
         }
     }
 
@@ -256,7 +180,6 @@ Describe 'Invoke-ReleasePackagePromotion' {
 
         $case = Invoke-Dispatch -Name $Name -LocalVersions @('8.1.0')
 
-        $case.Probe.Uris | Should -HaveCount 0
         $case.Promotion.Calls | Should -HaveCount 1
         $call = $case.Promotion.Calls[0]
         $call.PackageName | Should -BeExactly $Name
@@ -298,29 +221,18 @@ Describe 'Invoke-ReleasePackagePromotion' {
         $case.Promotion.Calls | Should -HaveCount 0
     }
 
-    It 'promotes a Template through the template promotion, with the companion first' {
-        $name = 'EdFi.Api.Minimal.Template.PostgreSql.6.1.0'
-        (Get-Entry $name).Kind | Should -BeExactly 'Template'
-
-        $case = Invoke-Dispatch -Name $name -ProbeStatus 200
-
-        $case.Probe.Uris | Should -HaveCount 1
-        $case.Probe.Uris[0] | Should -BeLike "*/$name.Attestation/versions/8.1.0?*"
-        $case.Promotion.Calls.PackageName | Should -Be @("$name.Attestation", $name)
-        $case.Promotion.Calls.ReleaseRef | Should -Be @('v8.1.0', 'v8.1.0')
-    }
-
-    It 'passes the manifest companion rule to the template promotion: <Name> without a companion <Outcome>' -ForEach @(
-        @{ Name = 'EdFi.Api.Populated.Template.PostgreSql.5.2.0'; Outcome = 'promotes alone'; Throws = $false }
-        @{ Name = 'EdFi.Api.Populated.Template.MsSql.5.2.0'; Outcome = 'is refused'; Throws = $true }
+    It 'promotes each Template through the template promotion alone, with no probe request for a companion: <Name>' -ForEach @(
+        @{ Name = 'EdFi.Api.Minimal.Template.PostgreSql.6.1.0' }
+        @{ Name = 'EdFi.Api.Populated.Template.PostgreSql.5.2.0' }
+        @{ Name = 'EdFi.Api.Populated.Template.MsSql.5.2.0' }
+        @{ Name = 'EdFi.Api.Minimal.Template.MsSql.6.1.0' }
     ) {
-        if ($Throws) {
-            { Invoke-Dispatch -Name $Name -ProbeStatus 404 } | Should -Throw '*without its published companion attestation*'
-        }
-        else {
-            $case = Invoke-Dispatch -Name $Name -ProbeStatus 404
-            $case.Promotion.Calls.PackageName | Should -Be @($Name)
-        }
+        (Get-Entry $Name).Kind | Should -BeExactly 'Template'
+
+        $case = Invoke-Dispatch -Name $Name
+
+        $case.Promotion.Calls.PackageName | Should -Be @($Name)
+        $case.Promotion.Calls.ReleaseRef | Should -Be @('v8.1.0')
     }
 
     It 'promotes the Security Metadata Tools package through the contract promotion at its derived version' {
@@ -328,7 +240,6 @@ Describe 'Invoke-ReleasePackagePromotion' {
 
         $case = Invoke-Dispatch -Name 'EdFi.Api.SecurityMetadataTools' -LocalVersions @('8.1.2')
 
-        $case.Probe.Uris | Should -HaveCount 0
         $case.Promotion.Calls | Should -HaveCount 1
         $call = $case.Promotion.Calls[0]
         $call.PackageName | Should -BeExactly 'EdFi.Api.SecurityMetadataTools'

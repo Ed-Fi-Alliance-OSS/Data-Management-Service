@@ -289,7 +289,7 @@ Describe "Assert-TemplateWorkflowInputs" {
             "src/dms/run.sh"
         )
         # Only the publishing call passes publish_package: true, and only from a run that is not a
-        # pull request; the build call takes every other run. TemplateWorkflowAttestation.Tests.ps1
+        # pull request; the build call takes every other run. TemplateWorkflowPublication.Tests.ps1
         # evaluates both conditions per event.
         $publishCall = "github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true)"
         $forkGate = "(github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS')"
@@ -323,7 +323,7 @@ Describe "Assert-TemplateWorkflowInputs" {
             @([regex]::Matches($workflowContent, '(?m)^      publish_package: true$')).Count |
                 Should -Be 1 -Because "$($case.FileName) must publish from one call only"
             # SQL Server's cutover hold uses different conditions, exercised across event and
-            # publication states by TemplateWorkflowAttestation.Tests.ps1.
+            # publication states by TemplateWorkflowPublication.Tests.ps1.
             if ($case.FileName -notlike "*.MsSql.yml") {
                 @([regex]::Matches($workflowContent, [regex]::Escape("$forkGate && $publishCall }}"))).Count |
                     Should -Be 1 -Because "$($case.FileName) must never publish from a PR"
