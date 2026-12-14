@@ -103,14 +103,13 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
     {
         var local = reference.Local;
         var declaration = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
-        // Only follow an earlier, single-variable declaration so aliases always lead backwards.
+        // Only follow an earlier declarator so aliases always lead backwards, even within a statement.
         if (
             local.RefKind != RefKind.None
             || reference.SemanticModel is not { } model
             || declaration is not VariableDeclaratorSyntax { Initializer: not null }
             || declaration.Parent?.Parent is not LocalDeclarationStatementSyntax statement
-            || statement.Declaration.Variables.Count != 1
-            || statement.Span.End > reference.Syntax.SpanStart
+            || declaration.Span.End > reference.Syntax.SpanStart
         )
         {
             return null;
@@ -124,6 +123,26 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         )
         {
             return null;
+        }
+
+        // WrittenOutside excludes the entire statement. A later initializer can still
+        // overwrite this local or pass it by reference.
+        foreach (var sibling in statement.Declaration.Variables)
+        {
+            if (sibling.SpanStart < declaration.Span.End || sibling.Initializer is null)
+            {
+                continue;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var siblingFlow = model.AnalyzeDataFlow(sibling.Initializer.Value);
+            if (
+                siblingFlow is not { Succeeded: true }
+                || siblingFlow.WrittenInside.Contains(local, SymbolEqualityComparer.Default)
+            )
+            {
+                return null;
+            }
         }
 
         return (model.GetOperation(declaration, cancellationToken) as IVariableDeclaratorOperation)

@@ -136,6 +136,47 @@ public class Given_an_explicit_timer_provider
         );
     }
 
+    [TestCase("TimeProvider real = TimeProvider.System, fake = new FakeTimeProvider();")]
+    [TestCase("TimeProvider real = TimeProvider.System; TimeProvider fake = new FakeTimeProvider();")]
+    public async Task It_distinguishes_grouped_or_separate_timer_providers(string declarations)
+    {
+        var source = $$"""
+            class Scheduler
+            {
+                static void Start(TimeSpan delay)
+                {
+                    {{declarations}}
+                    _ = Task.Delay(delay, real);
+                    _ = Task.Delay(delay, fake);
+                }
+            }
+            """;
+
+        await VerifyAsync(source, ("Task.Delay", "Task.Delay(delay, real)"));
+    }
+
+    [Test]
+    public async Task It_follows_a_read_only_sibling_alias_but_skips_reassigned_providers()
+    {
+        const string Source = """
+            class Scheduler
+            {
+                static void Start(TimeSpan delay)
+                {
+                    TimeProvider original = TimeProvider.System, alias = original;
+                    TimeProvider changed = TimeProvider.System, copy = changed = new FakeTimeProvider();
+                    TimeProvider replaced = TimeProvider.System, other = new FakeTimeProvider();
+                    replaced = other;
+                    _ = Task.Delay(delay, alias);
+                    _ = Task.Delay(delay, changed);
+                    _ = Task.Delay(delay, replaced);
+                }
+            }
+            """;
+
+        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, alias)"));
+    }
+
     [Test]
     public async Task It_requires_a_proven_null_before_reporting_a_system_fallback()
     {

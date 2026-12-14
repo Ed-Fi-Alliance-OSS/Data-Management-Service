@@ -226,6 +226,63 @@ public class Given_direct_waits_and_deadlines
         );
     }
 
+    [TestCase("TimeSpan finite = TimeSpan.Zero, forever = Timeout.InfiniteTimeSpan;")]
+    [TestCase("TimeSpan finite = TimeSpan.Zero; TimeSpan forever = Timeout.InfiniteTimeSpan;")]
+    public async Task It_checks_each_duration_in_grouped_or_separate_declarations(string declarations)
+    {
+        var source = $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                static void Run(CancellationToken token)
+                {
+                    {{declarations}}
+                    _ = Task.Delay(forever, token);
+                    _ = Task.Delay(finite, token);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            source,
+            ("EDFI1001", "Task.Delay", "Task.Delay(finite, token)")
+        );
+    }
+
+    [Test]
+    public async Task It_checks_infinite_durations_written_or_passed_by_ref_in_sibling_initializers()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                static TimeSpan Replace(ref TimeSpan value) => value = TimeSpan.Zero;
+
+                static void Run(CancellationToken token)
+                {
+                    TimeSpan changed = Timeout.InfiniteTimeSpan, copy = changed = TimeSpan.Zero;
+                    TimeSpan escaped = Timeout.InfiniteTimeSpan, result = Replace(ref escaped);
+                    _ = Task.Delay(changed, token);
+                    _ = Task.Delay(escaped, token);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1001", "Task.Delay", "Task.Delay(changed, token)"),
+            ("EDFI1001", "Task.Delay", "Task.Delay(escaped, token)")
+        );
+    }
+
     [Test]
     public async Task It_allows_signals_controlled_timers_and_configuration_without_suppression()
     {
