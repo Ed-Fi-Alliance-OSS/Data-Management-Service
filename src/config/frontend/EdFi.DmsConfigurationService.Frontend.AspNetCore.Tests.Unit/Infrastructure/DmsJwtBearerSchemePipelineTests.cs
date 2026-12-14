@@ -56,23 +56,9 @@ public class DmsJwtBearerSchemePipelineTests
         {
             _host = CreateHost();
             _host.Store.AddKey("key-1");
-            TaskCompletionSource gate = _host.Store.GateKeyReads();
-            await _host.StartAsync();
-
-            Task<HttpResponseMessage>[] requests =
-            [
-                .. Enumerable
-                    .Range(0, Requests)
-                    .Select(_ => _host.GetDmsJwtBearerProbeAsync(_host.Store.Mint("key-1").Token)),
-            ];
-            await BearerPipelineHost.WaitUntilAsync(
-                () => _host.Provider.UsableRequests >= Requests,
-                () => $"Only {_host.Provider.UsableRequests} requests reached the provider."
+            (_completedBeforeTheLoad, _responses) = await _host.SendDuringStartupAsync(Requests, () =>
+                _host.GetDmsJwtBearerProbeAsync(_host.Store.Mint("key-1").Token)
             );
-            _completedBeforeTheLoad = requests.Count(request => request.IsCompleted);
-
-            gate.SetResult();
-            _responses = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(30));
             _bodies = await Task.WhenAll(_responses.Select(response => response.Content.ReadAsStringAsync()));
         }
 

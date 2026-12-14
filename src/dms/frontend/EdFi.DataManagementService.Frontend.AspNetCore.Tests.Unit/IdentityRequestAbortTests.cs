@@ -57,32 +57,46 @@ public class IdentityRequestAbortTests
                 cancelledRequest,
                 cancellationSource.Token
             );
-            await _host.Cms.GateReached.WaitAsync(TimeSpan.FromSeconds(10));
 
             using HttpRequestMessage liveRequest = IdentityGet("605943413", caller: "live");
-            Task<HttpResponseMessage> liveTask = client.SendAsync(liveRequest);
-
-            // A short real-time settle so the live request has joined the blocked lookup before the
-            // cancellation, matching the interleaving-wait precedent in IdentityCmsCancellationTests.
-            await Task.Delay(TimeSpan.FromMilliseconds(200));
-
-            await cancellationSource.CancelAsync();
+            Task<HttpResponseMessage> liveTask;
             try
             {
-                using HttpResponseMessage unexpected = await cancelledTask.WaitAsync(TimeSpan.FromSeconds(5));
+                CancellationToken lookup = await _host.Cms.GateReached.WaitAsync(TimeSpan.FromSeconds(10));
+                liveTask = client.SendAsync(liveRequest);
+
+                // The server has dispatched both requests. Earlier lookups are cached, so the
+                // live pipeline can join the blocked fill before the first caller aborts.
+                await _host.Outcomes.EnteredPipeline("live").WaitAsync(TimeSpan.FromSeconds(10));
+                cancelledTask.IsCompleted.Should().BeFalse();
+                liveTask.IsCompleted.Should().BeFalse();
+
+                await cancellationSource.CancelAsync();
+                try
+                {
+                    using HttpResponseMessage unexpected = await cancelledTask.WaitAsync(
+                        TimeSpan.FromSeconds(5)
+                    );
+                }
+                catch (OperationCanceledException exception)
+                {
+                    _clientException = exception;
+                }
+
+                _cancelledOutcome = await _host
+                    .Outcomes.OutcomeOf("cancelled")
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+                lookup
+                    .IsCancellationRequested.Should()
+                    .BeFalse("the shared lookup must survive a caller abort");
+                _identityServiceTouchedBeforeRelease = Fake.GetCalls(_host.IdentityService).Any();
+                _liveRequestFinishedBeforeRelease =
+                    liveTask.IsCompleted || _host.Outcomes.OutcomeOf("live").IsCompleted;
             }
-            catch (Exception exception)
+            finally
             {
-                _clientException = exception;
+                _host.Cms.ReleaseGate();
             }
-
-            _cancelledOutcome = await _host
-                .Outcomes.OutcomeOf("cancelled")
-                .WaitAsync(TimeSpan.FromSeconds(5));
-            _identityServiceTouchedBeforeRelease = Fake.GetCalls(_host.IdentityService).Any();
-            _liveRequestFinishedBeforeRelease = liveTask.IsCompleted;
-
-            _host.Cms.ReleaseGate();
 
             using HttpResponseMessage liveResponse = await liveTask.WaitAsync(TimeSpan.FromSeconds(10));
             _liveStatus = liveResponse.StatusCode;
@@ -136,7 +150,10 @@ public class IdentityRequestAbortTests
                 .GetValue<string>()
                 .Should()
                 .Be(IdentityFailureResponse.OperationNotSupportedType);
-            A.CallTo(() => _host.IdentityService.Capabilities).MustHaveHappened();
+            _host
+                .Cms.RequestPaths.Should()
+                .ContainSingle(path => path.Contains(gateUrlSubstring, StringComparison.Ordinal));
+            A.CallTo(() => _host.IdentityService.Capabilities).MustHaveHappenedOnceExactly();
         }
     }
 }

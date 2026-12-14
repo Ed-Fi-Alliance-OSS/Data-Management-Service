@@ -60,29 +60,35 @@ internal sealed class ProjectionLogCapture : ILogEventSink
     /// </summary>
     public async Task WaitForRequestsFinished(string path, int count)
     {
+        // One independent hang guard bounds the whole wait even if unrelated events keep arriving.
+        // Only request-finished events can satisfy the test, and expiry fails it.
+#pragma warning disable EDFI1001
         using CancellationTokenSource bound = new(_requestFinishedFailureBound);
+#pragma warning restore EDFI1001
 
-        while (true)
+        try
         {
-            // Taken before counting, so an event emitted after the count completes this task.
-            Task nextEvent = Volatile.Read(ref _nextEvent).Task;
-
-            if (RequestFinishedCount(path) >= count)
+            while (true)
             {
-                return;
-            }
+                // Taken before counting, so an event emitted after the count completes this task.
+                Task nextEvent = Volatile.Read(ref _nextEvent).Task;
+                int finished = RequestFinishedCount(path);
 
-            try
-            {
+                bound.Token.ThrowIfCancellationRequested();
+                if (finished >= count)
+                {
+                    return;
+                }
+
                 await nextEvent.WaitAsync(bound.Token);
             }
-            catch (OperationCanceledException)
-            {
-                throw new TimeoutException(
-                    $"Expected {count} request-finished event(s) for {path} within "
-                        + $"{_requestFinishedFailureBound}; captured {RequestFinishedCount(path)}."
-                );
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException(
+                $"Expected {count} request-finished event(s) for {path} within "
+                    + $"{_requestFinishedFailureBound}; captured {RequestFinishedCount(path)}."
+            );
         }
     }
 
