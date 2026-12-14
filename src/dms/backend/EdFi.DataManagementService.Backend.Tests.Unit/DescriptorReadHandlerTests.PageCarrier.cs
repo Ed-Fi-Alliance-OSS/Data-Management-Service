@@ -102,19 +102,23 @@ public partial class Given_DescriptorReadHandler
     }
 
     // The carrier is the batch's own state, not a bound value: the command binds exactly what the
-    // planned query's binder returns, in its order and with its provider configuration.
+    // planned query's binder returns, in its order and with its provider configuration. Cursor pages
+    // never take the candidate path, so the candidate projection's anchored request is an anchored
+    // offset page; the full-row projection's is an anchored cursor page.
     [Test]
     public async Task It_binds_exactly_the_planned_descriptor_query_parameters(
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect,
         [Values("page", "page-candidate")] string path,
-        [Values("filtered-offset-with-count", "anchored-cursor")] string requestShape
+        [Values("filtered-offset-with-count", "anchored")] string requestShape
     )
     {
-        bool cursor = requestShape == "anchored-cursor";
-        var request = cursor
+        bool anchored = requestShape == "anchored";
+        CollectionPaging? anchoredPaging =
+            path == "page" ? new CollectionPaging.Cursor(new CursorRange(10, 2509), new PageSize(100)) : null;
+        var request = anchored
             ? CreateQueryRequest(
                 dialect,
-                paging: new CollectionPaging.Cursor(new CursorRange(10, 2509), new PageSize(100)),
+                paging: anchoredPaging,
                 pageOrderingMode: PageOrderingMode.ContentVersion
             )
             : CreateQueryRequest(
@@ -156,11 +160,12 @@ public partial class Given_DescriptorReadHandler
             dialect,
             path,
             request,
-            totalCount: !cursor,
+            totalCount: !anchored,
             [CreateDescriptorRow(Guid.NewGuid(), documentId: 101L, contentVersion: 50L)]
         );
 
         expected.Should().NotBeEmpty();
+        executor.Commands.Should().HaveCount(path == "page" ? 1 : 2);
         foreach (var command in executor.Commands)
         {
             var actual = command.Parameters;
@@ -229,27 +234,58 @@ public partial class Given_DescriptorReadHandler
             path == "page" ? [Execution()] : [Execution(), Execution()],
             dialect
         );
-        DocumentCacheReadAccelerationCandidatePage? candidatePage = null;
+        // The candidate path selects with the candidate projection, then reads the same request through
+        // the full-row page, so one request runs both projections. The selection outcome is captured and
+        // asserted after the request, so a failed selection cannot hide behind the full-row result.
+        DocumentCacheReadAccelerationQuerySelectionResult? selection = null;
         var coordinator = A.Fake<IDocumentCacheReadAccelerationCoordinator>();
         A.CallTo(() =>
                 coordinator.QueryAsync(A<DocumentCacheReadAccelerationQueryRequest>._, A<CancellationToken>._)
             )
             .ReturnsLazily(
-                async (DocumentCacheReadAccelerationQueryRequest selection, CancellationToken ct) =>
+                async (DocumentCacheReadAccelerationQueryRequest query, CancellationToken ct) =>
                 {
-                    if (
-                        path == "page-candidate"
-                        && await selection.SelectAuthorizedCandidatePage(ct)
-                            is DocumentCacheReadAccelerationQuerySelectionResult.CandidatePage selected
-                    )
+                    if (path == "page-candidate")
                     {
-                        candidatePage = selected.AuthorizedCandidatePage;
+                        selection = await query.SelectAuthorizedCandidatePage(ct);
                     }
-                    return await selection.RelationalFallback(ct);
+                    return await query.RelationalFallback(ct);
                 }
             );
 
         var result = await CreateHandler(executor, coordinator).HandleQueryAsync(request);
+
+        long? expectedTotalCount = totalCount ? rows.Length : null;
+        DocumentCacheReadAccelerationCandidatePage? candidatePage = null;
+        if (path == "page-candidate")
+        {
+            selection.Should().NotBeNull("the candidate path selects before it falls back");
+            if (rows.Length == 0)
+            {
+                // An empty selection is answered by the candidate path itself, with no page to hydrate.
+                var empty = selection
+                    .Should()
+                    .BeOfType<DocumentCacheReadAccelerationQuerySelectionResult.Complete>()
+                    .Which.Result.Should()
+                    .BeOfType<QueryResult.QuerySuccess>()
+                    .Subject;
+                empty.EdfiDocs.Should().BeEmpty();
+                empty.TotalCount.Should().Be((int?)expectedTotalCount);
+            }
+            else
+            {
+                candidatePage = selection
+                    .Should()
+                    .BeOfType<DocumentCacheReadAccelerationQuerySelectionResult.CandidatePage>()
+                    .Subject.AuthorizedCandidatePage;
+                candidatePage.Candidates.Should().HaveCount(rows.Length);
+                candidatePage.TotalCount.Should().Be(expectedTotalCount);
+            }
+        }
+
+        var success = result.Should().BeOfType<QueryResult.QuerySuccess>().Subject;
+        success.EdfiDocs.Should().HaveCount(rows.Length);
+        success.TotalCount.Should().Be((int?)expectedTotalCount);
         return (executor, result, candidatePage);
     }
 
