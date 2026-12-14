@@ -5,6 +5,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Cdc.Tests.Integration;
@@ -27,7 +28,7 @@ public sealed class Given_CdcSqlServerFixtureStartup
         Last errno: 11
         """;
 
-    private static readonly string[] SuccessfulRecoveryEvents =
+    private static readonly string[] EventsThroughRemoval =
     [
         "start-1",
         "fresh",
@@ -35,9 +36,23 @@ public sealed class Given_CdcSqlServerFixtureStartup
         "inspect",
         "retain-1-True",
         "remove",
+    ];
+
+    private static readonly string[] SuccessfulRecoveryEvents =
+    [
+        .. EventsThroughRemoval,
         "start-2",
         "probe-2",
         "ready",
+    ];
+
+    private static readonly string[] FailedRecoveryEvents =
+    [
+        .. EventsThroughRemoval,
+        "start-2",
+        "probe-2",
+        "inspect",
+        "retain-2-False",
     ];
 
     private readonly List<string> _events = [];
@@ -46,7 +61,9 @@ public sealed class Given_CdcSqlServerFixtureStartup
     private bool _keep;
     private bool _failReplacement;
     private string _blockedPhase = string.Empty;
+    private CancellationToken _blockedToken;
     private string _failedPhase = string.Empty;
+    private StartupClock _clock = null!;
     private CdcSqlServerStartupBudgets _budgets = null!;
 
     [SetUp]
@@ -61,8 +78,10 @@ public sealed class Given_CdcSqlServerFixtureStartup
         _keep = false;
         _failReplacement = false;
         _blockedPhase = string.Empty;
+        _blockedToken = default;
         _failedPhase = string.Empty;
-        _budgets = CdcSqlServerStartupBudgets.Default with { RecoveryDelay = TimeSpan.Zero };
+        _clock = new StartupClock();
+        _budgets = CdcSqlServerStartupBudgets.Default with { Clock = _clock, RecoveryDelay = TimeSpan.Zero };
     }
 
     [Test]
@@ -197,16 +216,52 @@ public sealed class Given_CdcSqlServerFixtureStartup
         }
     }
 
-    [Test]
-    public void It_cancels_the_backoff_without_starting_a_replacement()
+    [TestCase("elapsed")]
+    [TestCase("overall")]
+    [TestCase("caller")]
+    public async Task It_waits_for_the_full_backoff_unless_cancelled(string outcome)
     {
+        using var caller = new CancellationTokenSource();
         _budgets = _budgets with
         {
-            RecoveryDelay = TimeSpan.FromSeconds(5),
-            Overall = TimeSpan.FromMilliseconds(100),
+            RecoveryDelay = TimeSpan.FromSeconds(30),
+            Overall = outcome == "overall" ? TimeSpan.FromSeconds(2) : _budgets.Overall,
         };
-        Assert.CatchAsync<OperationCanceledException>(RunAsync);
-        _events.Should().Contain("remove").And.NotContain("start-2");
+        var startup = RunAsync(caller.Token);
+        try
+        {
+            _clock.LastTimerDueTime.Should().Be(_budgets.RecoveryDelay);
+            var deadline = outcome == "overall" ? _budgets.Overall : _budgets.RecoveryDelay;
+            _clock.Advance(deadline - TimeSpan.FromTicks(1));
+            startup.IsCompleted.Should().BeFalse();
+            _events.Should().Equal(EventsThroughRemoval);
+
+            if (outcome == "caller")
+            {
+                await caller.CancelAsync();
+            }
+            else
+            {
+                _clock.Advance(TimeSpan.FromTicks(1));
+            }
+
+            if (outcome == "elapsed")
+            {
+                var result = await startup.WaitAsync(TimeSpan.FromSeconds(5));
+                result.Should().Be(new CdcSqlServerStartupResult(2, "LsaInitializationTimeout", false));
+                _events.Should().Equal(SuccessfulRecoveryEvents);
+            }
+            else
+            {
+                Func<Task> finish = () => startup.WaitAsync(TimeSpan.FromSeconds(5));
+                await finish.Should().ThrowAsync<OperationCanceledException>();
+                _events.Should().Equal(EventsThroughRemoval);
+            }
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
     }
 
     [TestCase("reason")]
@@ -244,20 +299,15 @@ public sealed class Given_CdcSqlServerFixtureStartup
     {
         _failReplacement = true;
         Assert.ThrowsAsync<InvalidOperationException>(RunAsync);
-        _events
-            .Should()
-            .Equal(
-                "start-1",
-                "fresh",
-                "probe-1",
-                "inspect",
-                "retain-1-True",
-                "remove",
-                "start-2",
-                "probe-2",
-                "inspect",
-                "retain-2-False"
-            );
+        _events.Should().Equal(FailedRecoveryEvents);
+    }
+
+    [Test]
+    public async Task It_retains_a_replacement_timeout_without_a_third_start()
+    {
+        Func<Task> finish = () => ExpireBlockedPhaseAsync("probe-2", _budgets.Attempt);
+        await finish.Should().ThrowAsync<OperationCanceledException>();
+        _events.Should().Equal(FailedRecoveryEvents);
     }
 
     [TestCase("running")]
@@ -379,28 +429,33 @@ public sealed class Given_CdcSqlServerFixtureStartup
         _events.Should().NotContain("start-2");
     }
 
+    [TestCase("probe-1")]
     [TestCase("inspect")]
     [TestCase("retain-1-True")]
     [TestCase("remove")]
     [TestCase("start-2")]
-    public void It_bounds_recovery_phases_by_one_overall_deadline(string phase)
+    public async Task It_bounds_recovery_phases_by_one_overall_deadline(string phase)
     {
-        _blockedPhase = phase;
-        _budgets = _budgets with { Overall = TimeSpan.FromMilliseconds(100) };
-        Assert.CatchAsync<OperationCanceledException>(async () =>
-            await RunAsync().WaitAsync(TimeSpan.FromSeconds(5))
-        );
-        _starts.Should().BeLessThanOrEqualTo(2);
-        _events.Should().NotContain("ready");
+        _budgets = _budgets with { Overall = TimeSpan.FromSeconds(1) };
+        Func<Task> finish = () => ExpireBlockedPhaseAsync(phase, _budgets.Overall);
+        await finish.Should().ThrowAsync<OperationCanceledException>();
+        _events.Should().Equal(SuccessfulRecoveryEvents.TakeWhile(e => e != phase).Append(phase));
     }
 
     [Test]
     public async Task It_can_inspect_an_attempt_timeout_within_the_remaining_overall_budget()
     {
-        _blockedPhase = "probe-1";
-        _budgets = _budgets with { Attempt = TimeSpan.FromMilliseconds(100) };
-        await RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await ExpireBlockedPhaseAsync("probe-1", _budgets.Attempt);
+        result.Should().Be(new CdcSqlServerStartupResult(2, "LsaInitializationTimeout", false));
         _events.Should().Equal(SuccessfulRecoveryEvents);
+    }
+
+    [Test]
+    public async Task It_stops_after_removal_times_out_despite_remaining_overall_time()
+    {
+        Func<Task> finish = () => ExpireBlockedPhaseAsync("remove", _budgets.Removal);
+        await finish.Should().ThrowAsync<OperationCanceledException>();
+        _events.Should().Equal(EventsThroughRemoval);
     }
 
     [Test]
@@ -422,6 +477,28 @@ public sealed class Given_CdcSqlServerFixtureStartup
             .NotContain("private")
             .And.NotContain("AppLoader.exe")
             .And.NotContain("Failed to load LSA");
+    }
+
+    private async Task<CdcSqlServerStartupResult> ExpireBlockedPhaseAsync(string phase, TimeSpan duration)
+    {
+        using var caller = new CancellationTokenSource();
+        _blockedPhase = phase;
+        var startup = RunAsync(caller.Token);
+        try
+        {
+            // All earlier phases finish synchronously. The blocked phase is now waiting on its token.
+            _events[^1].Should().Be(phase);
+            _clock.Advance(duration - TimeSpan.FromTicks(1));
+            _blockedToken.IsCancellationRequested.Should().BeFalse();
+            startup.IsCompleted.Should().BeFalse();
+            _clock.Advance(TimeSpan.FromTicks(1));
+            _blockedToken.IsCancellationRequested.Should().BeTrue();
+            return await startup.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
     }
 
     private Task RunAsync() => RunAsync(CancellationToken.None);
@@ -464,7 +541,25 @@ public sealed class Given_CdcSqlServerFixtureStartup
         }
         if (_blockedPhase == phase)
         {
+            _blockedToken = token;
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }
+    }
+
+    private sealed class StartupClock : FakeTimeProvider
+    {
+        public TimeSpan LastTimerDueTime { get; private set; }
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            LastTimerDueTime = dueTime;
+            return timer;
         }
     }
 }
