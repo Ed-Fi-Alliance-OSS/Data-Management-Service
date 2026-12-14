@@ -100,7 +100,8 @@ public sealed partial class CdcKafkaAdminAdapter
         CdcDeploymentRequest request,
         TopicPartition partition,
         OffsetSpec specification,
-        CancellationToken token
+        CancellationToken token,
+        TimeProvider? clock = null
     )
     {
         var result = await CallAsync(
@@ -114,7 +115,8 @@ public sealed partial class CdcKafkaAdminAdapter
                     }
                 ),
             request,
-            token
+            token,
+            clock
         );
         token.ThrowIfCancellationRequested();
         if (result.ResultInfos.Count != 1)

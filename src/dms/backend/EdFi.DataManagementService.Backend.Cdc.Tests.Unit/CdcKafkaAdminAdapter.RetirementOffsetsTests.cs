@@ -9,6 +9,7 @@ using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
@@ -34,7 +35,7 @@ public partial class Given_CdcKafkaAdminAdapter
         {
             Observed(
                     await adapter.InspectRetirementOffsetsAsync(
-                        CdcArtifactCleanupTestData.Scope(_request),
+                        CdcArtifactCleanupTestData.Scope(_request, new FakeTimeProvider()),
                         CancellationToken.None
                     )
                 )
@@ -57,7 +58,6 @@ public partial class Given_CdcKafkaAdminAdapter
     [TestCase("truncated")]
     [TestCase("incomplete")]
     [TestCase("denied")]
-    [TestCase("timeout")]
     [TestCase("low-changed")]
     [TestCase("cross-partition")]
     [TestCase("duplicate-partitions")]
@@ -67,7 +67,7 @@ public partial class Given_CdcKafkaAdminAdapter
         using (adapter)
         {
             var result = await adapter.InspectRetirementOffsetsAsync(
-                CdcArtifactCleanupTestData.Scope(_request),
+                CdcArtifactCleanupTestData.Scope(_request, new FakeTimeProvider()),
                 CancellationToken.None
             );
             result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
@@ -94,7 +94,7 @@ public partial class Given_CdcKafkaAdminAdapter
         using (adapter)
         {
             var result = await adapter.InspectRetirementOffsetsAsync(
-                CdcArtifactCleanupTestData.Scope(_request),
+                CdcArtifactCleanupTestData.Scope(_request, new FakeTimeProvider()),
                 CancellationToken.None
             );
             var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
@@ -106,23 +106,69 @@ public partial class Given_CdcKafkaAdminAdapter
         }
     }
 
-    [Test]
-    public async Task It_preserves_retirement_offset_inspection_cancellation()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_distinguishes_retirement_offset_timeout_from_caller_cancellation_during_consume(
+        bool cancelCaller
+    )
     {
-        var (adapter, _) = OffsetSnapshot("timeout");
-        using (adapter)
-        using (CancellationTokenSource cancellation = new(TimeSpan.FromMilliseconds(25)))
+        var clock = new FakeTimeProvider();
+        using var caller = new CancellationTokenSource();
+        bool liveOnEntry = false;
+        bool liveBeforeExpiry = false;
+        bool cancelledAfterTrigger = false;
+        var (adapter, consumer) = OffsetSnapshot("empty", token =>
         {
-            Func<Task> act = () =>
-                adapter.InspectRetirementOffsetsAsync(
-                    CdcArtifactCleanupTestData.Scope(_request),
-                    cancellation.Token
-                );
-            await act.Should().ThrowAsync<OperationCanceledException>();
+            liveOnEntry = token.CanBeCanceled && !token.IsCancellationRequested;
+            if (cancelCaller)
+            {
+                caller.Cancel();
+            }
+            else
+            {
+                clock.Advance(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
+                liveBeforeExpiry = !token.IsCancellationRequested;
+                clock.Advance(TimeSpan.FromTicks(1));
+            }
+            cancelledAfterTrigger = token.IsCancellationRequested;
+            token.ThrowIfCancellationRequested();
+        });
+        using (adapter)
+        {
+            var scope = CdcArtifactCleanupTestData.Scope(_request, clock);
+            var running = adapter.InspectRetirementOffsetsAsync(scope, caller.Token);
+            if (cancelCaller)
+            {
+                Func<Task> act = () => running;
+                (await act.Should().ThrowAsync<OperationCanceledException>())
+                    .Which.CancellationToken.Should()
+                    .Be(caller.Token);
+            }
+            else
+            {
+                var result = await running;
+                liveBeforeExpiry.Should().BeTrue();
+                caller.IsCancellationRequested.Should().BeFalse();
+                result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
+                var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+                diagnostic.Component.Should().Be(CdcDeploymentComponent.Kafka);
+                diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+                diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.ConnectSourceOffsets);
+                diagnostic.Operation.Should().Be(CdcKafkaOperation.RetirementOffsetInspection);
+                diagnostic.KafkaErrorCode.Should().BeNull();
+                JsonSerializer.Serialize(result).Should().NotContain(Sentinel);
+            }
         }
+        A.CallTo(() => consumer.Consume(A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => consumer.Dispose()).MustHaveHappenedOnceExactly();
+        liveOnEntry.Should().BeTrue();
+        cancelledAfterTrigger.Should().BeTrue();
     }
 
-    private (CdcKafkaAdminAdapter, IConsumer<byte[], byte[]>) OffsetSnapshot(string scenario)
+    private (CdcKafkaAdminAdapter, IConsumer<byte[], byte[]>) OffsetSnapshot(
+        string scenario,
+        Action<CancellationToken>? onConsume = null
+    )
     {
         _request = CdcArtifactCleanupTestData.WithTiming(_request);
         var plan = CdcDeploymentKafkaPolicy.Build(_request).OffsetStore;
@@ -257,11 +303,7 @@ public partial class Given_CdcKafkaAdminAdapter
             .ReturnsLazily(
                 (CancellationToken token) =>
                 {
-                    if (scenario == "timeout")
-                    {
-                        token.WaitHandle.WaitOne();
-                        token.ThrowIfCancellationRequested();
-                    }
+                    onConsume?.Invoke(token);
                     if (scenario == "denied")
                     {
                         throw new KafkaException(new Error(ErrorCode.TopicAuthorizationFailed, Sentinel));
