@@ -218,6 +218,54 @@ District SQL Server [Blocked] The absence of dms.MssqlPhysicalSchema cannot be v
 Use the label to correct that primary's connection, then rerun the whole
 selection. A blocked preflight prevents writes to the CMS and every primary.
 
+### CMS upgrade permissions
+
+Use the same CMS login for `dry-run` and `apply`. Both commands check the
+effective permissions for all pending scripts before any database changes.
+The login needs access to the writable CMS database, visibility of the
+affected catalog definitions and `SELECT` on `dmscs.DataStore` and the script
+journal. On PostgreSQL include `USAGE` on `public` and `dmscs`. A CMS at
+`[Target]` needs only inspection access. A script that committed without
+its journal entry is still pending and runs again on apply.
+
+While **any CMS script is pending**, check database discovery and journal
+access for the selected provider.
+
+- **PostgreSQL** — The login must authenticate and `CONNECT` to the
+  `postgres` maintenance database and see the existing CMS destination in
+  `pg_database` there. On the CMS database grant `INSERT` on `scriptname`
+  and `applied` in `public."dmscs_SchemaVersions"` and either `USAGE` or
+  `UPDATE` on the sequence for `schemaversionsid`.
+- **SQL Server** — The deployer looks for the existing CMS database in
+  `master.sys.sysdatabases`. Only a `SqlException` while opening `master`
+  allows the same `sys.sysdatabases` lookup on the destination connection.
+  A failed query or missing row on an open `master` connection blocks the
+  upgrade. Grant `INSERT` on `dbo.dmscs_SchemaVersions` in the CMS database.
+
+The following table lists additional rights by pending script. Application
+tables and the SQL Server helper are in the `dmscs` schema.
+
+| Script | PostgreSQL | SQL Server |
+| --- | --- | --- |
+| 0039 name key | Database `TEMP` and effective ownership of `DataStore`, including replay. The script always issues `ALTER TABLE` and builds a temporary comparison table. | To create the missing helper and column, grant database `CREATE FUNCTION`, schema `ALTER` and `ALTER` on `DataStore`. Replay reuses the approved `DataStoreNameComparisonKey` function and column without `CREATE FUNCTION`. |
+| 0039 projection claim | Grant the claim rights below and `INSERT` on `ResourceClaim(ResourceName, ClaimName)`. | Grant the claim rights below and table-level `INSERT` on `ResourceClaim`. The CMS database must support `OPENJSON`. |
+| 0040 datastore uniqueness | Database `TEMP` and eligibility for `ACCESS EXCLUSIVE` on `DataStore` on every run. Only replacing the legacy constraint requires effective ownership. | Replacing the legacy key requires database-wide `VIEW DEFINITION` to check incoming foreign keys and effective `ALTER` on `DataStore`. Replay with the canonical key keeps it in place. |
+| 0041 managed table | Schema `CREATE` and both parent references below. Replay creates a comparison table and requires `ACCESS EXCLUSIVE` on the existing `DataStoreManage`. | Database `CREATE TABLE`, schema `ALTER` and both parent references, including replay. Replay also reads all columns of `DataStoreManage` for its row count. |
+| 0042 snapshots | Schema `CREATE` on every run. Creation needs both parent references. Replay requires effective ownership of `EducationOrganizationSnapshotTarget` and `EducationOrganizationSnapshot`. | Creation needs database `CREATE TABLE`, schema `ALTER`, both parent references and schema `REFERENCES` for the foreign key to the new `EducationOrganizationSnapshotTarget`. Replay with both validated tables skips creation and these grants. |
+
+- **Claim rights** — On both engines, allow `SELECT` on
+  `ResourceClaim(Id, ClaimName)` and `ClaimsHierarchy(Id, Hierarchy)` and
+  `UPDATE` on `ClaimsHierarchy(Hierarchy, LastModifiedDate, LastModifiedAt, ModifiedBy)`.
+  The pending script needs its grants even if the claim already exists.
+- **Parent references** — Grant `REFERENCES` on `Tenant(Id)` and
+  `DataStore(Id)` whenever the script creates these foreign keys. SQL Server
+  also needs visibility of definitions in `dmscs` to verify available names.
+- **PostgreSQL locks** — Any one effective table-level privilege qualifies
+  for `ACCESS EXCLUSIVE` here. Use `UPDATE`, `DELETE`, `TRUNCATE` or, on
+  PostgreSQL 17 and later, `MAINTAIN`. Inherited privileges count.
+  Column grants alone are insufficient. Preflight checks permissions
+  without taking the exclusive locks.
+
 ## Production outage
 
 1. Inventory the CMS and selected primaries by physical database, provider,

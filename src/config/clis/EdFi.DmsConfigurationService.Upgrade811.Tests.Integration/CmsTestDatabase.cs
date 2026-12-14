@@ -100,6 +100,15 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
         result.Successful.Should().BeTrue("{0}", result.Error?.Message);
     }
 
+    internal string[] Rows(string table) =>
+        Connection
+            .Query<string>(
+                Postgres
+                    ? $"""SELECT row_to_json(r)::text FROM dmscs."{table}" r ORDER BY "Id" """
+                    : $"SELECT (SELECT r.* FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER) FROM dmscs.{table} r ORDER BY r.Id"
+            )
+            .ToArray();
+
     internal void DeleteJournal(string script) =>
         Connection
             .Execute($"DELETE FROM {JournalTable} WHERE ScriptName = @name", new { name = Prefix + script })

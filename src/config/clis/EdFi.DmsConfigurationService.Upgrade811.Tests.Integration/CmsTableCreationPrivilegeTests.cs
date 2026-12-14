@@ -5,96 +5,43 @@
 
 using Dapper;
 using FluentAssertions;
-using Microsoft.Data.SqlClient;
-using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
 [TestFixture(DatabaseProvider.Postgresql)]
 [TestFixture(DatabaseProvider.Mssql)]
-[NonParallelizable]
-internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : MssqlCacheFixture
+internal class Given_a_cms_before_table_creation(DatabaseProvider provider)
+    : CmsScriptPrivilegeFixture(provider, CmsJournal.ProjectionClaim)
 {
-    private bool Postgres => provider == DatabaseProvider.Postgresql;
-
-    private readonly CmsTestDatabase _cms = new(provider);
-    private string? _role;
-    private UpgradeSelection _selection = null!;
-    private const string KeyColumns = """
-        SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
-        WHERE CONSTRAINT_SCHEMA = 'dmscs' AND CONSTRAINT_NAME = 'UX_DataStore_TenantId_Name'
-        ORDER BY ORDINAL_POSITION
-        """;
-
-    [SetUp]
-    public void CreateSelection()
-    {
-        CreateCache();
-        _cms.Create(Postgres ? "" : "COLLATE Latin1_General_100_CS_AS");
-        _cms.DeployThrough(CmsJournal.ProjectionClaim);
-        _cms.Connection.Query<string>(KeyColumns).Should().Equal("TenantId", "Name");
-        var role = $"manage_{Guid.NewGuid():N}";
-        var password = $"T4!{Guid.NewGuid():N}";
-        _cms.Connection.Execute(
-            Postgres
-                ? $"CREATE ROLE {role} IN ROLE pg_read_all_data"
-                : $"CREATE LOGIN {role} WITH PASSWORD = '{password}'"
-        );
-        _role = role;
-        var writer = new DatabaseSelection("cms", provider, ConfigureWriter(password));
-        _selection = new UpgradeSelection(writer, [Primary]);
-    }
-
-    [TearDown]
-    public void DropCms()
-    {
-        try
-        {
-            if (_role is not null)
-            {
-                _cms.Connection.Execute(
-                    Postgres
-                        ? $"REASSIGN OWNED BY {_role} TO CURRENT_USER; DROP OWNED BY {_role}; DROP ROLE {_role}"
-                        : $"DROP LOGIN {_role}"
-                );
-                _role = null;
-            }
-        }
-        finally
-        {
-            _cms.Dispose();
-        }
-    }
-
     [Test]
     public void It_requires_table_creation_for_pending_0041_before_replacing_the_0040_key()
     {
-        var db = _cms.Connection;
+        var db = Cms.Connection;
         if (Postgres)
         {
             db.Execute(
                 $"""
-                ALTER TABLE dmscs."DataStore" OWNER TO {_role};
-                GRANT REFERENCES ON dmscs."Tenant" TO {_role};
+                ALTER TABLE dmscs."DataStore" OWNER TO {Role};
+                GRANT REFERENCES ON dmscs."Tenant" TO {Role};
                 """
             );
         }
         AssertBlockedWithoutWrites("0041", Postgres ? "CREATE on schema dmscs" : "CREATE TABLE");
         if (Postgres)
         {
-            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {Role}");
         }
         else
         {
             db.Execute(
                 $"""
-                GRANT CREATE TABLE TO {_role};
-                REVOKE ALTER ON SCHEMA::dmscs FROM {_role};
-                GRANT ALTER ON OBJECT::dmscs.DataStore TO {_role};
+                GRANT CREATE TABLE TO {Role};
+                REVOKE ALTER ON SCHEMA::dmscs FROM {Role};
+                GRANT ALTER ON OBJECT::dmscs.DataStore TO {Role};
                 """
             );
             AssertBlockedWithoutWrites("0041", "ALTER on schema dmscs");
-            db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {_role}");
+            db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {Role}");
         }
 
         AssertPendingAndApply(CmsJournal.Manage);
@@ -102,12 +49,12 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
 
         db.Execute(
             Postgres
-                ? $"REASSIGN OWNED BY {_role} TO CURRENT_USER; DROP OWNED BY {_role};"
+                ? $"REASSIGN OWNED BY {Role} TO CURRENT_USER; DROP OWNED BY {Role};"
                 : $"""
-                REVOKE CREATE TABLE FROM {_role};
-                REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {_role};
-                REVOKE ALTER ON OBJECT::dmscs.DataStore FROM {_role};
-                REVOKE INSERT ON {_cms.JournalTable} FROM {_role};
+                REVOKE CREATE TABLE FROM {Role};
+                REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {Role};
+                REVOKE ALTER ON OBJECT::dmscs.DataStore FROM {Role};
+                REVOKE INSERT ON {Cms.JournalTable} FROM {Role};
                 """
         );
         Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
@@ -122,42 +69,40 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
         bool replayManage
     )
     {
-        var db = _cms.Connection;
+        var db = Cms.Connection;
         if (pending == CmsJournal.Snapshots || replayManage)
         {
-            _cms.DeployThrough(CmsJournal.Manage);
+            Cms.DeployThrough(CmsJournal.Manage);
         }
         if (replayManage)
         {
-            _cms.DeleteJournal(CmsJournal.Manage);
+            Cms.DeleteJournal(CmsJournal.Manage);
             if (Postgres)
             {
                 // The 0041 comparison also locks the existing table in ACCESS EXCLUSIVE mode.
-                db.Execute($"""ALTER TABLE dmscs."DataStoreManage" OWNER TO {_role}""");
+                db.Execute($"""ALTER TABLE dmscs."DataStoreManage" OWNER TO {Role}""");
             }
         }
         if (Postgres)
         {
-            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {Role}");
             db.Execute(
                 parent == "Tenant"
-                    ? $"""ALTER TABLE dmscs."DataStore" OWNER TO {_role}"""
-                    : $"""GRANT REFERENCES ("Id") ON dmscs."Tenant" TO {_role}"""
+                    ? $"""ALTER TABLE dmscs."DataStore" OWNER TO {Role}"""
+                    : $"""GRANT REFERENCES ("Id") ON dmscs."Tenant" TO {Role}"""
             );
         }
         else
         {
             // Keep schema REFERENCES for the new snapshot-to-target foreign key.
-            db.Execute(
-                $"GRANT CREATE TABLE TO {_role}; DENY REFERENCES ON OBJECT::dmscs.{parent} TO {_role};"
-            );
+            db.Execute($"GRANT CREATE TABLE TO {Role}; DENY REFERENCES ON OBJECT::dmscs.{parent} TO {Role};");
         }
 
         AssertBlockedWithoutWrites(pending, $"REFERENCES on dmscs.{parent}(Id)");
         db.Execute(
             Postgres
-                ? $"""GRANT REFERENCES ("Id") ON dmscs."{parent}" TO {_role}"""
-                : $"GRANT REFERENCES ON OBJECT::dmscs.{parent} (Id) TO {_role}"
+                ? $"""GRANT REFERENCES ("Id") ON dmscs."{parent}" TO {Role}"""
+                : $"GRANT REFERENCES ON OBJECT::dmscs.{parent} (Id) TO {Role}"
         );
         AssertPendingAndApply(pending);
     }
@@ -165,22 +110,31 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
     [Test]
     public void It_requires_table_creation_for_0042_when_the_snapshot_tables_are_absent()
     {
-        _cms.DeployThrough(CmsJournal.Manage);
-        var db = _cms.Connection;
+        Cms.DeployThrough(CmsJournal.Manage);
+        var db = Cms.Connection;
         if (Postgres)
         {
-            db.Execute($"""GRANT REFERENCES ("Id") ON dmscs."DataStore", dmscs."Tenant" TO {_role}""");
+            db.Execute($"""GRANT REFERENCES ("Id") ON dmscs."DataStore", dmscs."Tenant" TO {Role}""");
             AssertBlockedWithoutWrites("0042", "CREATE on schema dmscs");
-            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {Role}");
         }
         else
         {
             AssertBlockedWithoutWrites("0042", "CREATE TABLE");
-            db.Execute($"GRANT CREATE TABLE TO {_role}");
+            db.Execute($"GRANT CREATE TABLE TO {Role}");
             Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Pending]");
-            db.Execute($"REVOKE ALTER ON SCHEMA::dmscs FROM {_role}");
+            db.Execute($"REVOKE ALTER ON SCHEMA::dmscs FROM {Role}");
             AssertBlockedWithoutWrites("0042", "ALTER on schema dmscs");
-            db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {_role}");
+            db.Execute(
+                $"""
+                GRANT ALTER ON SCHEMA::dmscs TO {Role};
+                REVOKE REFERENCES ON SCHEMA::dmscs FROM {Role};
+                GRANT REFERENCES ON OBJECT::dmscs.Tenant (Id) TO {Role};
+                GRANT REFERENCES ON OBJECT::dmscs.DataStore (Id) TO {Role};
+                """
+            );
+            AssertBlockedWithoutWrites(CmsJournal.Snapshots, "REFERENCES on schema dmscs");
+            db.Execute($"GRANT REFERENCES ON SCHEMA::dmscs TO {Role}");
         }
         AssertPendingAndApply(CmsJournal.Snapshots);
     }
@@ -188,14 +142,14 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
     [Test]
     public void It_requires_only_the_permissions_used_by_0042_on_replay()
     {
-        _cms.DeployThrough(CmsJournal.Snapshots);
-        _cms.DeleteJournal(CmsJournal.Snapshots);
-        var db = _cms.Connection;
+        Cms.DeployThrough(CmsJournal.Snapshots);
+        Cms.DeleteJournal(CmsJournal.Snapshots);
+        var db = Cms.Connection;
         if (Postgres)
         {
             // Inherited ownership must suffice even when the migration role does not own either table directly.
             var owner = $"snapshot_owner_{Guid.NewGuid():N}";
-            db.Execute($"CREATE ROLE {owner} ROLE {_role}");
+            db.Execute($"CREATE ROLE {owner} ROLE {Role}");
             try
             {
                 db.Execute(
@@ -205,7 +159,7 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
                     """
                 );
                 AssertBlockedWithoutWrites("0042", "CREATE on schema dmscs");
-                db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+                db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {Role}");
                 foreach (
                     var table in new[]
                     {
@@ -227,98 +181,82 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
         }
         else
         {
-            db.Execute($"REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {_role}");
+            db.Execute($"REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {Role}");
             AssertPendingAndApply(CmsJournal.Snapshots);
         }
         Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
     }
+}
 
-    private void AssertBlockedWithoutWrites(string script, string privilege)
+[TestFixture]
+internal class Given_a_sql_server_cms_replaying_the_managed_table()
+    : CmsScriptPrivilegeFixture(DatabaseProvider.Mssql, CmsJournal.ProjectionClaim)
+{
+    [Test]
+    public void It_checks_read_access_for_the_0041_replay_row_count()
     {
-        var db = _cms.Connection;
-        var id = Postgres ? "schemaversionsid" : "Id";
-        var journal = $"SELECT {id}, ScriptName, Applied FROM {_cms.JournalTable} ORDER BY {id}";
-        var before = db.Query<(int, string, DateTime)>(journal).ToArray();
-        var key = db.Query<string>(KeyColumns).ToArray();
-        const string tables = """
-            SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
-            WHERE TABLE_SCHEMA = 'dmscs' AND TABLE_NAME IN ('DataStoreManage', 'DataStoreManage_0041_Expected',
-                'EducationOrganizationSnapshotTarget', 'EducationOrganizationSnapshot')
-            ORDER BY TABLE_NAME
-            """;
-        var beforeTables = db.Query<string>(tables).ToArray();
-        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
-        {
-            Run(mode, 1)
-                .Should()
-                .Contain("cms [Blocked]")
-                .And.Contain(script)
-                .And.Contain(privilege)
-                .And.Contain("district [Pending]");
-            db.Query<(int, string, DateTime)>(journal).Should().Equal(before);
-            db.Query<string>(KeyColumns).Should().Equal(key);
-            db.Query<string>(tables).Should().Equal(beforeTables);
-            Connection
-                .ExecuteScalar<string>(
-                    """
-                    SELECT TYPE_NAME(user_type_id) FROM sys.columns
-                    WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = 'DocumentJson'
-                    """
-                )
-                .Should()
-                .Be("nvarchar");
-        }
-    }
-
-    private void AssertPendingAndApply(string script)
-    {
-        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Pending]").And.Contain(script);
-        Run(UpgradeMode.Apply, 0).Should().Contain("cms [Target]").And.Contain("district [Target]");
-    }
-
-    private string ConfigureWriter(string password)
-    {
-        if (Postgres)
-        {
-            var sequence = _cms.Connection.QuerySingle<string>(
-                """SELECT pg_get_serial_sequence('public."dmscs_SchemaVersions"', 'schemaversionsid')"""
-            );
-            _cms.Connection.Execute(
-                $"""
-                GRANT INSERT ON {_cms.JournalTable} TO {_role};
-                GRANT USAGE ON SEQUENCE {sequence} TO {_role};
-                """
-            );
-            return new NpgsqlConnectionStringBuilder(_cms.Selection.ConnectionString)
-            {
-                Options = $"-c role={_role}",
-            }.ConnectionString;
-        }
-
-        _cms.Connection.Execute(
+        Cms.DeployThrough(CmsJournal.Manage);
+        Cms.DeleteJournal(CmsJournal.Manage);
+        var db = Cms.Connection;
+        db.Execute(
             $"""
-            CREATE USER {_role} FOR LOGIN {_role};
-            GRANT SELECT, VIEW DEFINITION TO {_role};
-            GRANT ALTER, REFERENCES ON SCHEMA::dmscs TO {_role};
-            GRANT INSERT ON {_cms.JournalTable} TO {_role};
+            GRANT CREATE TABLE TO {Role};
+            DENY SELECT ON OBJECT::dmscs.DataStoreManage (Name) TO {Role};
             """
         );
-        return new SqlConnectionStringBuilder(_cms.Selection.ConnectionString)
-        {
-            IntegratedSecurity = false,
-            UserID = _role,
-            Password = password,
-        }.ConnectionString;
+        AssertBlockedWithoutWrites(CmsJournal.Manage, "SELECT on dmscs.DataStoreManage");
+        db.Execute($"REVOKE SELECT ON OBJECT::dmscs.DataStoreManage (Name) FROM {Role}");
+        AssertPendingAndApply(CmsJournal.Manage);
+        db.Execute($"DENY SELECT ON OBJECT::dmscs.DataStoreManage TO {Role}");
+        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
     }
+}
 
-    private string Run(UpgradeMode mode, int expectedExit)
+[TestFixture]
+internal class Given_a_postgresql_cms_replaying_a_table_lock()
+    : CmsScriptPrivilegeFixture(DatabaseProvider.Postgresql, CmsJournal.ProjectionClaim)
+{
+    [TestCase(CmsJournal.Uniqueness, "DataStore")]
+    [TestCase(CmsJournal.Manage, "DataStoreManage")]
+    public void It_requires_a_table_level_lock_privilege_but_accepts_inherited_grants(
+        string script,
+        string table
+    )
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        var schema = new DmsSchemaIdentity(DmsTestDatabase.CacheInventory());
-        var command = UpgradeCommand.CreatePreflight(output, error, schema, new(schema));
-        command.Run(mode, _selection).Should().Be(expectedExit, "{0}\n{1}", output, error);
-        error.ToString().Should().BeEmpty();
-        return output.ToString();
+        Cms.DeployThrough(script);
+        Cms.DeleteJournal(script);
+        var db = Cms.Connection;
+        db.Execute(
+            $"""
+            GRANT CREATE ON SCHEMA dmscs TO {Role};
+            GRANT REFERENCES ("Id") ON dmscs."Tenant", dmscs."DataStore" TO {Role};
+            GRANT UPDATE ("Name") ON dmscs."{table}" TO {Role};
+            """
+        );
+        AssertBlockedWithoutWrites(script, $"ACCESS EXCLUSIVE on dmscs.{table}");
+
+        var group = $"lockers_{Guid.NewGuid():N}";
+        db.Execute($"CREATE ROLE {group} ROLE {Role}");
+        try
+        {
+            var rights = new List<string> { "UPDATE", "DELETE", "TRUNCATE" };
+            if (db.ExecuteScalar<int>("SHOW server_version_num") >= 170000)
+            {
+                rights.Add("MAINTAIN");
+            }
+            foreach (var right in rights)
+            {
+                db.Execute($"""GRANT {right} ON dmscs."{table}" TO {group}""");
+                Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Pending]").And.Contain(script);
+                db.Execute($"""REVOKE {right} ON dmscs."{table}" FROM {group}""");
+            }
+            db.Execute($"""GRANT {rights[^1]} ON dmscs."{table}" TO {group}""");
+            AssertPendingAndApply(script);
+        }
+        finally
+        {
+            db.Execute($"DROP OWNED BY {group}; DROP ROLE {group}");
+        }
+        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
     }
 }

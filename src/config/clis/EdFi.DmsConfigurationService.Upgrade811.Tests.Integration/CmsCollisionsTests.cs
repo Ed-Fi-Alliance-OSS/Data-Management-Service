@@ -385,15 +385,8 @@ internal class Given_a_pending_projection_claim_and_sql_server_primary(DatabaseP
         var id = Postgres ? "schemaversionsid" : "Id";
         var journal = $"SELECT {id}, ScriptName, Applied FROM {_cms.JournalTable} ORDER BY {id}";
         var before = db.Query<(int, string, DateTime)>(journal).ToArray();
-        string[] Rows(string table) =>
-            db.Query<string>(
-                    Postgres
-                        ? $"""SELECT row_to_json(r)::text FROM dmscs."{table}" r ORDER BY "Id" """
-                        : $"SELECT (SELECT r.* FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER) FROM dmscs.{table} r ORDER BY r.Id"
-                )
-                .ToArray();
-        var claims = Rows("ResourceClaim");
-        var hierarchy = Rows("ClaimsHierarchy");
+        var claims = _cms.Rows("ResourceClaim");
+        var hierarchy = _cms.Rows("ClaimsHierarchy");
         foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
         {
             Run(mode, cms, 1)
@@ -403,8 +396,8 @@ internal class Given_a_pending_projection_claim_and_sql_server_primary(DatabaseP
                 .And.Contain(reason)
                 .And.Contain("district [Pending]");
             db.Query<(int, string, DateTime)>(journal).Should().Equal(before);
-            Rows("ResourceClaim").Should().Equal(claims);
-            Rows("ClaimsHierarchy").Should().Equal(hierarchy);
+            _cms.Rows("ResourceClaim").Should().Equal(claims);
+            _cms.Rows("ClaimsHierarchy").Should().Equal(hierarchy);
             db.ExecuteScalar<int>(
                     """
                     SELECT count(*) FROM information_schema.columns WHERE table_schema = 'dmscs'

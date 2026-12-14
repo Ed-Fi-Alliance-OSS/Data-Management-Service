@@ -193,6 +193,16 @@ internal static class MssqlCmsObjects
                 var script = journal.IsPending(CmsJournal.Manage) ? "0041" : "0042";
                 return $"The pending CMS script {script} requires {missingPrivilege}.";
             }
+            // The snapshot FK references a table that 0042 itself creates, so check the schema grant.
+            if (
+                !objects.ContainsKey(Target)
+                && connection.ExecuteScalar<int?>(
+                    "SELECT HAS_PERMS_BY_NAME(N'dmscs', 'SCHEMA', 'REFERENCES')"
+                ) != 1
+            )
+            {
+                return $"The pending CMS script {CmsJournal.Snapshots} requires REFERENCES on schema dmscs for {Target}(DataStoreId).";
+            }
         }
 
         var defaultCollation = connection.QuerySingle<string>(
@@ -229,6 +239,22 @@ internal static class MssqlCmsObjects
             if (!obj.OrdinaryTable)
             {
                 return $"{name} must be a non-temporal, disk-based user table with is_filetable disabled.";
+            }
+            // The replay's COUNT_BIG(*) WITH (TABLOCKX, HOLDLOCK) requires all columns to be readable.
+            if (
+                name == Manage
+                && journal.IsPending(CmsJournal.Manage)
+                && connection.ExecuteScalar<int>(
+                    """
+                    SELECT COUNT(*) FROM sys.columns
+                    WHERE object_id = @Id
+                      AND ISNULL(HAS_PERMS_BY_NAME(N'dmscs.DataStoreManage', 'OBJECT', 'SELECT', name, 'COLUMN'), 0) <> 1
+                    """,
+                    new { obj.Id }
+                ) > 0
+            )
+            {
+                return $"Replay of CMS script {CmsJournal.Manage} requires SELECT on dmscs.DataStoreManage.";
             }
             var blocker = InspectTable(connection, name, obj.Id, reference, defaultCollation);
             if (blocker is not null)

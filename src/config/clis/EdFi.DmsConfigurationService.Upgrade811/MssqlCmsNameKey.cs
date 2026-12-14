@@ -165,6 +165,25 @@ internal static class MssqlCmsNameKey
             {
                 return "DataStore UX_DataStore_TenantId_Name is referenced by a foreign key and cannot be replaced by 0040.";
             }
+            // 0039 creates the helper and column together. A committed replay reuses both.
+            if (
+                key is null
+                && connection.ExecuteScalar<int?>(
+                    "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE FUNCTION')"
+                ) != 1
+            )
+            {
+                return $"The pending CMS script {CmsJournal.NameKey} requires CREATE FUNCTION on the selected database to create dmscs.DataStoreNameComparisonKey.";
+            }
+            if (
+                connection.ExecuteScalar<int?>(
+                    "SELECT HAS_PERMS_BY_NAME(N'dmscs.DataStore', 'OBJECT', 'ALTER')"
+                ) != 1
+            )
+            {
+                var script = key is null ? CmsJournal.NameKey : CmsJournal.Uniqueness;
+                return $"The pending CMS script {script} requires ALTER on dmscs.DataStore.";
+            }
         }
         return null;
     }

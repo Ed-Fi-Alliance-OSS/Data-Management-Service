@@ -141,6 +141,21 @@ internal static class PostgresqlCmsObjects
         )
         """;
 
+    // LOCK TABLE accepts any one of these effective table grants. Column grants do not qualify.
+    // PostgreSQL before 17 does not recognize MAINTAIN, even in a list of privileges.
+    internal static string? CheckExclusiveLock(DbConnection connection, string script, string table) =>
+        connection.ExecuteScalar<bool>(
+            """
+            SELECT pg_catalog.has_table_privilege(pg_catalog.format('dmscs.%I', @Table),
+                CASE WHEN pg_catalog.current_setting('server_version_num')::int >= 170000
+                    THEN 'UPDATE, DELETE, TRUNCATE, MAINTAIN'
+                    ELSE 'UPDATE, DELETE, TRUNCATE' END)
+            """,
+            new { Table = table }
+        )
+            ? null
+            : $"The pending CMS script {script} requires ACCESS EXCLUSIVE on dmscs.{table}. Grant table-level UPDATE, DELETE, TRUNCATE or (PostgreSQL 17+) MAINTAIN.";
+
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
     {
         var relations = connection
@@ -233,6 +248,14 @@ internal static class PostgresqlCmsObjects
             if (!relation.OrdinaryTable)
             {
                 return $"{name} must be an ordinary permanent table without partitioning or inheritance.";
+            }
+            if (name == Manage && journal.IsPending(CmsJournal.Manage))
+            {
+                var blocker = CheckExclusiveLock(connection, CmsJournal.Manage, Manage);
+                if (blocker is not null)
+                {
+                    return blocker;
+                }
             }
             if (journal.IsPending(CmsJournal.Snapshots) && name != Manage && !relation.IsOwner)
             {

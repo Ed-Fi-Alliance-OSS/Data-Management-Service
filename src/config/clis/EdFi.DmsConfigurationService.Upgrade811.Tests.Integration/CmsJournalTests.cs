@@ -67,8 +67,26 @@ internal class Given_a_cms_journal_and_datastore_name_key(DatabaseProvider provi
                         )
                 )
                 .ToArray();
+        // Keep the transaction open so any table locks taken during inspection remain observable.
+        using var transaction = Postgres ? _database.Connection.BeginTransaction() : null;
+        if (Postgres)
+        {
+            _database.Connection.Execute("SET TRANSACTION READ ONLY");
+        }
         var before = Snapshot();
         var result = CmsJournal.Inspect(_database.Connection, provider);
+        if (Postgres)
+        {
+            _database
+                .Connection.ExecuteScalar<bool>(
+                    """
+                    SELECT EXISTS (SELECT FROM pg_catalog.pg_locks
+                        WHERE pid = pg_catalog.pg_backend_pid() AND mode = 'AccessExclusiveLock')
+                    """
+                )
+                .Should()
+                .BeFalse();
+        }
         Snapshot().Should().Equal(before);
         return result;
     }

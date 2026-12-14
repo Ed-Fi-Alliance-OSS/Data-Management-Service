@@ -136,14 +136,34 @@ internal static class PostgresqlCmsNameKey
         {
             return boundary;
         }
-        if (
-            journal.IsPending(CmsJournal.Uniqueness)
-            && !canonical
-            && connection.ExecuteScalar<bool>(IncomingUniquenessForeignKey)
-        )
+        if (!journal.IsPending(CmsJournal.Uniqueness))
+        {
+            return null;
+        }
+
+        // Both scripts build a temporary comparison table on every execution. Even on replay,
+        // 0039 issues ALTER TABLE ... IF NOT EXISTS, whereas 0040 only alters the legacy key.
+        var (hasTemp, isOwner) = connection.QuerySingle<(bool, bool)>(
+            """
+            SELECT pg_catalog.has_database_privilege(pg_catalog.current_database(), 'TEMP'),
+                   pg_catalog.pg_has_role(t.relowner, 'USAGE')
+            FROM pg_catalog.pg_class t WHERE t.oid = 'dmscs."DataStore"'::pg_catalog.regclass
+            """
+        );
+        var pendingNameKey = journal.IsPending(CmsJournal.NameKey);
+        var script = pendingNameKey ? CmsJournal.NameKey : CmsJournal.Uniqueness;
+        if (!hasTemp)
+        {
+            return $"The pending CMS script {script} requires TEMP on the selected database.";
+        }
+        if ((pendingNameKey || !canonical) && !isOwner)
+        {
+            return $"The pending CMS script {script} requires ownership of dmscs.DataStore.";
+        }
+        if (!canonical && connection.ExecuteScalar<bool>(IncomingUniquenessForeignKey))
         {
             return "DataStore UX_DataStore_TenantId_Name is referenced by a foreign key and cannot be replaced by 0040.";
         }
-        return null;
+        return PostgresqlCmsObjects.CheckExclusiveLock(connection, CmsJournal.Uniqueness, "DataStore");
     }
 }
