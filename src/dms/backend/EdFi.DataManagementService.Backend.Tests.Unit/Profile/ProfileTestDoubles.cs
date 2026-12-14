@@ -1396,8 +1396,10 @@ internal static class ProfileTestDoubles
     }
 
     /// <summary>
-    /// Adds a non-nullable canonical column, bound last, unifying a required fiscalYear member
-    /// whose alias column is not bound.
+    /// Adds a non-nullable canonical column, bound last, unifying a required fiscalYear member with an
+    /// optional reportingFiscalYear member, as key unification derives a group of two or more members.
+    /// Neither member's alias column is bound; the optional member's synthetic presence column is bound
+    /// just before the canonical column.
     /// </summary>
     internal static TableWritePlan WithRequiredKeyUnifiedFiscalYear(TableWritePlan tablePlan)
     {
@@ -1405,6 +1407,10 @@ internal static class ProfileTestDoubles
         var fiscalYearPath = new JsonPathExpression(
             "$.fiscalYear",
             [new JsonPathSegment.Property("fiscalYear")]
+        );
+        var reportingFiscalYearPath = new JsonPathExpression(
+            "$.reportingFiscalYear",
+            [new JsonPathSegment.Property("reportingFiscalYear")]
         );
         var canonicalColumn = new DbColumnModel(
             ColumnName: new DbColumnName("FiscalYear_Unified"),
@@ -1414,7 +1420,7 @@ internal static class ProfileTestDoubles
             SourceJsonPath: null,
             TargetResource: null
         );
-        var memberColumn = new DbColumnModel(
+        var requiredMemberColumn = new DbColumnModel(
             ColumnName: new DbColumnName("FiscalYear"),
             Kind: ColumnKind.Scalar,
             ScalarType: int32Type,
@@ -1422,15 +1428,44 @@ internal static class ProfileTestDoubles
             SourceJsonPath: fiscalYearPath,
             TargetResource: null
         );
+        var optionalMemberColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ReportingFiscalYear"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: int32Type,
+            IsNullable: true,
+            SourceJsonPath: reportingFiscalYearPath,
+            TargetResource: null
+        );
+        var optionalMemberPresenceColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ReportingFiscalYear_Present"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: new RelationalScalarType(ScalarKind.Boolean),
+            IsNullable: true,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var presenceBindingIndex = tablePlan.ColumnBindings.Length;
         return tablePlan with
         {
             TableModel = tablePlan.TableModel with
             {
-                Columns = [.. tablePlan.TableModel.Columns, canonicalColumn, memberColumn],
+                Columns =
+                [
+                    .. tablePlan.TableModel.Columns,
+                    canonicalColumn,
+                    requiredMemberColumn,
+                    optionalMemberColumn,
+                    optionalMemberPresenceColumn,
+                ],
             },
             ColumnBindings =
             [
                 .. tablePlan.ColumnBindings,
+                new WriteColumnBinding(
+                    optionalMemberPresenceColumn,
+                    new WriteValueSource.Precomputed(),
+                    optionalMemberPresenceColumn.ColumnName.Value
+                ),
                 new WriteColumnBinding(
                     canonicalColumn,
                     new WriteValueSource.Precomputed(),
@@ -1441,16 +1476,24 @@ internal static class ProfileTestDoubles
             [
                 new KeyUnificationWritePlan(
                     CanonicalColumn: canonicalColumn.ColumnName,
-                    CanonicalBindingIndex: tablePlan.ColumnBindings.Length,
+                    CanonicalBindingIndex: presenceBindingIndex + 1,
                     MembersInOrder:
                     [
                         new KeyUnificationMemberWritePlan.ScalarMember(
-                            MemberPathColumn: memberColumn.ColumnName,
+                            MemberPathColumn: requiredMemberColumn.ColumnName,
                             RelativePath: fiscalYearPath,
                             ScalarType: int32Type,
                             PresenceColumn: null,
                             PresenceBindingIndex: null,
                             PresenceIsSynthetic: false
+                        ),
+                        new KeyUnificationMemberWritePlan.ScalarMember(
+                            MemberPathColumn: optionalMemberColumn.ColumnName,
+                            RelativePath: reportingFiscalYearPath,
+                            ScalarType: int32Type,
+                            PresenceColumn: optionalMemberPresenceColumn.ColumnName,
+                            PresenceBindingIndex: presenceBindingIndex,
+                            PresenceIsSynthetic: true
                         ),
                     ]
                 ),

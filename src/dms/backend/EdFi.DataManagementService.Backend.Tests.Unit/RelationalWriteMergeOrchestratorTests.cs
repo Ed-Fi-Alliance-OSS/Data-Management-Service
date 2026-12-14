@@ -620,11 +620,15 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
 )
 {
     private RelationalWriteMergeOrchestratorTestSupport.Harness _harness = null!;
+    private RelationalWriteTargetContext _targetContext = null!;
 
     [SetUp]
     public void Setup()
     {
         _harness = RelationalWriteMergeOrchestratorTestSupport.CreateHarness();
+        _targetContext = documentExists
+            ? new RelationalWriteTargetContext.ExistingDocument(345L, new DocumentUuid(Guid.NewGuid()), 44L)
+            : _harness.ProfileRequest.TargetContext;
         var profileWriteContext = _harness.ProfileRequest.ProfileWriteContext!;
         var invoker = A.Fake<IStoredStateProjectionInvoker>();
         A.CallTo(() =>
@@ -660,11 +664,9 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
 
         var request = _harness.ProfileRequest with
         {
+            TargetContext = _targetContext,
             ProfileWriteContext = profileWriteContext with { StoredStateProjectionInvoker = invoker },
         };
-        RelationalWriteTargetContext targetContext = documentExists
-            ? new RelationalWriteTargetContext.ExistingDocument(345L, new DocumentUuid(Guid.NewGuid()), 44L)
-            : request.TargetContext;
         var currentState = documentExists
             ? new RelationalWriteCurrentState(
                 new DocumentMetadataRow(
@@ -688,7 +690,7 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
 
         var boundary = sut.Resolve(
             request,
-            targetContext,
+            _targetContext,
             currentState,
             RelationalWriteMergeOrchestratorTestSupport.CreateResolvedReferences(),
             allowMissingDocumentReferencesForPrecedence: false
@@ -703,7 +705,8 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
         A.CallTo(() =>
                 _harness.Flattener.Flatten(
                     A<FlatteningInput>.That.Matches(input =>
-                        input.DeferRootNonNullableKeyUnificationCheck == documentExists
+                        ReferenceEquals(input.TargetContext, _targetContext)
+                        && input.DeferRootNonNullableKeyUnificationCheck == documentExists
                     )
                 )
             )
@@ -716,7 +719,8 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
         A.CallTo(() =>
                 _harness.Flattener.Flatten(
                     A<FlatteningInput>.That.Matches(input =>
-                        input.DeferExtensionNonNullableKeyUnificationCheck
+                        ReferenceEquals(input.TargetContext, _targetContext)
+                        && input.DeferExtensionNonNullableKeyUnificationCheck
                     )
                 )
             )
@@ -731,12 +735,13 @@ public class Given_RelationalWriteMergeOrchestrator_without_a_profile_write_cont
 )
 {
     private RelationalWriteMergeOrchestratorTestSupport.Harness _harness = null!;
+    private RelationalWriteTargetContext _targetContext = null!;
 
     [SetUp]
     public void Setup()
     {
         _harness = RelationalWriteMergeOrchestratorTestSupport.CreateHarness();
-        RelationalWriteTargetContext targetContext = documentExists
+        _targetContext = documentExists
             ? new RelationalWriteTargetContext.ExistingDocument(345L, new DocumentUuid(Guid.NewGuid()), 44L)
             : _harness.Request.TargetContext;
         var currentState = documentExists
@@ -761,8 +766,11 @@ public class Given_RelationalWriteMergeOrchestrator_without_a_profile_write_cont
             : null;
 
         _harness.Sut.Resolve(
-            _harness.Request,
-            targetContext,
+            _harness.Request with
+            {
+                TargetContext = _targetContext,
+            },
+            _targetContext,
             currentState,
             RelationalWriteMergeOrchestratorTestSupport.CreateResolvedReferences(),
             allowMissingDocumentReferencesForPrecedence: false
@@ -775,7 +783,8 @@ public class Given_RelationalWriteMergeOrchestrator_without_a_profile_write_cont
         A.CallTo(() =>
                 _harness.Flattener.Flatten(
                     A<FlatteningInput>.That.Matches(input =>
-                        !input.DeferRootNonNullableKeyUnificationCheck
+                        ReferenceEquals(input.TargetContext, _targetContext)
+                        && !input.DeferRootNonNullableKeyUnificationCheck
                         && !input.DeferExtensionNonNullableKeyUnificationCheck
                     )
                 )
