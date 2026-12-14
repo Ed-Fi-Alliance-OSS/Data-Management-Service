@@ -47,7 +47,11 @@ internal static class TimingAnalyzerTest
         diagnostics.Should().NotContain(d => d.Id == "AD0001" || d.Id == "AD0002");
         diagnostics.Should().HaveCount(expected.Length);
 
-        var ordered = diagnostics.OrderBy(d => d.Location.SourceSpan.Start).ToArray();
+        // A direct construction and its CancelAfter call can start at the same character.
+        var ordered = diagnostics
+            .OrderBy(d => d.Location.SourceSpan.Start)
+            .ThenBy(d => d.Location.SourceSpan.Length)
+            .ToArray();
         for (int i = 0; i < expected.Length; i++)
         {
             var (id, operation, expression) = expected[i];
@@ -59,20 +63,11 @@ internal static class TimingAnalyzerTest
             diagnostic
                 .Location.SourceSpan.Should()
                 .Be(new TextSpan(source.IndexOf(expression, StringComparison.Ordinal), expression.Length));
-            var message = diagnostic.GetMessage();
-            message.Should().Contain(operation);
-            if (id == "EDFI1001")
-            {
-                message
-                    .Should()
-                    .Contain("scheduling")
-                    .And.Contain("explicit signal")
-                    .And.Contain("controlled time");
-            }
-            else
-            {
-                message.Should().Contain("expire independently").And.Contain("Use the injected clock");
-            }
+            var expectedMessage =
+                id == "EDFI1001"
+                    ? $"{operation} uses real time and makes the test depend on scheduling. Await an explicit signal or advance controlled time."
+                    : $"{operation} uses a system timer that can expire independently of the injected clock. Use the injected clock for this delay or deadline.";
+            diagnostic.GetMessage().Should().Be(expectedMessage);
         }
     }
 

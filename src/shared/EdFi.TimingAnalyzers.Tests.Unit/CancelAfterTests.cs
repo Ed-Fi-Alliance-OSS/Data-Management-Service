@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+namespace EdFi.TimingAnalyzers.Tests.Unit;
+
+[TestFixture]
+public class Given_a_cancellation_timer_reset
+{
+    private const string Reset = "CancellationTokenSource.CancelAfter";
+    private const string Imports = """
+        #nullable enable
+        using System;
+        using System.Threading;
+        using Microsoft.Extensions.Time.Testing;
+        using Source = System.Threading.CancellationTokenSource;
+
+        """;
+
+    [Test]
+    public async Task It_checks_the_bound_reset_duration_independently_of_construction()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(int milliseconds, TimeSpan delay, CancellationToken caller)
+                {
+                    new Source().CancelAfter(millisecondsDelay: 0);
+                    new Source(15).CancelAfter(10);
+                    Source.CreateLinkedTokenSource(caller).CancelAfter(delay: delay);
+                    using Source first = new(Timeout.InfiniteTimeSpan);
+                    first.CancelAfter(milliseconds);
+                    using var second = new Source(Timeout.Infinite);
+                    second.CancelAfter(delay + TimeSpan.FromTicks(1));
+                    using var third = new Source(5);
+                    third.CancelAfter(Timeout.InfiniteTimeSpan);
+                    third.CancelAfter(millisecondsDelay: 1 - 2);
+                    third.CancelAfter(TimeSpan.FromMilliseconds(-1));
+                    using Source both = new(delay);
+                    both.CancelAfter(TimeSpan.Zero);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1001", Reset, "new Source().CancelAfter(millisecondsDelay: 0)"),
+            ("EDFI1001", "CancellationTokenSource", "new Source(15)"),
+            ("EDFI1001", Reset, "new Source(15).CancelAfter(10)"),
+            ("EDFI1001", Reset, "Source.CreateLinkedTokenSource(caller).CancelAfter(delay: delay)"),
+            ("EDFI1001", Reset, "first.CancelAfter(milliseconds)"),
+            ("EDFI1001", Reset, "second.CancelAfter(delay + TimeSpan.FromTicks(1))"),
+            ("EDFI1001", "CancellationTokenSource", "new Source(5)"),
+            ("EDFI1001", "CancellationTokenSource", "new(delay)"),
+            ("EDFI1001", Reset, "both.CancelAfter(TimeSpan.Zero)")
+        );
+    }
+
+    [Test]
+    public async Task It_checks_the_clock_visible_at_the_reset_even_when_construction_has_none()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(CancellationToken caller)
+                {
+                    using var deadline = new Source(1);
+                    Action<TimeProvider> renew = clock => deadline.CancelAfter(2);
+                    Source? linked = null;
+                    linked?.CancelAfter(0);
+                    linked = Source.CreateLinkedTokenSource(caller);
+                    Action reset = () => linked.CancelAfter(3);
+                    linked?.CancelAfter(4);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1001", "CancellationTokenSource", "new Source(1)"),
+            ("EDFI1002", Reset, "deadline.CancelAfter(2)"),
+            ("EDFI1001", Reset, "linked.CancelAfter(3)"),
+            ("EDFI1001", Reset, "linked?.CancelAfter(4)")
+        );
+    }
+
+    [Test]
+    public async Task It_reports_only_the_clock_bypass_on_implicit_resets_including_a_link_to_a_fake_deadline()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(TimeProvider clock, CancellationToken caller, TimeSpan delay)
+                {
+                    using var controlled = new Source(delay, new FakeTimeProvider());
+                    using var linked = Source.CreateLinkedTokenSource(caller, controlled.Token);
+                    linked.CancelAfter(delay);
+                    Source? pending = null;
+                    try
+                    {
+                        pending = Source.CreateLinkedTokenSource(caller);
+                        pending.CancelAfter(0);
+                    }
+                    finally { pending?.Dispose(); }
+                    Source ordinary;
+                    ordinary = new();
+                    ordinary.CancelAfter(millisecondsDelay: 1);
+                    using Source timed = new(delay);
+                    timed.CancelAfter(delay: TimeSpan.Zero);
+                    timed.CancelAfter(Timeout.Infinite);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1002", Reset, "linked.CancelAfter(delay)"),
+            ("EDFI1002", Reset, "pending.CancelAfter(0)"),
+            ("EDFI1002", Reset, "ordinary.CancelAfter(millisecondsDelay: 1)"),
+            ("EDFI1002", "CancellationTokenSource", "new(delay)"),
+            ("EDFI1002", Reset, "timed.CancelAfter(delay: TimeSpan.Zero)")
+        );
+    }
+
+    [Test]
+    public async Task It_uses_the_original_explicit_provider_even_after_infinite_construction()
+    {
+        const string Code = """
+            sealed class OffsetClock : TimeProvider { }
+            class Worker
+            {
+                void Start(TimeProvider? optional, FakeTimeProvider fake)
+                {
+                    var system = TimeProvider.System;
+                    Source? real = null;
+                    real = new(timeProvider: system, delay: Timeout.InfiniteTimeSpan);
+                    real.CancelAfter(1);
+                    new Source(Timeout.InfiniteTimeSpan, new OffsetClock()).CancelAfter(2);
+                    using var controlled = new Source(Timeout.InfiniteTimeSpan, fake);
+                    controlled.CancelAfter(3);
+                    using Source unknown = new(Timeout.InfiniteTimeSpan, optional ?? TimeProvider.System);
+                    unknown.CancelAfter(4);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1001", Reset, "real.CancelAfter(1)"),
+            ("EDFI1001", Reset, "new Source(Timeout.InfiniteTimeSpan, new OffsetClock()).CancelAfter(2)")
+        );
+    }
+
+    [Test]
+    public async Task It_preserves_the_provider_of_an_unchanged_deadline_captured_by_a_callback()
+    {
+        const string Code = """
+            class Worker(TimeProvider clock)
+            {
+                void Run(Action<CancellationToken, Action> call, CancellationToken caller, TimeSpan delay)
+                {
+                    using Source injected = new(delay, clock);
+                    using var linked = Source.CreateLinkedTokenSource(caller, injected.Token);
+                    call(linked.Token, () => injected.CancelAfter(delay));
+                    call(linked.Token, () => linked.CancelAfter(delay));
+                    using Source real = new(delay, TimeProvider.System);
+                    call(caller, () => real.CancelAfter(5));
+                    Source ordinary = new();
+                    void Reset() => ordinary.CancelAfter(6);
+                    call(caller, Reset);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1002", Reset, "linked.CancelAfter(delay)"),
+            ("EDFI1001", "CancellationTokenSource", "new(delay, TimeProvider.System)"),
+            ("EDFI1001", Reset, "real.CancelAfter(5)"),
+            ("EDFI1002", Reset, "ordinary.CancelAfter(6)")
+        );
+    }
+
+    [Test]
+    public async Task It_skips_conflicting_writes_mixed_origins_and_ref_escapes()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Replace(ref Source source) { }
+                void Start(TimeProvider clock, bool choose)
+                {
+                    var changed = new Source();
+                    changed = new Source(Timeout.InfiniteTimeSpan, clock);
+                    changed.CancelAfter(1);
+                    Source? branches = null;
+                    if (choose) branches = new();
+                    else branches = Source.CreateLinkedTokenSource(CancellationToken.None);
+                    branches.CancelAfter(2);
+                    var mixed = choose ? new Source() : new Source(Timeout.InfiniteTimeSpan, clock);
+                    mixed.CancelAfter(3);
+                    Source captured = new();
+                    Action reset = () => captured.CancelAfter(4);
+                    captured = new();
+                    reset();
+                    var overwritten = new Source();
+                    Action write = () => overwritten = new();
+                    overwritten.CancelAfter(5);
+                    Source? escaped = null;
+                    escaped = new();
+                    Replace(ref escaped);
+                    escaped.CancelAfter(6);
+                    var indirect = new Source();
+                    ref var alias = ref indirect;
+                    indirect.CancelAfter(7);
+                    alias.CancelAfter(8);
+                    var pair = new Source();
+                    (pair, _) = (new Source(), 0);
+                    pair.CancelAfter(9);
+                    Source? coalesced = new();
+                    coalesced ??= new();
+                    coalesced.CancelAfter(10);
+                    var replaced = new Source();
+                    void Set(out Source value) => value = new();
+                    Set(out replaced);
+                    replaced.CancelAfter(11);
+                    Source? nullable = new();
+                    Replace(ref nullable!);
+                    nullable.CancelAfter(12);
+                }
+            }
+            """;
+
+        await VerifyAsync(Code);
+    }
+
+    [Test]
+    public async Task It_skips_unresolved_receivers_and_unrelated_symbols()
+    {
+        const string Code = """
+            class Other
+            {
+                public static Source CreateLinkedTokenSource(CancellationToken token) => new();
+                public void CancelAfter(int millisecondsDelay) { }
+            }
+            class Worker
+            {
+                Source field = new();
+                void Start(Source supplied, TimeProvider clock)
+                {
+                    field.CancelAfter(1);
+                    supplied.CancelAfter(2);
+                    var unknown = Other.CreateLinkedTokenSource(supplied.Token);
+                    unknown.CancelAfter(3);
+                    new Other().CancelAfter(4);
+                }
+            }
+            """;
+
+        await VerifyAsync(Code);
+    }
+
+    private static async Task VerifyAsync(
+        string code,
+        params (string Id, string Operation, string Expression)[] expected
+    )
+    {
+        await TimingAnalyzerTest.VerifyAsync("Worker.Tests.Unit", Imports + code, expected);
+        await TimingAnalyzerTest.VerifyAsync(
+            "Worker",
+            Imports + code,
+            expected.Where(e => e.Id == "EDFI1002").ToArray()
+        );
+    }
+}

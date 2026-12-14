@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace EdFi.TimingAnalyzers;
+
+internal static class CancellationSourceAnalysis
+{
+    public static bool TryGetTimer(
+        IInvocationOperation reset,
+        CancellationToken cancellationToken,
+        out ImmutableArray<IArgumentOperation> arguments,
+        out SyntaxNode expression
+    )
+    {
+        expression = reset.Syntax;
+        var origin = reset.Instance;
+        if (
+            origin is IConditionalAccessInstanceOperation
+            && reset.Parent is IConditionalAccessOperation access
+        )
+        {
+            expression = access.Syntax;
+            origin = access.Operation;
+        }
+
+        if (origin is ILocalReferenceOperation local)
+        {
+            origin = SingleDefinition(local, cancellationToken);
+        }
+
+        // Roslyn wraps a target-typed new in an implicit conversion.
+        if (origin is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion)
+        {
+            origin = conversion.Operand;
+        }
+
+        var sourceType = reset.TargetMethod.ContainingType;
+        arguments = origin switch
+        {
+            IObjectCreationOperation creation
+                when SymbolEqualityComparer.Default.Equals(creation.Type, sourceType) => creation.Arguments,
+            // A linked source schedules its resets independently of the input tokens.
+            IInvocationOperation { TargetMethod.Name: "CreateLinkedTokenSource" } linked
+                when SymbolEqualityComparer.Default.Equals(linked.TargetMethod.ContainingType, sourceType) =>
+            [],
+            _ => default,
+        };
+        return !arguments.IsDefault;
+    }
+
+    private static IOperation? SingleDefinition(
+        ILocalReferenceOperation reference,
+        CancellationToken cancellationToken
+    )
+    {
+        var local = reference.Local;
+        if (
+            local.RefKind != RefKind.None
+            || local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
+                is not VariableDeclaratorSyntax syntax
+            || reference.SemanticModel?.GetOperation(syntax, cancellationToken)
+                is not IVariableDeclaratorOperation declaration
+        )
+        {
+            return null;
+        }
+
+        var value = declaration.Initializer?.Value;
+        if (value?.ConstantValue is { HasValue: true, Value: null })
+        {
+            value = null;
+        }
+
+        // Inspect the declaring block, including writes in callbacks and after the capture.
+        IOperation scope = declaration;
+        while (scope is not IBlockOperation && scope.Parent is { } parent)
+        {
+            scope = parent;
+        }
+        foreach (var use in scope.Descendants().OfType<ILocalReferenceOperation>())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!SymbolEqualityComparer.Default.Equals(use.Local, local))
+            {
+                continue;
+            }
+            if (EscapesByReference(use))
+            {
+                return null;
+            }
+
+            // A local on the left of a deconstruction is nested inside one or more tuples.
+            IOperation target = use;
+            while (target.Parent is ITupleOperation tuple)
+            {
+                target = tuple;
+            }
+            if (target.Parent is not IAssignmentOperation assignment || assignment.Target != target)
+            {
+                continue;
+            }
+
+            if (value is not null || assignment is not ISimpleAssignmentOperation { IsRef: false })
+            {
+                return null;
+            }
+            value = assignment.Value;
+        }
+
+        return value?.Syntax.Span.End <= reference.Syntax.SpanStart ? value : null;
+    }
+
+    private static bool EscapesByReference(ILocalReferenceOperation use)
+    {
+        // Parentheses and a null-forgiving operator can separate the name from ref or out.
+        var syntax = use.Syntax;
+        while (syntax.Parent is ParenthesizedExpressionSyntax or PostfixUnaryExpressionSyntax)
+        {
+            syntax = syntax.Parent;
+        }
+        return syntax.Parent is RefExpressionSyntax
+            || (syntax.Parent is ArgumentSyntax argument && argument.RefKindKeyword != default);
+    }
+}

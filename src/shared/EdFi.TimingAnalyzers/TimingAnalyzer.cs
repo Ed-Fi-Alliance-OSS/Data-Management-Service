@@ -60,6 +60,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
     private sealed class CompilationAnalysis
     {
         private const string Sleep = "Thread.Sleep";
+        private const string CancelAfter = "CancellationTokenSource.CancelAfter";
         private readonly bool _isUnitProject;
         private readonly INamedTypeSymbol? _timeProvider;
         private readonly TimerProviderAnalysis _providers;
@@ -83,18 +84,19 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                 SymbolEqualityComparer.Default
             );
 
-            AddOverloads("System.Threading.Tasks.Task", "Delay", "Task.Delay");
+            var source = compilation.GetTypeByMetadataName("System.Threading.CancellationTokenSource");
             AddOverloads(
-                "System.Threading.CancellationTokenSource",
-                WellKnownMemberNames.InstanceConstructorName,
-                "CancellationTokenSource"
+                compilation.GetTypeByMetadataName("System.Threading.Tasks.Task"),
+                "Delay",
+                "Task.Delay"
             );
-            AddOverloads("System.Threading.Thread", "Sleep", Sleep);
+            AddOverloads(source, WellKnownMemberNames.InstanceConstructorName, "CancellationTokenSource");
+            AddOverloads(source, "CancelAfter", CancelAfter);
+            AddOverloads(compilation.GetTypeByMetadataName("System.Threading.Thread"), "Sleep", Sleep);
             _operations = operations.ToImmutable();
 
-            void AddOverloads(string metadataName, string memberName, string operation)
+            void AddOverloads(INamedTypeSymbol? type, string memberName, string operation)
             {
-                var type = compilation.GetTypeByMetadataName(metadataName);
                 if (type is null)
                 {
                     return;
@@ -149,15 +151,29 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
+            // CancelAfter supplies a new duration but keeps the timer provider chosen at construction.
+            var expression = context.Operation.Syntax;
+            if (
+                operation == CancelAfter
+                && context.Operation is IInvocationOperation reset
+                && !CancellationSourceAnalysis.TryGetTimer(
+                    reset,
+                    context.CancellationToken,
+                    out arguments,
+                    out expression
+                )
+            )
+            {
+                return;
+            }
+
             var provider = arguments
                 .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.Parameter?.Type, _timeProvider))
                 ?.Value;
             var rule = GetRule(context, operation, provider);
             if (rule is not null)
             {
-                context.ReportDiagnostic(
-                    Diagnostic.Create(rule, context.Operation.Syntax.GetLocation(), operation)
-                );
+                context.ReportDiagnostic(Diagnostic.Create(rule, expression.GetLocation(), operation));
             }
         }
 
