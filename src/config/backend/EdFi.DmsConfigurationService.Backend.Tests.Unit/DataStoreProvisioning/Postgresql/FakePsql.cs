@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -16,8 +17,8 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 /// it received to a signal file (written under a temporary name and renamed, so a watcher that sees the
 /// name sees complete content) and then waits, polling once a second for at most ten minutes, until the
 /// fake's stop file exists; a fake that exits while a child keeps its pipes starts that child on the same
-/// wait (the child also writes a tick to standard error and to a tick file on every poll) before it signals
-/// and exits. Every wait loop records its process id on Unix. Disposal writes the stop file, waits for
+/// wait (the child signals its start and writes a tick to standard error on every poll) and exits.
+/// Every wait loop records its process id on Unix before signalling. Disposal writes the stop file, waits for
 /// evidence that every recorded process is gone (killing a survivor itself, so the cleanup does not depend
 /// on the code under test), and only then removes the directory: on Unix a running script does not keep
 /// its directory from being deleted, and deleting the stop file early would leave the loop running. On
@@ -25,7 +26,7 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 /// The output fakes copy a data file to a stream and exit with a chosen code, which keeps every line
 /// verbatim without shell quoting.
 /// </summary>
-internal sealed class FakePsql : IDisposable, IAsyncDisposable
+internal sealed class FakePsql : IAsyncDisposable
 {
     /// <summary>Variables the platform shell adds to its own environment whatever it was started with.</summary>
     public static readonly string[] ShellInjectedVariables = OperatingSystem.IsWindows()
@@ -40,7 +41,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
     private const string StandardOutputDataFile = "stdout.txt";
     private static readonly TimeSpan _exitEvidenceBound = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _deleteBound = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan _pollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _deleteRetryInterval = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan _signalReadRetryInterval = TimeSpan.FromMilliseconds(20);
 
     /// <summary>The <see cref="Exception.HResult"/> of a Windows sharing violation (<c>ERROR_SHARING_VIOLATION</c>).</summary>
@@ -56,6 +57,8 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
 
     public string ExecutablePath { get; }
 
+    public int? FailedKillPid { get; private set; }
+
     /// <summary>The file whose appearance ends every wait loop a fake runs.</summary>
     public string StopFilePath => Path.Combine(Directory, StopFileName);
 
@@ -67,13 +70,13 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(signalPath);
         return Create(directory =>
-            [.. EnvironmentDumpLines(signalPath), .. WaitForStopLines(directory, tick: false)]
+            WaitForStopLines(directory, EnvironmentDumpLines(signalPath), tick: false)
         );
     }
 
     /// <summary>
     /// A fake that starts a child inheriting its output pipes (the child waits for the stop file, ticking
-    /// on every poll), writes <paramref name="signalPath"/>, and exits 0 while the child lives on.
+    /// on every poll), and exits 0 while the child lives on. The child writes <paramref name="signalPath"/>.
     /// </summary>
     public static FakePsql HoldingPipeAfterExit(string signalPath)
     {
@@ -82,12 +85,12 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
         {
             string child = WriteScript(
                 Path.Combine(directory, ScriptFileName(ChildScriptName)),
-                WaitForStopLines(directory, tick: true)
+                WaitForStopLines(directory, SignalLines(signalPath, "started"), tick: true)
             );
             string[] start = OperatingSystem.IsWindows()
                 ? [$"start \"\" /b cmd /c \"{child}\""]
                 : [$"sh '{child}' &"];
-            return [.. start, .. SignalLines(signalPath, "started"), ExitLine(0)];
+            return [.. start, ExitLine(0)];
         });
     }
 
@@ -134,17 +137,14 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
         };
         watcher.Created += (_, _) => arrived.TrySetResult();
         watcher.Renamed += (_, _) => arrived.TrySetResult();
+        watcher.Error += (_, error) => arrived.TrySetException(error.GetException());
         watcher.EnableRaisingEvents = true;
         if (File.Exists(path))
         {
             arrived.TrySetResult();
         }
 
-        Task first = await Task.WhenAny(arrived.Task, Task.Delay(bound));
-        if (first != arrived.Task)
-        {
-            throw new TimeoutException("The fake psql did not signal its start within the bound.");
-        }
+        await arrived.Task.WaitAsync(bound);
     }
 
     /// <summary>
@@ -174,7 +174,10 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
                     && Stopwatch.GetElapsedTime(started) < bound
                 )
             {
-                await Task.Delay(_signalReadRetryInterval);
+                // Windows has no notification for move releasing its handle after the rename.
+#pragma warning disable EDFI1001
+                await Task.Delay(_signalReadRetryInterval, TimeProvider.System);
+#pragma warning restore EDFI1001
             }
         }
     }
@@ -196,26 +199,24 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
         return variables;
     }
 
-    /// <summary>Stops every process the fake started and makes one attempt to remove its directory; the async form waits for the evidence.</summary>
-    public void Dispose()
+    // Capture the surviving process even on Windows, where a batch file cannot report its own PID.
+    public void FailKill(Process process)
     {
-        WriteStopFile();
-        TryDeleteDirectory();
+        FailedKillPid = process.Id;
+        throw new Win32Exception(5, "Access is denied.");
     }
 
     /// <summary>Stops every process the fake started, waits for evidence they are gone, then removes the directory.</summary>
     public async ValueTask DisposeAsync()
     {
         WriteStopFile();
-        if (!OperatingSystem.IsWindows())
+        try
         {
             await WaitForRecordedProcessesToExitAsync();
         }
-
-        long deadline = Stopwatch.GetTimestamp();
-        while (!TryDeleteDirectory() && Stopwatch.GetElapsedTime(deadline) < _deleteBound)
+        finally
         {
-            await Task.Delay(_pollInterval);
+            await DeleteDirectoryAsync(Directory);
         }
     }
 
@@ -225,7 +226,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
         {
             File.WriteAllText(StopFilePath, string.Empty);
         }
-        catch (IOException)
+        catch (DirectoryNotFoundException)
         {
             // The directory is already gone; nothing is waiting on the stop file.
         }
@@ -237,85 +238,83 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
     /// </summary>
     private async Task WaitForRecordedProcessesToExitAsync()
     {
+        HashSet<int> pids = [];
+        if (FailedKillPid is { } failed)
+        {
+            pids.Add(failed);
+        }
+
         string pidsPath = Path.Combine(Directory, PidsFileName);
-        if (!File.Exists(pidsPath))
+        if (File.Exists(pidsPath))
         {
-            return;
-        }
-
-        List<int> pids = [];
-        foreach (string line in await File.ReadAllLinesAsync(pidsPath))
-        {
-            if (int.TryParse(line.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+            foreach (string line in await File.ReadAllLinesAsync(pidsPath))
             {
-                pids.Add(pid);
+                pids.Add(int.Parse(line, NumberStyles.None, CultureInfo.InvariantCulture));
             }
         }
 
+        await Task.WhenAll(pids.Select(WaitForExitAsync));
+    }
+
+    private static async Task WaitForExitAsync(int pid)
+    {
+        Process process;
+        try
+        {
+            process = Process.GetProcessById(pid);
+        }
+        catch (ArgumentException)
+        {
+            return; // The process was already gone when cleanup started.
+        }
+
+        using (process)
+        {
+            // Guard a stuck script independently of the replay clock. A forced exit still fails teardown.
+            Task exited = process.WaitForExitAsync();
+            try
+            {
+                await exited.WaitAsync(_exitEvidenceBound);
+            }
+            catch (TimeoutException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await exited.WaitAsync(_exitEvidenceBound);
+                }
+
+                throw;
+            }
+        }
+    }
+
+    internal static async ValueTask DeleteDirectoryAsync(string path)
+    {
         long started = Stopwatch.GetTimestamp();
-        while (pids.Exists(IsRunning) && Stopwatch.GetElapsedTime(started) < _exitEvidenceBound)
+        while (true)
         {
-            await Task.Delay(_pollInterval);
-        }
-
-        foreach (int survivor in pids.Where(IsRunning))
-        {
-            TryKill(survivor);
-        }
-    }
-
-    private static bool IsRunning(int pid)
-    {
-        try
-        {
-            using Process process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    private static void TryKill(int pid)
-    {
-        try
-        {
-            using Process process = Process.GetProcessById(pid);
-            process.Kill(entireProcessTree: true);
-        }
-        catch (ArgumentException)
-        {
-            // Gone in the meantime.
-        }
-        catch (InvalidOperationException)
-        {
-            // Exited in the meantime.
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // Not ours to kill; the loop ends on its own within ten minutes.
-        }
-    }
-
-    private bool TryDeleteDirectory()
-    {
-        try
-        {
-            if (System.IO.Directory.Exists(Directory))
+            try
             {
-                System.IO.Directory.Delete(Directory, recursive: true);
+                System.IO.Directory.Delete(path, recursive: true);
+                return;
             }
-
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception exception)
+                when (OperatingSystem.IsWindows()
+                    && exception is IOException or UnauthorizedAccessException
+                    && Stopwatch.GetElapsedTime(started) < _deleteBound
+                )
+            {
+                // Windows can keep the batch or replay directory locked until the final ping exits.
+                // There is no handle-release event. A persistent lock fails teardown.
+#pragma warning disable EDFI1001
+                await Task.Delay(_deleteRetryInterval, TimeProvider.System);
+#pragma warning restore EDFI1001
+            }
         }
     }
 
@@ -378,7 +377,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
     /// ending the loop) and records the closed marker and exits when it fails. On Unix <c>SIGPIPE</c> is
     /// ignored for the same reason.
     /// </summary>
-    private static string[] WaitForStopLines(string directory, bool tick)
+    private static string[] WaitForStopLines(string directory, string[] signal, bool tick)
     {
         string stop = Path.Combine(directory, StopFileName);
         string closed = Path.Combine(directory, ClosedMarkerName);
@@ -389,6 +388,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
                 : [];
             return
             [
+                .. signal,
                 "set /a waited=0",
                 ":wait",
                 $"if exist \"{stop}\" exit /b 0",
@@ -407,6 +407,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
         [
             "trap '' PIPE",
             $"echo $$ >> '{Path.Combine(directory, PidsFileName)}'",
+            .. signal,
             "waited=0",
             $"while [ ! -e '{stop}' ] && [ \"$waited\" -lt 600 ]; do",
             .. unixTickLines,

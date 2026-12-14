@@ -134,42 +134,47 @@ public class MssqlAdminConnectionTests
     {
         // Guards a hang only: on the fixed code the driver ends the login one second after it starts.
         private static readonly TimeSpan _hangGuard = TimeSpan.FromMinutes(2);
-        private bool _waitEnded;
-        private bool _loginEnded;
+        private Exception? _outcome;
+        private readonly CancellationTokenSource _caller = new();
+        private StalledLoginServer _server = null!;
 
-        [SetUp]
+        [OneTimeSetUp]
         public async Task Setup()
         {
-            await using StalledLoginServer server = new();
+            // Cancel on accept, without waiting for the test thread to resume during the real login.
+            _server = new(_caller.CancelAsync);
 
             // The wait's own bound never expires on this clock, so the caller's cancellation abandons the open.
             MssqlAdminConnection connection = new(
-                $"Server=127.0.0.1,{server.Port};User Id=dms_admin;Password=x;Connect Timeout=0;Encrypt=false;TrustServerCertificate=true",
+                $"Server=127.0.0.1,{_server.Port};User Id=dms_admin;Password=x;Connect Timeout=0;Encrypt=false;TrustServerCertificate=true",
                 TimeSpan.FromSeconds(1),
                 new FakeTimeProvider()
             );
-            using CancellationTokenSource caller = new();
-            Task<SqlConnection> opening = connection.OpenMaintenanceAsync(caller.Token);
-            await Task.WhenAny(server.Accepted.Task, opening, Task.Delay(_hangGuard));
-            server
-                .Accepted.Task.IsCompleted.Should()
-                .BeTrue("the open must connect to the stalled server instead of ending earlier");
+            Task<SqlConnection> opening = connection.OpenMaintenanceAsync(_caller.Token);
+            _outcome = await Packaging.Record.ExceptionAsync(() => opening).WaitAsync(_hangGuard);
+        }
 
-            await caller.CancelAsync();
-            _waitEnded = await Task.WhenAny(opening, Task.Delay(_hangGuard)) == opening;
-            _ = opening.Exception;
-
-            // Observed before the server's disposal, which would close the socket from its side.
-            _loginEnded =
-                await Task.WhenAny(server.ClientClosed.Task, Task.Delay(_hangGuard))
-                == server.ClientClosed.Task;
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            await _server.DisposeAsync();
+            _caller.Dispose();
         }
 
         [Test]
-        public void It_ends_the_callers_wait() => _waitEnded.Should().BeTrue();
+        public void It_ends_the_callers_wait() =>
+            _outcome
+                .Should()
+                .BeAssignableTo<OperationCanceledException>()
+                .Which.CancellationToken.Should()
+                .Be(_caller.Token);
 
         [Test]
-        public void It_ends_the_physical_login_and_closes_its_socket() => _loginEnded.Should().BeTrue();
+        public async Task It_ends_the_physical_login_and_closes_its_socket()
+        {
+            // Only the driver can close the socket before the server is disposed.
+            await _server.ClientClosed.Task.WaitAsync(_hangGuard);
+        }
     }
 
     [TestFixture]
