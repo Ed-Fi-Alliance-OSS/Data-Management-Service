@@ -503,19 +503,19 @@ $failureStatement
                 param($EnvironmentValues, $RestoreTemplate, $DatabaseEngine, $PackageDirectory)
                 Add-Content -LiteralPath $log -Value "restore:find template=$RestoreTemplate packagedir=[$PackageDirectory]"
                 & $stubThrow "Find-RestoreTemplatePackage"
-                [pscustomobject]@{ PackageId = "Test.Pkg"; PackageVersion = "1.0"; DataStandardVersion = "5.2.0"; PackagePath = "p"; AttestationJson = "{}"; AttestationSource = "s"; DownloadDirectory = $packageDownloadDirectory }
+                [pscustomobject]@{ PackageId = "Test.Pkg"; PackageVersion = "1.0"; DataStandardVersion = "5.2.0"; PackagePath = "p"; DownloadDirectory = $packageDownloadDirectory }
             }.GetNewClosure()
-            Set-Item function:global:Assert-TrustedRestorePackage {
+            Set-Item function:global:Get-RestorePackageSha256 {
                 param($Package)
-                Add-Content -LiteralPath $log -Value "restore:trust"
-                & $stubThrow "Assert-TrustedRestorePackage"
-                [pscustomobject]@{ PackageSha256 = ("aa" * 32); Producer = "test-producer" }
+                Add-Content -LiteralPath $log -Value "restore:hash"
+                & $stubThrow "Get-RestorePackageSha256"
+                ("aa" * 32)
             }.GetNewClosure()
             Set-Item function:global:Initialize-RestorePackageStage {
-                param($Package, $AuthenticatedPackageSha256, $Producer, $DatabaseEngine, $RestoreTemplate)
+                param($Package, $PackageSha256, $DatabaseEngine, $RestoreTemplate)
                 Add-Content -LiteralPath $log -Value "restore:stage"
                 & $stubThrow "Initialize-RestorePackageStage"
-                [pscustomobject]@{ StageDirectory = (Join-Path $root "stage"); PackagePath = "p"; PackageSha256 = ("aa" * 32); Manifest = [pscustomobject]@{ artifactSha256 = ("aa" * 32) }; ManifestPath = "m"; ArtifactPath = "a"; ArtifactSha256 = ("aa" * 32); Producer = "test-producer" }
+                [pscustomobject]@{ StageDirectory = (Join-Path $root "stage"); PackagePath = "p"; PackageSha256 = ("aa" * 32); Manifest = [pscustomobject]@{ artifactSha256 = ("aa" * 32) }; ManifestPath = "m"; ArtifactPath = "a"; ArtifactSha256 = ("aa" * 32) }
             }.GetNewClosure()
             Set-Item function:global:New-RestoreCandidateWorkspace {
                 param($EnvironmentFile)
@@ -622,7 +622,7 @@ $failureStatement
         function script:Remove-RestoreSequencingStub {
             foreach ($stubName in @(
                 "Resolve-RestoreTargetDatabaseName", "Assert-RestoreTargetDatabaseNameSafe",
-                "Find-RestoreTemplatePackage", "Assert-TrustedRestorePackage",
+                "Find-RestoreTemplatePackage", "Get-RestorePackageSha256",
                 "Initialize-RestorePackageStage", "New-RestoreCandidateWorkspace",
                 "Invoke-RestoreCandidateCrossCheck", "Assert-DmsComposeProjectStopped",
                 "New-RestorePreflightEnvironment", "Wait-RestorePostgresqlTcpReady",
@@ -1994,6 +1994,15 @@ $resultStatement
             }
         }
 
+        It "documents restore as manifest and hash verification of one template .nupkg, with no signing language, in <_>" -ForEach @("bootstrap-local-dms.ps1", "bootstrap-published-dms.ps1") {
+            $entryScriptContent = (Get-Content -LiteralPath (Join-Path $script:sourceDockerComposeRoot $_) -Raw) -replace '\s+', ' '
+            $entryScriptContent | Should -Match 'a directory holding exactly one matching template \.nupkg\. Requires -RestoreTemplate'
+            $entryScriptContent | Should -Not -Match '(?i)attest|trusted database-template|authenticated'
+            if ($_ -eq "bootstrap-local-dms.ps1") {
+                $entryScriptContent | Should -Match "once the package's manifest and hashes are verified, staged, and cross-checked"
+            }
+        }
+
         It "rejects <Name> before any phase invocation" -ForEach @(
             @{ Name = "-RestoreTemplate with -InfraOnly"; Arguments = @{ RestoreTemplate = "Minimal"; InfraOnly = $true }; Expected = "*-RestoreTemplate is not valid with -InfraOnly*" }
             @{ Name = "-RestoreTemplate with -NoDataStore"; Arguments = @{ RestoreTemplate = "Minimal"; NoDataStore = $true }; Expected = "*-RestoreTemplate is not valid with -NoDataStore*" }
@@ -2234,7 +2243,7 @@ Add-Content -LiteralPath '$CallLogPath' -Value "`$label env=`$EnvironmentFile ov
                 @{ Pattern = "restore:resolve-target*" }
                 @{ Pattern = "restore:name-safety*" }
                 @{ Pattern = "restore:find template=Minimal*" }
-                @{ Pattern = "restore:trust" }
+                @{ Pattern = "restore:hash" }
                 @{ Pattern = "restore:stage" }
                 @{ Pattern = "restore:candidate" }
                 @{ Pattern = "candidate-prepare-schema*" }
@@ -2289,7 +2298,7 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "seed args=[`$(`$args -join
             $orderedPatterns = @(
                 "restore:name-safety*",
                 "restore:find template=Minimal*",
-                "restore:trust",
+                "restore:hash",
                 "restore:stage",
                 "restore:candidate",
                 "restore:crosscheck",
@@ -2459,7 +2468,7 @@ Set-Content -LiteralPath (Join-Path `$env:DMS_BOOTSTRAP_ROOT_OVERRIDE 'bootstrap
             $log = $script:restoreLog
             $stageDirectory = Join-Path $script:repo.RepoRoot "stage"
             Set-Item function:global:Initialize-RestorePackageStage {
-                param($Package, $AuthenticatedPackageSha256, $Producer, $DatabaseEngine, $RestoreTemplate)
+                param($Package, $PackageSha256, $DatabaseEngine, $RestoreTemplate)
                 Add-Content -LiteralPath $log -Value "restore:stage"
                 New-Item -ItemType Directory -Path $stageDirectory -Force | Out-Null
                 [pscustomobject]@{
@@ -2801,7 +2810,7 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
         }
 
         It "build-dms StartEnvironment without -SkipDockerBuild: <Case>" -ForEach @(
-            @{ Case = "an untrusted or tampered package is refused before the image build"; Arguments = @{ RestoreTemplate = "Minimal" }; ThrowAt = @("Assert-TrustedRestorePackage"); Expected = "*injected Assert-TrustedRestorePackage failure*"; Reached = "restore:trust" }
+            @{ Case = "an unreadable package is refused before the image build"; Arguments = @{ RestoreTemplate = "Minimal" }; ThrowAt = @("Get-RestorePackageSha256"); Expected = "*injected Get-RestorePackageSha256 failure*"; Reached = "restore:hash" }
             @{ Case = "a staging or manifest/artifact failure is refused before the image build"; Arguments = @{ RestoreTemplate = "Minimal" }; ThrowAt = @("Initialize-RestorePackageStage"); Expected = "*injected Initialize-RestorePackageStage failure*"; Reached = "restore:stage" }
             @{ Case = "a package/candidate mismatch is refused before the image build"; Arguments = @{ RestoreTemplate = "Minimal" }; ThrowAt = @("Invoke-RestoreCandidateCrossCheck"); Expected = "*injected Invoke-RestoreCandidateCrossCheck failure*"; Reached = "restore:crosscheck" }
             @{ Case = "-PackageDirectory without -RestoreTemplate is refused before the image build"; Arguments = @{}; ThrowAt = @(); Expected = "*-PackageDirectory requires -RestoreTemplate*"; Reached = $null }
@@ -2929,7 +2938,7 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
                     "restore:resolve-target engine=$Engine target=edfi_datamanagementservice"
                     "restore:name-safety target=edfi_datamanagementservice"
                     "restore:find template=Minimal*"
-                    "restore:trust"
+                    "restore:hash"
                     "restore:stage"
                     "restore:candidate"
                     "candidate-prepare-schema override=*"
@@ -3352,13 +3361,13 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
                 $root = $script:repo.RepoRoot
                 $manifest = [pscustomobject]@{ databaseEngine = $CanonicalEngine; templateKind = $CanonicalTemplate; dataStandardVersion = "5.2.0"; artifactSha256 = ("aa" * 32) }
                 Set-Item function:global:Initialize-RestorePackageStage {
-                    param($Package, $AuthenticatedPackageSha256, $Producer, $DatabaseEngine, $RestoreTemplate)
+                    param($Package, $PackageSha256, $DatabaseEngine, $RestoreTemplate)
                     Add-Content -LiteralPath $log -Value "restore:stage engine=$DatabaseEngine template=$RestoreTemplate"
                     & $realModule {
                         param($stagedManifest, $engine, $template)
                         Assert-RestoreManifestMatchesRequest -Manifest $stagedManifest -RestoreTemplate $template -DataStandardVersion "5.2.0"
                     } $manifest $DatabaseEngine $RestoreTemplate
-                    [pscustomobject]@{ StageDirectory = (Join-Path $root "stage"); PackagePath = "p"; PackageSha256 = ("aa" * 32); Manifest = $manifest; ManifestPath = "m"; ArtifactPath = "a"; ArtifactSha256 = ("aa" * 32); Producer = "test-producer" }
+                    [pscustomobject]@{ StageDirectory = (Join-Path $root "stage"); PackagePath = "p"; PackageSha256 = ("aa" * 32); Manifest = $manifest; ManifestPath = "m"; ArtifactPath = "a"; ArtifactSha256 = ("aa" * 32) }
                 }.GetNewClosure()
 
                 & $script:repo.WrapperScript -EnvironmentFile $engineEnvFile -DatabaseEngine $Engine -RestoreTemplate $Template
@@ -3418,13 +3427,11 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
 
         It "removes the download directory an HTTP-feed resolution created (<Case>)" -ForEach @(
             @{ Case = "successful restore"; ThrowAt = @() }
-            @{ Case = "authentication failure after resolution"; ThrowAt = @("Assert-TrustedRestorePackage") }
+            @{ Case = "package hash failure after resolution"; ThrowAt = @("Get-RestorePackageSha256") }
             @{ Case = "scratch failure"; ThrowAt = @("Invoke-RestoreScratchValidation") }
         ) {
             $downloadDirectory = Join-Path $script:repo.DockerComposeRoot ".bootstrap-restore/download-0123456789abcdef0123456789abcdef"
-            New-Item -ItemType Directory -Path (Join-Path $downloadDirectory "companion-contents") -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $downloadDirectory "Test.Pkg.1.0.nupkg") -Value "package bytes"
-            Set-Content -LiteralPath (Join-Path $downloadDirectory "companion-contents/Test.Pkg.1.0.nupkg.attestation.json") -Value "{}"
             Install-RestoreSequencingStub -LogPath $script:restoreLog -FixtureRoot $script:repo.RepoRoot -DockerComposeRoot $script:repo.DockerComposeRoot -ThrowAt $ThrowAt -DownloadDirectory $downloadDirectory
 
             $run = { & $script:repo.WrapperScript -EnvironmentFile $script:repo.EnvFile -RestoreTemplate Minimal }
@@ -3446,7 +3453,6 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
             $packageDirectory = Join-Path $script:repo.RepoRoot "caller-packages"
             New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $packageDirectory "Test.Pkg.1.0.nupkg") -Value "package bytes"
-            Set-Content -LiteralPath (Join-Path $packageDirectory "Test.Pkg.1.0.nupkg.attestation.json") -Value "{}"
             Install-RestoreSequencingStub -LogPath $script:restoreLog -FixtureRoot $script:repo.RepoRoot -DockerComposeRoot $script:repo.DockerComposeRoot -ThrowAt $ThrowAt
 
             $run = { & $script:repo.WrapperScript -EnvironmentFile $script:repo.EnvFile -RestoreTemplate Minimal -PackageDirectory $packageDirectory }
@@ -3459,7 +3465,7 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
             }
 
             @(Get-ChildItem -LiteralPath $packageDirectory -File | ForEach-Object { $_.Name } | Sort-Object) |
-                Should -Be @("Test.Pkg.1.0.nupkg", "Test.Pkg.1.0.nupkg.attestation.json")
+                Should -Be @("Test.Pkg.1.0.nupkg")
         }
 
         Context "separate-topology restore through the REAL configure phase" {
@@ -5903,7 +5909,7 @@ CONFIGURATION_SERVICE_IDENTITY_CLIENT_SECRET_MINIMUM_LENGTH=not-an-integer
 
             # The teardown call must be guarded by the restore-mode predicate, not unconditional:
             # Stop-DockerEnvironment delegates to start-*-dms.ps1 -d -v, which deletes the database
-            # volumes - unacceptable before the restore package is resolved, authenticated, staged,
+            # volumes - unacceptable before the restore package is resolved, verified, staged,
             # and cross-checked. The predicate covers BOTH restore inputs, so a mistyped
             # -PackageDirectory-only request cannot delete data before the wrapper rejects it.
             $functionBody | Should -Match '(?s)\$restoreModeRequested = \(-not \[string\]::IsNullOrWhiteSpace\(\$RestoreTemplate\)\) -or\s+\(-not \[string\]::IsNullOrWhiteSpace\(\$PackageDirectory\)\)'

@@ -162,7 +162,6 @@ Describe "verify-template-restore.ps1 dms.Document shape checks" -ForEach $scrip
             Import-Module (Join-Path $script:templatesDir "../Dms-Management.psm1") -Force
             Import-Module (Join-Path $script:templatesDir "Template-Schema.psm1") -Force
             Import-Module (Join-Path $script:templatesDir "Template-RestoreCore.psm1") -Force
-            Import-Module (Join-Path $script:templatesDir "Template-RestoreTrust.psm1") -Force
         }
         finally {
             Pop-Location

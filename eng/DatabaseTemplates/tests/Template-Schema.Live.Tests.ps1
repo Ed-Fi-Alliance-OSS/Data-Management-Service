@@ -27,7 +27,6 @@ foreach ($case in @(
             Import-Module (Join-Path $templates 'Template-Schema.psm1') -Force
             # BeforeEach mocks Import-Module, so the verifier's manifest helpers must already be loaded.
             Import-Module (Join-Path $templates 'Template-RestoreCore.psm1') -Force
-            Import-Module (Join-Path $templates 'Template-RestoreTrust.psm1') -Force
             $password = $env:DMS_TEMPLATE_TEST_MSSQL_PASSWORD ?? 'EdFi_Dms1!'
             $source = 't17_source_' + [Guid]::NewGuid().ToString('N')
             $script:restored = 't17_restored_' + [Guid]::NewGuid().ToString('N')

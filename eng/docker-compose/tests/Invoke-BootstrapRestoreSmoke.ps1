@@ -12,8 +12,8 @@
 
 .DESCRIPTION
     Manual end-to-end smoke for the bootstrap restore branch. Builds a REAL new-format
-    template package with the producer (dumped from a datastore this smoke bootstraps), signs
-    it with an ephemeral development attestor, and then exercises the restore wrapper against
+    template package with the producer (dumped from a datastore this smoke bootstraps), leaves it
+    unsigned, and then exercises the restore wrapper against
     a live Docker stack - both the success shapes and the fail-closed shapes.
 
     The script is intentionally MANUAL, mirroring Invoke-BootstrapDockerSmoke.ps1: it is not
@@ -32,12 +32,13 @@
                           edfi_configurationservice BEFORE the restore survives it.
       directory-feed      Restore WITHOUT -PackageDirectory, resolving the same package from a
                           local directory feed via DATABASE_TEMPLATE_FEED_URL +
-                          DATABASE_TEMPLATE_NUGET_VERSION - the feed resolution + trust path
-                          end to end without Azure. (The HTTP companion-package transport is
+                          DATABASE_TEMPLATE_NUGET_VERSION - feed resolution end to
+                          end without Azure. (The HTTP companion-package transport is
                           covered by mocked unit tests.)
-      tampered-package    A byte-flipped copy of the .nupkg; asserts the restore fails closed
-                          BEFORE any Docker activity (no compose containers exist afterwards).
-      contaminated-package A re-signed package whose artifact carries an injected object that
+      tampered-package    A copy of the .nupkg whose artifact bytes changed while its manifest
+                          artifactSha256 did not; asserts staging refuses the artifact/manifest
+                          hash mismatch (integrity, not authentication) BEFORE any Docker activity (no compose containers exist afterwards).
+      contaminated-package A rebuilt package (manifest inventory and hashes recomputed) whose artifact carries an injected object that
                           its manifest inventory also declares, so staging and the candidate
                           cross-check pass and the failure lands in scratch validation:
                           PostgreSQL appends an extra schema to the dump; on SQL Server the
@@ -87,9 +88,8 @@
     VERSION argument of build-dms.ps1 / build-config.ps1 DockerBuild) under run-unique tags it
     first proves absent, takes each image's identity from the build's own --iidfile, forwards the
     run tags to the selected wrapper through a smoke-owned env file, removes only those tags at the
-    end, and records what each started stack actually ran (docker inspect), the built package and
-    its attestation, the package selection each started stack's active workspace staged (the
-    workspace manifest's schema.selectedPackages, bound to the stack start that produced it), and
+    end, and records what each started stack actually ran (docker inspect), the built package, the package selection each started stack's active workspace staged
+    (the workspace manifest's schema.selectedPackages, bound to the stack start that produced it), and
     the worktree revision and status at start and end. When a restore keeps an unchanged
     workspace, the smoke observes that retained staged selection; it does not independently prove
     the whole workspace tree equal. The results JSON classifies the run: it is final evidence only
@@ -122,10 +122,9 @@
     record each capture, inspection (with its cleanup), and restored identity, and a run is final
     evidence only when each successful restore its legs perform has that complete identity proof.
 
-    Trust: the smoke NEVER bypasses attestation. It registers an ephemeral development
-    producer (restore-smoke-<hex>) in the git-ignored local trust overlay via
-    new-template-dev-trust.ps1 and removes exactly that producer again in the finally block,
-    leaving a pre-existing overlay untouched.
+    Packages: the smoke builds and restores unsigned packages. Integrity is enforced by the
+    restore itself: the package SHA-256 is pinned at resolution and re-checked at staging, and
+    the packaged artifact must match the manifest's artifactSha256.
 
 .PARAMETER EnvironmentFile
     Env file forwarded to every phase. Defaults to eng/docker-compose/.env.example.
@@ -172,7 +171,7 @@
 
 .PARAMETER SkipTeardown
     Leaves the stack and workspaces in place after the run for interactive debugging. The
-    ephemeral trust producer and the package work directory are still removed.
+    package work directory is still removed.
 
 .EXAMPLE
     pwsh ./Invoke-BootstrapRestoreSmoke.ps1
@@ -228,11 +227,8 @@ $script:RestoreWorkspaceRoot = Join-Path $script:DockerComposeRoot ".bootstrap-r
 # The env file each schema selection's stacks start from: default is the image env (set by the
 # build-images step); core-only is written by the extension-selection leg.
 $script:SelectionEnvironmentFiles = @{}
-$script:LocalTrustOverlayPath = Join-Path $script:DockerComposeRoot "template-trust-policy.local.json"
 $script:StepResults = [System.Collections.Generic.List[pscustomobject]]::new()
 $script:WorkDirectory = $null
-$script:SmokeProducerName = $null
-$script:SmokeProducerRegistered = $false
 
 Import-Module (Join-Path $PSScriptRoot "RestoreSmokeProbes.psm1") -Force
 
@@ -575,7 +571,7 @@ function Get-SmokePackageSha256 {
         [string]$PackageDirectory
     )
 
-    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File | Where-Object { $_.Name -notlike "*.Attestation.*" })
+    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File)
     if ($packages.Count -ne 1) {
         throw "Expected exactly one template .nupkg in '$PackageDirectory', found $($packages.Count)."
     }
@@ -713,7 +709,7 @@ function Assert-RestoredSourceIdentity {
     )
 
     $fixture = Get-RestoreSmokePackageFixture -Name $PackageFixture
-    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File | Where-Object { $_.Name -notlike "*.Attestation.*" })
+    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File)
     if ($packages.Count -ne 1) {
         throw "Restore ${RestoreExecution}: expected exactly one template .nupkg in '$PackageDirectory', found $($packages.Count)."
     }
@@ -861,7 +857,7 @@ function Assert-RestoredDatastore {
 function Build-SmokeSourceAndPackage {
     <#
     .SYNOPSIS
-    Bootstraps a source datastore from the fixture's selection env, builds the fixture's attested
+    Bootstraps a source datastore from the fixture's selection env, builds the fixture's
     template package from it into the fixture's own work-directory folder, and tears the stack down
     to fresh volumes.
     #>
@@ -889,7 +885,7 @@ function Build-SmokeSourceAndPackage {
         Wait-SmokeDmsHealth
     }
 
-    Invoke-SmokeStep -Name "build-attested-package-$($fixture.Name)" -Body {
+    Invoke-SmokeStep -Name "build-package-$($fixture.Name)" -Body {
         $packageDirectory = Get-SmokePackageDirectory -PackageFixture $fixture.Name
         New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
         Import-Module (Join-Path $script:TemplatesRoot "Template-RestoreCore.psm1") -Force
@@ -923,9 +919,7 @@ function Build-SmokeSourceAndPackage {
                     -DatabaseName $script:TargetDatabaseName `
                     -DumpAllUserSchemas `
                     -DatabaseEngine $DatabaseEngine `
-                    -SchemaFilePath $sourceSchemaFiles `
-                    -AttestationSignerKeyPath $script:SmokeSignerKeyPath `
-                    -AttestationProducer $script:SmokeProducerName
+                    -SchemaFilePath $sourceSchemaFiles
 
                 # Collect the outputs into the private work directory and clear the build artifacts
                 # out of the repo tree (including the transient restore-manifest.json the producer
@@ -948,15 +942,11 @@ function Build-SmokeSourceAndPackage {
                 Pop-Location
             }
 
-            $builtPackages = @(Get-ChildItem -Path $packageDirectory -Filter "*.nupkg" | Where-Object { $_.Name -notlike "*.Attestation.*" })
+            $builtPackages = @(Get-ChildItem -Path $packageDirectory -Filter "*.nupkg")
             if ($builtPackages.Count -ne 1) {
                 throw "Expected exactly one built template .nupkg in '$packageDirectory', found $($builtPackages.Count)."
             }
-            $attestations = @(Get-ChildItem -Path $packageDirectory -Filter "*.nupkg.attestation.json")
-            if ($attestations.Count -ne 1) {
-                throw "Expected exactly one sibling attestation document in '$packageDirectory', found $($attestations.Count)."
-            }
-            Write-Host "[restore-smoke] built $($builtPackages[0].Name) + attestation"
+            Write-Host "[restore-smoke] built unsigned $($builtPackages[0].Name)"
         }
         Write-Host "[restore-smoke] source SourceIdentity $($bound.Binding.BeforeBackup.Identity) bound to $($bound.Package.PackageFile) (SHA-256 $($bound.Package.Sha256))"
     }
@@ -1170,20 +1160,6 @@ try {
         Write-Host "[restore-smoke] forwarding the in-run images through $imageEnvironmentFile"
     }
 
-    Invoke-SmokeStep -Name "register-ephemeral-dev-trust" -Body {
-        # A unique producer per run: a pre-existing developer overlay is never touched beyond
-        # the additive entry this run removes again in the finally block. There is no
-        # trust bypass anywhere in the restore branch - the smoke signs for real.
-        $script:SmokeProducerName = "restore-smoke-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
-        $trustResult = & (Join-Path $script:TemplatesRoot "new-template-dev-trust.ps1") `
-            -Purpose Dev `
-            -ProducerName $script:SmokeProducerName `
-            -KeyDirectory $script:WorkDirectory
-        $script:SmokeSignerKeyPath = $trustResult.PrivateKeyPath
-        $script:SmokeProducerRegistered = $true
-        Write-Host "[restore-smoke] registered producer '$script:SmokeProducerName'"
-    }
-
     $legSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$Leg, [System.StringComparer]::OrdinalIgnoreCase)
     $neededFixtures = @(Get-RestoreSmokeLegPackageFixture -Leg $Leg)
 
@@ -1289,11 +1265,29 @@ try {
 
     if ($legSet.Contains("tampered-package")) {
         Invoke-SmokeStep -Name "leg-tampered-package" -Body {
+            Import-Module (Join-Path $script:TemplatesRoot "Template-RestoreCore.psm1") -Force
             $tamperedDirectory = Join-Path $script:WorkDirectory "tampered"
             New-Item -ItemType Directory -Path $tamperedDirectory -Force | Out-Null
             Copy-Item -Path (Join-Path $packageDirectoryPath "*") -Destination $tamperedDirectory
-            $tamperedPackage = @(Get-ChildItem -Path $tamperedDirectory -Filter "*.nupkg" | Where-Object { $_.Name -notlike "*.Attestation.*" })[0]
-            Add-Content -LiteralPath $tamperedPackage.FullName -Value "tampered" -AsByteStream:$false
+            $tamperedPackage = @(Get-ChildItem -Path $tamperedDirectory -Filter "*.nupkg")[0]
+
+            # Change the artifact inside the package and rezip it WITHOUT updating the manifest's
+            # artifactSha256. The package is still a valid archive, so the resolver pins the
+            # tampered bytes' own SHA-256 and the refusal that actually occurs is staging's
+            # artifact-versus-manifest check (a raw byte flip of the .nupkg would instead fail
+            # as a corrupt archive or pass through, depending on where the byte lands).
+            $tamperedExpand = Join-Path $script:WorkDirectory "tampered-expand"
+            $tamperedZip = Join-Path $script:WorkDirectory "tampered.zip"
+            New-Item -ItemType Directory -Path $tamperedExpand -Force | Out-Null
+            Copy-Item -LiteralPath $tamperedPackage.FullName -Destination $tamperedZip
+            Expand-Archive -Path $tamperedZip -DestinationPath $tamperedExpand
+            $tamperedManifestFile = @(Get-ChildItem -Path $tamperedExpand -Filter (Get-RestoreManifestFileName) -Recurse -File)[0]
+            $tamperedManifest = Get-Content -LiteralPath $tamperedManifestFile.FullName -Raw | ConvertFrom-Json
+            $tamperedArtifact = @(Get-ChildItem -Path $tamperedExpand -Filter ([string]$tamperedManifest.artifactFileName) -Recurse -File)[0]
+            Add-Content -LiteralPath $tamperedArtifact.FullName -Value "`n-- tampered`n"
+            Remove-Item -LiteralPath $tamperedPackage.FullName -Force
+            Compress-Archive -Path (Join-Path $tamperedExpand "*") -DestinationPath ($tamperedPackage.FullName + ".zip")
+            Move-Item -LiteralPath ($tamperedPackage.FullName + ".zip") -Destination $tamperedPackage.FullName
 
             $failed = $false
             $refusalMessage = $null
@@ -1310,8 +1304,8 @@ try {
                 $refusalMessage = $_.Exception.Message
                 Write-Host "[restore-smoke] tampered package refused: $refusalMessage"
             }
-            # Only the authentication refusal caused by the hash mismatch proves the trust gate;
-            # an unexpected exception or a later gate fails the leg.
+            # Only the staging integrity refusal (artifact no longer matches the manifest's
+            # artifactSha256) proves the check; an unexpected exception or a later gate fails the leg.
             $refusalDefect = Get-RestoreSmokeTamperRefusalDefect -Refused $failed -Message $refusalMessage
             if ($null -ne $refusalDefect) {
                 throw $refusalDefect
@@ -1338,22 +1332,14 @@ try {
             # PostgreSQL appends an extra schema to the dump; SQL Server, whose .bak cannot
             # be edited as text, gets a synonym inside the allowed dms schema from the
             # engine itself. The object is declared in the manifest inventory (recomputed
-            # hashes), the package is rezipped and re-signed with the dev key, and the
+            # hashes), the package is rezipped, and the
             # failure must land in scratch validation, before anything touches the
             # (absent) target.
             Import-Module (Join-Path $script:TemplatesRoot "Template-RestoreCore.psm1") -Force
-            Push-Location $script:TemplatesRoot
-            try {
-                Import-Module (Join-Path $script:TemplatesRoot "Template-Management.psm1") -Force
-            }
-            finally {
-                Pop-Location
-            }
-
             $contaminatedDirectory = Join-Path $script:WorkDirectory "contaminated"
             $expandDirectory = Join-Path $script:WorkDirectory "contaminated-expand"
             New-Item -ItemType Directory -Path $contaminatedDirectory, $expandDirectory -Force | Out-Null
-            $sourcePackage = @(Get-ChildItem -Path $packageDirectoryPath -Filter "*.nupkg" | Where-Object { $_.Name -notlike "*.Attestation.*" })[0]
+            $sourcePackage = @(Get-ChildItem -Path $packageDirectoryPath -Filter "*.nupkg")[0]
             $zipCopy = Join-Path $script:WorkDirectory "contaminated.zip"
             Copy-Item -LiteralPath $sourcePackage.FullName -Destination $zipCopy
             Expand-Archive -Path $zipCopy -DestinationPath $expandDirectory
@@ -1379,13 +1365,6 @@ try {
             Compress-Archive -Path (Join-Path $expandDirectory "*") -DestinationPath ($contaminatedPackagePath + ".zip")
             Move-Item -LiteralPath ($contaminatedPackagePath + ".zip") -Destination $contaminatedPackagePath
 
-            Invoke-TemplatePackageAttestation `
-                -Config @{ Id = [string]$manifest.packageId } `
-                -PackageVersion ([string]$manifest.packageVersion) `
-                -BackupDirectory $contaminatedDirectory `
-                -AttestationSignerKeyPath $script:SmokeSignerKeyPath `
-                -AttestationProducer $script:SmokeProducerName
-
             $failed = $false
             try {
                 Invoke-RestoreWrapper -Arguments @{
@@ -1399,7 +1378,7 @@ try {
                 $failed = $true
                 Write-Host "[restore-smoke] contaminated package refused: $($_.Exception.Message)"
                 # Only scratch validation names the scratch database: a refusal by package
-                # authentication, staging, or the candidate cross-check is not this proof.
+                # staging, or the candidate cross-check is not this proof.
                 if ($_.Exception.Message -notlike "*Restore scratch database 'edfi_dms_restore_scratch_*smoke_intruder*") {
                     throw "The contaminated package was refused, but not by scratch validation naming smoke_intruder: $($_.Exception.Message)"
                 }
@@ -1599,25 +1578,6 @@ finally {
     }
 
     $env:DMS_SCHEMA_TOOL_PATH = $script:OriginalSchemaToolPath
-
-    if ($script:SmokeProducerRegistered -and (Test-Path -LiteralPath $script:LocalTrustOverlayPath)) {
-        # Remove exactly this run's producer from the local overlay; a pre-existing overlay
-        # keeps every other entry. An overlay left with no producers is removed entirely.
-        try {
-            $overlay = Get-Content -LiteralPath $script:LocalTrustOverlayPath -Raw | ConvertFrom-Json -AsHashtable
-            $overlay.producers = @($overlay.producers | Where-Object { [string]$_.name -ne $script:SmokeProducerName })
-            if (@($overlay.producers).Count -eq 0) {
-                Remove-Item -LiteralPath $script:LocalTrustOverlayPath -Force
-            }
-            else {
-                $overlay | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:LocalTrustOverlayPath -Encoding utf8
-            }
-            Write-Host "[restore-smoke] removed ephemeral producer '$script:SmokeProducerName' from the local trust overlay"
-        }
-        catch {
-            Write-Warning "Could not remove the ephemeral trust producer '$script:SmokeProducerName': $($_.Exception.Message)"
-        }
-    }
 
     if ($null -ne $script:WorkDirectory -and (Test-Path -LiteralPath $script:WorkDirectory)) {
         Remove-Item -LiteralPath $script:WorkDirectory -Recurse -Force -ErrorAction Continue

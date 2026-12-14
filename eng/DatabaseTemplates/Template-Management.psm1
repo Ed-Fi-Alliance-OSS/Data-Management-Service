@@ -13,7 +13,6 @@ Import-Module (Join-Path $PSScriptRoot "../SchoolYear-Loader.psm1") -Force -Glob
 # $PSScriptRoot-anchored (these modules are cwd-independent) and without -Force: a forced
 # nested import can strip an already-loaded copy from the caller's session.
 Import-Module (Join-Path $PSScriptRoot "Template-RestoreCore.psm1")
-Import-Module (Join-Path $PSScriptRoot "Template-RestoreTrust.psm1")
 
 <#
 .SYNOPSIS
@@ -519,7 +518,7 @@ function Invoke-DatabaseDump {
     # out of the artifact (a POSTGRES_USER-overridden server has no "postgres" role to replay it
     # against), and the restoring administrator owns everything, as provisioning would make it.
     # The ownership --no-owner drops (the enqueue owner's SECURITY DEFINER functions) is read from
-    # the source first and appended after the dump, before the artifact is hashed and attested.
+    # the source first and appended after the dump, before the artifact is hashed.
     $ownershipRows = Invoke-TemplateCatalogQuery `
         -DatabaseEngine postgresql `
         -ContainerName $ContainerName `
@@ -541,7 +540,7 @@ function Invoke-DatabaseDump {
     if ($dumpExitCode -ne 0) {
         # The redirection above already wrote whatever pg_dump emitted before it failed, so what
         # is on disk is a partial dump that would otherwise look like a usable artifact to the
-        # manifest, packaging, and attestation steps that follow. Remove it and fail here, before
+        # manifest and packaging steps that follow. Remove it and fail here, before
         # any of them run and before any "Backup Created" claim is printed.
         if (Test-Path -LiteralPath $backupPath) {
             Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
@@ -696,8 +695,7 @@ function Build-NuGetPackage {
     $csprojPath = Join-Path $BackupDirectory $Config.PackageProjectName
 
     # A same-version package left by an earlier run must never survive a failed pack:
-    # attestation signs whatever file sits at this path, so it is removed before packing
-    # and only a file the successful pack wrote can be attested.
+    # it is removed before packing so only a file the successful pack wrote can remain.
     $packagePath = Join-Path $BackupDirectory "$($Config.Id).$PackageVersion.nupkg"
     if (Test-Path -LiteralPath $packagePath) {
         Remove-Item -LiteralPath $packagePath -Force -ErrorAction Stop
@@ -1038,11 +1036,7 @@ function Restore-TemplatePackage {
         throw "Database name '$DatabaseName' contains unsupported characters."
     }
 
-    # Companion attestation packages ("<Id>.Attestation.<version>.nupkg") sit beside the
-    # template package after an attested build and must never be selected as the template.
-    $package = Get-ChildItem -Path $PackageDirectory -Filter *.nupkg |
-        Where-Object { $_.Name -notlike "*.Attestation.*" } |
-        Select-Object -First 1
+    $package = Get-ChildItem -Path $PackageDirectory -Filter *.nupkg | Select-Object -First 1
 
     if ($null -eq $package) {
         throw "No .nupkg found in '$PackageDirectory'."
@@ -1158,7 +1152,7 @@ function Get-TemplatePackageConfig {
     .SYNOPSIS
     Reads a template package settings .psd1 and substitutes its "{StandardVersion}",
     "{DatabaseEngine}", and "{ArtifactExtension}" placeholders, so the package build and a
-    later CI signing step derive the same package identity.
+    CI workflow derive the same package identity.
     #>
     param (
         [Parameter(Mandatory = $true)]
@@ -1264,31 +1258,8 @@ function Build-TemplateNuGetPackage {
         # The ApiSchema files (core first, then extensions) the source database was provisioned
         # from. The producer derives the source's authoritative object inventory from their DDL
         # and refuses to package anything else; without them nothing is dumped or packaged.
-        [string[]]$SchemaFilePath = @(),
-
-        # PKCS#8 ECDSA P-256 private key used to attest the exact packed .nupkg bytes.
-        # Optional: without it the package is built unattested (and a restore consumer will
-        # fail closed on it). Key material must live outside the repo or in a git-ignored
-        # location; requires -AttestationProducer.
-        [string]$AttestationSignerKeyPath = "",
-
-        # Trust-policy producer name the attestation payload is bound to. Requires
-        # -AttestationSignerKeyPath.
-        [string]$AttestationProducer = ""
+        [string[]]$SchemaFilePath = @()
     )
-
-    # Attestation preflight: both-or-neither, and the key must exist, import as an ECDSA
-    # private key, and be on the NIST P-256 curve the attestation algorithm label claims.
-    # Checked before any catalog read or dump work so a misconfigured signer fails in
-    # seconds, not after a full dump and pack.
-    $attestationRequested = -not [string]::IsNullOrWhiteSpace($AttestationSignerKeyPath)
-    $attestationProducerSupplied = -not [string]::IsNullOrWhiteSpace($AttestationProducer)
-    if ($attestationRequested -ne $attestationProducerSupplied) {
-        throw "-AttestationSignerKeyPath and -AttestationProducer must be supplied together: the attestation binds the package to a specific trust-policy producer identity."
-    }
-    if ($attestationRequested) {
-        Assert-TemplateAttestationSignerKey -PrivateKeyPath $AttestationSignerKeyPath
-    }
 
     $config = Get-TemplatePackageConfig -ConfigFilePath $ConfigFilePath -StandardVersion $StandardVersion -DatabaseEngine $DatabaseEngine
 
@@ -1354,18 +1325,6 @@ function Build-TemplateNuGetPackage {
     Add-FileToCsProjForNuget -CsprojPath $csprojPath -SourceTargetPair @{ source = $restoreManifestPath; target = "." }
 
     Build-NuGetPackage -PackageVersion $PackageVersion -Config $config -BackupDirectory './'
-
-    if ($attestationRequested) {
-        Invoke-TemplatePackageAttestation `
-            -Config $config `
-            -PackageVersion $PackageVersion `
-            -BackupDirectory './' `
-            -AttestationSignerKeyPath $AttestationSignerKeyPath `
-            -AttestationProducer $AttestationProducer
-    }
-    else {
-        Write-Host "No attestation signer was supplied; the package is unattested and a restore consumer will refuse it (fail-closed). Supply -AttestationSignerKeyPath and -AttestationProducer to attest." -ForegroundColor Yellow
-    }
 }
 
 function Add-TemplateDataStore {
@@ -1993,163 +1952,6 @@ function Write-TemplateRestoreManifest {
     return $manifestPath
 }
 
-function Build-TemplateAttestationCompanionPackage {
-    <#
-    .SYNOPSIS
-    Packs the companion attestation NuGet package for a template package: id
-    "<PackageId>.Attestation" at the identical version, containing exactly the detached
-    attestation document. HTTP NuGet feeds serve only .nupkg files, so this companion is
-    how a feed-resolved restore locates the attestation; it needs no independent trust
-    because authenticity comes from the signature verified against policy anchors.
-
-    .OUTPUTS
-    The path of the packed companion .nupkg.
-    #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Template tooling intentionally writes operator progress to the console; the function returns the package path, so Write-Output would corrupt the pipeline result.')]
-    param (
-        [Parameter(Mandatory = $true)]
-        [hashtable]$Config,
-
-        [Parameter(Mandatory = $true)]
-        [string]$PackageVersion,
-
-        [Parameter(Mandatory = $true)]
-        [string]$BackupDirectory,
-
-        [Parameter(Mandatory = $true)]
-        [string]$AttestationPath
-    )
-
-    $resolvedBackupDirectory = (Resolve-Path -LiteralPath $BackupDirectory).ProviderPath
-    $companionId = "$($Config.Id).Attestation"
-
-    # The companion gets its own transient workspace so its csproj can never collide with
-    # the template package's csproj or be swept into that package's payload.
-    $companionWorkspace = Join-Path $resolvedBackupDirectory ".attestation-package"
-    New-Item -ItemType Directory -Path $companionWorkspace -Force | Out-Null
-    $companionCsprojPath = Join-Path $companionWorkspace "$companionId.csproj"
-
-    New-CsprojForNuget `
-        -CsprojPath $companionCsprojPath `
-        -Id $companionId `
-        -Title $companionId `
-        -Description "Detached restore attestation for $($Config.Id)" `
-        -Authors $Config.Authors `
-        -ProjectUrl $Config.ProjectUrl `
-        -License $Config.License `
-        -ForceOverwrite
-
-    Add-FileToCsProjForNuget -CsprojPath $companionCsprojPath -SourceTargetPair @{ source = $AttestationPath; target = "." }
-
-    & dotnet restore $companionCsprojPath | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet restore failed for the attestation companion package '$companionId'."
-    }
-
-    & dotnet pack $companionCsprojPath `
-        --no-build `
-        --no-restore `
-        --output $resolvedBackupDirectory `
-        -p:NoDefaultExcludes=true `
-        -p:Version="$PackageVersion"
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet pack failed for the attestation companion package '$companionId'."
-    }
-
-    $companionPackagePath = Join-Path $resolvedBackupDirectory "$companionId.$PackageVersion.nupkg"
-
-    Write-Host "Attestation Companion Package Created: " -ForegroundColor Green -NoNewline
-    Write-Host $companionPackagePath
-
-    return $companionPackagePath
-}
-
-function Write-TemplatePackageAttestation {
-    <#
-    .SYNOPSIS
-    Attests the exact bytes of the packed template .nupkg: hashes the final package file,
-    signs the detached attestation document with the supplied key, and writes the sibling
-    "<nupkg>.attestation.json". Signing only: it runs no dependency tooling, so CI can hold
-    the private key for this call alone and build the companion package after removing it.
-
-    .OUTPUTS
-    The path of the written attestation document.
-    #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Template tooling intentionally writes operator progress to the console; the function returns the attestation path, so Write-Output would corrupt the pipeline result.')]
-    param (
-        [Parameter(Mandatory = $true)]
-        [hashtable]$Config,
-
-        [Parameter(Mandatory = $true)]
-        [string]$PackageVersion,
-
-        [Parameter(Mandatory = $true)]
-        [string]$BackupDirectory,
-
-        [Parameter(Mandatory = $true)]
-        [string]$AttestationSignerKeyPath,
-
-        [Parameter(Mandatory = $true)]
-        [string]$AttestationProducer
-    )
-
-    $packageFileName = "$($Config.Id).$PackageVersion.nupkg"
-    $packagePath = Join-Path $BackupDirectory $packageFileName
-    if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
-        throw "Packed template package was not found at '$packagePath'; nothing to attest."
-    }
-
-    $packageSha256 = Get-FileSha256Hex -Path $packagePath
-    $attestationJson = New-TemplateAttestation `
-        -PackageId $Config.Id `
-        -PackageVersion $PackageVersion `
-        -PackageSha256 $packageSha256 `
-        -Producer $AttestationProducer `
-        -PrivateKeyPath $AttestationSignerKeyPath
-
-    $attestationPath = Join-Path (Resolve-Path -LiteralPath $BackupDirectory).ProviderPath (Get-TemplateAttestationFileName -PackageFileName $packageFileName)
-    Set-Content -LiteralPath $attestationPath -Value $attestationJson -Encoding utf8
-
-    Write-Host "Attestation Created: " -ForegroundColor Green -NoNewline
-    Write-Host $attestationPath
-
-    return $attestationPath
-}
-
-function Invoke-TemplatePackageAttestation {
-    <#
-    .SYNOPSIS
-    Attests the exact bytes of the packed template .nupkg (Write-TemplatePackageAttestation)
-    and packs the companion attestation package for feed distribution. Runs strictly after
-    dotnet pack, so any repack invalidates a previous attestation by construction.
-    #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Template build helper invoked non-interactively; it writes attestation artifacts into the controlled package workspace.')]
-    param (
-        [Parameter(Mandatory = $true)]
-        [hashtable]$Config,
-
-        [Parameter(Mandatory = $true)]
-        [string]$PackageVersion,
-
-        [Parameter(Mandatory = $true)]
-        [string]$BackupDirectory,
-
-        [Parameter(Mandatory = $true)]
-        [string]$AttestationSignerKeyPath,
-
-        [Parameter(Mandatory = $true)]
-        [string]$AttestationProducer
-    )
-
-    $attestationPath = Write-TemplatePackageAttestation @PSBoundParameters
-
-    Build-TemplateAttestationCompanionPackage `
-        -Config $Config `
-        -PackageVersion $PackageVersion `
-        -BackupDirectory $BackupDirectory `
-        -AttestationPath $attestationPath | Out-Null
-}
-
 enum TemplateType {
     Minimal
     Populated
@@ -2277,13 +2079,6 @@ function Build-Template {
 
         [string]$MssqlPassword = $env:MSSQL_SA_PASSWORD ?? "abcdefgh1!",
 
-        # Forwarded to Build-TemplateNuGetPackage: attest the exact packed .nupkg bytes with
-        # this PKCS#8 ECDSA P-256 key, bound to -AttestationProducer. Key material must live
-        # outside the repo or in a git-ignored location.
-        [string]$AttestationSignerKeyPath = "",
-
-        [string]$AttestationProducer = "",
-
         # Forwarded to Build-TemplateNuGetPackage: the ApiSchema files the source database was
         # provisioned from, the authority for the objects it may contain.
         [string[]]$SchemaFilePath = @()
@@ -2403,7 +2198,7 @@ function Build-Template {
             @bulkLoadTuning
     }
 
-    Build-TemplateNuGetPackage -ConfigFilePath $ConfigFilePath -StandardVersion $StandardVersion -PackageVersion $PackageVersion -TemplateKind ([string]$TemplateType) -DatabaseName $DataStoreDatabaseName -DumpAllUserSchemas:$DumpAllUserSchemas -DatabaseEngine $DatabaseEngine -MssqlPassword $MssqlPassword -AttestationSignerKeyPath $AttestationSignerKeyPath -AttestationProducer $AttestationProducer -SchemaFilePath $SchemaFilePath
+    Build-TemplateNuGetPackage -ConfigFilePath $ConfigFilePath -StandardVersion $StandardVersion -PackageVersion $PackageVersion -TemplateKind ([string]$TemplateType) -DatabaseName $DataStoreDatabaseName -DumpAllUserSchemas:$DumpAllUserSchemas -DatabaseEngine $DatabaseEngine -MssqlPassword $MssqlPassword -SchemaFilePath $SchemaFilePath
 }
 
-Export-ModuleMember -Function Build-Template, Build-TemplateNuGetPackage, Get-TemplatePackageConfig, Invoke-TemplatePackageAttestation, Write-TemplatePackageAttestation, Build-TemplateAttestationCompanionPackage, Get-UserSchemaNames, Assert-DocumentTableShape, Restore-TemplatePackage, Get-TemplateSourceCatalogFacts, Get-EducatorPreparationSampleFileName, Get-EducationOrganizationIdsFromSampleData, Get-TemplateBulkLoadTuning
+Export-ModuleMember -Function Build-Template, Build-TemplateNuGetPackage, Get-TemplatePackageConfig, Get-UserSchemaNames, Assert-DocumentTableShape, Restore-TemplatePackage, Get-TemplateSourceCatalogFacts, Get-EducatorPreparationSampleFileName, Get-EducationOrganizationIdsFromSampleData, Get-TemplateBulkLoadTuning

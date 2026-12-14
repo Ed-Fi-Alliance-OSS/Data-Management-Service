@@ -11,7 +11,6 @@ BeforeAll {
     $script:dockerComposeDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
     $script:restoreModule = Import-Module (Join-Path $script:dockerComposeDir "bootstrap-restore.psm1") -Force -PassThru
     Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreCore.psm1") -Force
-    Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreTrust.psm1") -Force
 
     function script:New-TestWorkspace {
         $path = Join-Path $TestDrive ([Guid]::NewGuid().ToString("N"))
@@ -36,48 +35,12 @@ BeforeAll {
         return $values
     }
 
-    function script:New-RestoreTrustWorld {
-        # One self-consistent trust world: a signing key and a tracked policy trusting it as
-        # producer 'local-dev' (plus a deliberately absent local overlay path).
-        $workspace = New-TestWorkspace
-        $signingKey = New-TemplateAttestationSigningKey -PrivateKeyPath (Join-Path $workspace "signer.pem")
-
-        $trackedPolicyPath = Join-Path $workspace "template-trust-policy.json"
-        [ordered]@{
-            version   = 1
-            producers = @(
-                [ordered]@{
-                    name       = "local-dev"
-                    provider   = "detached-attestation"
-                    publicKeys = @(
-                        [ordered]@{
-                            keyId            = $signingKey.KeyId
-                            algorithm        = $signingKey.Algorithm
-                            publicKeySpkiB64 = $signingKey.PublicKeySpkiB64
-                        }
-                    )
-                }
-            )
-        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $trackedPolicyPath -Encoding utf8
-
-        return [pscustomobject]@{
-            Workspace         = $workspace
-            SigningKey        = $signingKey
-            TrackedPolicyPath = $trackedPolicyPath
-            LocalPolicyPath   = (Join-Path $workspace "template-trust-policy.local.json")
-        }
-    }
-
     function script:New-RestoreTestPackage {
-        # Builds a structurally real template package: nuspec + restore manifest + artifact
-        # zipped as <id>.<version>.nupkg, with a sibling attestation document signed AFTER
-        # the final bytes exist (unless skipped or tampered afterwards).
+        # Builds a structurally real, unsigned template package: nuspec + restore manifest +
+        # artifact zipped as <id>.<version>.nupkg. No attestation document accompanies it.
         param (
             [Parameter(Mandatory = $true)]
             [string]$Directory,
-
-            [Parameter(Mandatory = $true)]
-            $TrustWorld,
 
             [string]$PackageId = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0",
             [string]$PackageVersion = "1.0.123",
@@ -85,7 +48,6 @@ BeforeAll {
             [string]$DatabaseEngine = "postgresql",
             [ValidateSet("Minimal", "Populated")]
             [string]$TemplateKind = "Minimal",
-            [string]$Producer = "local-dev",
 
             [string]$ManifestDataStandardVersion = "5.2.0",
             [string]$RawManifest,
@@ -96,8 +58,6 @@ BeforeAll {
             [switch]$ExtraArtifact,
             [switch]$WrongNuspecVersion,
             [switch]$WrongArtifactSha,
-            [switch]$SkipAttestation,
-            [switch]$TamperAfterSigning,
             [switch]$DuplicateManifestEntry
         )
 
@@ -194,59 +154,16 @@ BeforeAll {
         }
         Copy-Item -LiteralPath $zipPath -Destination $packagePath -Force
 
-        $attestationPath = $null
-        if (-not $SkipAttestation) {
-            $attestationJson = New-TemplateAttestation `
-                -PackageId $PackageId `
-                -PackageVersion $PackageVersion `
-                -PackageSha256 (Get-FileSha256Hex -Path $packagePath) `
-                -Producer $Producer `
-                -PrivateKeyPath $TrustWorld.SigningKey.PrivateKeyPath
-            $attestationPath = Join-Path $Directory (Get-TemplateAttestationFileName -PackageFileName ([System.IO.Path]::GetFileName($packagePath)))
-            Set-Content -LiteralPath $attestationPath -Value $attestationJson -Encoding utf8
-        }
-
-        if ($TamperAfterSigning) {
-            Add-Content -LiteralPath $packagePath -Value "tampered after signing"
-        }
-
         return [pscustomobject]@{
-            PackageId       = $PackageId
-            PackageVersion  = $PackageVersion
-            PackagePath     = $packagePath
-            AttestationPath = $attestationPath
+            PackageId      = $PackageId
+            PackageVersion = $PackageVersion
+            PackagePath    = $packagePath
         }
     }
 
-    function script:New-CompanionAttestationPackage {
-        # Zips an attestation document as "<PackageId>.Attestation.<version>.nupkg" for the
-        # HTTP-feed transport tests.
+    function script:Invoke-FindAndStage {
+        # Full pre-Docker consumer flow: find, hash, stage.
         param (
-            [Parameter(Mandatory = $true)]
-            [string]$Directory,
-
-            [Parameter(Mandatory = $true)]
-            $Package
-        )
-
-        $layout = Join-Path (New-TestWorkspace) "companion-layout"
-        New-Item -ItemType Directory -Path $layout -Force | Out-Null
-        Copy-Item -LiteralPath $Package.AttestationPath -Destination (Join-Path $layout ([System.IO.Path]::GetFileName($Package.AttestationPath)))
-
-        $companionPath = Join-Path $Directory "$($Package.PackageId).Attestation.$($Package.PackageVersion).nupkg"
-        $zipPath = Join-Path (New-TestWorkspace) "companion.zip"
-        Compress-Archive -Path (Join-Path $layout "*") -DestinationPath $zipPath -Force
-        Copy-Item -LiteralPath $zipPath -Destination $companionPath -Force
-
-        return $companionPath
-    }
-
-    function script:Invoke-TrustedFindAndStage {
-        # Full pre-Docker consumer flow: find, authenticate, stage.
-        param (
-            [Parameter(Mandatory = $true)]
-            $TrustWorld,
-
             [Parameter(Mandatory = $true)]
             [string]$PackageDirectory,
 
@@ -264,10 +181,7 @@ BeforeAll {
             -DatabaseEngine $DatabaseEngine `
             -PackageDirectory $PackageDirectory
 
-        $trust = Assert-TrustedRestorePackage `
-            -Package $package `
-            -TrackedPolicyPath $TrustWorld.TrackedPolicyPath `
-            -LocalPolicyPath $TrustWorld.LocalPolicyPath
+        $packageSha256 = Get-RestorePackageSha256 -Package $package
 
         if ([string]::IsNullOrWhiteSpace($StageRoot)) {
             $StageRoot = New-TestWorkspace
@@ -275,8 +189,7 @@ BeforeAll {
 
         return Initialize-RestorePackageStage `
             -Package $package `
-            -AuthenticatedPackageSha256 $trust.PackageSha256 `
-            -Producer $trust.Producer `
+            -PackageSha256 $packageSha256 `
             -DatabaseEngine $DatabaseEngine `
             -RestoreTemplate $RestoreTemplate `
             -StageRoot $StageRoot
@@ -346,11 +259,9 @@ Describe "Get-RestorePackageVersionFromFileName" {
 }
 
 Describe "Find-RestoreTemplatePackage (explicit -PackageDirectory)" {
-    It "locates the single template package and its sibling attestation, ignoring companion packages" {
-        $trustWorld = New-RestoreTrustWorld
+    It "locates the single unsigned template package with no attestation document beside it" {
         $packageDirectory = New-TestWorkspace
-        $built = New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld
-        New-CompanionAttestationPackage -Directory $packageDirectory -Package $built | Out-Null
+        $built = New-RestoreTestPackage -Directory $packageDirectory
 
         $package = Find-RestoreTemplatePackage `
             -EnvironmentValues (New-TestEnvironmentValues) `
@@ -360,11 +271,26 @@ Describe "Find-RestoreTemplatePackage (explicit -PackageDirectory)" {
         $package.PackageId | Should -Be "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"
         $package.PackageVersion | Should -Be "1.0.123"
         $package.PackagePath | Should -Be $built.PackagePath
-        $package.AttestationJson | Should -Not -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $packageDirectory -File).Count | Should -Be 1
+        $package.PSObject.Properties.Name | Should -Not -Contain "AttestationJson"
+    }
+
+    It "resolves and stages an unsigned package from -PackageDirectory" {
+        $packageDirectory = New-TestWorkspace
+        New-RestoreTestPackage -Directory $packageDirectory | Out-Null
+
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
+
+        try {
+            $stage.Manifest.templateKind | Should -Be "Minimal"
+            $stage.PackageSha256 | Should -Match '^[0-9a-f]{64}$'
+        }
+        finally {
+            Remove-RestorePackageStage -StageDirectory $stage.StageDirectory
+        }
     }
 
     It "rejects zero or multiple template packages, id mismatches, and version mismatches" {
-        $trustWorld = New-RestoreTrustWorld
         $environmentValues = New-TestEnvironmentValues
 
         { Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory (New-TestWorkspace) } |
@@ -382,44 +308,43 @@ Describe "Find-RestoreTemplatePackage (explicit -PackageDirectory)" {
             Should -Throw "*does not match the expected template package id*"
 
         $versionMismatchDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $versionMismatchDirectory -TrustWorld $trustWorld -PackageVersion "1.0.999" | Out-Null
+        New-RestoreTestPackage -Directory $versionMismatchDirectory -PackageVersion "1.0.999" | Out-Null
         { Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $versionMismatchDirectory } |
             Should -Throw "*carries version '1.0.999' but DATABASE_TEMPLATE_NUGET_VERSION requests '1.0.123'*"
-    }
-
-    It "fails closed when the sibling attestation document is missing" {
-        $trustWorld = New-RestoreTrustWorld
-        $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld -SkipAttestation | Out-Null
-
-        $failure = { Find-RestoreTemplatePackage -EnvironmentValues (New-TestEnvironmentValues) -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $packageDirectory }
-        $failure | Should -Throw "*No attestation document was found*"
-        $failure | Should -Throw "*no unsigned-package bypass*"
     }
 }
 
 Describe "Find-RestoreTemplatePackage (directory feed via DATABASE_TEMPLATE_FEED_URL)" {
-    It "resolves the pinned version from a directory feed with its sibling attestation" {
-        $trustWorld = New-RestoreTrustWorld
+    It "resolves the pinned version from a directory feed with no attestation document" {
         $feedDirectory = New-TestWorkspace
-        $built = New-RestoreTestPackage -Directory $feedDirectory -TrustWorld $trustWorld
+        $built = New-RestoreTestPackage -Directory $feedDirectory
 
         $package = Find-RestoreTemplatePackage `
             -EnvironmentValues (New-TestEnvironmentValues -FeedUrl $feedDirectory) `
             -RestoreTemplate Minimal -DatabaseEngine postgresql
 
         $package.PackagePath | Should -Be $built.PackagePath
-        $package.AttestationJson | Should -Not -BeNullOrEmpty
         $package.DownloadDirectory | Should -BeNullOrEmpty
     }
 
-    It "fails closed when the directory feed carries no sibling attestation" {
-        $trustWorld = New-RestoreTrustWorld
+    It "resolves and stages an unsigned package from a directory feed" {
         $feedDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $feedDirectory -TrustWorld $trustWorld -SkipAttestation | Out-Null
+        New-RestoreTestPackage -Directory $feedDirectory | Out-Null
 
-        { Find-RestoreTemplatePackage -EnvironmentValues (New-TestEnvironmentValues -FeedUrl $feedDirectory) -RestoreTemplate Minimal -DatabaseEngine postgresql } |
-            Should -Throw "*No attestation document was found beside the directory-feed package*"
+        $package = Find-RestoreTemplatePackage `
+            -EnvironmentValues (New-TestEnvironmentValues -FeedUrl $feedDirectory) `
+            -RestoreTemplate Minimal -DatabaseEngine postgresql
+        $stage = Initialize-RestorePackageStage `
+            -Package $package `
+            -PackageSha256 (Get-RestorePackageSha256 -Package $package) `
+            -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot (New-TestWorkspace)
+
+        try {
+            $stage.Manifest.templateKind | Should -Be "Minimal"
+        }
+        finally {
+            Remove-RestorePackageStage -StageDirectory $stage.StageDirectory
+        }
     }
 }
 
@@ -500,21 +425,13 @@ Describe "Find-RestoreTemplatePackage (HTTP v3 feed)" {
         }
     }
 
-    It "downloads the template and its companion attestation package, extracting the attestation for verification" {
-        $trustWorld = New-RestoreTrustWorld
+    It "downloads and stages an unsigned package without requesting a companion attestation package" {
         $sourceDirectory = New-TestWorkspace
-        $built = New-RestoreTestPackage -Directory $sourceDirectory -TrustWorld $trustWorld
-        $companionPath = New-CompanionAttestationPackage -Directory $sourceDirectory -Package $built
+        $built = New-RestoreTestPackage -Directory $sourceDirectory
 
         Set-HttpFeedMock `
-            -PackageFilesById @{
-                "edfi.api.minimal.template.postgresql.5.2.0"             = $built.PackagePath
-                "edfi.api.minimal.template.postgresql.5.2.0.attestation" = $companionPath
-            } `
-            -VersionsById @{
-                "edfi.api.minimal.template.postgresql.5.2.0"             = @("1.0.123")
-                "edfi.api.minimal.template.postgresql.5.2.0.attestation" = @("1.0.123")
-            }
+            -PackageFilesById @{ "edfi.api.minimal.template.postgresql.5.2.0" = $built.PackagePath } `
+            -VersionsById @{ "edfi.api.minimal.template.postgresql.5.2.0" = @("1.0.123") }
 
         $downloadRoot = New-TestWorkspace
         $package = Find-RestoreTemplatePackage `
@@ -522,29 +439,19 @@ Describe "Find-RestoreTemplatePackage (HTTP v3 feed)" {
             -RestoreTemplate Minimal -DatabaseEngine postgresql `
             -DownloadRoot $downloadRoot
 
-        $package.AttestationSource | Should -Be "EdFi.Api.Minimal.Template.PostgreSql.5.2.0.Attestation@1.0.123"
         $package.DownloadDirectory | Should -BeLike "$downloadRoot*"
+        $stage = Initialize-RestorePackageStage `
+            -Package $package `
+            -PackageSha256 (Get-RestorePackageSha256 -Package $package) `
+            -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot (New-TestWorkspace)
+        try {
+            $stage.Manifest.templateKind | Should -Be "Minimal"
+        }
+        finally {
+            Remove-RestorePackageStage -StageDirectory $stage.StageDirectory
+        }
 
-        # The downloaded bytes authenticate through the exact same code path as local ones.
-        $trust = Assert-TrustedRestorePackage -Package $package -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath
-        $trust.Producer | Should -Be "local-dev"
-    }
-
-    It "fails closed when the companion attestation package is missing from the feed" {
-        $trustWorld = New-RestoreTrustWorld
-        $sourceDirectory = New-TestWorkspace
-        $built = New-RestoreTestPackage -Directory $sourceDirectory -TrustWorld $trustWorld
-
-        Set-HttpFeedMock `
-            -PackageFilesById @{ "edfi.api.minimal.template.postgresql.5.2.0" = $built.PackagePath } `
-            -VersionsById @{ "edfi.api.minimal.template.postgresql.5.2.0" = @("1.0.123") }
-
-        $failure = { Find-RestoreTemplatePackage `
-                -EnvironmentValues (New-TestEnvironmentValues -FeedUrl "https://feed.example/index.json") `
-                -RestoreTemplate Minimal -DatabaseEngine postgresql `
-                -DownloadRoot (New-TestWorkspace) }
-        $failure | Should -Throw "*companion attestation package 'EdFi.Api.Minimal.Template.PostgreSql.5.2.0.Attestation'*could not be resolved*"
-        $failure | Should -Throw "*no unsigned-package bypass*"
+        Should -Invoke Invoke-WebRequest -ModuleName bootstrap-package-resolver -Times 0 -Exactly -ParameterFilter { [string]$Uri -like "*attestation*" }
     }
 
     It "requires the exact NuGet version before any feed request is made" {
@@ -560,56 +467,15 @@ Describe "Find-RestoreTemplatePackage (HTTP v3 feed)" {
     }
 }
 
-Describe "Assert-TrustedRestorePackage" {
-    It "authenticates trusted bytes and rejects tampered, unsigned-identity, and untrusted-signer packages" {
-        $trustWorld = New-RestoreTrustWorld
-        $environmentValues = New-TestEnvironmentValues
-
-        $trustedDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $trustedDirectory -TrustWorld $trustWorld | Out-Null
-        $trustedPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $trustedDirectory
-        $trust = Assert-TrustedRestorePackage -Package $trustedPackage -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath
-        $trust.Producer | Should -Be "local-dev"
-        $trust.PackageSha256 | Should -Match '^[0-9a-f]{64}$'
-
-        $tamperedDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $tamperedDirectory -TrustWorld $trustWorld -TamperAfterSigning | Out-Null
-        $tamperedPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $tamperedDirectory
-        { Assert-TrustedRestorePackage -Package $tamperedPackage -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath } |
-            Should -Throw "*failed authentication*does not match the resolved package bytes*"
-
-        $untrustedWorld = New-RestoreTrustWorld
-        $untrustedDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $untrustedDirectory -TrustWorld $untrustedWorld | Out-Null
-        $untrustedPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $untrustedDirectory
-        { Assert-TrustedRestorePackage -Package $untrustedPackage -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath } |
-            Should -Throw "*failed authentication*not signed by any trusted producer key*"
-    }
-
-    It "fails closed against an anchor-less policy" {
-        $trustWorld = New-RestoreTrustWorld
-        $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld | Out-Null
-        $package = Find-RestoreTemplatePackage -EnvironmentValues (New-TestEnvironmentValues) -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $packageDirectory
-
-        $emptyPolicyPath = Join-Path (New-TestWorkspace) "empty-policy.json"
-        '{"version":1,"producers":[]}' | Set-Content -LiteralPath $emptyPolicyPath -Encoding utf8
-        { Assert-TrustedRestorePackage -Package $package -TrackedPolicyPath $emptyPolicyPath } |
-            Should -Throw "*failed authentication*no detached-attestation producers*"
-    }
-}
-
 Describe "Initialize-RestorePackageStage" {
-    It "stages immutable authenticated bytes with a validated manifest, identity triangle, and single declared artifact" {
-        $trustWorld = New-RestoreTrustWorld
+    It "stages immutable package bytes with a validated manifest, identity triangle, and single declared artifact" {
         $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld | Out-Null
+        New-RestoreTestPackage -Directory $packageDirectory | Out-Null
 
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
 
         $stage.Manifest.templateKind | Should -Be "Minimal"
         $stage.ArtifactSha256 | Should -Be ([string]$stage.Manifest.artifactSha256)
-        $stage.Producer | Should -Be "local-dev"
         (Get-Item -LiteralPath $stage.ManifestPath).IsReadOnly | Should -BeTrue
         (Get-Item -LiteralPath $stage.PackagePath).IsReadOnly | Should -BeTrue
         # Nothing is extracted: the stage holds only the package and manifest records, never a
@@ -621,7 +487,7 @@ Describe "Initialize-RestorePackageStage" {
         Test-Path -LiteralPath $stage.StageDirectory | Should -BeFalse
     }
 
-    It "refuses signed format-2 manifest with <Case> before Docker" -ForEach @(
+    It "refuses format-2 manifest with <Case> before Docker" -ForEach @(
         @{ Case = "duplicate physical version"; From = '"mssqlPhysicalSchemaVersion": "v2"'; To = '"mssqlPhysicalSchemaVersion": "v1", "mssqlPhysicalSchemaVersion": "v2"'; Expected = "*duplicate*" }
         @{ Case = "duplicate column type"; From = '"documentJsonColumnType": "json"'; To = '"documentJsonColumnType": "nvarchar(max)", "documentJsonColumnType": "json"'; Expected = "*duplicate*" }
         @{ Case = "duplicate compatibility level"; From = '"databaseCompatibilityLevel": 170'; To = '"databaseCompatibilityLevel": 90, "databaseCompatibilityLevel": 170'; Expected = "*duplicate*" }
@@ -636,15 +502,14 @@ Describe "Initialize-RestorePackageStage" {
         $fixture = Join-Path $PSScriptRoot "../../../src/config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/Fixtures/DataStoreProvisioning/Manifest/restore-manifest.mssql.json"
         $text = [IO.File]::ReadAllText($fixture)
         $text.Contains($From) | Should -BeTrue
-        $trustWorld = New-RestoreTrustWorld
         $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld -DatabaseEngine mssql `
+        New-RestoreTestPackage -Directory $packageDirectory -DatabaseEngine mssql `
             -PackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" -RawManifest $text.Replace($From, $To) | Out-Null
-        { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql } | Should -Throw $Expected
+        { Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql } | Should -Throw $Expected
         Should -Invoke docker -ModuleName bootstrap-restore -Times 0 -Exactly
     }
 
-    It "rejects non-UTF-8 bytes in a signed SQL Server manifest before Docker" {
+    It "rejects non-UTF-8 bytes in a SQL Server manifest before Docker" {
         Mock docker -ModuleName bootstrap-restore { throw "Unexpected Docker activity" }
         $fixture = Join-Path $PSScriptRoot "../../../src/config/backend/EdFi.DmsConfigurationService.Backend.Tests.Unit/Fixtures/DataStoreProvisioning/Manifest/restore-manifest.mssql.json"
         $text = [IO.File]::ReadAllText($fixture)
@@ -655,23 +520,21 @@ Describe "Initialize-RestorePackageStage" {
                 @{ Name = "UTF-16 BOM"; Bytes = $utf16Bytes },
                 @{ Name = "invalid UTF-8 sequence"; Bytes = $invalidUtf8Bytes }
             )) {
-            $trustWorld = New-RestoreTrustWorld
             $packageDirectory = New-TestWorkspace
-            New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld -DatabaseEngine mssql `
+            New-RestoreTestPackage -Directory $packageDirectory -DatabaseEngine mssql `
                 -PackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" -RawManifestBytes $case.Bytes | Out-Null
-            { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory `
+            { Invoke-FindAndStage -PackageDirectory $packageDirectory `
                     -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql } |
                 Should -Throw "*strict UTF-8*"
         }
         Should -Invoke docker -ModuleName bootstrap-restore -Times 0 -Exactly
     }
 
-    It "accepts an optional UTF-8 BOM in a signed SQL Server manifest" {
-        $trustWorld = New-RestoreTrustWorld
+    It "accepts an optional UTF-8 BOM in a SQL Server manifest" {
         $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld -DatabaseEngine mssql `
+        New-RestoreTestPackage -Directory $packageDirectory -DatabaseEngine mssql `
             -PackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" -ManifestUtf8Bom | Out-Null
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory `
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory `
             -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql
         try {
             $stage.Manifest.databaseEngine | Should -BeExactly "mssql"
@@ -682,12 +545,11 @@ Describe "Initialize-RestorePackageStage" {
         }
     }
 
-    It "stages a signed native SQL Server manifest before checking the selected SchemaTools" {
+    It "stages a native SQL Server manifest before checking the selected SchemaTools" {
         Mock docker -ModuleName bootstrap-restore { throw "Unexpected Docker activity" }
-        $trustWorld = New-RestoreTrustWorld
         $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld -DatabaseEngine mssql -PackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" | Out-Null
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql
+        New-RestoreTestPackage -Directory $packageDirectory -DatabaseEngine mssql -PackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" | Out-Null
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues) -DatabaseEngine mssql
         try {
             $stage.Manifest.version | Should -Be 2
             $stage.Manifest.mssqlPhysicalSchemaVersion | Should -BeExactly "v2"
@@ -699,15 +561,14 @@ Describe "Initialize-RestorePackageStage" {
         }
     }
 
-    It "rejects a package whose staged bytes differ from the authenticated hash and removes the stage" {
-        $trustWorld = New-RestoreTrustWorld
+    It "rejects a package whose bytes changed after resolution and removes the stage" {
         $packageDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld | Out-Null
+        New-RestoreTestPackage -Directory $packageDirectory | Out-Null
         $package = Find-RestoreTemplatePackage -EnvironmentValues (New-TestEnvironmentValues) -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $packageDirectory
 
         $stageRoot = New-TestWorkspace
-        { Initialize-RestorePackageStage -Package $package -AuthenticatedPackageSha256 ("ff" * 32) -Producer "local-dev" -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot $stageRoot } |
-            Should -Throw "*changed between authentication and staging*"
+        { Initialize-RestorePackageStage -Package $package -PackageSha256 ("ff" * 32) -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot $stageRoot } |
+            Should -Throw "*changed between resolution and staging*"
         @(Get-ChildItem -LiteralPath $stageRoot -Directory).Count | Should -Be 0
     }
 
@@ -718,17 +579,16 @@ Describe "Initialize-RestorePackageStage" {
         @{ Name = "an undeclared artifact"; Option = "ExtraArtifact"; Engine = "postgresql"; Expected = "*artifacts beyond the manifest-declared*undeclared-extra*" }
         @{ Name = "a manifest-less package"; Option = "OmitManifest"; Engine = "postgresql"; Expected = "*not eligible for restore*" }
     ) {
-        $trustWorld = New-RestoreTrustWorld
         $packageDirectory = New-TestWorkspace
-        $packageOptions = @{ Directory = $packageDirectory; TrustWorld = $trustWorld; PackageId = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" }
+        $packageOptions = @{ Directory = $packageDirectory; PackageId = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" }
         if ($null -ne $Option) { $packageOptions[$Option] = $true }
         New-RestoreTestPackage @packageOptions | Out-Null
         $package = Find-RestoreTemplatePackage -EnvironmentValues (New-TestEnvironmentValues) -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $packageDirectory
-        $trust = Assert-TrustedRestorePackage -Package $package -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath
+        $packageSha256 = Get-RestorePackageSha256 -Package $package
         $stageRoot = New-TestWorkspace
         Mock Get-RestorePackageArchiveEntrySha256 -ModuleName bootstrap-restore { throw "artifact content must not be read before the metadata is validated" }
 
-        { Initialize-RestorePackageStage -Package $package -AuthenticatedPackageSha256 $trust.PackageSha256 -Producer $trust.Producer -DatabaseEngine $Engine -RestoreTemplate Minimal -StageRoot $stageRoot } |
+        { Initialize-RestorePackageStage -Package $package -PackageSha256 $packageSha256 -DatabaseEngine $Engine -RestoreTemplate Minimal -StageRoot $stageRoot } |
             Should -Throw $Expected
 
         Should -Invoke Get-RestorePackageArchiveEntrySha256 -ModuleName bootstrap-restore -Times 0 -Exactly
@@ -736,44 +596,43 @@ Describe "Initialize-RestorePackageStage" {
     }
 
     It "rejects engine/kind mismatches, identity-triangle breaks, undeclared artifacts, artifact-hash mismatches, and manifest-less packages - always removing the stage" {
-        $trustWorld = New-RestoreTrustWorld
         $environmentValues = New-TestEnvironmentValues
 
         # Requested kind differs from the manifest's.
         $kindDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $kindDirectory -TrustWorld $trustWorld -TemplateKind "Minimal" -PackageId "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" | Out-Null
+        New-RestoreTestPackage -Directory $kindDirectory -TemplateKind "Minimal" -PackageId "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" | Out-Null
         $kindPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $kindDirectory
-        $kindTrust = Assert-TrustedRestorePackage -Package $kindPackage -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath
+        $kindSha256 = Get-RestorePackageSha256 -Package $kindPackage
         $stageRoot = New-TestWorkspace
-        { Initialize-RestorePackageStage -Package $kindPackage -AuthenticatedPackageSha256 $kindTrust.PackageSha256 -Producer $kindTrust.Producer -DatabaseEngine mssql -RestoreTemplate Minimal -StageRoot $stageRoot } |
+        { Initialize-RestorePackageStage -Package $kindPackage -PackageSha256 $kindSha256 -DatabaseEngine mssql -RestoreTemplate Minimal -StageRoot $stageRoot } |
             Should -Throw "*declares databaseEngine 'postgresql'*"
         @(Get-ChildItem -LiteralPath $stageRoot -Directory).Count | Should -Be 0
 
         # Nuspec version disagrees with the resolved identity.
         $nuspecDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $nuspecDirectory -TrustWorld $trustWorld -WrongNuspecVersion | Out-Null
-        { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $nuspecDirectory -EnvironmentValues $environmentValues } |
+        New-RestoreTestPackage -Directory $nuspecDirectory -WrongNuspecVersion | Out-Null
+        { Invoke-FindAndStage -PackageDirectory $nuspecDirectory -EnvironmentValues $environmentValues } |
             Should -Throw "*nuspec declares identity*9.9.9*"
 
         # An undeclared database artifact is smuggled beside the declared one.
         $extraDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $extraDirectory -TrustWorld $trustWorld -ExtraArtifact | Out-Null
-        { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $extraDirectory -EnvironmentValues $environmentValues } |
+        New-RestoreTestPackage -Directory $extraDirectory -ExtraArtifact | Out-Null
+        { Invoke-FindAndStage -PackageDirectory $extraDirectory -EnvironmentValues $environmentValues } |
             Should -Throw "*artifacts beyond the manifest-declared*undeclared-extra*"
 
         # The packaged artifact does not match the manifest's hash.
         $hashDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $hashDirectory -TrustWorld $trustWorld -WrongArtifactSha | Out-Null
-        { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $hashDirectory -EnvironmentValues $environmentValues } |
+        New-RestoreTestPackage -Directory $hashDirectory -WrongArtifactSha | Out-Null
+        { Invoke-FindAndStage -PackageDirectory $hashDirectory -EnvironmentValues $environmentValues } |
             Should -Throw "*does not match the manifest's artifactSha256*"
 
         # The manifest's Data Standard disagrees with the one the package id encodes. Proven
         # in -PackageDirectory mode WITHOUT DATABASE_TEMPLATE_NUGET_VERSION so the two version
         # concepts stay separated: the failure names the Data Standard, never the NuGet key.
         $dataStandardDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $dataStandardDirectory -TrustWorld $trustWorld -ManifestDataStandardVersion "6.1.0" | Out-Null
-        $dataStandardFailure = { Invoke-TrustedFindAndStage `
-                -TrustWorld $trustWorld `
+        New-RestoreTestPackage -Directory $dataStandardDirectory -ManifestDataStandardVersion "6.1.0" | Out-Null
+        $dataStandardFailure = { Invoke-FindAndStage `
+                `
                 -PackageDirectory $dataStandardDirectory `
                 -EnvironmentValues (New-TestEnvironmentValues -NugetVersion "") }
         $dataStandardFailure | Should -Throw "*Data Standard mismatch*dataStandardVersion '6.1.0'*encodes Data Standard '5.2.0'*"
@@ -786,26 +645,26 @@ Describe "Initialize-RestorePackageStage" {
 
         # A legacy package without a restore manifest is not restore-eligible.
         $legacyDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $legacyDirectory -TrustWorld $trustWorld -OmitManifest | Out-Null
-        { Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $legacyDirectory -EnvironmentValues $environmentValues } |
+        New-RestoreTestPackage -Directory $legacyDirectory -OmitManifest | Out-Null
+        { Invoke-FindAndStage -PackageDirectory $legacyDirectory -EnvironmentValues $environmentValues } |
             Should -Throw "*not eligible for restore*"
     }
 
     It "never touches Docker anywhere in the pre-Docker consumer flow, on success or failure" {
-        Mock docker -ModuleName bootstrap-restore { throw "docker must not be invoked before authentication, staging, and validation complete" }
-
-        $trustWorld = New-RestoreTrustWorld
+        Mock docker -ModuleName bootstrap-restore { throw "docker must not be invoked before resolution, staging, and validation complete" }
         $environmentValues = New-TestEnvironmentValues
 
         $happyDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $happyDirectory -TrustWorld $trustWorld | Out-Null
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $happyDirectory -EnvironmentValues $environmentValues
+        New-RestoreTestPackage -Directory $happyDirectory | Out-Null
+        $stage = Invoke-FindAndStage -PackageDirectory $happyDirectory -EnvironmentValues $environmentValues
         Remove-RestorePackageStage -StageDirectory $stage.StageDirectory
 
-        $tamperedDirectory = New-TestWorkspace
-        New-RestoreTestPackage -Directory $tamperedDirectory -TrustWorld $trustWorld -TamperAfterSigning | Out-Null
-        $tamperedPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $tamperedDirectory
-        { Assert-TrustedRestorePackage -Package $tamperedPackage -TrackedPolicyPath $trustWorld.TrackedPolicyPath -LocalPolicyPath $trustWorld.LocalPolicyPath } |
+        $changedDirectory = New-TestWorkspace
+        New-RestoreTestPackage -Directory $changedDirectory | Out-Null
+        $changedPackage = Find-RestoreTemplatePackage -EnvironmentValues $environmentValues -RestoreTemplate Minimal -DatabaseEngine postgresql -PackageDirectory $changedDirectory
+        $changedSha256 = Get-RestorePackageSha256 -Package $changedPackage
+        Add-Content -LiteralPath $changedPackage.PackagePath -Value "changed after resolution"
+        { Initialize-RestorePackageStage -Package $changedPackage -PackageSha256 $changedSha256 -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot (New-TestWorkspace) } |
             Should -Throw
 
         Should -Invoke docker -ModuleName bootstrap-restore -Times 0 -Exactly
@@ -848,12 +707,11 @@ Describe "Retained artifact transfer" {
         $script:pwshPath = (Get-Process -Id $PID).Path
     }
 
-    It "staging retains the authenticated package bytes and the artifact's entry name" {
-        $trustWorld = New-RestoreTrustWorld
+    It "staging retains the package bytes and the artifact's entry name" {
         $packageDirectory = New-TestWorkspace
-        $package = New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld
+        $package = New-RestoreTestPackage -Directory $packageDirectory
 
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
         try {
             , $stage.PackageBytes | Should -BeOfType [byte[]]
             Get-TestSha256Hex -Bytes $stage.PackageBytes | Should -BeExactly $stage.PackageSha256
@@ -866,19 +724,18 @@ Describe "Retained artifact transfer" {
     }
 
     It "replacing the source package and every staged file after staging changes neither the scratch nor the target transfer" {
-        $trustWorld = New-RestoreTrustWorld
         $packageDirectory = New-TestWorkspace
-        $package = New-RestoreTestPackage -Directory $packageDirectory -TrustWorld $trustWorld
-        $stage = Invoke-TrustedFindAndStage -TrustWorld $trustWorld -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
-        $authenticatedArchive = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new([byte[]]$stage.PackageBytes, $false), [System.IO.Compression.ZipArchiveMode]::Read)
+        $package = New-RestoreTestPackage -Directory $packageDirectory
+        $stage = Invoke-FindAndStage -PackageDirectory $packageDirectory -EnvironmentValues (New-TestEnvironmentValues)
+        $packageArchive = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new([byte[]]$stage.PackageBytes, $false), [System.IO.Compression.ZipArchiveMode]::Read)
         try {
             $artifactBytes = [System.IO.MemoryStream]::new()
-            $artifactStream = $authenticatedArchive.GetEntry($stage.ArtifactEntryName).Open()
+            $artifactStream = $packageArchive.GetEntry($stage.ArtifactEntryName).Open()
             try { $artifactStream.CopyTo($artifactBytes) } finally { $artifactStream.Dispose() }
-            $authenticatedArtifactBytes = $artifactBytes.ToArray()
+            $retainedArtifactBytes = $artifactBytes.ToArray()
         }
         finally {
-            $authenticatedArchive.Dispose()
+            $packageArchive.Dispose()
         }
 
         # Every host pathname that holds the package or a staged record gets other bytes: the
@@ -914,8 +771,8 @@ Describe "Retained artifact transfer" {
             $targetFile.Name | Should -BeExactly "restore-target-1.sql"
             Get-TestSha256Hex -Bytes $scratchFile.Bytes | Should -BeExactly ([string]$stage.Manifest.artifactSha256)
             Get-TestSha256Hex -Bytes $targetFile.Bytes | Should -BeExactly ([string]$stage.Manifest.artifactSha256)
-            [System.Linq.Enumerable]::SequenceEqual([byte[]]$scratchFile.Bytes, [byte[]]$authenticatedArtifactBytes) | Should -BeTrue
-            [System.Linq.Enumerable]::SequenceEqual([byte[]]$targetFile.Bytes, [byte[]]$authenticatedArtifactBytes) | Should -BeTrue
+            [System.Linq.Enumerable]::SequenceEqual([byte[]]$scratchFile.Bytes, [byte[]]$retainedArtifactBytes) | Should -BeTrue
+            [System.Linq.Enumerable]::SequenceEqual([byte[]]$targetFile.Bytes, [byte[]]$retainedArtifactBytes) | Should -BeTrue
         }
         finally {
             Remove-Variable -Name CapturedTransferInputs -Scope Global -ErrorAction SilentlyContinue

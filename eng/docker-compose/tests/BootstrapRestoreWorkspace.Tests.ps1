@@ -22,7 +22,6 @@ BeforeAll {
     # Without -Force: bootstrap-restore's nested import already bound an instance, and a forced
     # re-import here would strip that binding (the documented nested-Force gotcha in reverse).
     Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreCore.psm1")
-    Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreTrust.psm1")
 
     function script:Import-ManifestModule {
         Import-Module $script:manifestModulePath -Force -Global
@@ -2508,7 +2507,7 @@ Describe "Invoke-RestoreScratchValidation" {
         @{ Engine = "mssql"; SchemaName = "dms"; AdminDatabase = "master"; ScratchDropPattern = "IF DB_ID(N'edfi_dms_restore_scratch_*DROP DATABASE*"; ScratchDropCount = 1; ArtifactRemovalPattern = "exec dms-mssql rm -f /var/opt/mssql/data/restore-scratch-*.bak" }
         @{ Engine = "mssql"; SchemaName = "edfi"; AdminDatabase = "master"; ScratchDropPattern = "IF DB_ID(N'edfi_dms_restore_scratch_*DROP DATABASE*"; ScratchDropCount = 1; ArtifactRemovalPattern = "exec dms-mssql rm -f /var/opt/mssql/data/restore-scratch-*.bak" }
     ) {
-        # The attack this closes: a signed package whose ARTIFACT carries an extra object and
+        # The attack this closes: a package whose ARTIFACT carries an extra object and
         # whose MANIFEST inventory declares that same object. Every manifest-versus-database
         # comparison is then satisfied, because the package is being checked against its own
         # claims.

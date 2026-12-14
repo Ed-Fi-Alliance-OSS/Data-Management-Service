@@ -65,7 +65,6 @@ Describe 'Template restore verification ordering' {
         $script:verify = Join-Path $templates 'verify-template-restore.ps1'
         Import-Module (Join-Path $templates 'Template-Schema.psm1') -Force
         Import-Module (Join-Path $templates 'Template-RestoreCore.psm1') -Force
-        Import-Module (Join-Path $templates 'Template-RestoreTrust.psm1') -Force
     }
     BeforeEach {
         $events = [System.Collections.Generic.List[string]]::new()

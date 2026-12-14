@@ -56,14 +56,12 @@ Describe "Invoke-BootstrapRestoreSmoke static contract" {
     }
 
     Context "Fail-closed invariants" {
-        It "registers an ephemeral dev-trust producer instead of any trust bypass" {
-            $script:smokeContent.Contains("new-template-dev-trust.ps1") | Should -BeTrue
-            # No bypass surface exists in the restore branch and none may be invented here.
-            $script:smokeContent | Should -Not -Match '(?i)skip.?attestation|no.?trust|unsigned'
-        }
-
-        It "removes exactly the ephemeral producer from the local overlay in the finally block" {
-            $script:smokeContent.Contains('$overlay.producers = @($overlay.producers | Where-Object { [string]$_.name -ne $script:SmokeProducerName })') | Should -BeTrue
+        It "builds and restores unsigned packages with no signing surface" {
+            $script:smokeContent.Contains("new-template-dev-trust.ps1") | Should -BeFalse
+            $script:smokeContent.Contains("-AttestationSignerKeyPath") | Should -BeFalse
+            $script:smokeContent.Contains("-AttestationProducer") | Should -BeFalse
+            $script:smokeContent | Should -Not -Match '(?i)attest|SmokeProducer|LocalTrustOverlay|trust.?overlay'
+            $script:smokeContent | Should -Match 'Build-TemplateNuGetPackage'
         }
 
         It "the tampered-package leg proves the refusal happened before any Docker activity" {
@@ -72,7 +70,7 @@ Describe "Invoke-BootstrapRestoreSmoke static contract" {
             $script:smokeContent.Contains("Tampered-package refusal happened AFTER Docker activity") | Should -BeTrue
         }
 
-        It "the tampered-package leg accepts only the hash-mismatch authentication refusal" {
+        It "the tampered-package leg accepts only the artifact-hash-mismatch integrity refusal" {
             # Get-RestoreSmokeTamperRefusalDefect's behavior is pinned in RestoreSmokeProbes.Tests.ps1.
             $script:smokeContent.Contains('Get-RestoreSmokeTamperRefusalDefect -Refused $failed -Message $refusalMessage') | Should -BeTrue
         }

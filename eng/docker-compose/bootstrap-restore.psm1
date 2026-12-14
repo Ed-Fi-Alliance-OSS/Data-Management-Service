@@ -10,23 +10,24 @@ Set-StrictMode -Version Latest
 <#
 .SYNOPSIS
     Consumer side of the database-template restore branch: package acquisition (feed or
-    explicit directory), exact-bytes authentication against the trust policy, immutable
-    private staging with manifest and artifact validation, and restore-target-name safety.
+    explicit directory), a single hash of the resolved package bytes, immutable private
+    staging with manifest and artifact validation, and restore-target-name safety.
 
 .DESCRIPTION
     Everything in this module runs BEFORE any Docker activity: a package that cannot be
-    authenticated, staged, and validated never reaches extraction into the active
+    resolved, staged, and validated never reaches extraction into the active
     environment, container startup, workspace creation, or database work. The bootstrap
     wrapper owns when these stages run; this module owns how.
 
-    Trust is fail-closed with no bypass: feed-resolved and -PackageDirectory packages go
-    through identical authentication, and local origin is never trust.
+    Packages are unsigned: DMS does not authenticate who produced a package. Integrity is
+    still enforced - the manifest, nuspec and identity checks, the single declared
+    artifact, the artifact SHA-256 against the manifest, and a re-check that the staged
+    bytes are the bytes that were hashed at resolution.
 #>
 
 # $PSScriptRoot-anchored and without -Force: a forced nested import can strip an
 # already-loaded copy from the caller's session.
 Import-Module (Join-Path $PSScriptRoot "../DatabaseTemplates/Template-RestoreCore.psm1")
-Import-Module (Join-Path $PSScriptRoot "../DatabaseTemplates/Template-RestoreTrust.psm1")
 Import-Module (Join-Path $PSScriptRoot "bootstrap-package-resolver.psm1")
 Import-Module (Join-Path $PSScriptRoot "bootstrap-manifest.psm1")
 Import-Module (Join-Path $PSScriptRoot "bootstrap-schema-tool.psm1")
@@ -41,7 +42,7 @@ $script:RestorePostgresqlMinimumServerVersionNum = 180000
 # Default NuGet v3 service index for template packages, matching the feed the template CI
 # workflows publish to (and the feed .env.example's SCHEMA_PACKAGES entries use). Overridden
 # by the DATABASE_TEMPLATE_FEED_URL environment key, which also accepts a local directory
-# path or file:// URL (a "directory feed") so the trusted path is testable without Azure.
+# path or file:// URL (a "directory feed") so the feed path is testable without Azure.
 $script:DefaultTemplateFeedUrl = "https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json"
 
 function Get-RestoreWorkspaceRoot {
@@ -155,25 +156,20 @@ function Get-RestorePackageVersionFromFileName {
 function Find-RestoreTemplatePackage {
     <#
     .SYNOPSIS
-    Locates the template package bytes and their detached attestation document, without
-    extracting or trusting anything.
+    Locates the template package bytes without extracting anything.
 
     .DESCRIPTION
-    Explicit-directory mode (-PackageDirectory): the directory must contain exactly one
-    non-companion .nupkg, its file name must match the environment-derived package id, and
-    the attestation is the sibling "<nupkg>.attestation.json" file.
+    Explicit-directory mode (-PackageDirectory): the directory must contain exactly one package
+    file, and its file name must match the environment-derived package id.
 
     Feed mode: DATABASE_TEMPLATE_FEED_URL (default: the Ed-Fi Azure Artifacts v3 index)
     supplies the feed; a local directory path or file:// URL is a directory feed. The exact
-    DATABASE_TEMPLATE_NUGET_VERSION is required - resolution never floats to latest. On an
-    HTTP feed the attestation travels as the companion package "<PackageId>.Attestation" at
-    the identical version (feeds serve only .nupkg files); on a directory feed it is the
-    sibling attestation file. A missing attestation fails closed - there is no
-    unsigned-package bypass.
+    DATABASE_TEMPLATE_NUGET_VERSION is required - resolution never floats to latest. Only the
+    template package itself is resolved.
 
     .OUTPUTS
-    PSCustomObject: PackageId, PackageVersion, PackagePath, AttestationJson,
-    AttestationSource, DownloadDirectory (transient; $null in explicit-directory mode).
+    PSCustomObject: PackageId, PackageVersion, DataStandardVersion, PackagePath,
+    DownloadDirectory (transient; $null in explicit-directory and directory-feed mode).
     #>
     param (
         [Parameter(Mandatory = $true)]
@@ -198,8 +194,6 @@ function Find-RestoreTemplatePackage {
         $DownloadRoot = $script:RestoreWorkspaceRoot
     }
 
-    $failClosedGuidance = "Restore has no unsigned-package bypass; attest the package (see eng/DatabaseTemplates/new-template-dev-trust.ps1) or obtain an attested one."
-
     if (-not [string]::IsNullOrWhiteSpace($PackageDirectory)) {
         if (-not (Test-Path -LiteralPath $PackageDirectory -PathType Container)) {
             throw "Package directory was not found: '$PackageDirectory'."
@@ -210,11 +204,10 @@ function Find-RestoreTemplatePackage {
             -RestoreTemplate $RestoreTemplate `
             -DatabaseEngine $DatabaseEngine
 
-        $templatePackages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File |
-                Where-Object { $_.Name -notlike "*.Attestation.*" })
+        $templatePackages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File)
         if ($templatePackages.Count -ne 1) {
             $listing = if ($templatePackages.Count -eq 0) { "<none>" } else { (@($templatePackages | ForEach-Object { $_.Name }) -join ", ") }
-            throw "Expected exactly one template .nupkg (companion attestation packages excluded) in '$PackageDirectory', found $($templatePackages.Count): $listing."
+            throw "Expected exactly one template .nupkg in '$PackageDirectory', found $($templatePackages.Count): $listing."
         }
         $packageFile = $templatePackages[0]
 
@@ -224,18 +217,11 @@ function Find-RestoreTemplatePackage {
             throw "Package '$($packageFile.Name)' carries version '$packageVersion' but DATABASE_TEMPLATE_NUGET_VERSION requests '$($identity.PackageVersion)'."
         }
 
-        $attestationPath = Join-Path $PackageDirectory (Get-TemplateAttestationFileName -PackageFileName $packageFile.Name)
-        if (-not (Test-Path -LiteralPath $attestationPath -PathType Leaf)) {
-            throw "No attestation document was found at '$attestationPath'. $failClosedGuidance"
-        }
-
         return [pscustomobject]@{
             PackageId           = $identity.PackageId
             PackageVersion      = $packageVersion
             DataStandardVersion = $identity.DataStandardVersion
             PackagePath         = $packageFile.FullName
-            AttestationJson     = (Get-Content -LiteralPath $attestationPath -Raw)
-            AttestationSource   = $attestationPath
             DownloadDirectory   = $null
         }
     }
@@ -263,26 +249,19 @@ function Find-RestoreTemplatePackage {
 
     if ($isDirectoryFeed) {
         $packagePath = Resolve-LocalFolderPackage -FolderPath $feedDirectory -PackageId $identity.PackageId -Version $identity.PackageVersion
-        $packageFileName = [System.IO.Path]::GetFileName($packagePath)
-        $attestationPath = Join-Path $feedDirectory (Get-TemplateAttestationFileName -PackageFileName $packageFileName)
-        if (-not (Test-Path -LiteralPath $attestationPath -PathType Leaf)) {
-            throw "No attestation document was found beside the directory-feed package at '$attestationPath'. $failClosedGuidance"
-        }
 
         return [pscustomobject]@{
             PackageId           = $identity.PackageId
             PackageVersion      = $identity.PackageVersion
             DataStandardVersion = $identity.DataStandardVersion
             PackagePath         = $packagePath
-            AttestationJson     = (Get-Content -LiteralPath $attestationPath -Raw)
-            AttestationSource   = $attestationPath
             DownloadDirectory   = $null
         }
     }
 
-    # HTTP v3 feed: download the template package and its companion attestation package into
-    # a transient download directory inside the restore workspace. Downloading writes only
-    # into this module's own private directory; nothing is extracted or trusted yet.
+    # HTTP v3 feed: download the template package into a transient download directory inside
+    # the restore workspace. Downloading writes only into this module's own private
+    # directory; nothing is extracted yet.
     $downloadDirectory = Join-Path $DownloadRoot "download-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $downloadDirectory -Force | Out-Null
 
@@ -293,35 +272,11 @@ function Find-RestoreTemplatePackage {
             -Version $identity.PackageVersion `
             -DownloadDirectory $downloadDirectory
 
-        $companionPackageId = "$($identity.PackageId).Attestation"
-        $companionPath = $null
-        try {
-            $companionPath = Resolve-HttpV3Package `
-                -ServiceIndexUrl $feedUrl `
-                -PackageId $companionPackageId `
-                -Version $identity.PackageVersion `
-                -DownloadDirectory $downloadDirectory
-        }
-        catch {
-            throw "The companion attestation package '$companionPackageId' version '$($identity.PackageVersion)' could not be resolved from the feed: $($_.Exception.Message) HTTP feeds serve only .nupkg files, so the attestation travels as this companion package. $failClosedGuidance"
-        }
-
-        # The companion carries exactly one attestation document; it needs no independent
-        # trust because authenticity comes from the signature verified against policy anchors.
-        $companionExtractDirectory = Join-Path $downloadDirectory "companion-contents"
-        Expand-Nupkg -NupkgPath $companionPath -DestinationDirectory $companionExtractDirectory
-        $attestationFiles = @(Get-ChildItem -LiteralPath $companionExtractDirectory -Filter "*.nupkg.attestation.json" -Recurse -File)
-        if ($attestationFiles.Count -ne 1) {
-            throw "The companion attestation package '$companionPackageId' must contain exactly one attestation document, found $($attestationFiles.Count)."
-        }
-
         return [pscustomobject]@{
             PackageId           = $identity.PackageId
             PackageVersion      = $identity.PackageVersion
             DataStandardVersion = $identity.DataStandardVersion
             PackagePath         = $packagePath
-            AttestationJson     = (Get-Content -LiteralPath $attestationFiles[0].FullName -Raw)
-            AttestationSource   = "$companionPackageId@$($identity.PackageVersion)"
             DownloadDirectory   = $downloadDirectory
         }
     }
@@ -333,51 +288,21 @@ function Find-RestoreTemplatePackage {
     }
 }
 
-function Assert-TrustedRestorePackage {
+function Get-RestorePackageSha256 {
     <#
     .SYNOPSIS
-    Authenticates the exact .nupkg bytes against the merged trust policy before anything is
-    extracted: the detached attestation must verify against a policy anchor and bind this
-    package's SHA-256 and identity. Fail-closed: any verdict other than trusted throws, and
-    there is no bypass for local origin.
+    Hashes the resolved .nupkg once. The staging step re-checks the bytes it reads against
+    this hash, so a package replaced after resolution is refused.
 
     .OUTPUTS
-    PSCustomObject { PackageSha256, Producer }.
+    The lowercase hex SHA-256 string.
     #>
     param (
         [Parameter(Mandatory = $true)]
-        $Package,
-
-        [string]$TrackedPolicyPath = "",
-
-        [string]$LocalPolicyPath = ""
+        $Package
     )
 
-    if ([string]::IsNullOrWhiteSpace($TrackedPolicyPath)) {
-        $TrackedPolicyPath = Join-Path $PSScriptRoot "template-trust-policy.json"
-    }
-    if ([string]::IsNullOrWhiteSpace($LocalPolicyPath)) {
-        $LocalPolicyPath = Join-Path $PSScriptRoot "template-trust-policy.local.json"
-    }
-
-    $trustPolicy = Read-TemplateTrustPolicy -TrackedPolicyPath $TrackedPolicyPath -LocalPolicyPath $LocalPolicyPath
-    $packageSha256 = Get-FileSha256Hex -Path $Package.PackagePath
-
-    $verdict = Test-TemplateAttestation `
-        -AttestationJson $Package.AttestationJson `
-        -PackageSha256 $packageSha256 `
-        -ExpectedPackageId $Package.PackageId `
-        -ExpectedPackageVersion $Package.PackageVersion `
-        -TrustPolicy $trustPolicy
-
-    if (-not $verdict.IsTrusted) {
-        throw "Template package '$([System.IO.Path]::GetFileName($Package.PackagePath))' failed authentication: $($verdict.Reason) Restore has no unsigned-package bypass; local origin is not trust."
-    }
-
-    return [pscustomobject]@{
-        PackageSha256 = $packageSha256
-        Producer      = $verdict.Producer
-    }
+    return Get-FileSha256Hex -Path $Package.PackagePath
 }
 
 function Assert-RestoreManifestMatchesRequest {
@@ -411,17 +336,17 @@ function Assert-RestoreManifestMatchesRequest {
 function Initialize-RestorePackageStage {
     <#
     .SYNOPSIS
-    Stages the authenticated package into a private workspace: reads the .nupkg ONCE into
-    memory, proves those bytes are the authenticated bytes, and takes everything else from
+    Stages the resolved package into a private workspace: reads the .nupkg ONCE into
+    memory, proves those bytes are the bytes that were hashed at resolution, and takes everything else from
     that same buffer. The archive metadata is validated directly from the in-memory archive
     before any artifact content is read: unique entry names, exactly one restore manifest
     (shape, requested engine/kind/Data Standard, package identity) and one nuspec agreeing on
     the identity, and exactly one manifest-declared database artifact with no undeclared
     artifact beside it. Only then is the artifact entry hashed against the manifest. Nothing is
     extracted to disk and no file is reopened by path, so a file replaced on disk can never be
-    read under the authenticated hash.
+    read under the resolved hash.
 
-    The authenticated buffer is RETAINED on the stage (PackageBytes, with the artifact's entry
+    The package buffer is RETAINED on the stage (PackageBytes, with the artifact's entry
     name in ArtifactEntryName) and is the only source either transfer reads: scratch validation
     and target restore each stream the artifact entry from it into the database container
     (Copy-RestoreStagedArtifactToContainer). The files written under StageDirectory (the
@@ -431,17 +356,14 @@ function Initialize-RestorePackageStage {
 
     .OUTPUTS
     PSCustomObject: StageDirectory, PackagePath, PackageSha256, PackageBytes,
-    ArtifactEntryName, Manifest, ManifestPath, ArtifactSha256, Producer.
+    ArtifactEntryName, Manifest, ManifestPath, ArtifactSha256.
     #>
     param (
         [Parameter(Mandatory = $true)]
         $Package,
 
         [Parameter(Mandatory = $true)]
-        [string]$AuthenticatedPackageSha256,
-
-        [Parameter(Mandatory = $true)]
-        [string]$Producer,
+        [string]$PackageSha256,
 
         [Parameter(Mandatory = $true)]
         [ValidateSet("postgresql", "mssql")]
@@ -472,11 +394,11 @@ function Initialize-RestorePackageStage {
         # below come from this buffer, which no other process can replace.
         $packageBytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Package.PackagePath).ProviderPath)
 
-        # The read must carry the exact authenticated bytes; a mismatch means the source file
-        # changed between authentication and staging.
+        # The read must carry the exact bytes that were hashed; a mismatch means the source
+        # file changed between resolution and staging.
         $stagedPackageSha256 = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($packageBytes)).ToLowerInvariant()
-        if ($stagedPackageSha256 -cne $AuthenticatedPackageSha256) {
-            throw "The staged package's SHA-256 '$stagedPackageSha256' no longer matches the authenticated bytes '$AuthenticatedPackageSha256'; the package changed between authentication and staging."
+        if ($stagedPackageSha256 -cne $PackageSha256) {
+            throw "The staged package's SHA-256 '$stagedPackageSha256' no longer matches the resolved bytes '$PackageSha256'; the package changed between resolution and staging."
         }
 
         # A record of the staged package; nothing reads it back.
@@ -563,13 +485,12 @@ function Initialize-RestorePackageStage {
         return [pscustomobject]@{
             StageDirectory    = $stageDirectory
             PackagePath       = $stagedPackagePath
-            PackageSha256     = $AuthenticatedPackageSha256
+            PackageSha256     = $PackageSha256
             PackageBytes      = $packageBytes
             ArtifactEntryName = $artifactEntry.FullName
             Manifest          = $manifest
             ManifestPath      = $manifestRecordPath
             ArtifactSha256    = $artifactSha256
-            Producer          = $Producer
         }
     }
     catch {
@@ -2457,7 +2378,7 @@ function Get-RestoreAuthoritativeObjectInventory {
 
     .DESCRIPTION
     This is the only inventory in the flow the package cannot influence. The package manifest
-    describes the artifact, so a signed package carrying an extra object that its own manifest
+    describes the artifact, so a package carrying an extra object that its own manifest
     also declares passes every manifest-versus-database comparison; judging the restored scratch
     against the candidate's own DDL closes that hole. The expected database and the transient
     in-container DDL file are removed in finally on every path. After a successful derivation a
@@ -2860,7 +2781,7 @@ function Invoke-RestoreScratchValidation {
 
         # The AUTHORITATIVE gate: judge the restored scratch against an inventory derived from
         # the candidate schema's own DDL, not against the package's manifest. Everything above
-        # compares the artifact to claims the artifact itself carries, so a signed package whose
+        # compares the artifact to claims the artifact itself carries, so a package whose
         # manifest declares its own extra objects would pass; this is the only comparison the
         # package cannot influence. It runs before the workspace commit and before any target
         # replacement, and its expected database is dropped by the helper's own finally.
@@ -3298,7 +3219,7 @@ Export-ModuleMember -Function `
     Resolve-RestoreTemplatePackageIdentity, `
     Get-RestorePackageVersionFromFileName, `
     Find-RestoreTemplatePackage, `
-    Assert-TrustedRestorePackage, `
+    Get-RestorePackageSha256, `
     Assert-RestoreManifestMatchesRequest, `
     Initialize-RestorePackageStage, `
     Remove-RestorePackageStage, `
