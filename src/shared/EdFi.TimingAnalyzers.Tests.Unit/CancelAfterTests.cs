@@ -141,6 +141,12 @@ public class Given_a_cancellation_timer_reset
                     controlled.CancelAfter(3);
                     using Source unknown = new(Timeout.InfiniteTimeSpan, optional ?? TimeProvider.System);
                     unknown.CancelAfter(4);
+                    Source? deferred = null;
+                    deferred ??= new(Timeout.InfiniteTimeSpan, fake);
+                    deferred.CancelAfter(5);
+                    Source? fallback = null;
+                    fallback ??= new(Timeout.InfiniteTimeSpan, system);
+                    fallback.CancelAfter(6);
                 }
             }
             """;
@@ -148,8 +154,49 @@ public class Given_a_cancellation_timer_reset
         await VerifyAsync(
             Code,
             ("EDFI1001", Reset, "real.CancelAfter(1)"),
-            ("EDFI1001", Reset, "new Source(Timeout.InfiniteTimeSpan, new OffsetClock()).CancelAfter(2)")
+            ("EDFI1001", Reset, "new Source(Timeout.InfiniteTimeSpan, new OffsetClock()).CancelAfter(2)"),
+            ("EDFI1001", Reset, "fallback.CancelAfter(6)")
         );
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_follows_the_only_assignment_before_a_local_function_runs(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source source;
+                    void Reset() => source.CancelAfter(1);
+                    source = new();
+                    Reset();
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "source.CancelAfter(1)"));
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_only_resets_after_a_null_coalescing_assignment(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? source = null;
+                    source?.CancelAfter(0);
+                    source ??= new();
+                    source.CancelAfter(1);
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "source.CancelAfter(1)"));
     }
 
     [Test]
@@ -228,6 +275,14 @@ public class Given_a_cancellation_timer_reset
                     Source? nullable = new();
                     Replace(ref nullable!);
                     nullable.CancelAfter(12);
+                    Source? reassigned = null;
+                    reassigned ??= new();
+                    reassigned.CancelAfter(13);
+                    reassigned = new();
+                    Source? byRef = null;
+                    byRef ??= new();
+                    Replace(ref byRef);
+                    byRef.CancelAfter(14);
                 }
             }
             """;

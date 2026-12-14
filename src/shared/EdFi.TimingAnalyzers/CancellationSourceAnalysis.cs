@@ -74,11 +74,9 @@ internal static class CancellationSourceAnalysis
             return null;
         }
 
-        var value = declaration.Initializer?.Value;
-        if (value?.ConstantValue is { HasValue: true, Value: null })
-        {
-            value = null;
-        }
+        var initializer = declaration.Initializer?.Value;
+        bool initializedToNull = initializer?.ConstantValue is { HasValue: true, Value: null };
+        var value = initializedToNull ? null : initializer;
 
         // Inspect the declaring block, including writes in callbacks and after the capture.
         IOperation scope = declaration;
@@ -109,14 +107,19 @@ internal static class CancellationSourceAnalysis
                 continue;
             }
 
-            if (value is not null || assignment is not ISimpleAssignmentOperation { IsRef: false })
+            bool assignsSource =
+                assignment is ISimpleAssignmentOperation { IsRef: false }
+                || (initializedToNull && assignment is ICoalesceAssignmentOperation);
+            if (value is not null || !assignsSource)
             {
                 return null;
             }
             value = assignment.Value;
         }
 
-        return value?.Syntax.Span.End <= reference.Syntax.SpanStart ? value : null;
+        // Without an initializer, C# requires assignment before a capturing local function can run,
+        // even if declared earlier. A null initializer allows an earlier no-op conditional reset.
+        return initializer is null || value?.Syntax.Span.End <= reference.Syntax.SpanStart ? value : null;
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)
