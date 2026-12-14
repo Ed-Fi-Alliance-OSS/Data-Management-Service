@@ -82,6 +82,11 @@ public sealed class JobExecutor(
 
     private IJobLeaseRepository Leases => leaseRepository;
 
+    // Observe the renewal loop and its stop task independently of the gate that also guards finalization.
+    internal Action<Task>? RenewalStarted { get; init; }
+    internal Action<Task>? WaitingForRenewalStop { get; init; }
+    internal Action? Finalizing { get; init; }
+
     /// <summary>
     /// Runs <paramref name="job"/> to one outcome. <paramref name="stoppingToken"/> is the host's stop signal: when it
     /// fires while the execution still owns the job, the job is released back to <c>Pending</c> with its attempt kept.
@@ -125,7 +130,9 @@ public sealed class JobExecutor(
         {
             // An in-flight renewal completes, within RenewalTimeout, before the outcome is decided (D-7a). Every
             // path stops the loop, so no renewal outlives the execution.
-            await renewal.StopAsync();
+            Task stopping = renewal.StopAsync();
+            WaitingForRenewalStop?.Invoke(stopping);
+            await stopping;
         }
 
         JobExecutionResult result = await FinalizeAsync(job, ownership, decision, started);
@@ -318,6 +325,7 @@ public sealed class JobExecutor(
         long started
     )
     {
+        Finalizing?.Invoke();
         using IDisposable gate = await ownership.EnterAsync(CancellationToken.None);
         if (!ownership.TryBeginFinalizing())
         {
@@ -604,7 +612,11 @@ public sealed class JobExecutor(
         private readonly CancellationTokenSource _stop = new();
         private Task _loop = Task.CompletedTask;
 
-        public void Start() => _loop = RunAsync();
+        public void Start()
+        {
+            _loop = RunAsync();
+            executor.RenewalStarted?.Invoke(_loop);
+        }
 
         public async Task StopAsync()
         {
