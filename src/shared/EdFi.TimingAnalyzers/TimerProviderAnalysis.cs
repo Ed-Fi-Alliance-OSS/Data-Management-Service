@@ -78,8 +78,8 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                     value = conversion.Operand;
                     break;
                 case ILocalReferenceOperation local
-                    when UnchangedInitializer(local, cancellationToken) is { } initializer:
-                    value = initializer;
+                    when UnchangedValue(local, cancellationToken) is { } assigned:
+                    value = assigned;
                     break;
                 case ICoalesceOperation coalesce:
                     var left = Resolve(coalesce.Value, cancellationToken);
@@ -96,18 +96,18 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         }
     }
 
-    internal static IOperation? UnchangedInitializer(
+    internal static IOperation? UnchangedValue(
         ILocalReferenceOperation reference,
         CancellationToken cancellationToken
     )
     {
         var local = reference.Local;
-        var declaration = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
         // Only follow an earlier declarator so aliases always lead backwards, even within a statement.
         if (
             local.RefKind != RefKind.None
             || reference.SemanticModel is not { } model
-            || declaration is not VariableDeclaratorSyntax { Initializer: not null }
+            || local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
+                is not VariableDeclaratorSyntax declaration
             || declaration.Parent?.Parent is not LocalDeclarationStatementSyntax statement
             || declaration.Span.End > reference.Syntax.SpanStart
         )
@@ -115,12 +115,23 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             return null;
         }
 
-        // Writes outside the declaration include assignments inside callbacks and ref/out arguments.
-        var flow = model.AnalyzeDataFlow(statement);
-        if (
-            flow is not { Succeeded: true }
-            || flow.WrittenOutside.Contains(local, SymbolEqualityComparer.Default)
-        )
+        if (declaration.Initializer is null)
+        {
+            if (model.GetOperation(statement, cancellationToken)?.Parent is not IBlockOperation block)
+            {
+                return null;
+            }
+
+            var assignment = FindAssignment(block, reference, cancellationToken);
+            return
+                assignment is not null
+                && NoWritesOutside(assignment.Syntax)
+                && NoWritesInside(assignment.Value.Syntax)
+                ? assignment.Value
+                : null;
+        }
+
+        if (!NoWritesOutside(statement))
         {
             return null;
         }
@@ -135,11 +146,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var siblingFlow = model.AnalyzeDataFlow(sibling.Initializer.Value);
-            if (
-                siblingFlow is not { Succeeded: true }
-                || siblingFlow.WrittenInside.Contains(local, SymbolEqualityComparer.Default)
-            )
+            if (!NoWritesInside(sibling.Initializer.Value))
             {
                 return null;
             }
@@ -148,5 +155,42 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         return (model.GetOperation(declaration, cancellationToken) as IVariableDeclaratorOperation)
             ?.Initializer
             ?.Value;
+
+        // Data flow includes writes in callbacks and through ref/out arguments.
+        bool NoWritesOutside(SyntaxNode definition) =>
+            model.AnalyzeDataFlow(definition) is { Succeeded: true } flow
+            && !flow.WrittenOutside.Contains(local, SymbolEqualityComparer.Default);
+
+        bool NoWritesInside(SyntaxNode expression) =>
+            model.AnalyzeDataFlow(expression) is { Succeeded: true } flow
+            && !flow.WrittenInside.Contains(local, SymbolEqualityComparer.Default);
+    }
+
+    private static ISimpleAssignmentOperation? FindAssignment(
+        IBlockOperation block,
+        ILocalReferenceOperation reference,
+        CancellationToken cancellationToken
+    )
+    {
+        // Only follow standalone assignments in the declaring block that finish before this read.
+        foreach (var candidate in block.Operations.OfType<IExpressionStatementOperation>())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (candidate.Syntax.Span.End > reference.Syntax.SpanStart)
+            {
+                break;
+            }
+
+            if (
+                candidate.Operation is ISimpleAssignmentOperation { IsRef: false } assignment
+                && assignment.Target is ILocalReferenceOperation target
+                && SymbolEqualityComparer.Default.Equals(target.Local, reference.Local)
+            )
+            {
+                return assignment;
+            }
+        }
+
+        return null;
     }
 }

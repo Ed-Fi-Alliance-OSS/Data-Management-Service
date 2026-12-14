@@ -203,10 +203,10 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
         {
             if (
                 duration is ILocalReferenceOperation { Local.IsConst: false } local
-                && TimerProviderAnalysis.UnchangedInitializer(local, cancellationToken) is { } initializer
+                && TimerProviderAnalysis.UnchangedValue(local, cancellationToken) is { } assigned
             )
             {
-                duration = initializer;
+                duration = assigned;
             }
 
             if (duration.ConstantValue is { HasValue: true, Value: -1 })

@@ -228,7 +228,8 @@ public class Given_direct_waits_and_deadlines
 
     [TestCase("TimeSpan finite = TimeSpan.Zero, forever = Timeout.InfiniteTimeSpan;")]
     [TestCase("TimeSpan finite = TimeSpan.Zero; TimeSpan forever = Timeout.InfiniteTimeSpan;")]
-    public async Task It_checks_each_duration_in_grouped_or_separate_declarations(string declarations)
+    [TestCase("TimeSpan finite, forever; finite = TimeSpan.Zero; forever = Timeout.InfiniteTimeSpan;")]
+    public async Task It_distinguishes_finite_and_infinite_duration_locals(string declarations)
     {
         var source = $$"""
             using System;
@@ -250,6 +251,47 @@ public class Given_direct_waits_and_deadlines
             "Future.Tests.Unit",
             source,
             ("EDFI1001", "Task.Delay", "Task.Delay(finite, token)")
+        );
+    }
+
+    [Test]
+    public async Task It_skips_only_unchanged_infinite_assignments_with_a_clock_in_scope()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                static void Run(TimeProvider clock, CancellationToken token)
+                {
+                    TimeSpan forever;
+                    forever = Timeout.InfiniteTimeSpan;
+                    _ = Task.Delay(forever, token);
+                    int disabled;
+                    disabled = Timeout.Infinite;
+                    using var source = new CancellationTokenSource(disabled);
+
+                    TimeSpan changed;
+                    changed = Timeout.InfiniteTimeSpan;
+                    changed = TimeSpan.Zero;
+                    _ = Task.Delay(changed, token);
+                    int escaped;
+                    escaped = Timeout.Infinite;
+                    Update(ref escaped);
+                    source.CancelAfter(escaped);
+                }
+
+                static void Update(ref int duration) => duration = 1;
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1002", "Task.Delay", "Task.Delay(changed, token)"),
+            ("EDFI1002", "CancellationTokenSource.CancelAfter", "source.CancelAfter(escaped)")
         );
     }
 

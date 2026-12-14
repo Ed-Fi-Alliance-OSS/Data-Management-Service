@@ -138,7 +138,8 @@ public class Given_an_explicit_timer_provider
 
     [TestCase("TimeProvider real = TimeProvider.System, fake = new FakeTimeProvider();")]
     [TestCase("TimeProvider real = TimeProvider.System; TimeProvider fake = new FakeTimeProvider();")]
-    public async Task It_distinguishes_grouped_or_separate_timer_providers(string declarations)
+    [TestCase("TimeProvider real, fake; real = TimeProvider.System; fake = new FakeTimeProvider();")]
+    public async Task It_distinguishes_real_and_fake_timer_providers(string declarations)
     {
         var source = $$"""
             class Scheduler
@@ -153,6 +154,52 @@ public class Given_an_explicit_timer_provider
             """;
 
         await VerifyAsync(source, ("Task.Delay", "Task.Delay(delay, real)"));
+    }
+
+    [Test]
+    public async Task It_follows_only_prior_unconditional_provider_assignments_without_other_writes()
+    {
+        const string Source = """
+            class RealClock(Action replace) : TimeProvider
+            {
+                public void Replace() => replace();
+            }
+            class Scheduler
+            {
+                static void Start(TimeSpan delay, bool choose)
+                {
+                    TimeProvider original, alias;
+                    original = TimeProvider.System;
+                    alias = original;
+                    _ = Task.Delay(delay, alias);
+
+                    TimeProvider changed;
+                    changed = TimeProvider.System;
+                    Action replace = () => changed = new FakeTimeProvider();
+                    replace();
+                    _ = Task.Delay(delay, changed);
+                    TimeProvider nested;
+                    nested = new RealClock(() => nested = new FakeTimeProvider());
+                    ((RealClock)nested).Replace();
+                    _ = Task.Delay(delay, nested);
+                    TimeProvider escaped;
+                    escaped = TimeProvider.System;
+                    ref var target = ref escaped;
+                    target = new FakeTimeProvider();
+                    _ = Task.Delay(delay, escaped);
+                    TimeProvider conditional;
+                    if (choose) conditional = TimeProvider.System;
+                    else return;
+                    _ = Task.Delay(delay, conditional);
+                    TimeProvider later;
+                    Task Wait() => Task.Delay(delay, later);
+                    later = TimeProvider.System;
+                    _ = Wait();
+                }
+            }
+            """;
+
+        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, alias)"));
     }
 
     [Test]
