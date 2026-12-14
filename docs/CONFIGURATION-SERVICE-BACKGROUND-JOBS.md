@@ -440,7 +440,7 @@ unaffected. A handler that still receives `NotReady` treats it as terminal, as d
 
 A data store is created from one exact package, and every retry must use the same one:
 
-1. `ResolveArtifactAsync(template)` authenticates the allowlisted package without contacting the target
+1. `ResolveArtifactAsync(template)` verifies the allowlisted package without contacting the target
    server and returns `Resolved(Pin)`. Persist every field of the pin (`ContractVersion`, `Provider`,
    `PackageId`, `PackageVersion`, `PackageSha256`, `ArtifactSha256`, `TemplateKind`, `DataStandardVersion`,
    `EffectiveSchemaHash`, `InventorySha256`, `ApiSchemaFormatVersion`, `RelationalMappingVersion`) with the
@@ -467,12 +467,10 @@ lifecycle maps the value itself.
   (`InvalidRequest`, `NotReady`, `Permanent`, `OperatorInspectionRequired`) is terminal: fail the job
   permanently and record the code. The codes and their categories are listed in
   [Failure codes](./OPERATIONS.md#failure-codes). A failure carries no connection string, secret, or
-  server message, so its code and diagnostic may be recorded as they are. `TrustPolicyUnavailable` follows
-  the same rule: `Transient` while the trust policy file is temporarily held, `OperatorInspectionRequired`
-  otherwise. `NotReady` comes only from the startup gate; a trust-policy problem an operation meets never
-  produces it and never changes readiness. The managed create handler retries one more code: an
-  accepted create treats `ArtifactMissing` as `Transient`, because the package or attestation may be
-  only temporarily unavailable; each retry repeats every trust, hash, manifest and pin check before
+  server message, so its code and diagnostic may be recorded as they are. `NotReady` comes only from the startup
+  gate; a problem an operation meets never produces it and never changes readiness. The managed create
+  handler retries one more code: an accepted create treats `ArtifactMissing` as `Transient`, because the
+  package may be only temporarily unavailable; each retry repeats every hash, manifest and pin check before
   physical work. Other artifact codes stay terminal.
 - **Cancellation.** Pass the handler's cancellation token to every call. When it is cancelled, the call
   settles the outcome and makes its bounded cleanup attempts, then throws `OperationCanceledException`. If

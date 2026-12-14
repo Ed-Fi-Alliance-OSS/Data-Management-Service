@@ -14,12 +14,12 @@
 
 DMS publishes `Minimal` and `Populated` database-template packages for PostgreSQL and SQL Server, with
 PowerShell and Docker restore tooling. The Configuration Service had no administrative connection, process,
-staging, manifest, or attestation code, yet DMS-1439 must create and delete DMS databases from inside a
+staging, or manifest code, yet DMS-1439 must create and delete DMS databases from inside a
 durable job, without shelling out to that tooling and without referencing DMS projects.
 
 **In scope:** a provider-neutral, typed, asynchronous resolve, create, and delete contract in
 `src/config/backend/EdFi.DmsConfigurationService.Backend`, with engine adapters in `Backend.Postgresql` and
-`Backend.Mssql`. It covers authentication and validation of the package before the requested name is bound,
+`Backend.Mssql`. It covers validation of the package before the requested name is bound,
 ownership by the record's expected `SourceIdentity`, exclusion and outcome protocols, cancellation,
 timeouts, bounded cleanup, secret-safe diagnostics, retry-classifiable results, startup validation, and a
 readiness gate.
@@ -36,7 +36,7 @@ runs.
 | --- | --- | --- |
 | `IDmsDataStoreProvisioner`, `IDmsDataStoreProvisionerReadiness`, `IDmsTargetEngine`, request and result types, failure taxonomy | `Backend` | Provider-neutral contracts |
 | `DmsDataStoreProvisioningOptions` and validator, `ProtectedDatabaseNames` | `Backend` | Settings and static validation |
-| Trust policy reader, attestation verifier, restore manifest reader, canonical inventory, package stager, `TemplateArtifactCatalog` | `Backend` | Package authentication and resolution, pure C# |
+| Restore manifest reader, canonical inventory, package stager, `TemplateArtifactCatalog` | `Backend` | Package resolution and validation, pure C# |
 | `DmsDataStoreProvisioningService` | `Backend` | The orchestrator: readiness refusal, request validation, target lock, pin check, stage, validate, rename, mark, outcome protocol, compensation, cleanup accounting |
 | `DmsTargetValidator` | `Backend` | Content, schema, inventory, and security validation over rows the engine reads |
 | `PostgresqlDmsTargetEngine`, `PostgresqlTargetLockSession`, `PsqlRestoreRunner` and query classes | `Backend.Postgresql` | PostgreSQL adapter |
@@ -53,9 +53,9 @@ NuGet package was added.
 | --- | --- |
 | D-1 | Top-level section `DmsDataStoreProvisioning`, `Enabled` default `false`. While off, only the refusing provisioner and a `Disabled` readiness are registered. |
 | D-2 | Static settings are validated with `ValidateOnStart`, so the process fails. Environmental checks set a readiness gate once at startup; every resolve, create, and delete checks it first and returns `NotReady` without touching anything. |
-| D-3 | Packages come from a local directory with sibling attestations (`<id>.<version>.nupkg.attestation.json`). There is no runtime feed download. |
-| D-4 | An operator trust policy at `TrustPolicyPath`, in the delivered trust-policy schema. Zero `detached-attestation` producers makes readiness `NotReady`. There is no bypass or development mode. |
-| D-5 | Each operation claims a private `0700` directory, copies the package into it (`0600`), hashes the copy, verifies the attestation against that hash, and extracts the manifest and the single artifact while hashing them. The catalog file is never read again after hashing. |
+| D-3 | Packages come from a local directory, as unsigned `<id>.<version>.nupkg` files with no companion attestation. DMS does not authenticate who produced a package: templates are trusted at the feed level, like ODS templates and every other Ed-Fi package and image. The allowlist (package id and version) and the per-data-store pin stay. There is no runtime feed download. |
+| D-4 (removed) | There is no operator trust policy or trust-policy setting. The number is kept so references to later decisions stay valid. |
+| D-5 | Each operation claims a private `0700` directory, copies the package into it (`0600`), hashes the copy, and extracts the manifest and the single artifact while hashing them. The catalog file is never read again after hashing. |
 | D-6 | Stage, validate, rename: the database is restored as `edfi_dms_provision_stage_<operation id>`, fully validated there, then renamed into the requested name. The name is bound only to a validated database. |
 | D-7 | `dms.DataStoreIdentity.SourceIdentity` is assigned last and is the only ownership and commit marker. |
 | D-7b | Outcome protocol: each mutating command runs on a session whose server identity is captured when it opens. A lost result is settled by re-reading state, ending that session first when needed, never by assuming either outcome. |
@@ -85,7 +85,7 @@ These were raised during review and accepted. They are reflected in the code and
   template's security gate forbids. Readiness refuses a non-superuser (`Superuser`) and still names each
   narrower privilege. Supporting a non-superuser needs a change in template production.
 - **SQL Server floor and engine comparison.** The adapter's own floor is SQL Server 2022 (major 16). Startup
-  also compares the server major with the `engineVersion` of both authenticated manifests, for either
+  also compares the server major with the `engineVersion` of both allowlisted manifests, for either
   provider, so a server too old for the packages is `NotReady` at startup instead of failing every create.
 - **SQL Server role and permission rules are literal.** `sysadmin`, `ALTER ANY DATABASE`,
   `ALTER ANY CONNECTION`, `VIEW SERVER STATE` (or `VIEW SERVER PERFORMANCE STATE`), and visibility of
@@ -118,8 +118,7 @@ These were raised during review and accepted. They are reflected in the code and
   that is a symbolic link, is owned by an account other than `root` or the service user, or is writable by
   its group or others without the sticky bit (no group is assumed trusted): another account could otherwise replace the directory `psql`
   later opens by path. The refusal is `StagingFailed` for inspection, at startup and per operation.
-- **Real-package tests** sign the feed packages with an ephemeral key and a trust policy written for it,
-  which is the operator path, not a bypass. Restore cancellation and timeout tests hold the restore at a
+- **Real-package tests** use the unsigned feed packages as published. Restore cancellation and timeout tests hold the restore at a
   point only the test releases, instead of racing a running restore.
 - **CI.** Jobs `run-dms-provisioning-integration-tests` (PostgreSQL) and
   `run-dms-provisioning-integration-tests-mssql` (SQL Server) run category `DmsProvisioning`, excluding
@@ -135,11 +134,10 @@ These were raised during review and accepted. They are reflected in the code and
 
 ## 6. Verification
 
-- Unit: contracts, settings validation, trust and attestation (including parity with attestations the
-  PowerShell tooling produces), manifest and canonical inventory, package staging, catalog, orchestrator
+- Unit: contracts, settings validation, manifest and canonical inventory, package staging, catalog, orchestrator
   ordering, outcomes, compensation and cleanup with fakes, `psql` runner secrecy, SQL Server restore
   planning and probe classification, startup and readiness.
-- Adversarial: forged, tampered, and re-signed packages; each manifest mismatch; content and security
+- Adversarial: tampered packages; each manifest mismatch; content and security
   contamination; protected names; injection through names; collisions injected before the rename; pin
   drift; staged-file replacement as the reader and as a writer.
 - Live, both engines, both templates: create, reconcile, delete, identity, effective schema, inventory,
@@ -148,8 +146,6 @@ These were raised during review and accepted. They are reflected in the code and
 
 ## 7. Open items and follow-ups
 
-- **CI producer key.** Until a CI-signed release publishes its producer key in the tracked trust policy,
-  operators sign packages with their own key (OPERATIONS.md, "Template package trust").
 - **Runtime package acquisition.** Packages are placed in `ArtifactDirectory` by the deployment; a feed
   download behind the catalog seam is a possible follow-up.
 - **Non-superuser PostgreSQL administrator** needs a template-production change (Section 5).

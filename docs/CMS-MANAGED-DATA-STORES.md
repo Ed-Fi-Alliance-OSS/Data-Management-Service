@@ -24,7 +24,7 @@ Use consistent settings on every replica; the management policy and readiness ar
 | Job workers and the DMS reader | Managed create and delete jobs run on job workers, and an instance with `JobSettings:WorkerEnabled=true` requires the DMS education organization reader settings at startup. Configure them before enabling management; see [Bootstrap and operational modes](CONFIGURATION.md#bootstrap-and-operational-modes). |
 | `DmsDataStoreProvisioning:Enabled` | Set true when management is enabled. The standalone provisioner defaults to false. |
 | `DmsDataStoreProvisioning:Provider` | Select `postgresql` or `mssql` for the target. SQL ordinary registrations use the DMS routing token `sqlserver`. |
-| Provisioner administrative connection, artifact catalog, trust and compatibility settings | Supply the administrative endpoint/permissions and genuine compatible Minimal/Sample packages. Follow the [provisioner configuration](CONFIGURATION.md#dmsdatastoreprovisioning) and [platform setup](OPERATIONS.md#configuration-service-dms-data-store-provisioning), including PostgreSQL tools or SQL Server shared staging. |
+| Provisioner administrative connection, artifact catalog and compatibility settings | Supply the administrative endpoint/permissions and genuine compatible Minimal/Sample packages. Follow the [provisioner configuration](CONFIGURATION.md#dmsdatastoreprovisioning) and [platform setup](OPERATIONS.md#configuration-service-dms-data-store-provisioning), including PostgreSQL tools or SQL Server shared staging. |
 | `DataStoreManagement:RuntimeConnectionString` | Supply a separate operator-managed runtime credential for the same canonical target endpoint; startup rejects endpoints whose literal parts differ (the host, and the port or named instance when both settings state it), and parts that depend on a secret are checked when each operation runs. CMS never substitutes the administrative connection. |
 | Runtime principal and access | Arrange authentication and permissions for newly provisioned databases before enabling submissions. Qualify the intended DMS workload using the published runtime connection. CMS creates no production principal or grant. |
 | CMS connection encryption and DMS decryption | Preserve the existing ordinary catalog encryption configuration and DMS access to its corresponding key. Publication uses that boundary once. |
@@ -143,10 +143,10 @@ physical success alone does not establish completion: the job ends in `Error` an
 in `CreateError`/`DeleteError`. Earlier attempts remain eligible for reconciliation. A transient
 physical outage after acceptance uses the existing job backoff
 and maximum attempts; it does not close the startup readiness latch. That includes an accepted
-create whose allowlisted package or attestation is temporarily missing (`ArtifactMissing`), before or
-after the physical create: the record is `CreateFailed` while retrying, every retry repeats the trust,
+create whose allowlisted package is temporarily missing (`ArtifactMissing`), before or
+after the physical create: the record is `CreateFailed` while retrying, every retry repeats the
 hash, manifest and pin checks, and restoring the same verified package lets the original job finish.
-A package that stays missing exhausts into `CreateError`; an untrusted, tampered or changed package
+A package that stays missing exhausts into `CreateError`; a tampered or changed package
 stays terminal. While a host's startup readiness
 is `NotReady`, its worker neither claims nor exhausts `ManagedDataStore.Create` and
 `ManagedDataStore.Delete` jobs; other jobs keep running. Previously accepted, nonterminal managed work
@@ -169,7 +169,7 @@ the physical source identity and stored operation must agree. Recovery must not 
 replacement database merely because its name matches.
 
 The first create pins artifact identity/hash/provider/contract metadata before physical work. Keep
-the pinned package and required trust/compatibility material available for recovery; replacing an
+the pinned package and required compatibility material available for recovery; replacing an
 allowlist/catalog entry does not repin accepted work. Endpoint/provider changes cannot redirect an
 existing operation. Credential-only rotation on the same canonical endpoint can be used on a later
 resolved operation; each operation binds its resolved snapshot through cleanup. Rotating a secret

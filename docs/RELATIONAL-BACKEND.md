@@ -698,25 +698,22 @@ supplies the logical fingerprint.
 
 For the first native-v2 publication, dispatch both MSSQL template workflows from the same
 reviewed commit with `publish_package` off and without a Data Standard filter. These runs
-produce unsigned packages. Their `verify-template-restore.ps1` results establish source and
+produce packages that stay off the feed. Their `verify-template-restore.ps1` results establish source and
 restored catalog checks and authenticated API probes for the exact package bytes, but do
 not exercise the guarded bootstrap or CMS package-restore consumers. The
 `run-dms-provisioning-integration-tests-mssql` job in `on-config-pullrequest.yml` separately
-builds Data Standard `5.2.0` packages and attests test copies with an ephemeral key; its
+builds Data Standard `5.2.0` packages for its own tests; its
 results do not qualify the four dispatch artifacts or Data Standard `6.1.0`.
 
 Complete the restore-consumer gate against those four artifacts before ending the hold:
 
 1. Download each leg's `.nupkg` and verification evidence. Check its SHA-256 against that
    leg's `verification.json`, and retain the reviewed commit, package ID/version and digest.
-2. For each artifact, add a detached development attestation with
-   `Write-TemplatePackageAttestation` from `eng/DatabaseTemplates/Template-Management.psm1`,
-   using a producer registered by `new-template-dev-trust.ps1 -Purpose Dev`. Preserve the
-   `.nupkg` bytes and recheck the digest after attesting. Follow
+2. For each artifact, follow
    [bootstrap restore](../eng/docker-compose/README.md#restoring-the-datastore-from-a-database-template-bootstrap-restore)
    with `-DatabaseEngine mssql`, the matching `-DataStandardVersion 5.2` or `6.1`,
-   `-RestoreTemplate Minimal` or `Populated`, and `-PackageDirectory` pointing to that
-   artifact and its sibling attestation. Use a disposable target and the matching reviewed
+   `-RestoreTemplate Minimal` or `Populated`, and `-PackageDirectory` pointing to a directory
+   that holds only that `.nupkg`. Use a disposable target and the matching reviewed
    SchemaTools; retain the scratch-validation and completed restore results.
 3. For CMS, place the unchanged Minimal and Populated `.nupkg` pair for **one** Data Standard
    in `DMS_TEMPLATE_PACKAGE_DIRECTORY`. Follow the
@@ -724,7 +721,7 @@ Complete the restore-consumer gate against those four artifacts before ending th
    set `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` to that pair's reviewed hash, and run the MSSQL
    integration project's `MssqlRealPackageTests` with
    `--filter "FullyQualifiedName~MssqlRealPackageTests&Category!=DmsProvisioningCrossEngine"`.
-   These fixtures copy and attest the supplied bytes without repacking them, then exercise
+   These fixtures copy the supplied bytes without repacking them, then exercise
    the real CMS catalog and restore engine. Require no failures or skips. Repeat with the
    other Data Standard's pair in a separate directory; placing both standards together is
    ambiguous because package selection is by engine and template kind.
@@ -733,20 +730,18 @@ Record the run URLs, commit, package versions, SHA-256 digests, physical catalog
 authenticated probe results and both restore-consumer results for all four packages in
 the release record. After all four packages pass these gates and the CDC release decision
 is recorded, release maintainers end the first-publication hold by setting
-`MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true` and enabling attestation signing with
-`TEMPLATE_ATTESTATION_SIGNING_ENABLED=true`. Main and version-tag pushes still build and
-verify packages during the hold. An explicit publication dispatch from main or a version
-tag reports a blocked request if either setting is disabled. Once the hold is lifted,
-pushes resume normal publishing through
-the protected signing and publishing environments. Stable release events promote the
-already published tag version with its companion attestation independently of main's
-current revision.
+`MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true`.
+Main and version-tag pushes still build and verify packages during the hold.
+An explicit publication dispatch from main or a version tag reports a blocked request while the
+variable is not `true`.
+Once the hold is lifted, pushes resume normal publishing through the protected publishing environment.
+Stable release events promote the already published tag version independently of main's current
+revision.
 
-The publishing runs build and verify their own package bytes. Record those runs and the
-digests of the exact attested packages that reach the feed, then confirm the four published
-versions before switching consumers. Verify bootstrap restore with the release attestations
-and CMS restore with the release producer configured in its trust policy; the fixtures'
-ephemeral attestations establish package compatibility, not release-producer trust.
+The publishing runs build and verify their own package bytes.
+Record those runs and the digests of the exact packages that reach the feed, then confirm the four
+published versions before switching consumers.
+Verify bootstrap restore and CMS restore against the published packages.
 Coordinate the restore-job package and
 allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
 Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool

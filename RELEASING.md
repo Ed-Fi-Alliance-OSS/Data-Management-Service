@@ -85,7 +85,7 @@ The run reads the readiness script from the tag's own tree and checks, from the 
 - **Builder:** the latest run of each builder workflow for the tag's commit succeeded.
 - **Image:** the pre-release images `dms-pre-X.Y.Z`, `dms-pre-X.Y`, `cs-pre-X.Y.Z` and `cs-pre-X.Y` resolve, and each `X.Y` image has the digest of its `X.Y.Z` image.
 - **Asset:** every release asset the manifest lists is attached to the GitHub Release.
-- **Feed:** every package, and each attestation companion the manifest requires, is in the feed's Local view at its expected version.
+- **Feed:** every package the manifest lists is in the feed's Local view at its expected version.
 
 The run writes one line per check to its log and a checklist to its summary.
 When every check passes, it posts `:white_check_mark: READY TO PROMOTE vX.Y.Z` with a link to the run in Slack.
@@ -202,9 +202,8 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
   A package in neither view fails, so a package that was not pushed yet is reported and not skipped.
 - **Templates.**
   The promotion does not check the Release view first.
-  Each template is promoted again with its attestation companion, the companion first, even when it was promoted before.
-  A SQL Server template whose companion is not on the feed fails.
-  A PostgreSQL template whose companion is not on the feed is promoted alone, and the log carries a notice.
+  Each template is promoted again on its own, even when it was promoted before.
+  A template that is not on the feed fails.
 - **Pre-release cleanup.**
   The job plans again from what exists now.
   A release or tag that is already gone counts as deleted.
@@ -220,20 +219,20 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
 
 ### If the SQL Server templates are still held
 
-The SQL Server templates are published only when the repository variables `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` are both `true` on the run that pushes the tag.
-When either is not, the publish job of each SQL Server template workflow is skipped on the push of the `v` tag, so neither the SQL Server templates nor their companions reach the feed.
-The two variables are read when a workflow runs, so changing them afterwards does not publish anything by itself.
+The SQL Server templates are published only when the repository variable `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` is `true` on the run that pushes the tag.
+When it is not, the publish job of each SQL Server template workflow is skipped on the push of the `v` tag, so the SQL Server templates do not reach the feed.
+The variable is read when a workflow runs, so changing it afterwards does not publish anything by itself.
 
 The hold does not exempt a package from the release:
 
 - The readiness check treats a held package like any other.
   Its Feed rows fail, and each failed row names the hold.
   So the check is not green until the held packages are published.
-- If the release is flipped anyway, the promotion step fails for each held template, because a SQL Server template cannot be promoted without its published companion.
+- If the release is flipped anyway, the promotion step fails for each held template, because a SQL Server template that was never published cannot be promoted.
   The other packages are still promoted, and the step ends by naming the templates that failed.
   Verify Release is skipped, so there is no Slack post.
 
-To recover, set both variables to `true`, then publish the templates from the tag by dispatching each SQL Server template workflow on the tag, and use **Re-run failed jobs** on On Release once they have published:
+To recover, set `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` to `true`, then publish the templates from the tag by dispatching each SQL Server template workflow on the tag, and use **Re-run failed jobs** on On Release once they have published:
 
 ```shell
 gh workflow run EdFi.Api.Minimal.Template.MsSql.yml --ref vX.Y.Z -f publish_package=true

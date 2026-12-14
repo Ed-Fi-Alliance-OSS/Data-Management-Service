@@ -42,7 +42,7 @@ successor story.
 ## Later Exception: DMS-1271 Template Restore
 
 DMS-1271 later added a bootstrap restore mode (`-RestoreTemplate`). In that mode the wrapper skips
-`provision-dms-schema.ps1` for the restored target only, because the authenticated database-template package
+`provision-dms-schema.ps1` for the restored target only, because the validated database-template package
 supplies that target's schema after restore has validated the package against the candidate workspace
 (including `EffectiveSchemaHash`) and in a scratch database. Ordinary bootstrap runs keep the provisioning
 behavior this story defines, and the acceptance criteria below remain the DMS-1151 contract as written. See
