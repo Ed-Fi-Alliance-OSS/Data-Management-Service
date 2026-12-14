@@ -548,13 +548,22 @@ object gets its own table that adds the object's name. Student Transcript, for e
 child table names.
 
 An extension column's requiredness now comes from `jsonSchemaForInsert` within its extension row,
-as reference columns already did. A required scalar or descriptor member is `NOT NULL`, and an
-optional `_ext`, project object or enclosing object only decides whether the row exists. Optional
-and `x-nullable` members, and members of an optional or `x-nullable` object inside the row, stay
-nullable. In the Sample extension, `OnBusRoute` becomes `NOT NULL` in
-`sample.ContactExtensionAddress` and
-`sample.StudentEducationOrganizationAssociationExtensionAddress`. Required members of custom
-extensions change the same way.
+as reference columns already did. A member counts as required only when the `required` list of
+its extension project object (`_ext.{project}`), or of an object inside it, names the member. A
+required scalar or descriptor member is `NOT NULL`, and an optional `_ext`, project object or
+enclosing object only decides whether the row exists. Optional and `x-nullable` members, and
+members of an optional or `x-nullable` object inside the row, stay nullable. In the Sample
+extension, `OnBusRoute` becomes `NOT NULL` in `sample.ContactExtensionAddress` and
+`sample.StudentEducationOrganizationAssociationExtensionAddress`, because the address's
+`_ext.sample` object lists it as required.
+
+A `required` list outside the extension project object does not make a column `NOT NULL`. MetaEd
+lists the required properties that an extension adds directly to a resource in the root
+`required` list of the extension's `jsonSchemaForInsert`, not in the `_ext.{project}` object that
+holds them, so the database does not enforce them. In the Sample extension, `Contact` requires
+`isSportsFan`, yet `sample.ContactExtension.IsSportsFan` stays nullable on both engines. Required
+members of custom extensions become `NOT NULL` only where their own project object, or an object
+inside it, lists them.
 
 Neither change bumps `RelationalMappingVersion` (`v3`) or changes `EffectiveSchemaHash` for the
 same inputs, so startup validation accepts a database provisioned before 8.1.1, and

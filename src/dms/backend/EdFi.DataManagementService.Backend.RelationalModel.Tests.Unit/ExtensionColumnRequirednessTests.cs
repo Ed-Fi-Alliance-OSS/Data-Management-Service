@@ -11,7 +11,12 @@ namespace EdFi.DataManagementService.Backend.RelationalModel.Tests.Unit;
 
 /// <summary>
 /// Test fixture for scalar and descriptor column requiredness inside materialized extension rows whose
-/// <c>_ext</c>, project object and enclosing core objects are optional, as MetaEd emits them.
+/// <c>_ext</c>, project object and enclosing core objects are optional. The schema is synthetic: it places
+/// each <c>required</c> list inside the extension project object or an object within it, which is the
+/// requiredness the mapper enforces. MetaEd emits that shape for extension rows aligned to common objects
+/// and collection items, such as Sample's <c>onBusRoute</c>. For properties an extension adds directly to a
+/// resource, MetaEd lists the required names at the root of the extension's <c>jsonSchemaForInsert</c>
+/// instead (Sample's <c>isSportsFan</c>), so their columns stay nullable.
 /// </summary>
 [TestFixture]
 public class Given_Required_Members_Of_Extension_Rows_With_Optional_Ancestors
