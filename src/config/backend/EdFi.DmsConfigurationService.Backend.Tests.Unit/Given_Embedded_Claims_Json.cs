@@ -484,7 +484,7 @@ public class Given_Embedded_Claims_Json
         "http://ed-fi.org/identity/claims/domains/relationshipBasedData";
     private const string PublisherReader = "EdFiAPIPublisherReader";
 
-    private static readonly string[] SurveyEdFiLeafNames =
+    private static readonly string[] _surveyEdFiLeafNames =
     [
         "survey",
         "surveyQuestion",
@@ -498,14 +498,14 @@ public class Given_Embedded_Claims_Json
         standardFolder == "ds61"
             ?
             [
-                .. SurveyEdFiLeafNames.Select(EdFiClaim),
+                .. _surveyEdFiLeafNames.Select(EdFiClaim),
                 EdFiClaim("surveyResponsePersonTargetAssociation"),
                 EdFiClaim("surveySectionResponsePersonTargetAssociation"),
                 EdFiClaim("surveySectionAggregateResponse"),
             ]
             :
             [
-                .. SurveyEdFiLeafNames.Select(EdFiClaim),
+                .. _surveyEdFiLeafNames.Select(EdFiClaim),
                 "http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation",
                 "http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation",
             ];

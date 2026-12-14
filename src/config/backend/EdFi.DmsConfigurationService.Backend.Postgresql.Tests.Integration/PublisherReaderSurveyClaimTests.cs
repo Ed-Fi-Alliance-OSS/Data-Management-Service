@@ -16,6 +16,7 @@ using EdFi.DmsConfigurationService.Backend.Postgresql.Repositories;
 using EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Jobs;
 using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Backend.Services;
+using EdFi.DmsConfigurationService.DataModel.Model.ClaimSets;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -500,6 +501,62 @@ public class Given_PublisherReaderSurvey_an_already_correct_catalog
 [TestFixture]
 public class Given_PublisherReaderSurvey_a_ds52_catalog
 {
+    [Test]
+    public async Task It_leaves_ds52_without_a_Reader_catalog_identity_unchanged()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("5.2", oldCatalog: false);
+            await catalog.ExecuteAsync(
+                """DELETE FROM "dmscs"."ClaimSet" WHERE "ClaimSetName" = @Reader;""",
+                new { Reader }
+            );
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            catalog.DeployOk();
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_leaves_ds52_with_case_variant_Reader_identities_unchanged()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("5.2", oldCatalog: false);
+            var inserted = await catalog
+                .ClaimSetRepository()
+                .InsertClaimSet(new() { Name = "edfiapipublisherreader", IsSystemReserved = false });
+            inserted.Should().BeOfType<ClaimSetInsertResult.Success>();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> readerBefore = await catalog.EffectiveAsync(Reader);
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(readerBefore);
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task It_keeps_inherited_ds52_policy_unchanged(bool readOnlyCustomization)
@@ -542,6 +599,84 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
                         leaf
                     );
             }
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_reparented_resources
+{
+    public static IEnumerable<TestCaseData> Cases() =>
+        Leaves("6.1")
+            .SelectMany(leaf =>
+                new[] { true, false }.Select(oldCatalog => new TestCaseData(leaf, oldCatalog))
+            );
+
+    [TestCaseSource(nameof(Cases))]
+    public async Task It_rejects_a_missing_reparented_grant_without_mutation(string leaf, bool oldCatalog)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog);
+            await catalog.MutateAsync(roots => ReparentSurveyResource(roots, leaf));
+            (await catalog.EffectiveAsync(Reader)).Should().NotContainKey(leaf);
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            string error = ErrorText(catalog.Deploy());
+
+            error.Should().Contain(SurveyCatalog.ScriptIdentity).And.Contain("reader-leaf-not-granted");
+            (await catalog.SnapshotAsync())
+                .Should()
+                .BeEquivalentTo(before, "failed upgrades leave data, audits and journal unchanged");
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [TestCaseSource(nameof(Cases))]
+    public async Task It_preserves_a_compatible_reparented_policy(string leaf, bool oldCatalog)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog);
+            await catalog.MutateAsync(roots =>
+                ClaimSetsOf(ReparentSurveyResource(roots, leaf))
+                    .Add(Assignment(Reader, "Read", "ReadChanges"))
+            );
+            JsonArray before = await catalog.RootsAsync();
+            SurveyCatalog.State stateBefore = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> namedBefore = await catalog.NamedPolicyAsync("6.1");
+
+            catalog.DeployOk();
+
+            JsonArray after = await catalog.RootsAsync();
+            JsonNode.DeepEquals(WithoutReader(after), WithoutReader(before)).Should().BeTrue();
+            (await catalog.NamedPolicyAsync("6.1")).Should().Equal(namedBefore);
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);
+            }
+            SurveyCatalog.State stateAfter = await catalog.SnapshotAsync();
+            stateAfter.ClaimSets.Should().Equal(stateBefore.ClaimSets);
+            stateAfter.ResourceClaims.Should().Equal(stateBefore.ResourceClaims);
+            stateAfter.Journal.Should().Equal(stateBefore.Journal.Append(SurveyCatalog.ScriptName));
+            if (!oldCatalog)
+            {
+                stateAfter
+                    .Hierarchy.Should()
+                    .Equal(stateBefore.Hierarchy, "already-correct policies retain all audits");
+            }
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(stateAfter);
         }
         finally
         {

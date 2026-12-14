@@ -11,13 +11,13 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without the survey domain or Reader catalog identity is not applicable
 --     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
---     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and exactly
---     one catalog claim set equivalent to the Reader.
+--     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2).
+--     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
---   * For a root domain, the resulting effective Reader policy of every survey leaf must be exactly Read and
---     ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
+--   * For a root domain, every domain leaf and shipped survey resource (including custom
+--     placements) must have exactly Read and ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
 --     rules. Anything else raises an error naming a stable reason and JSON location, writes
 --     nothing and is not journaled.
 --
@@ -103,6 +103,7 @@ BEGIN TRY
     DROP TABLE IF EXISTS #Actions;
     DROP TABLE IF EXISTS #DefActs;
     DROP TABLE IF EXISTS #Lineage;
+    DROP TABLE IF EXISTS #Targets;
     DROP TABLE IF EXISTS #LeafGranted;
     DROP TABLE IF EXISTS #LeafDefaults;
 
@@ -214,7 +215,7 @@ BEGIN TRY
         RETURN;
     END;
 
-    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    -- Catalogs without the Reader are not applicable. Defer ambiguity checks until after the DS 5.2 no-op.
     DECLARE @readerRows INT;
     DECLARE @readerName NVARCHAR(256);
     SELECT @readerRows = COUNT(*), @readerName = MIN(ClaimSetName COLLATE Latin1_General_100_BIN2)
@@ -228,12 +229,6 @@ BEGIN TRY
         PRINT CONCAT(@script, N': reader-catalog-missing; not applicable, catalog unchanged.');
         COMMIT TRANSACTION;
         RETURN;
-    END;
-
-    IF @readerRows > 1
-    BEGIN
-        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
-        THROW 50000, @msg, 1;
     END;
 
     IF @domainRows > 1
@@ -271,11 +266,70 @@ BEGIN TRY
         RETURN;
     END;
 
-    -- The claims that take part in the Reader's effective policy: the root domain and its descendants.
-    UPDATE #Nodes
+    -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
+    IF @readerRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- Every domain leaf and every shipped survey resource is a target, including custom
+    -- placements. Include its ancestors, whose grants and defaults determine effective policy.
+    DECLARE @resources TABLE (Name NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL);
+    INSERT INTO @resources (Name) VALUES
+        (N'http://ed-fi.org/identity/claims/ed-fi/survey'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveyQuestion'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveyQuestionResponse'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveyResponse'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveySection'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponse'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation'),
+        (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse');
+
+    -- Missing or duplicate shipped claims cannot be certified by a successful root patch.
+    SELECT TOP (1) @detail = r.Name
+    FROM @resources r
+    WHERE (
+        SELECT COUNT(*) FROM #Nodes n
+        WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+          AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
+          AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name)
+    ) <> 1
+    ORDER BY r.Name;
+    IF @detail IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-resource-count (hierarchy ', @hierarchyId, N', location root, expected resource ', @detail, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    CREATE TABLE #Targets (Path NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY);
+    INSERT INTO #Targets (Path)
+    SELECT n.Path FROM #Nodes n
+    WHERE (n.ChildCount = 0 AND (n.Path = @dp OR LEFT(n.Path, LEN(@dp) + 1) = @dp + N'.'))
+       OR EXISTS (
+           SELECT 1 FROM @resources r
+           WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+             AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
+             AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name)
+       );
+
+    SELECT TOP (1) @loc = t.Path FROM #Targets t JOIN #Nodes n ON n.Path = t.Path
+    WHERE n.ChildCount > 0 ORDER BY t.Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-resource-not-leaf (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    UPDATE n
     SET Rel = 1
-    WHERE Path = @dp
-       OR LEFT(Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.';
+    FROM #Nodes n
+    WHERE n.Path = @dp OR LEFT(n.Path, LEN(@dp) + 1) = @dp + N'.'
+       OR EXISTS (
+           SELECT 1 FROM #Targets t
+           WHERE t.Path = n.Path OR LEFT(t.Path, LEN(n.Path) + 1) = n.Path + N'.'
+       );
 
     UPDATE n
     SET DefaultActionsType = a.ActionsType
@@ -646,9 +700,8 @@ BEGIN TRY
 
     WITH Walk AS (
         SELECT l.Path AS LeafPath, l.Path AS NodePath, 0 AS Rnk, l.ParentPath
-        FROM #Nodes l
-        WHERE l.ChildCount = 0
-          AND (l.Path = @dp OR LEFT(l.Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.')
+        FROM #Targets t
+        JOIN #Nodes l ON l.Path = t.Path
         UNION ALL
         SELECT w.LeafPath, p.Path, w.Rnk + 1, p.ParentPath
         FROM Walk w

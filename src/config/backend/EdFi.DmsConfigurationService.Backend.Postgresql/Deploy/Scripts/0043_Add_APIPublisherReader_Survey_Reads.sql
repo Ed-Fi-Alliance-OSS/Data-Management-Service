@@ -12,13 +12,14 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without the survey domain or Reader catalog identity is not applicable
 --     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
---     domain, either at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and
---     exactly one catalog claim set equivalent to the Reader.
+--     domain, either at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2).
+--     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
---   * For a root domain, the resulting effective Reader policy of every survey leaf must be
+--   * For a root domain, the resulting effective Reader policy of every domain leaf and every
+--     shipped survey resource (including custom placements) must be
 --     exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union and
 --     nearest-default rules. Any other state is a conflict: the script raises an exception naming a
 --     stable reason and the JSON location, writes nothing and is not journaled.
@@ -44,6 +45,17 @@ DECLARE
     c_domain constant text := 'http://ed-fi.org/identity/claims/domains/surveyDomain';
     c_parent constant text := 'http://ed-fi.org/identity/claims/domains/relationshipBasedData';
     c_reader constant text := 'EdFiAPIPublisherReader';
+    c_resources constant text[] := ARRAY[
+        'http://ed-fi.org/identity/claims/ed-fi/survey',
+        'http://ed-fi.org/identity/claims/ed-fi/surveyQuestion',
+        'http://ed-fi.org/identity/claims/ed-fi/surveyQuestionResponse',
+        'http://ed-fi.org/identity/claims/ed-fi/surveyResponse',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySection',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponse',
+        'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
+    ];
     load_sql constant text := $load$
         INSERT INTO pg_temp."dms1677_nodes" (path, parent_path, depth, node, child_count)
         WITH RECURSIVE n AS (
@@ -69,6 +81,7 @@ DECLARE
     reader_name text;
     reader_rows bigint;
     domain_rows bigint;
+    resource_rows bigint;
     domain_path text[];
     domain_node jsonb;
     placement text;
@@ -156,7 +169,7 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    -- Catalogs without the Reader are not applicable. Defer ambiguity checks until after the DS 5.2 no-op.
     SELECT count(*), min("ClaimSetName") INTO reader_rows, reader_name
     FROM "dmscs"."ClaimSet"
     WHERE ("ClaimSetName" COLLATE "C") ~ '^[ -~]*$'
@@ -165,10 +178,6 @@ BEGIN
         RAISE NOTICE '%: reader-catalog-missing; not applicable, catalog unchanged.', c_script;
         RETURN;
     END IF;
-    IF reader_rows > 1 THEN
-        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
-    END IF;
-
     IF domain_rows > 1 THEN
         RAISE EXCEPTION '%: survey-domain-duplicate (hierarchy %, % matches)', c_script, hierarchy_id, domain_rows;
     END IF;
@@ -198,11 +207,49 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Shape and ambiguity of every node that takes part in the Reader's effective policy: the
-    -- root domain and its descendants.
+    -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
+    IF reader_rows > 1 THEN
+        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
+    END IF;
+
+    -- An applicable catalog must expose every shipped survey resource exactly once. Otherwise a
+    -- successful root patch could still leave a route unavailable or its metadata ambiguous.
+    FOREACH expected_name IN ARRAY c_resources LOOP
+        SELECT count(*) INTO resource_rows FROM pg_temp."dms1677_nodes" n
+        WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+          AND upper((n.node ->> 'name') COLLATE "C") = upper(expected_name COLLATE "C");
+        IF resource_rows <> 1 THEN
+            RAISE EXCEPTION '%: survey-resource-count (hierarchy %, location root, expected resource %, matches %)',
+                c_script, hierarchy_id, expected_name, resource_rows;
+        END IF;
+    END LOOP;
+
+    -- Validate every domain leaf and every shipped survey resource, even when a custom
+    -- hierarchy places it elsewhere. Its ancestors supply grants and defaults to the resolver.
+    DROP TABLE IF EXISTS pg_temp."dms1677_targets";
+    CREATE TEMP TABLE "dms1677_targets" ON COMMIT DROP AS
+    SELECT n.path FROM pg_temp."dms1677_nodes" n
+    WHERE (n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0)
+       OR (((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+           AND upper((n.node ->> 'name') COLLATE "C") IN (
+               SELECT upper(r COLLATE "C") FROM unnest(c_resources) r
+           ));
+
+    SELECT t.path::text INTO loc FROM pg_temp."dms1677_targets" t
+    JOIN pg_temp."dms1677_nodes" n ON n.path = t.path
+    WHERE n.child_count > 0 ORDER BY t.path::text LIMIT 1;
+    IF loc IS NOT NULL THEN
+        RAISE EXCEPTION '%: survey-resource-not-leaf (hierarchy %, location %)', c_script, hierarchy_id, loc;
+    END IF;
+
+    -- Shape and ambiguity of the root domain, its descendants, and every target's lineage.
     FOR rec IN
         SELECT n.path, n.node FROM pg_temp."dms1677_nodes" n
         WHERE n.path[1:cardinality(domain_path)] = domain_path
+           OR EXISTS (
+               SELECT 1 FROM pg_temp."dms1677_targets" t
+               WHERE t.path[1:cardinality(n.path)] = n.path
+           )
         ORDER BY n.path::text
     LOOP
         IF rec.node -> 'defaultAuthorization' IS NOT NULL THEN
@@ -379,9 +426,7 @@ BEGIN
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it.
     FOR leaf IN
-        SELECT n.path FROM pg_temp."dms1677_nodes" n
-        WHERE n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0
-        ORDER BY n.path::text
+        SELECT t.path FROM pg_temp."dms1677_targets" t ORDER BY t.path::text
     LOOP
         granted := '{}'::jsonb;
         defaults := '{}'::jsonb;

@@ -24,7 +24,7 @@ public static class PublisherReaderSurveyPolicy
         "SeedLoader",
     ];
 
-    private static readonly string[] EdFiLeaves =
+    private static readonly string[] _edFiLeaves =
     [
         "survey",
         "surveyQuestion",
@@ -38,14 +38,14 @@ public static class PublisherReaderSurveyPolicy
         standard == "6.1"
             ?
             [
-                .. EdFiLeaves.Select(l => $"http://ed-fi.org/identity/claims/ed-fi/{l}"),
+                .. _edFiLeaves.Select(l => $"http://ed-fi.org/identity/claims/ed-fi/{l}"),
                 "http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation",
                 "http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation",
                 "http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse",
             ]
             :
             [
-                .. EdFiLeaves.Select(l => $"http://ed-fi.org/identity/claims/ed-fi/{l}"),
+                .. _edFiLeaves.Select(l => $"http://ed-fi.org/identity/claims/ed-fi/{l}"),
                 "http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation",
                 "http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation",
             ];
@@ -136,8 +136,79 @@ public static class PublisherReaderSurveyPolicy
         return assignment;
     }
 
+    /// <summary>Move a shipped resource under a custom root to exercise resolver lineage outside the domain.</summary>
+    public static JsonObject ReparentSurveyResource(JsonArray roots, string leaf)
+    {
+        JsonObject resource = Claim(roots, leaf);
+        resource.Parent!.AsArray().Remove(resource);
+        JsonObject host = new()
+        {
+            ["name"] = "http://example.org/identity/claims/custom/surveys",
+            ["defaultAuthorization"] = new JsonObject
+            {
+                ["actions"] = new JsonArray(
+                    DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                    DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                ),
+            },
+            ["claims"] = new JsonArray(resource),
+        };
+        roots.Add(host);
+        return host;
+    }
+
     public static IEnumerable<PolicyConflictCase> CommonConflicts() =>
         [
+            new(
+                "mixed_root_and_nested_domains",
+                roots =>
+                    Claim(roots, RelationshipBasedData)["claims"]!.AsArray().Add(Domain(roots).DeepClone()),
+                "survey-domain-duplicate"
+            ),
+            new(
+                "reparented_ancestor_write_grant",
+                roots =>
+                    ClaimSetsOf(ReparentSurveyResource(roots, Leaf("survey")))
+                        .Add(Assignment(Reader, "Read", "ReadChanges", "Create")),
+                "reader-effective-policy"
+            ),
+            new(
+                "reparented_ancestor_default_defeats_namespace",
+                roots =>
+                {
+                    JsonObject host = ReparentSurveyResource(roots, Leaf("survey"));
+                    ClaimSetsOf(host).Add(Assignment(Reader, "Read", "ReadChanges"));
+                    host["defaultAuthorization"] = DefaultFor("Read", "NoFurtherAuthorizationRequired");
+                },
+                "reader-effective-policy"
+            ),
+            new(
+                "reparented_ancestor_malformed_grants",
+                roots => ReparentSurveyResource(roots, Leaf("survey"))["claimSets"] = null,
+                "malformed-policy"
+            ),
+            new(
+                "survey_resource_missing",
+                roots =>
+                {
+                    JsonObject resource = Claim(roots, Leaf("survey"));
+                    resource.Parent!.AsArray().Remove(resource);
+                },
+                "survey-resource-count"
+            ),
+            new(
+                "survey_resource_duplicated",
+                roots => roots.Add(Claim(roots, Leaf("survey")).DeepClone()),
+                "survey-resource-count"
+            ),
+            new(
+                "survey_resource_not_a_leaf",
+                roots =>
+                    Claim(roots, Leaf("survey"))["claims"] = new JsonArray(
+                        new JsonObject { ["name"] = "custom-child" }
+                    ),
+                "survey-resource-not-leaf"
+            ),
             new(
                 "root_override",
                 roots => ClaimSetsOf(Domain(roots)).Add(Override(Assignment(Reader, "Read"))),

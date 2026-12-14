@@ -377,28 +377,31 @@ success body.
 
 ### Get Current Claims
 
-Retrieve the currently active claims configuration:
+Retrieve the configured claims source document:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims
 ```
 
-Returns the full Claims.json structure currently in use, along with an `X-Reload-Id` response header
-identifying the loaded claims. This is the only endpoint that sets that header, and the body is
-exactly the document the upload endpoint accepts, so the response can be uploaded again without
-modification.
+Returns the provider's full Claims.json source document, along with an `X-Reload-Id` response header
+identifying its load. This is the only endpoint that sets that header. The body has the format the
+upload endpoint accepts, but it can differ from the persisted hierarchy after database migrations or
+claim-management edits. Use `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader` to
+verify the Reader's effective persisted grants; this endpoint lists resource leaves rather than domains.
 
 ### Round-Trip: Download and Re-Upload
 
-Because both endpoints use the same two-section document, a downloaded file can be uploaded as-is:
+Both endpoints use the same two-section document, so no format conversion is required. Before
+uploading, reconcile the source with any persisted policy corrections: uploading an older source can
+remove migrated grants, including the Reader survey grant described below.
 
 ```bash
-# Download the active claims
+# Download the configured claims source
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims > claims.json
 
-# Upload it unchanged (or after editing claims.json)
+# Review and update claims.json to retain persisted policy corrections, then upload
 curl -X POST -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
   --data-binary @claims.json \
@@ -760,7 +763,10 @@ adds the missing actions to compatible root survey-domain policies in existing c
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
 A non-empty Reader override directly on the root survey domain stops deployment, even one that
 specifies `NamespaceBased`; overrides on descendant claims are accepted when the Reader's effective
-policy for each leaf is still exactly `NamespaceBased`.
+policy for each leaf is still exactly `NamespaceBased`. All nine shipped survey resource claims must occur once as leaves and are
+checked even if a custom hierarchy places them outside `surveyDomain`; the upgrade stops if their
+effective Reader policy is missing, grants writes, or uses incompatible strategies. It does not move
+resources or add grants outside the root survey domain.
 Empty catalogs use the configured source on first load. Catalogs without the survey domain or Reader
 identity, and DS 5.2 nested survey domains, are left unchanged with a diagnostic.
 
@@ -783,15 +789,21 @@ EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --conne
 one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
 that predates this change removes the Reader's survey grant when applied. Update it to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
-starts from the corrected embedded base.
+starts from the corrected embedded base, subject to its custom fragments. `GET /management/current-claims`
+returns the provider's source document and may predate the database correction. Verify the persisted
+Reader policy with `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`: all nine shipped
+survey leaves should have exactly `Read` and `ReadChanges`, each with `NamespaceBased` authorization.
+Reconcile any downloaded source before uploading it; a database upgrade does not update that source.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data
 Management Service caches it per process and tenant. A changed Reader policy takes effect when that
 cache expires (600 seconds by default), when the process restarts, or after a reload
 on each relevant process and tenant: `POST /management/reload-claimsets` in single-tenant mode, or
 `POST /management/{tenant}/reload-claimsets` in multi-tenant mode (the unscoped route returns 404
-there). The route requires `ManagementEndpoints:Enabled` and a bearer carrying the configured
-`ManagementEndpoints:RequiredRole`; see [Configuration](./CONFIGURATION.md).
+there). The route requires `AppSettings:ManagementEndpoints:Enabled=true`, a valid single-role value
+in `AppSettings:ManagementEndpoints:RequiredRole`, and a nonblank `JwtAuthentication:RoleClaimType`
+for the route to be mapped. The bearer must carry that exact role under the configured role claim type;
+see [Configuration](./CONFIGURATION.md).
 
 ### Upgrading an Existing Deployment: Fragment Grant Names
 
