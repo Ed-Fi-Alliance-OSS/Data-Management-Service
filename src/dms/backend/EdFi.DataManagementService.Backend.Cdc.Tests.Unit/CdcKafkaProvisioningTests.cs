@@ -5,12 +5,14 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Threading.Channels;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.DocumentCache;
 using EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Ddl = EdFi.DataManagementService.Backend.Ddl;
 
@@ -21,6 +23,9 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 [Platform(Exclude = "Win", Reason = "Local CDC state requires Unix owner-only permissions.")]
 internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
 {
+    // Only guard against a missing signal or a hung operation. All provisioning deadlines use fake time.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+    private ProvisioningClock _clock = null!;
     private string _root = null!;
     private CdcDeploymentRequest _request = null!;
     private LocalCdcWorkflowJournalStore _store = null!;
@@ -49,13 +54,14 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
     {
         _root = Path.Combine(Path.GetTempPath(), "cdc-kafka-" + Guid.NewGuid().ToString("N"));
         _onWrite = _ => { };
-        _store = new(_root, TimeProvider.System, b => _onWrite(b));
         _request = CdcDeploymentRequestTestData.Request(
             provider,
             worker: CdcDeploymentRequestTestData.Worker(
                 authorization: CdcKafkaAuthorizationProfile.AuthorizationEnabled
             )
         );
+        _clock = new(_request.Timing.PollInterval);
+        _store = new(_root, _clock, b => _onWrite(b));
         _plan = CdcDeploymentKafkaPolicy.Build(_request);
         _topics = new(StringComparer.Ordinal);
         _grants = [];
@@ -69,7 +75,7 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
             _latch =
                 false;
         _lifecycle = DocumentCacheLifecycleState.Tracking;
-        var services = new ServiceCollection().AddDmsCdcControlPlane();
+        var services = new ServiceCollection().AddSingleton<TimeProvider>(_clock).AddDmsCdcControlPlane();
         services.Configure<CdcBindingStateStoreOptions>(o => o.RootPath = _root);
         _services = services.BuildServiceProvider();
         _bindings = _services.GetRequiredService<ICdcBindingLifecycleService>();
@@ -99,7 +105,7 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
                         ? RelationalProviderToken.Postgresql
                         : RelationalProviderToken.SqlServer,
                     _request.Binding.PhysicalSourceFingerprint,
-                    DateTimeOffset.UtcNow,
+                    _clock.GetUtcNow(),
                     new(_lifecycle, _latch),
                     new(!_nonempty, true, true),
                     Guid.NewGuid().ToString("D")
@@ -167,7 +173,7 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
                     return _lostResponse ? Unknown<CdcKafkaAclEvidence>() : ReadAcls();
                 }
             );
-        _controller = new(_store, _bindings, _kafka, _runtime, _producer, TimeProvider.System);
+        _controller = new(_store, _bindings, _kafka, _runtime, _producer, _clock);
     }
 
     [TearDown]
@@ -319,7 +325,6 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
     [Test]
     public async Task It_does_not_treat_a_success_acknowledgement_as_live_topic_completion()
     {
-        _request = WithTiming(TimeSpan.FromMilliseconds(30), TimeSpan.FromMilliseconds(100));
         A.CallTo(() =>
                 _kafka.CreateMissingTopicAsync(
                     A<CdcDeploymentRequest>._,
@@ -328,15 +333,32 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
                 )
             )
             .Returns(Observed(Topic(_plan.OffsetStore)));
-        var result = await _controller
-            .ProvisionOffsetStoreAsync(_request, CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(3));
-        result
-            .Diagnostics.Should()
-            .ContainSingle(d =>
-                d.Component == CdcDeploymentComponent.Kafka && d.Failure == CdcDeploymentFailure.Timeout
-            );
-        KafkaJournals().Single().ReconciledTopics.Should().BeEmpty();
+        using var caller = new CancellationTokenSource();
+        var setup = _controller.ProvisionOffsetStoreAsync(_request, caller.Token);
+        try
+        {
+            await _clock.WaitForPollAsync();
+            _clock.Advance(_request.Timing.WaitTimeout - TimeSpan.FromTicks(1));
+            // The retry must still be waiting for metadata when the original operation budget runs out.
+            await _clock.WaitForPollAsync();
+            setup.IsCompleted.Should().BeFalse();
+            _clock.Advance(TimeSpan.FromTicks(1));
+            var result = await setup.WaitAsync(HangGuard);
+            result
+                .Diagnostics.Should()
+                .ContainSingle(d =>
+                    d.Component == CdcDeploymentComponent.Kafka && d.Failure == CdcDeploymentFailure.Timeout
+                );
+            A.CallTo(() =>
+                    _kafka.CreateMissingTopicAsync(_request, A<CdcKafkaTopicIntent>._, A<CancellationToken>._)
+                )
+                .MustHaveHappenedOnceExactly();
+            KafkaJournals().Single().ReconciledTopics.Should().BeEmpty();
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
     }
 
     [TestCase(false)]
@@ -344,7 +366,6 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
     public async Task It_waits_for_new_topic_metadata_without_repeating_creation(bool lostResponse)
     {
         _lostResponse = lostResponse;
-        _request = WithTiming(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         int readsAfterCreation = 0;
         A.CallTo(() =>
                 _kafka.InspectTopicAsync(A<CdcDeploymentRequest>._, A<string>._, A<CancellationToken>._)
@@ -356,12 +377,29 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
                         : ReadTopic(topic)
             );
 
-        Value(await _controller.ProvisionOffsetStoreAsync(_request, CancellationToken.None))
-            .PolicyState.Should()
-            .Be(CdcConnectOffsetStorePolicyState.Satisfied);
-        readsAfterCreation.Should().BeGreaterThanOrEqualTo(3);
-        _effects.Count(e => e.StartsWith("create:", StringComparison.Ordinal)).Should().Be(1);
-        KafkaJournals().Single().ReconciledTopics.Should().ContainSingle();
+        using var caller = new CancellationTokenSource();
+        var setup = _controller.ProvisionOffsetStoreAsync(_request, caller.Token);
+        try
+        {
+            for (int read = 1; read <= 2; read++)
+            {
+                await _clock.WaitForPollAsync();
+                _clock.Advance(_request.Timing.PollInterval - TimeSpan.FromTicks(1));
+                readsAfterCreation.Should().Be(read);
+                setup.IsCompleted.Should().BeFalse();
+                _clock.Advance(TimeSpan.FromTicks(1));
+            }
+            Value(await setup.WaitAsync(HangGuard))
+                .PolicyState.Should()
+                .Be(CdcConnectOffsetStorePolicyState.Satisfied);
+            readsAfterCreation.Should().BeGreaterThanOrEqualTo(3);
+            _effects.Should().Equal("create:" + _plan.OffsetStore.Name, "grant:shared");
+            KafkaJournals().Single().ReconciledTopics.Should().ContainSingle();
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
     }
 
     [TestCase(false)]
@@ -394,7 +432,7 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
                 }
             );
 
-        (await _controller.ProvisionOffsetStoreAsync(_request, CancellationToken.None))
+        (await _controller.ProvisionOffsetStoreAsync(_request, CancellationToken.None).WaitAsync(HangGuard))
             .State.Should()
             .Be(CdcTransportEvidenceState.Unavailable);
         readsAfterCreation.Should().Be(1);
@@ -408,26 +446,25 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
         A.CallTo(() =>
                 _kafka.InspectTopicAsync(A<CdcDeploymentRequest>._, A<string>._, A<CancellationToken>._)
             )
-            .ReturnsLazily(
-                (CdcDeploymentRequest _, string topic, CancellationToken _) =>
-                {
-                    if (_topics.ContainsKey(topic))
-                    {
-                        cancellation.Cancel();
-                    }
-                    return new CdcTransportResult<CdcKafkaTopicEvidence>.Absent();
-                }
-            );
+            .Returns(new CdcTransportResult<CdcKafkaTopicEvidence>.Absent());
 
-        Func<Task> setup = async () =>
-            await _controller.ProvisionOffsetStoreAsync(_request, cancellation.Token);
-        await setup.Should().ThrowAsync<OperationCanceledException>();
+        var setup = _controller.ProvisionOffsetStoreAsync(_request, cancellation.Token);
+        try
+        {
+            await _clock.WaitForPollAsync();
+            setup.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+        }
+        Func<Task> cancelled = () => setup.WaitAsync(HangGuard);
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        _effects.Should().Equal("create:" + _plan.OffsetStore.Name);
         KafkaJournals().Single().ReconciledTopics.Should().BeEmpty();
-        await using var released = await _store.AcquireAsync(
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromMilliseconds(10),
-            CancellationToken.None
-        );
+        await using var released = await _store
+            .AcquireAsync(TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10), CancellationToken.None)
+            .WaitAsync(HangGuard);
     }
 
     [TestCase(true)]
@@ -813,81 +850,99 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
     [Test]
     public async Task It_retains_one_controller_lock_across_external_effects_and_releases_after_cancellation()
     {
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var creation = new PendingCall<CdcTransportResult<CdcKafkaTopicEvidence>>();
         A.CallTo(() =>
-                _kafka.CreateMissingTopicAsync(
-                    A<CdcDeploymentRequest>._,
-                    A<CdcKafkaTopicIntent>._,
-                    A<CancellationToken>._
-                )
+                _kafka.CreateMissingTopicAsync(_request, A<CdcKafkaTopicIntent>._, A<CancellationToken>._)
             )
             .ReturnsLazily(
-                async (CdcDeploymentRequest _, CdcKafkaTopicIntent _, CancellationToken ct) =>
-                {
-                    entered.SetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                    return Unknown<CdcKafkaTopicEvidence>();
-                }
+                (CdcDeploymentRequest _, CdcKafkaTopicIntent _, CancellationToken token) =>
+                    creation.Start(token)
             );
         using var cancellation = new CancellationTokenSource();
         var setup = _controller.ProvisionOffsetStoreAsync(_request, cancellation.Token);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Func<Task> contender = async () =>
+        CancellationToken call;
+        try
         {
-            await using var held = await new LocalCdcWorkflowJournalStore(_root).AcquireAsync(
-                TimeSpan.FromMilliseconds(50),
-                TimeSpan.FromMilliseconds(5),
-                CancellationToken.None
-            );
-        };
-        (await contender.Should().ThrowAsync<CdcWorkflowStateException>())
-            .Which.Failure.Should()
-            .Be(CdcWorkflowStateFailure.LockTimeout);
-        await cancellation.CancelAsync();
-        Func<Task> cancelled = async () => await setup;
+            call = await creation.Entered.WaitAsync(HangGuard);
+            var interval = _request.Timing.PollInterval;
+            var otherStore = new LocalCdcWorkflowJournalStore(_root, _clock, _ => { });
+            var contender = otherStore.AcquireAsync(interval, interval, cancellation.Token);
+            await _clock.WaitForPollAsync();
+            _clock.Advance(interval - TimeSpan.FromTicks(1));
+            contender.IsCompleted.Should().BeFalse();
+            _clock.Advance(TimeSpan.FromTicks(1));
+            Func<Task> acquire = () => contender.WaitAsync(HangGuard);
+            (await acquire.Should().ThrowAsync<CdcWorkflowStateException>())
+                .Which.Failure.Should()
+                .Be(CdcWorkflowStateFailure.LockTimeout);
+            call.IsCancellationRequested.Should().BeFalse();
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+        }
+        call.IsCancellationRequested.Should().BeTrue();
+        Func<Task> cancelled = () => setup.WaitAsync(HangGuard);
         await cancelled.Should().ThrowAsync<OperationCanceledException>();
-        await using var released = await _store.AcquireAsync(
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromMilliseconds(10),
-            CancellationToken.None
-        );
+        await using var released = await _store
+            .AcquireAsync(TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10), CancellationToken.None)
+            .WaitAsync(HangGuard);
+    }
+
+    [Test]
+    public async Task It_confirms_a_timed_out_create_by_readback_without_repeating_it()
+    {
+        using var creation = new PendingCall<CdcTransportResult<CdcKafkaTopicEvidence>>();
+        A.CallTo(() =>
+                _kafka.CreateMissingTopicAsync(_request, A<CdcKafkaTopicIntent>._, A<CancellationToken>._)
+            )
+            .ReturnsLazily(
+                (CdcDeploymentRequest _, CdcKafkaTopicIntent topic, CancellationToken token) =>
+                {
+                    _effects.Add("create:" + topic.Name);
+                    _topics[topic.Name] = Observed(Topic(topic));
+                    return creation.Start(token);
+                }
+            );
+        var setup = _controller.ProvisionOffsetStoreAsync(_request, CancellationToken.None);
+        await ExpireCallAsync(setup, creation.Entered);
+        Value(await setup.WaitAsync(HangGuard))
+            .PolicyState.Should()
+            .Be(CdcConnectOffsetStorePolicyState.Satisfied);
+        _effects.Should().Equal("create:" + _plan.OffsetStore.Name, "grant:shared");
+        KafkaJournals().Single().ReconciledTopics.Should().ContainSingle();
     }
 
     [Test]
     public async Task It_bounds_a_noncooperative_transport_and_keeps_unknown_evidence_distinct_from_absence()
     {
         _grants.AddRange(_plan.OffsetStoreGrants);
-        _request = WithTiming(TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(1));
-        var pending = new TaskCompletionSource<CdcTransportResult<CdcKafkaTopicEvidence>>(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
+        using var inspection = new PendingCall<CdcTransportResult<CdcKafkaTopicEvidence>>();
         A.CallTo(() =>
                 _kafka.InspectTopicAsync(A<CdcDeploymentRequest>._, A<string>._, A<CancellationToken>._)
             )
-            .Returns(pending.Task);
-        try
-        {
-            var result = await _controller
-                .ObserveOffsetStoreAsync(_request, CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(2));
-            Value(result).PolicyState.Should().Be(CdcConnectOffsetStorePolicyState.Unknown);
-            _effects.Should().BeEmpty();
-        }
-        finally
-        {
-            pending.SetResult(Unknown<CdcKafkaTopicEvidence>());
-        }
+            .ReturnsLazily(
+                (CdcDeploymentRequest _, string _, CancellationToken token) => inspection.Start(token)
+            );
+        var observation = _controller.ObserveOffsetStoreAsync(_request, CancellationToken.None);
+        await ExpireCallAsync(observation, inspection.Entered);
+        Value(await observation.WaitAsync(HangGuard))
+            .PolicyState.Should()
+            .Be(CdcConnectOffsetStorePolicyState.Unknown);
+        _effects.Should().BeEmpty();
     }
 
     [Test]
     public async Task It_bounds_projection_inspection_before_kafka_effects()
     {
         await PrepareOffsetsAsync();
-        _request = WithTiming(TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(1));
+        using var projection = new PendingCall<CdcInitialDatabaseObservation>();
         A.CallTo(() => _runtime.ObserveInitialDatabaseAsync(A<CancellationToken>._))
-            .ReturnsLazily((CancellationToken ct) => NeverObserveAsync(ct));
+            .ReturnsLazily((CancellationToken token) => projection.Start(token));
         _effects.Clear();
-        var result = await _controller.ProvisionBindingAsync(_request, CancellationToken.None);
+        var setup = _controller.ProvisionBindingAsync(_request, CancellationToken.None);
+        await ExpireCallAsync(setup, projection.Entered);
+        var result = await setup.WaitAsync(HangGuard);
         result
             .Diagnostics.Should()
             .ContainSingle(d =>
@@ -931,25 +986,57 @@ internal class Given_CdcKafkaProvisioning(Ddl.CdcProvider provider)
         }
     }
 
-    private static async Task<CdcInitialDatabaseObservation> NeverObserveAsync(CancellationToken token)
+    private async Task ExpireCallAsync(Task operation, Task<CancellationToken> entered)
     {
-        await Task.Delay(Timeout.InfiniteTimeSpan, token);
-        throw new InvalidOperationException();
+        var token = await entered.WaitAsync(HangGuard);
+        _clock.Advance(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
+        operation.IsCompleted.Should().BeFalse();
+        token.IsCancellationRequested.Should().BeFalse();
+        _clock.Advance(TimeSpan.FromTicks(1));
+        token.IsCancellationRequested.Should().BeTrue();
     }
 
-    private CdcDeploymentRequest WithTiming(TimeSpan call, TimeSpan wait) =>
-        new(
-            _request.Binding,
-            _request.DmsSettings,
-            _request.ProviderSetup,
-            _request.ConnectEndpoint,
-            _request.WorkerMetricsEndpoint,
-            _request.ConnectorPolicy,
-            _request.WorkerPolicy,
-            _request.ProviderConnectionProperties,
-            _request.KafkaClientSecurityProperties,
-            new(call, wait, TimeSpan.FromMilliseconds(10))
+    private sealed class PendingCall<T> : IDisposable
+    {
+        private readonly TaskCompletionSource<CancellationToken> _entered = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
         );
+        private readonly TaskCompletionSource<T> _pending = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task<CancellationToken> Entered => _entered.Task;
+
+        public Task<T> Start(CancellationToken token)
+        {
+            _entered.SetResult(token);
+            return _pending.Task;
+        }
+
+        public void Dispose() => _pending.TrySetCanceled();
+    }
+
+    private sealed class ProvisioningClock(TimeSpan pollInterval) : FakeTimeProvider
+    {
+        private readonly Channel<bool> _polls = Channel.CreateUnbounded<bool>();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            if (dueTime == pollInterval)
+            {
+                _polls.Writer.TryWrite(true);
+            }
+            return timer;
+        }
+
+        public Task WaitForPollAsync() => _polls.Reader.ReadAsync().AsTask().WaitAsync(HangGuard);
+    }
 
     private Dictionary<string, string> Files() =>
         Directory
