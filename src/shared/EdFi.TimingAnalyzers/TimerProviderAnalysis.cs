@@ -96,7 +96,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         }
     }
 
-    private static IOperation? UnchangedInitializer(
+    internal static IOperation? UnchangedInitializer(
         ILocalReferenceOperation reference,
         CancellationToken cancellationToken
     )

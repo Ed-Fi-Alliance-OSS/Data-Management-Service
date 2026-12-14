@@ -181,6 +181,52 @@ public class Given_direct_waits_and_deadlines
     }
 
     [Test]
+    public async Task It_skips_infinite_duration_locals_only_when_unchanged()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                public void Run(TimeProvider clock, CancellationToken token)
+                {
+                    var forever = Timeout.InfiniteTimeSpan;
+                    _ = Task.Delay(forever, token);
+                    Thread.Sleep(forever);
+                    using var disabled = new CancellationTokenSource(forever);
+                    var milliseconds = Timeout.Infinite;
+                    _ = Task.Delay(milliseconds, token);
+                    var interval = TimeSpan.FromMilliseconds(-1);
+                    Thread.Sleep(interval);
+
+                    var changed = Timeout.InfiniteTimeSpan;
+                    changed = TimeSpan.Zero;
+                    _ = Task.Delay(changed, token);
+                    var escaped = Timeout.InfiniteTimeSpan;
+                    Update(ref escaped);
+                    Thread.Sleep(escaped);
+                    var aliased = Timeout.InfiniteTimeSpan;
+                    ref var alias = ref aliased;
+                    alias = TimeSpan.Zero;
+                    using var deadline = new CancellationTokenSource(aliased);
+                }
+
+                static void Update(ref TimeSpan duration) => duration = TimeSpan.Zero;
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1002", "Task.Delay", "Task.Delay(changed, token)"),
+            ("EDFI1001", "Thread.Sleep", "Thread.Sleep(escaped)"),
+            ("EDFI1002", "CancellationTokenSource", "new CancellationTokenSource(aliased)")
+        );
+    }
+
+    [Test]
     public async Task It_allows_signals_controlled_timers_and_configuration_without_suppression()
     {
         const string Source = """

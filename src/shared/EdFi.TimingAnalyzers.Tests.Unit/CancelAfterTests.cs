@@ -57,6 +57,37 @@ public class Given_a_cancellation_timer_reset
         );
     }
 
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_skips_resets_with_an_unchanged_infinite_duration_local(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    using var source = new Source();
+                    var forever = Timeout.InfiniteTimeSpan;
+                    source.CancelAfter(forever);
+                    var changed = Timeout.InfiniteTimeSpan;
+                    changed = TimeSpan.Zero;
+                    source.CancelAfter(changed);
+                    var escaped = Timeout.InfiniteTimeSpan;
+                    Update(ref escaped);
+                    source.CancelAfter(escaped);
+                }
+
+                static void Update(ref TimeSpan duration) => duration = TimeSpan.Zero;
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "source.CancelAfter(changed)"),
+            (id, Reset, "source.CancelAfter(escaped)")
+        );
+    }
+
     [Test]
     public async Task It_checks_the_clock_visible_at_the_reset_even_when_construction_has_none()
     {

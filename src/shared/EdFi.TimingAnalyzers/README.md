@@ -52,6 +52,8 @@ and its effects. Test caller cancellation separately with time frozen.
   and calls inside helpers. Zero, parameters, fields and computed durations are checked. Recognizable
   infinite waits such as `Timeout.Infinite`, constant `-1` milliseconds and `Timeout.InfiniteTimeSpan`
   are skipped. For example, `Task.Delay(Timeout.Infinite, token)` can wait for cancellation.
+  The analyzer also recognizes these durations through one local unless it is reassigned or
+  passed by reference.
 - A clock can be a `TimeProvider` or subtype available through a method or primary constructor parameter,
   a readable instance field or property (including inherited members), a legal capture, or a readable
   property directly on a parameter. Static functions cannot capture an outer clock.

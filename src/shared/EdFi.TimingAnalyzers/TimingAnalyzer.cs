@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -146,7 +147,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
             }
 
             var duration = arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value;
-            if (duration is null || IsInfinite(duration))
+            if (duration is null || IsInfinite(duration, context.CancellationToken))
             {
                 return;
             }
@@ -198,8 +199,16 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
             return _isUnitProject ? _realTime : null;
         }
 
-        private bool IsInfinite(IOperation duration)
+        private bool IsInfinite(IOperation duration, CancellationToken cancellationToken)
         {
+            if (
+                duration is ILocalReferenceOperation { Local.IsConst: false } local
+                && TimerProviderAnalysis.UnchangedInitializer(local, cancellationToken) is { } initializer
+            )
+            {
+                duration = initializer;
+            }
+
             if (duration.ConstantValue is { HasValue: true, Value: -1 })
             {
                 return true;
