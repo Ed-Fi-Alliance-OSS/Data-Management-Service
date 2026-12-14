@@ -134,6 +134,67 @@ when CI runs are available.
 Remove the temporary edits even if a check fails. Confirm that `git diff -- src/dms` is empty and
 `dotnet build src/dms/EdFi.DataManagementService.sln -c Release` passes.
 
+### DMS examples and exceptions
+
+- [GatedClaimSetProvider](../../dms/core/EdFi.DataManagementService.Core.Tests.Unit/Security/GatedClaimSetProvider.cs)
+  signals entry after registering cancellation. Tests can hold the first fetch open while another
+  caller joins it, then release the fetch and check that both callers shared one lookup.
+- [MappingSetCacheTests](../../dms/backend/EdFi.DataManagementService.Backend.Plans.Tests.Unit/MappingSetCacheTests.cs)
+  observes failure publication, timer registration and eviction separately. One tick before expiry
+  the cache still returns the same exception. After eviction exactly one retry succeeds.
+- [Direct fill](../../dms/backend/EdFi.DataManagementService.Backend/DocumentCacheReadAccelerationCoordinator.cs)
+  links the caller's token to one injected-clock deadline shared across all candidates. On timeout
+  the API returns the relational result and records the timeout separately from caller cancellation.
+
+Three DMS fixtures each suppress EDFI1001 for a single independent timer. Expiry fails the test.
+
+- [Cache coherence](../../dms/backend/EdFi.DataManagementService.Backend.Tests.Common/DocumentCacheOwnerCoherenceScenario.cs)
+  interrupts stalled database work. Arrival and release signals determine the reread order.
+- [CDC containment](../../dms/clis/EdFi.DataManagementService.SchemaTools.Tests.Unit/CdcCommandContainmentTests.cs)
+  stops a hung PowerShell bridge even with the test clock frozen.
+- [Log redaction](../../dms/frontend/EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit/Infrastructure/EducationOrganizationProjectionLogRedactionTests.cs)
+  bounds the entire wait for request completion so unrelated log events cannot extend it.
+
+Integration tests also use explicit system time for SQL Server Agent polling, Extended Events
+delivery and PostgreSQL statistics flushing. Advancing the API clock cannot drive those systems.
+
+### Check DMS release artifacts
+
+After removing the probes, start with clean build and publish directories and move old
+`EdFi.Api*.nupkg` files out of the repository root. Run this from the root in Bash. Keep the
+generated props through packaging and restore the original before building the image. On Unix,
+if the shared temporary directory has many files, give `UnitTest` a private `TMPDIR` to keep
+the CDC journal's directory scans small.
+
+```sh
+(
+  set -e
+  dotnet tool restore
+  pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+  dotnet test src/shared/EdFi.TimingAnalyzers.Tests.Unit -c Release --no-build --no-restore
+  pwsh -File ./build-dms.ps1 UnitTest -Configuration Release
+  (
+    props=src/dms/Directory.Build.props
+    backup=$(mktemp)
+    cp "$props" "$backup"
+    trap 'cp "$backup" "$props" && rm "$backup"' EXIT
+    pwsh -File ./build-dms.ps1 BuildAndPublish -Configuration Release -LockedMode
+    pwsh -File ./build-dms.ps1 Package -Configuration Release -LockedMode
+  )
+  git diff --exit-code -- src/dms/Directory.Build.props
+  docker buildx build --load --build-context parentdir=src -f src/dms/Dockerfile \
+    -t edfi-dms:timing-check src/dms
+  docker image inspect --format '{{.Id}}' edfi-dms:timing-check
+)
+```
+
+Require successful exits, passing tests in both runs and six fresh NuGet packages. Check `EdFi.Api`
+and its `SchemaTools`, `DocumentCacheAdmin`, `CustomValidation`, `Plugins` and `Identity` packages.
+Inspect the frontend and API schema downloader `publish` directories and the tool packages'
+`bin/Release/<framework>/publish` directories. Check archive entries, `.nuspec` dependencies and
+the image's `/app` tree. None should ship or depend on `EdFi.TimingAnalyzers`.
+Record both test counts, package filenames and the loaded image ID with the probe results.
+
 ## Verify CMS enforcement
 
 Start with a clean `src/config` tree and a passing CMS build. Save a copy of
