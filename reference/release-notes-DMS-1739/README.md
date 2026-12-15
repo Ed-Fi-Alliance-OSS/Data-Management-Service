@@ -11,6 +11,7 @@ the work.
 | [upgrade/](upgrade/) | [Release dependencies](upgrade/release-dependencies.md) for the final upgrade package (DMS-1766) |
 | [upgrade/qualification-order.md](upgrade/qualification-order.md) | Draft order for freezing the runbook, building and qualifying the package, and linking the tested procedure |
 | [upgrade/catalog-checks/](upgrade/catalog-checks/) | A test of the runbook's catalog checks on disposable databases |
+| [performance/postgresql-tuning-coverage.md](performance/postgresql-tuning-coverage.md) | PostgreSQL tuning that shipped by 8.1, the engines it affects, the settings that apply at `v8.1.0`, and what the 8.1 documents covered |
 
 Files under `client-compatibility/kit/` are copies of a Jira attachment and must not be edited. Results are
 added as separate files.
