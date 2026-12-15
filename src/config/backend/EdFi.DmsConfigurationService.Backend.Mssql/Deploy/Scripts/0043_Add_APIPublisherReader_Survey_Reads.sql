@@ -30,7 +30,7 @@
 --     inheritance is a conflict (reader-nonsurvey-leaf-gains-access). Such a leaf keeps its policy
 --     when it carries its own Reader grant of that action.
 --
--- Names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names that is an
+-- Claim-set and domain names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names that is an
 -- ASCII-only name of the same length that is equal after ASCII upper-casing. Comparisons use a
 -- binary collation so they do not depend on the database collation; the ASCII check keeps UPPER()
 -- from folding a non-ASCII letter onto an ASCII one, and the DATALENGTH check stops = from
@@ -46,7 +46,7 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
 BEGIN TRY
-    BEGIN TRANSACTION;
+    -- The DbUp code script already began the transaction and classified resource names.
 
     DECLARE @script NVARCHAR(100) = N'0043_Add_APIPublisherReader_Survey_Reads';
     DECLARE @domain NVARCHAR(200) = N'http://ed-fi.org/identity/claims/domains/surveyDomain';
@@ -128,8 +128,8 @@ BEGIN TRY
         NodeType INT NOT NULL,
         ClaimsType INT NULL,
         NameType INT NULL,
-        NameValue NVARCHAR(4000) NULL,
-        NameSkeleton NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        NameValue NVARCHAR(MAX) NULL,
+        SurveyResourceName NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NULL,
         ClaimSetsType INT NULL,
         DefaultType INT NULL,
         DefaultActionsType INT NULL,
@@ -191,28 +191,14 @@ BEGIN TRY
         SET @depth = @depth + 1;
     END;
 
-    -- DMS matches resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce. The
-    -- skeleton folds the long s and the Kelvin sign to s and k and drops only the characters a
-    -- culture-aware comparison ignores (control and default-ignorable code points). A name with any
-    -- other non-ASCII character, such as an accented letter, is therefore never a survey resource.
-    -- The fold can over-select a name that is exactly a survey claim plus ignorable characters, never
-    -- under-select one that DMS would apply. Supplementary tag characters are removed as UTF-16
-    -- code units: the DB40 high surrogate and every low surrogate.
-    DECLARE @ignorable NVARCHAR(200) = CONCAT(
-        N'%[', NCHAR(1), N'-', NCHAR(31), NCHAR(127), N'-', NCHAR(159), NCHAR(173), NCHAR(847), NCHAR(1564),
-        NCHAR(4447), NCHAR(4448), NCHAR(6068), NCHAR(6069), NCHAR(6155), N'-', NCHAR(6159),
-        NCHAR(8203), N'-', NCHAR(8207), NCHAR(8234), N'-', NCHAR(8238), NCHAR(8288), N'-', NCHAR(8303),
-        NCHAR(12644), NCHAR(65024), N'-', NCHAR(65039), NCHAR(65279), NCHAR(65440), NCHAR(65520), N'-',
-        NCHAR(65528), NCHAR(56128), NCHAR(56320), N'-', NCHAR(57343), N']%');
-
-    UPDATE #Nodes
-    SET NameSkeleton = REPLACE(REPLACE(NameValue COLLATE Latin1_General_100_BIN2, NCHAR(383), N's'), NCHAR(8490), N'k')
-    WHERE NameType = 1;
-
-    WHILE EXISTS (SELECT 1 FROM #Nodes WHERE PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0)
-        UPDATE #Nodes
-        SET NameSkeleton = STUFF(NameSkeleton, PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton), 1, N'')
-        WHERE PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0;
+    -- Resource identity is prepared with DMS's InvariantCultureIgnoreCase comparison while
+    -- holding these same table locks. SQL performs only exact lookup of the stored spelling.
+    UPDATE n SET SurveyResourceName = r.Canonical
+    FROM #Nodes n
+    JOIN #SurveyResourceNames r
+      ON n.NameValue COLLATE Latin1_General_100_BIN2 = r.Name
+     AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
+    WHERE n.NameType = 1;
 
     -- Structure that every classification relies on, wherever the node is.
     SELECT TOP (1) @loc = Path FROM #Nodes WHERE NodeType <> 5 ORDER BY Path;
@@ -302,11 +288,10 @@ BEGIN TRY
     BEGIN
         IF EXISTS (
                 SELECT 1 FROM #Nodes n
-                WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(RTRIM(n.NameSkeleton))
-                  AND UPPER(n.NameSkeleton) IN (
-                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYRESPONSEPERSONTARGETASSOCIATION',
-                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONRESPONSEPERSONTARGETASSOCIATION',
-                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONAGGREGATERESPONSE')
+                WHERE n.SurveyResourceName IN (
+                    N'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
+                    N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
+                    N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse')
             )
             SET @placement = N'custom';
         ELSE
@@ -351,8 +336,7 @@ BEGIN TRY
     CROSS APPLY (
         SELECT CASE WHEN EXISTS (
             SELECT 1 FROM @resources r
-            WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(r.Name)
-              AND UPPER(n.NameSkeleton) = UPPER(r.Name)
+            WHERE n.SurveyResourceName = r.Name
         ) THEN 1 ELSE 0 END AS IsSurvey
     ) s
     WHERE s.IsSurvey = 1
@@ -636,7 +620,7 @@ BEGIN TRY
     SET @patched = @doc;
 
     -- Only a root domain is patched; a custom placement is validated as it stands.
-    IF @placement = N'root'
+    IF @placement = N'root' AND NOT EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
     BEGIN
         -- The domain defaults for the two required actions must each be exactly NamespaceBased.
         DECLARE @requiredAction NVARCHAR(20);

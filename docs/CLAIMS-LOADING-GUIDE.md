@@ -763,8 +763,10 @@ from which the Reader already inherits `Read` and `ReadChanges`, and it exposes 
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
 adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
-A non-empty Reader override directly on the root survey domain stops deployment, even one that
-specifies `NamespaceBased`; overrides on descendant claims are accepted when the Reader's effective
+A root edit requires compatible namespace defaults and no non-empty Reader override directly on the
+root survey domain, even one that specifies `NamespaceBased`. These edit prerequisites do not apply
+when every present survey leaf already has the required effective policy; its hierarchy, token and
+audits remain unchanged. Overrides on descendant claims are accepted when the Reader's effective
 policy for each leaf is still exactly `NamespaceBased`. Every shipped survey resource claim that
 exists must be a leaf and is checked even if a custom hierarchy places it outside `surveyDomain`; the
 upgrade stops if its effective Reader policy is missing, grants writes, or uses incompatible
@@ -803,14 +805,21 @@ EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --conne
 one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
 that predates this change removes the Reader's survey grant when applied. Update it to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
-starts from the corrected embedded base, subject to its custom fragments. `GET /management/current-claims`
+starts from the corrected embedded base. If a fragment adds an extension leaf under the DS 6.1 survey
+domain, initialization and reload reject the composition when the new embedded grant would implicitly
+give that leaf Reader access. Review the extension's intended access and either move it outside the
+domain or explicitly grant its Reader actions in the fragments before retrying. Filesystem and uploaded
+documents remain under their owner's policy control. `GET /management/current-claims`
 returns the document held by the serving process, which may predate the database correction or differ
 from the configured source after an upload. Verify the persisted Reader policy with
 `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. That endpoint lists leaf
 resources with their effective actions and strategies, and those are what to verify: every shipped
-survey leaf present (nine on DS 6.1, eight on DS 5.2) should have exactly `Read` and `ReadChanges`,
-each with `NamespaceBased` authorization. Where the grant sits is a separate matter. In the shipped
-DS 6.1 claims it is assigned directly on the survey domain; in the shipped DS 5.2 claims it is
+survey leaf present in the shipped policy (nine on DS 6.1, eight on DS 5.2) should have exactly `Read`
+and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves customized DS 5.2
+policies, including a Reader policy with only `Read`; verify those against the deployment's intended
+policy rather than expecting the upgrade to add `ReadChanges`. Where the grant sits is a separate
+matter. In the shipped DS 6.1 claims it is assigned directly on the survey domain; in the shipped DS 5.2
+claims it is
 inherited from `relationshipBasedData`. A compatible custom catalog may place grants elsewhere, and
 the endpoint does not show where.
 Reconcile any downloaded document before uploading it; a database upgrade does not update it.

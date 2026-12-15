@@ -339,6 +339,25 @@ public class ClaimsProvider(
 
                 if (compositionResult.Nodes is not null)
                 {
+                    if (
+                        claimsOptions.Value.ClaimsSource == ClaimsSource.Hybrid
+                        && SurveyReaderPolicy.ExpandsExtensionAccess(
+                            compositionResult.Nodes.ClaimsHierarchyNode
+                        )
+                    )
+                    {
+                        // A safety failure must propagate, rather than falling back to the base and
+                        // silently discarding the operator's fragments during initialization/reload.
+                        return new ClaimsLoadResult(
+                            null,
+                            [
+                                new ClaimsFailure(
+                                    "SurveyExtensionAccessExpansion",
+                                    "Hybrid surveyDomain extension leaves must explicitly grant the Reader Read and ReadChanges before inheriting the embedded survey grant."
+                                ),
+                            ]
+                        );
+                    }
                     logger.LogInformation("Fragment composition completed successfully");
                     return compositionResult;
                 }

@@ -45,7 +45,7 @@
 -- advances LastModifiedDate (the optimistic concurrency token) strictly above its previous value,
 -- so a writer holding the pre-upgrade hierarchy fails with a conflict instead of removing the grant.
 -- A no-op touches no row.
-BEGIN;
+-- The DbUp code script begins the transaction and prepares runtime resource classifications.
 LOCK TABLE "dmscs"."ClaimSet" IN SHARE MODE;
 LOCK TABLE "dmscs"."ClaimsHierarchy" IN EXCLUSIVE MODE;
 -- A skip reason is returned as a result set after the block: DbUp logs result sets, not notices.
@@ -225,23 +225,14 @@ BEGIN
         placement := 'custom';
     END IF;
 
-    -- DMS matches resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce. The
-    -- skeleton folds the long s and the Kelvin sign to s and k and drops only the characters a
-    -- culture-aware comparison ignores (control and default-ignorable code points). A name with any
-    -- other non-ASCII character, such as an accented letter, is therefore never a survey resource.
-    -- The fold can over-select a name that is exactly a survey claim plus ignorable characters, never
-    -- under-select one that DMS would apply.
+    -- Resource identity is prepared with DMS's InvariantCultureIgnoreCase comparison while
+    -- holding these same table locks. SQL performs only exact lookup of the stored spelling.
     DROP TABLE IF EXISTS pg_temp."dms1677_names";
     CREATE TEMP TABLE "dms1677_names" ON COMMIT DROP AS
-    SELECT n.path,
-           upper(regexp_replace(
-               replace(replace(n.node ->> 'name', chr(383), 's'), chr(8490), 'k'),
-               '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F'
-               || '\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8'
-               || '\U000E0000-\U000E0FFF]',
-               '', 'g') COLLATE "C") AS skeleton
+    SELECT n.path, r.canonical
     FROM pg_temp."dms1677_nodes" n
-    WHERE jsonb_typeof(n.node -> 'name') = 'string';
+    JOIN pg_temp."dms1677_resource_names" r
+      ON (n.node ->> 'name') COLLATE "C" = r.name COLLATE "C";
 
     -- A nested domain is DS 5.2 unless the catalog holds a resource that only DS 6.1 ships under
     -- ed-fi; the optional tpdm survey claims are not required, so a DS 5.2 catalog that omits them
@@ -250,7 +241,7 @@ BEGIN
     IF placement = 'nested' THEN
         IF EXISTS (
             SELECT 1 FROM pg_temp."dms1677_names" s
-            WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_ds61_only) r)
+            WHERE s.canonical = ANY (c_ds61_only)
         ) THEN
             placement := 'custom';
         ELSE
@@ -274,7 +265,7 @@ BEGIN
     CREATE TEMP TABLE "dms1677_targets" (path text[] PRIMARY KEY, survey boolean NOT NULL) ON COMMIT DROP;
     INSERT INTO pg_temp."dms1677_targets" (path, survey)
     SELECT s.path, true FROM pg_temp."dms1677_names" s
-    WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_resources) r);
+    WHERE s.canonical = ANY (c_resources);
     IF placement = 'root' THEN
         INSERT INTO pg_temp."dms1677_targets" (path, survey)
         SELECT n.path, false FROM pg_temp."dms1677_nodes" n
@@ -397,7 +388,7 @@ BEGIN
     patched := doc;
 
     -- Only a root domain is patched; a custom placement is validated as it stands.
-    IF placement = 'root' THEN
+    IF placement = 'root' AND NOT (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
         -- The domain defaults for the two required actions must each be exactly NamespaceBased.
         FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
             IF (

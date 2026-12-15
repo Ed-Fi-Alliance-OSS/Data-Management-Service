@@ -59,12 +59,21 @@ public class DatabaseDeploy : IDatabaseDeploy
         UpgradeEngineBuilder builder = DeployChanges
             .To.SqlDatabase(connectionString)
             .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly(), name =>
-                IsDeployScript(name) && (ScriptFilter?.Invoke(name) ?? true)
+                IsDeployScript(name)
+                && !name.EndsWith(SurveyReaderMigrationPreparation.ScriptFileName, StringComparison.Ordinal)
+                && (ScriptFilter?.Invoke(name) ?? true)
             )
             .JournalToSqlTable("dbo", "dmscs_SchemaVersions")
             .WithVariablesDisabled()
             .LogScriptOutput()
             .LogToAutodetectedLog();
+
+        string surveyScriptName =
+            $"{typeof(SurveyReaderMigration).Namespace}.Scripts.{SurveyReaderMigrationPreparation.ScriptFileName}";
+        if (ScriptFilter?.Invoke(surveyScriptName) ?? true)
+        {
+            builder = builder.WithScript(surveyScriptName, new SurveyReaderMigration());
+        }
 
         if (ScriptOutputLog is not null)
         {
