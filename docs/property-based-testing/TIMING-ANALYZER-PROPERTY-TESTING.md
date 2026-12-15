@@ -1,0 +1,121 @@
+# Timing analyzer property tests (DMS-1697)
+
+The [shared NUnit project](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit) checks
+[EDFI1001 and EDFI1002](../../src/shared/EdFi.TimingAnalyzers/README.md) by compiling generated C#
+with Roslyn. The snippets never execute a wait or start a timer. Run from the repository root in Bash.
+
+```bash
+tests=src/shared/EdFi.TimingAnalyzers.Tests.Unit
+dotnet restore "$tests" --locked-mode
+dotnet test "$tests" -c Release --no-restore --filter 'Category=TimingAnalyzerProperty'
+```
+
+## What runs
+
+NUnit parameters select the branches to exercise on every run. CsCheck 5.0.1 varies the inputs within
+each branch. [CheckPropertyAsync](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerTest.cs)
+uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
+
+| Suite | NUnit cases | Samples per passing run | What each suite checks |
+| --- | ---: | ---: | --- |
+| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, ambiguous origins and ref escapes |
+| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 13 | 325 | Explicit and target-typed construction, inherited, hidden and overridden timers, aliases and nullable system fallbacks |
+| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 16 | 400 | Finite and infinite values across all four APIs, grouped declarations, writes and assignment on either side of a local function declaration |
+| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
+| [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
+| [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
+
+The five suites contribute 60 cases and 1,500 samples. The category includes the harness for a total
+of **63 cases and 1,550 samples**. One sample can exercise multiple operations and projects.
+
+Each evaluation and shrink attempt builds fresh source. The tests derive expectations from the
+scenario and record each operation's exact span as [TimingSource](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingSource.cs)
+appends it. The harness rejects compiler errors and analyzer crashes and checks the diagnostic count,
+ID, default enablement, warning severity, source tree, span and message. Only
+`build_property.MSBuildProjectName` changes between compilations of a linked snippet.
+
+## Discovery and execution time
+
+The final runs used revision `15aa04c20d660fc64c5a3a3c5c6a3ac554537fa1` and .NET SDK 10.0.102.
+With the analyzer restored, rebuild once and time each run separately. The `real` column includes
+test runner startup. The VSTest column shows the duration printed by `dotnet test`.
+
+```bash
+dotnet build "$tests" -c Release --no-restore
+time dotnet test "$tests" -c Release --no-build --no-restore --filter 'Category=TimingAnalyzerProperty'
+time dotnet test "$tests" -c Release --no-build --no-restore
+```
+
+| Release run | Revision | Passed | VSTest | Bash `real` |
+| --- | --- | ---: | ---: | ---: |
+| Unfiltered before the property harness | `911c6cb5d230bcca181ebd723a228d42e369f36f` | 65/65 | 2 s | 3.220 s |
+| Focused category | `15aa04c20` | 63/63 | 22 s | 23.403 s |
+| Unfiltered with all five suites | `15aa04c20` | 133/133 | 23 s | 24.621 s |
+
+The unfiltered run took 21.401 s longer than the recorded baseline. It added 63 category cases and
+five deterministic loop cases. Given that local cost, the sample count remains 25 per generated case.
+These are single measurements and may vary with the machine and load.
+
+For discovery, add `--logger 'trx;LogFileName=focused.trx'` to the category run and
+`--logger 'trx;LogFileName=unfiltered.trx'` to a separate unfiltered run. Comparing the two TRX
+reports by fixture and parameterized test name confirmed that all 63 focused cases ran and passed
+under ordinary discovery, with no skips. The [DMS workflow](../../.github/workflows/on-dms-pullrequest.yml)
+runs this project without a category filter.
+
+## Mutation checks and replay
+
+Use the same revision and CsCheck version as the final runs. Start from a clean analyzer directory.
+Apply one edit below and rerun the category with the build enabled. Check the failing assertion,
+project and printed source. Replay the selected case with the edit in place, restore the file even
+if the experiment fails, then repeat the same seed and filter. Verify `git diff HEAD -- src/shared`
+is empty before the next experiment.
+
+| Temporary edit | Failed cases out of 63 | Selected failure |
+| --- | ---: | --- |
+| In `TimerProviderAnalysis.Resolve`, remove the implicit conversion check for an `IObjectCreationOperation` operand. | 2 | The unsealed timestamp-only provider lost both EDFI1001 warnings for `targetClock = new()`. Explicit construction still warned. Two of four diagnostics remained. |
+| In `TimingAnalyzer.IsInfinite`, set `allowLaterAssignment` to `false`. | 8 | An extra EDFI1002 on `Task.Delay(late, token)` raised the count from eight to nine. The sole assignment sets `late` to infinity after the declaration of `Wait` and before its call. |
+| Replace only `CancellationSourceAnalysis.cs` with its version from `573afcb17^`. | 2 | The clock-free case lost its only EDFI1001. The first iteration assigns `retained ??= new()` and the second reaches `retained?.CancelAfter(TimeSpan.FromMilliseconds(26))`. |
+| In `TimingAnalyzer.GetRule`, return `_isUnitProject ? _realTime : _bypassedClock` in the accessible-clock branch. | 29 | With a clock in scope in the DMS backend unit project, `Task.Delay(32, token)` received EDFI1001 instead of EDFI1002. |
+
+Each command below selected one NUnit case. Each failed with the intended mismatch on its
+corresponding mutation and passed on the restored analyzer.
+
+```bash
+CsCheck_Seed=4Pg29xqFekOd dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_checks_explicit_and_target_typed_construction_against_the_virtual_timer&Name~TimestampOnly&Name~False'
+
+CsCheck_Seed=e0Im-a17BJu5 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_exempts_only_unchanged_infinite_durations_assigned_before_or_after_a_local_function&Name~Delay&Name~True'
+
+CsCheck_Seed=bLbsF8D9k6Ua dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_resets_only_the_source_retained_for_a_second_pass&Name~False'
+
+CsCheck_Seed=4RXkx2GBIF65 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_selects_one_rule_per_operation_across_linked_and_renamed_helpers&Name~True'
+```
+
+CsCheck can shrink again during replay. The table records the reduced inputs from both runs.
+All additional seeds also passed on the restored analyzer.
+
+| Case and parameters | Category seed and shrinks | Reduced input | Replay seed and further shrinks | Reduced input on replay |
+| --- | --- | --- | --- | --- |
+| Provider `(TimestampOnly, False)` | `4Pg29xqFekOd` (4) | `Clock9`, one base layer, 774 ms, cast and one initialized alias | `1kVUAmnQivd1` (2) | `Clock4` directly inherits `TimeProvider`, 590 ms, no cast or alias |
+| Duration `(Delay, True)` | `e0Im-a17BJu5` (1) | `int` values `50 - 51` and `count + 50` | `bAdNOleCYbZ1` (1) | `TimeSpan.FromMilliseconds` with `36 - 37` and `36` |
+| Loop `(False)` | `bLbsF8D9k6Ua` (2) | Positional 26 ms `TimeSpan` reset, no clock | `bLbsF8D9k6Ua` (0) | Same input |
+| Selection `(True)` | `4RXkx2GBIF65` (3) | Clock present, 32 ms integer delay with token, suffix 15 | `2ggi7eBx1Sk2` (2) | Clock present, 5 ms integer delay without token, suffix 19 |
+
+Keep the generator revision, CsCheck version, NUnit parameters and failure output with the seed.
+For a real defect, add a deterministic NUnit regression using the reduced C# example. These four
+failures required deliberate edits. No new defect appeared with the original analyzer.
+
+## Service builds
+
+After the final replay, both locked Release builds compiled the restored analyzer and finished
+with zero warnings and errors. The shared sources matched the tested revision.
+
+```bash
+git diff --exit-code HEAD -- src/shared
+pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
+git diff --check
+```
