@@ -183,9 +183,13 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                 return null;
             }
         }
+        // A variable declared by a using statement is read-only throughout its body.
         else if (
-            variables.Parent is not LocalDeclarationStatementSyntax definition
-            || !NoWritesOutside(definition)
+            variables.Parent is not UsingStatementSyntax
+            && (
+                variables.Parent is not LocalDeclarationStatementSyntax definition
+                || !NoWritesOutside(definition)
+            )
         )
         {
             return null;

@@ -57,6 +57,37 @@ public class Given_a_cancellation_timer_reset
         );
     }
 
+    [Test]
+    public async Task It_follows_identity_casts_on_the_source_and_its_definition()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(TimeProvider clock, CancellationToken token)
+                {
+                    using var source = new Source();
+                    ((Source)source).CancelAfter(1);
+                    using var linked = (Source)Source.CreateLinkedTokenSource(token);
+                    linked.CancelAfter(2);
+                    Source? pending = null;
+                    ((Source?)(pending ??= (Source)new Source()))?.CancelAfter(3);
+                    using var real = (Source)new Source(Timeout.InfiniteTimeSpan, TimeProvider.System);
+                    ((Source)real).CancelAfter(4);
+                    using var controlled = (Source)new Source(Timeout.InfiniteTimeSpan, clock);
+                    ((Source)controlled).CancelAfter(5);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Code,
+            ("EDFI1002", Reset, "((Source)source).CancelAfter(1)"),
+            ("EDFI1002", Reset, "linked.CancelAfter(2)"),
+            ("EDFI1002", Reset, "((Source?)(pending ??= (Source)new Source()))?.CancelAfter(3)"),
+            ("EDFI1001", Reset, "((Source)real).CancelAfter(4)")
+        );
+    }
+
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_skips_resets_with_an_unchanged_infinite_duration_local(string parameter, string id)

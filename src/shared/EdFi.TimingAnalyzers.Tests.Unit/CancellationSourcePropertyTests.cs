@@ -93,6 +93,12 @@ public class Given_CancellationSource_properties
                 $"pending{access}CancelAfter({otherOverload.Argument(infinite: true)})"
             );
 
+            // Identity casts on either side of the local definition preserve the timer.
+            source.Append($"\n        var wrapped = (Source)(Source){infiniteSource};");
+            var wrappedSource = Statement(source, $"wrapped{access}{finite}");
+            var wrappedReceiver = Statement(source, $"((Source)(Source)pending){access}{finite}");
+            var wrappedCreation = Statement(source, $"((Source){infiniteSource}){access}{finite}");
+
             source.Append("\n        Source active;");
             var initialized = Statement(source, finiteSource, "active = ");
             var stopped = Statement(
@@ -110,6 +116,9 @@ public class Given_CancellationSource_properties
                 (null, Constructor, assignment),
                 (resetId, Reset, assigned),
                 (null, Reset, disabled),
+                (resetId, Reset, wrappedSource),
+                (resetId, Reset, wrappedReceiver),
+                (resetId, Reset, wrappedCreation),
                 (constructorId, Constructor, initialized),
                 (null, Reset, stopped)
             );

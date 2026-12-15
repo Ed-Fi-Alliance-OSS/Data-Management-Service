@@ -32,6 +32,7 @@ internal static class CancellationSourceAnalysis
             origin = access.Operation;
         }
 
+        origin = TimingAnalyzer.UnwrapIdentityConversions(origin);
         origin = origin switch
         {
             ILocalReferenceOperation local => SingleDefinition(local.Local, origin, cancellationToken),
@@ -43,6 +44,7 @@ internal static class CancellationSourceAnalysis
             _ => origin,
         };
 
+        origin = TimingAnalyzer.UnwrapIdentityConversions(origin);
         // Roslyn wraps a target-typed new in an implicit conversion.
         if (origin is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion)
         {

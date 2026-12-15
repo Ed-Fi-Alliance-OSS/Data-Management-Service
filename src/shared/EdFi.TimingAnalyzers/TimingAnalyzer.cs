@@ -58,6 +58,15 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
         });
     }
 
+    internal static IOperation? UnwrapIdentityConversions(IOperation? value)
+    {
+        while (value is IConversionOperation { Conversion.IsIdentity: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+        return value;
+    }
+
     private sealed class CompilationAnalysis
     {
         private const string Sleep = "Thread.Sleep";
@@ -201,35 +210,68 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
 
         private bool IsInfinite(IOperation duration, CancellationToken cancellationToken)
         {
-            if (
-                duration is ILocalReferenceOperation { Local.IsConst: false } local
-                && TimerProviderAnalysis.UnchangedValue(local, cancellationToken) is { } assigned
-            )
+            var value = UnwrapIdentityConversions(duration);
+            bool canFollowMilliseconds = value is not ILocalReferenceOperation;
+            if (value is ILocalReferenceOperation { Local.IsConst: false } local)
             {
-                duration = assigned;
+                value = UnwrapIdentityConversions(
+                    TimerProviderAnalysis.UnchangedValue(local, cancellationToken)
+                );
             }
 
-            if (duration.ConstantValue is { HasValue: true, Value: -1 })
+            if (value?.ConstantValue is { HasValue: true, Value: -1 })
             {
                 return true;
             }
 
-            if (duration is IFieldReferenceOperation field)
+            if (value is IFieldReferenceOperation field)
             {
                 return SymbolEqualityComparer.Default.Equals(field.Field, _infiniteTimeSpan);
             }
 
+            if (
+                value is not IInvocationOperation { TargetMethod.Name: "FromMilliseconds" } factory
+                || !SymbolEqualityComparer.Default.Equals(factory.TargetMethod.ContainingType, _timeSpan)
+            )
+            {
+                return false;
+            }
+
             // TimeSpan.FromMilliseconds can also accept a microsecond component.
-            return duration is IInvocationOperation { TargetMethod.Name: "FromMilliseconds" } factory
-                && SymbolEqualityComparer.Default.Equals(factory.TargetMethod.ContainingType, _timeSpan)
-                && factory.Arguments.All(a =>
-                    a.Parameter?.Ordinal switch
-                    {
-                        0 => a.Value.ConstantValue is { HasValue: true, Value: -1L or -1d },
-                        1 => a.Value.ConstantValue is { HasValue: true, Value: 0L },
-                        _ => false,
-                    }
-                );
+            IOperation? milliseconds = null;
+            foreach (var argument in factory.Arguments)
+            {
+                if (argument.Parameter?.Ordinal == 0)
+                {
+                    milliseconds = argument.Value;
+                }
+                else if (
+                    argument.Parameter?.Ordinal != 1
+                    || argument.Value.ConstantValue is not { HasValue: true, Value: 0L }
+                )
+                {
+                    return false;
+                }
+            }
+
+            if (milliseconds?.ConstantValue is { HasValue: true } constant)
+            {
+                return constant.Value is -1L or -1d;
+            }
+
+            // A local initialized with Timeout.Infinite widens to the factory parameter type.
+            if (
+                milliseconds is IConversionOperation { IsImplicit: true, Conversion.IsNumeric: true } widening
+            )
+            {
+                milliseconds = widening.Operand;
+            }
+
+            // Follow at most one local, either the TimeSpan or its millisecond argument.
+            return canFollowMilliseconds
+                && UnwrapIdentityConversions(milliseconds) is ILocalReferenceOperation reference
+                && TimerProviderAnalysis.UnchangedValue(reference, cancellationToken)?.ConstantValue
+                    is { HasValue: true, Value: -1 or -1L or -1d or -1f or (short)-1 or (sbyte)-1 };
         }
     }
 }

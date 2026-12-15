@@ -72,8 +72,63 @@ public class Given_Duration_properties
                 snippet.Check(finite, infinite: false);
                 snippet.Check("forever", infinite: true);
                 snippet.Check("control", infinite: false);
+                snippet.Append($"            {type} cast = ({type})({infinite});");
+                snippet.Check($"({type})({type})forever", infinite: true);
+                snippet.Check($"({type})cast", infinite: true);
+                snippet.Check($"({type})control", infinite: false);
                 snippet.Append("        }");
             }
+        });
+    }
+
+    [Test]
+    public Task It_checks_millisecond_locals_in_time_span_factories(
+        [Values] Operation operation,
+        [Values] bool hasClock
+    )
+    {
+        var scenarios =
+            from finite in Gen.Int[0, 1000]
+            from microseconds in Gen.Int[1000, 10000]
+            from named in Gen.Bool
+            select new
+            {
+                Finite = finite,
+                Microseconds = microseconds,
+                Named = named,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, scenario =>
+        {
+            var snippet = new Snippet(operation, hasClock);
+            int n = scenario.Finite;
+            snippet.Append(
+                $$"""
+                        static void Pass(ref long value) { }
+                        long ms = {{n}}L - {{n + 1}}, finite = {{n}}, changed = -1, escaped = -1;
+                        changed = finite;
+                        Pass(ref escaped);
+                        int integer = Timeout.Infinite;
+                        double assigned;
+                        assigned = -1d;
+                """
+            );
+
+            string Factory(string value, int microseconds) =>
+                scenario.Named
+                    ? $"TimeSpan.FromMilliseconds(microseconds: {microseconds}, milliseconds: {value})"
+                    : $"TimeSpan.FromMilliseconds({value}, {microseconds})";
+
+            snippet.Check(Factory("-1L", 0), infinite: true);
+            snippet.Check(Factory("ms", 0), infinite: true);
+            snippet.Check(Factory("(long)ms", 0), infinite: true);
+            snippet.Check(Factory("ms", scenario.Microseconds), infinite: false);
+            snippet.Check(Factory("finite", 0), infinite: false);
+            snippet.Check(Factory("changed", 0), infinite: false);
+            snippet.Check(Factory("escaped", 0), infinite: false);
+            snippet.Check("TimeSpan.FromMilliseconds(integer)", infinite: true);
+            snippet.Check("TimeSpan.FromMilliseconds(assigned)", infinite: true);
+            return snippet.VerifyAsync();
         });
     }
 

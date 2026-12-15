@@ -52,14 +52,16 @@ and its effects. Test caller cancellation separately with time frozen.
   and calls inside helpers. Zero, parameters, fields and computed durations are checked. Recognizable
   infinite waits such as `Timeout.Infinite`, constant `-1` milliseconds and `Timeout.InfiniteTimeSpan`
   are skipped. For example, `Task.Delay(Timeout.Infinite, token)` can wait for cancellation.
-  The analyzer also recognizes these durations through one local unless it is reassigned or
-  passed by reference.
+  The analyzer can follow one unchanged local, either the duration itself or the milliseconds
+  in `TimeSpan.FromMilliseconds(ms)`. Reassignment or passing the local by reference prevents
+  that inference. Identity casts preserve the result for both durations and `CancelAfter` receivers.
 - A clock can be a `TimeProvider` or subtype available through a method or primary constructor parameter,
   a readable instance field or property (including inherited members), a legal capture, or a readable
   property directly on a parameter. Static functions cannot capture an outer clock.
-- EDFI1001 follows simple unchanged provider locals. A known concrete provider that inherits the real
-  `CreateTimer` still uses system timers even if it overrides timestamp reads. The analyzer skips providers
-  known only by their base type and providers that override `CreateTimer`, including fake timers.
+- EDFI1001 follows simple unchanged provider locals, including both forms of `using`.
+  A known concrete provider that inherits the real `CreateTimer` still uses system timers even if
+  it overrides timestamp reads. The analyzer skips providers known only by their base type and
+  providers that override `CreateTimer`, including fake timers.
   In `clock ?? TimeProvider.System` it reports the fallback only when it can prove `clock` is null.
 - `CancelAfter` checks the new duration independently of construction. A timed source retains its
   provider. An ordinary or linked source uses system time. The analyzer follows direct creation or one

@@ -69,8 +69,9 @@ public class Given_TimerProvider_properties
             };
             source.Append(
                 $$"""
-                {{(sealedProvider ? "sealed " : "")}}class {{scenario.Name}} : {{parent}}
+                {{(sealedProvider ? "sealed " : "")}}class {{scenario.Name}} : {{parent}}, IDisposable
                 {
+                    public void Dispose() { }
                     public override long GetTimestamp() => 42;
                     {{timer}}
                 }
@@ -80,19 +81,26 @@ public class Given_TimerProvider_properties
                     {
                         var explicitClock = new {{scenario.Name}}();
                         {{scenario.Name}} targetClock = new();
+                        using var declared = new {{scenario.Name}}();
+                        using (var scoped = new {{scenario.Name}}())
+                        {
                 """
             );
 
             // A hidden method does not change virtual dispatch through TimeProvider.
             // Only the constructions guarantee the exact runtime type of an unsealed class.
             bool real = member is TimerMember.TimestampOnly or TimerMember.Hidden;
-            return VerifyAsync(
+            var expected = AppendChecks(
                 source,
                 scenario.Usage,
                 ("explicitClock", real),
                 ("targetClock", real),
+                ("declared", real),
+                ("scoped", real),
                 ("supplied", sealedProvider && real)
             );
+            source.Append("\n        }");
+            return VerifyAsync(source, expected);
         });
     }
 
@@ -227,7 +235,7 @@ public class Given_TimerProvider_properties
                 """
             );
 
-            return VerifyAsync(
+            var expected = AppendChecks(
                 source,
                 usage,
                 ("clock ?? TimeProvider.System", selectsSystem),
@@ -235,6 +243,7 @@ public class Given_TimerProvider_properties
                 ("escaped ?? TimeProvider.System", false),
                 ("TimeProvider.System ?? new FakeTimeProvider()", true)
             );
+            return VerifyAsync(source, expected);
         });
 
     [Test]
@@ -257,7 +266,7 @@ public class Given_TimerProvider_properties
                 """
             );
 
-            return VerifyAsync(
+            var expected = AppendChecks(
                 source,
                 usage,
                 ("original", true),
@@ -266,6 +275,7 @@ public class Given_TimerProvider_properties
                 ("supplied", false),
                 ("new FakeTimeProvider()", false)
             );
+            return VerifyAsync(source, expected);
         });
 
     private static TimingSource Start()
@@ -284,7 +294,7 @@ public class Given_TimerProvider_properties
         return source;
     }
 
-    private static async Task VerifyAsync(
+    private static List<(string? Id, string Operation, TextSpan Span)> AppendChecks(
         TimingSource source,
         Usage usage,
         params (string Provider, bool Real)[] providers
@@ -317,7 +327,14 @@ public class Given_TimerProvider_properties
             );
             source.Append(";");
         }
+        return expected;
+    }
 
+    private static async Task VerifyAsync(
+        TimingSource source,
+        List<(string? Id, string Operation, TextSpan Span)> expected
+    )
+    {
         source.Append("\n    }\n}");
         await source.VerifyAsync("Worker.Tests.Unit", expected.ToArray());
         await source.VerifyAsync("Worker");

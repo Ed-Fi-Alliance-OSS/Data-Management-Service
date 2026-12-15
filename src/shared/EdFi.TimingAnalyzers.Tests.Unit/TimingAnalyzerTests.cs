@@ -181,6 +181,71 @@ public class Given_direct_waits_and_deadlines
     }
 
     [Test]
+    public async Task It_recognizes_one_unchanged_millisecond_local_in_a_time_span_factory()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            class Listener
+            {
+                void Run(TimeProvider clock)
+                {
+                    long ms = -1;
+                    var integer = Timeout.Infinite;
+                    double value;
+                    value = -1d;
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(ms));
+                    Thread.Sleep(TimeSpan.FromMilliseconds(integer));
+                    _ = new CancellationTokenSource(TimeSpan.FromMilliseconds(value));
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(microseconds: 0, milliseconds: ms));
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(ms, 1000));
+                    long changed = -1;
+                    changed = 10;
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(changed));
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1002", "Task.Delay", "Task.Delay(TimeSpan.FromMilliseconds(ms, 1000))"),
+            ("EDFI1002", "Task.Delay", "Task.Delay(TimeSpan.FromMilliseconds(changed))")
+        );
+    }
+
+    [Test]
+    public async Task It_preserves_infinite_durations_through_identity_casts()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            class Listener
+            {
+                void Run()
+                {
+                    _ = Task.Delay((TimeSpan)Timeout.InfiniteTimeSpan);
+                    var forever = (TimeSpan)TimeSpan.FromMilliseconds(-1);
+                    Thread.Sleep((TimeSpan)forever);
+                    int ms = Timeout.Infinite;
+                    _ = Task.Delay((int)ms);
+                    _ = Task.Delay((TimeSpan)TimeSpan.Zero);
+                    _ = Task.Delay(unchecked((int)(byte)ms));
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1001", "Task.Delay", "Task.Delay((TimeSpan)TimeSpan.Zero)"),
+            ("EDFI1001", "Task.Delay", "Task.Delay(unchecked((int)(byte)ms))")
+        );
+    }
+
+    [Test]
     public async Task It_skips_infinite_duration_locals_only_when_unchanged()
     {
         const string Source = """

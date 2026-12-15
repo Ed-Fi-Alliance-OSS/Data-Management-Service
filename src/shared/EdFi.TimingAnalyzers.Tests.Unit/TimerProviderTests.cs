@@ -101,6 +101,41 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
+    public async Task It_follows_providers_constructed_in_a_using_statement()
+    {
+        const string Source = """
+            class DisposableClock : TimeProvider, IDisposable
+            {
+                public void Dispose() { }
+            }
+            class Scheduler
+            {
+                void Run(DisposableClock supplied, TimeSpan delay)
+                {
+                    using (var real = new DisposableClock())
+                    {
+                        _ = Task.Delay(delay, real);
+                        using var deadline = new CancellationTokenSource(Timeout.InfiniteTimeSpan, real);
+                        deadline.CancelAfter(1);
+                    }
+                    using (DisposableClock other = new(), unknown = supplied)
+                    {
+                        _ = new CancellationTokenSource(delay, other);
+                        _ = Task.Delay(delay, unknown);
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Source,
+            ("Task.Delay", "Task.Delay(delay, real)"),
+            ("CancellationTokenSource.CancelAfter", "deadline.CancelAfter(1)"),
+            ("CancellationTokenSource", "new CancellationTokenSource(delay, other)")
+        );
+    }
+
+    [Test]
     public async Task It_follows_unchanged_aliases_but_skips_writes_and_ref_escapes()
     {
         const string Source = """

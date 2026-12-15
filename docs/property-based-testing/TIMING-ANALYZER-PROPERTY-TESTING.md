@@ -20,13 +20,24 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | --- | ---: | ---: | --- |
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 26 | 650 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments in either branch, ambiguous origins and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 15 | 375 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across assignment orders |
-| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
+| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 32 | 800 | Finite and infinite values across all four APIs, millisecond locals, identity casts, grouped declarations, `for` initializers, writes and captured assignments |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 14 | 350 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 81 cases and 2,025 samples. The category includes the harness for a total
-of **84 cases and 2,075 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 89 cases and 2,225 samples. The category includes the harness for a total
+of **92 cases and 2,275 samples**. One sample can exercise multiple operations and projects.
+
+The millisecond property moves a constant into an unchanged local passed to `TimeSpan.FromMilliseconds`.
+The infinite exemption must survive named arguments and implicit numeric widening. A finite value,
+a nonzero microsecond component, a reassignment or a `ref` escape must still produce a warning
+where the rule applies. The duration and cancellation properties also compare plain and cast
+expressions. Identity casts on a duration, source creation or reset receiver preserve the diagnostic
+at the corresponding operation.
+
+The provider construction property compares `using var` with a parenthesized `using` statement.
+Both forms must preserve the timer chosen by the constructed type, including when an unsealed
+provider hides or overrides `CreateTimer`.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -245,6 +256,24 @@ for seed in 31LTKwTY-oL8 001BfrAeXCg5; do
   CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore \
     --filter 'Name~It_matches_the_compiler_when_local_function_uses_and_clock_assignment_are_reordered'
 done
+```
+
+## Disposable providers, millisecond locals and identity casts
+
+With the analyzer from `00dbfa40f`, the provider property missed both warnings for the clock
+constructed in the `using` statement. The millisecond and duration properties produced extra
+warnings for infinite waits. The cancellation property missed all three resets with cast sources.
+Each seed passed after the fixes.
+
+```bash
+CsCheck_Seed=2BMz46KU9DQ2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_checks_explicit_and_target_typed_construction&Name~TimestampOnly&Name~False'
+CsCheck_Seed=7m0MESmBTll2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_checks_millisecond_locals_in_time_span_factories&Name~Reset&Name~False'
+CsCheck_Seed=dRJZw23vxTo3 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_distinguishes_direct_and_unchanged_infinite_values&Name~Delay&Name~True'
+CsCheck_Seed=edf0en4TBQm2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_preserves_the_timer_for_direct_assigned_and_captured_resets&Name~Ordinary&Name~True'
 ```
 
 ## Service builds
