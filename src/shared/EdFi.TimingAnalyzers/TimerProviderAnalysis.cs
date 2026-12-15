@@ -108,7 +108,14 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                     break;
                 case ICoalesceOperation coalesce:
                     var left = Resolve(coalesce.Value, cancellationToken);
-                    if (IsNullConstant(left))
+                    if (
+                        IsNullConstant(left)
+                        || (
+                            coalesce.Value is IParameterReferenceOperation parameter
+                            && coalesce.Parent is IArgumentOperation { Parent: { } call }
+                            && ParameterNullGuard.ProvesNull(parameter.Parameter, call, cancellationToken)
+                        )
+                    )
                     {
                         value = coalesce.WhenNull;
                         break;

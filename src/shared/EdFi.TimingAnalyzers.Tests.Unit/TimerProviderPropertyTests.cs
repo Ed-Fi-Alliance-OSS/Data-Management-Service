@@ -110,6 +110,107 @@ public class Given_TimerProvider_properties
         """;
 
     [Test]
+    public Task It_uses_the_immediate_null_guard_for_a_delay([Values] bool explicitProvider)
+    {
+        var guards =
+            from negated in Gen.Bool
+            from inElse in Gen.Bool
+            from braces in Gen.Bool
+            from statement in Gen.OneOf("return ", "", "_ = ")
+            select new
+            {
+                Negated = negated,
+                InElse = inElse,
+                Braces = braces,
+                Statement = statement,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(guards, guard =>
+        {
+            const string Done = "return Task.CompletedTask;";
+            string branch = $"if (clock is {(guard.Negated ? "not " : "")}null) ";
+            if (guard.InElse)
+            {
+                branch += Done + " else ";
+            }
+            string tail = guard.InElse && guard.Statement == "return " ? "" : Done;
+            bool provenNull = guard.Negated == guard.InElse;
+            return VerifyOptionalDelayAsync(
+                branch + (guard.Braces ? "{ " : "") + guard.Statement,
+                OptionalDelay(explicitProvider),
+                (guard.Braces ? "; } " : "; ") + tail,
+                provenNull ? "EDFI1001"
+                    : explicitProvider ? null
+                    : "EDFI1002"
+            );
+        });
+    }
+
+    [Test]
+    public async Task It_preserves_other_clocks_and_requires_an_unmodified_parameter(
+        [Values] bool explicitProvider
+    )
+    {
+        const string Tail = "; return Task.CompletedTask;";
+        const string Guard = "if (clock is null) return ";
+        string? withClock = explicitProvider ? null : "EDFI1002";
+        string delay = OptionalDelay(explicitProvider);
+        await VerifyOptionalDelayAsync("return ", delay, ";", withClock);
+        await VerifyOptionalDelayAsync(
+            "if (clock is null) { clock = new FakeTimeProvider(); return ",
+            delay,
+            "; } return Task.CompletedTask;",
+            withClock
+        );
+        await VerifyOptionalDelayAsync(
+            "ref var alias = ref clock; " + Guard,
+            OptionalDelay(explicitProvider, "Change(ref alias)"),
+            Tail,
+            withClock,
+            extraMember: "static TimeSpan Change(ref TimeProvider? value) { value = new FakeTimeProvider(); return TimeSpan.FromSeconds(1); }"
+        );
+        await VerifyOptionalDelayAsync(Guard + "Task.Run(() => ", delay, ")" + Tail, withClock);
+        await VerifyOptionalDelayAsync(
+            Guard,
+            delay,
+            Tail,
+            explicitProvider ? "EDFI1001" : "EDFI1002",
+            extraParameter: ", TimeProvider other"
+        );
+        if (explicitProvider)
+        {
+            await VerifyOptionalDelayAsync(
+                Guard,
+                "Task.Delay(TimeSpan.FromSeconds(1), clock ?? new FakeTimeProvider())",
+                Tail,
+                null
+            );
+        }
+    }
+
+    private static string OptionalDelay(bool explicitProvider, string? duration = null) =>
+        explicitProvider
+            ? $"Task.Delay({duration ?? "TimeSpan.FromSeconds(1)"}, clock ?? TimeProvider.System)"
+            : $"Task.Delay({duration ?? "1"})";
+
+    private static async Task VerifyOptionalDelayAsync(
+        string before,
+        string delay,
+        string after,
+        string? id,
+        string extraParameter = "",
+        string extraMember = ""
+    )
+    {
+        var source = Start();
+        source.Append($"class Worker {{ static Task Run(TimeProvider? clock{extraParameter}) {{ {before}");
+        var span = source.Append(delay);
+        source.Append($"{after} }} {extraMember} }}");
+        await source.VerifyAsync("Worker.Tests.Unit", (id, "Task.Delay", span));
+        await source.VerifyAsync("Worker", (id == "EDFI1002" ? id : null, "Task.Delay", span));
+    }
+
+    [Test]
     public Task It_checks_captured_providers_assigned_before_or_after_a_local_function() =>
         CheckCapturedProvidersAsync(
             "TimeProvider",

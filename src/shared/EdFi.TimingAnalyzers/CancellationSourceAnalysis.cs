@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -125,12 +126,11 @@ internal static class CancellationSourceAnalysis
             value = assignment.Value;
         }
 
-        // C# enforces definite assignment for uninitialized locals. For a null initializer,
-        // an earlier write can only reach the opposite arm on a later pass.
+        // C# enforces definite assignment for uninitialized locals.
         if (
             !initializedToNull
             || value is null
-            || (value.Syntax.Span.End <= receiver.Syntax.Span.End && !InOppositeArms(value, receiver))
+            || (value.Syntax.Span.End <= receiver.Syntax.Span.End && CanReachInSamePass(value, receiver))
         )
         {
             return value;
@@ -150,14 +150,54 @@ internal static class CancellationSourceAnalysis
         return ReachesNextIteration(syntax, receiver, value) ? value : null;
     }
 
-    private static bool InOppositeArms(IOperation value, IOperation receiver) =>
-        value
-            .Syntax.Ancestors()
-            .OfType<IfStatementSyntax>()
-            .Any(guard =>
-                guard.Statement.Span.Contains(value.Syntax.Span)
-                && guard.Else?.Statement.Span.Contains(receiver.Syntax.Span) == true
-            );
+    private static IEnumerable<(IConditionalOperation Guard, IOperation Arm)> EnclosingArms(
+        IOperation operation,
+        SyntaxNode? scope = null
+    )
+    {
+        for (var arm = operation; arm.Parent is { } parent; arm = parent)
+        {
+            if (scope is not null && !scope.Span.Contains(parent.Syntax.Span))
+            {
+                yield break;
+            }
+            if (
+                parent is IConditionalOperation { Syntax: IfStatementSyntax } guard
+                && arm.Syntax is StatementSyntax
+            )
+            {
+                yield return (guard, arm);
+            }
+        }
+    }
+
+    private static bool CanReachInSamePass(IOperation value, IOperation receiver)
+    {
+        foreach (var (guard, arm) in EnclosingArms(value))
+        {
+            if (arm.Syntax.Span.Contains(receiver.Syntax.Span))
+            {
+                break;
+            }
+            if (guard.Syntax.Span.Contains(receiver.Syntax.Span))
+            {
+                return false;
+            }
+
+            // The common tail can be reachable even when the arm containing the allocation exits.
+            if (
+                guard.Syntax.Parent is BlockSyntax block
+                && block.Span.Contains(receiver.Syntax.Span)
+                && receiver.SemanticModel?.AnalyzeControlFlow(arm.Syntax)
+                    is { Succeeded: true, EndPointIsReachable: false } flow
+                && !flow.ExitPoints.OfType<GotoStatementSyntax>().Any()
+            )
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private static bool ReachesNextIteration(
         VariableDeclaratorSyntax declaration,
@@ -178,10 +218,6 @@ internal static class CancellationSourceAnalysis
         IOperation body = assignment;
         while (body.Parent is IBlockOperation or IConditionalOperation)
         {
-            if (body.Parent is IConditionalOperation guard && !CanInitialize(guard, body, receiver))
-            {
-                return false;
-            }
             body = body.Parent;
         }
 
@@ -190,7 +226,11 @@ internal static class CancellationSourceAnalysis
             || loop.Body != body
             || !body.Syntax.Span.Contains(reset.Span)
             || body.Syntax.Span.Contains(declaration.Span)
-            || loop is IWhileLoopOperation { Condition.ConstantValue: { HasValue: true, Value: false } }
+            || IsSinglePass(loop, model)
+            || EnclosingArms(receiver, body.Syntax)
+                .Any(path => MatchesReceiverNullArm(path.Guard, path.Arm, receiver) == true)
+            || EnclosingArms(assignment, body.Syntax)
+                .Any(path => !CanInitialize(path.Guard, path.Arm, receiver, loop))
             || !IsReachable(write)
             || !IsReachable(reset)
         )
@@ -231,25 +271,133 @@ internal static class CancellationSourceAnalysis
             model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };
     }
 
-    private static bool CanInitialize(IConditionalOperation guard, IOperation arm, IOperation receiver)
+    private static bool CanInitialize(
+        IConditionalOperation guard,
+        IOperation arm,
+        IOperation receiver,
+        ILoopOperation loop
+    )
     {
-        if (guard.Condition is IIsPatternOperation test)
+        if (MatchesReceiverNullArm(guard, arm, receiver) is { } matches)
         {
-            var pattern = test.Pattern is INegatedPatternOperation negated ? negated.Pattern : test.Pattern;
-            if (pattern is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } })
-            {
-                var nullArm = test.Pattern is INegatedPatternOperation ? guard.WhenFalse : guard.WhenTrue;
-                return arm == nullArm
-                    && !arm.Syntax.Span.Contains(receiver.Syntax.Span)
-                    && test.Value is ILocalReferenceOperation tested
-                    && receiver is ILocalReferenceOperation source
-                    && SymbolEqualityComparer.Default.Equals(tested.Local, source.Local);
-            }
+            return matches && !arm.Syntax.Span.Contains(receiver.Syntax.Span);
         }
 
-        // An earlier write under a different condition (e.g. i == 0) can still
-        // reach a reset in the else arm on a subsequent iteration.
-        return guard.WhenTrue == arm && guard.WhenFalse?.Syntax.Span.Contains(receiver.Syntax.Span) == true;
+        // An unguarded reset before the assignment can run again even if the condition is invariant.
+        if (receiver.Syntax.Span.End <= guard.Syntax.SpanStart)
+        {
+            return receiver.Syntax.FirstAncestorOrSelf<StatementSyntax>()?.Parent == guard.Syntax.Parent;
+        }
+
+        // To reach an opposite arm (or a common tail skipped by continue), the guard must be able to change.
+        return !arm.Syntax.Span.Contains(receiver.Syntax.Span) && CanChangeInLoop(guard.Condition, loop);
+    }
+
+    // A null result denotes a different kind of condition. A null check on some other
+    // local provides no evidence that this assignment can initialize the receiver.
+    private static bool? MatchesReceiverNullArm(
+        IConditionalOperation guard,
+        IOperation arm,
+        IOperation receiver
+    )
+    {
+        if (guard.Condition is not IIsPatternOperation test)
+        {
+            return null;
+        }
+        var pattern = test.Pattern is INegatedPatternOperation negated ? negated.Pattern : test.Pattern;
+        if (pattern is not IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } })
+        {
+            return null;
+        }
+        var nullArm = test.Pattern is INegatedPatternOperation ? guard.WhenFalse : guard.WhenTrue;
+        return arm == nullArm
+            && test.Value is ILocalReferenceOperation tested
+            && receiver is ILocalReferenceOperation source
+            && SymbolEqualityComparer.Default.Equals(tested.Local, source.Local);
+    }
+
+    private static bool CanChangeInLoop(IOperation condition, ILoopOperation loop)
+    {
+        // A call or property can supply a new result on every pass. For pure local expressions,
+        // look for writes to their inputs in the body or the parts of the header that repeat.
+        static bool IsLocalExpression(IOperation op) =>
+            op switch
+            {
+                ILocalReferenceOperation local => local.Local.RefKind == RefKind.None,
+                IParameterReferenceOperation parameter => parameter.Parameter.RefKind == RefKind.None,
+                IUnaryOperation unary => unary.OperatorMethod is null,
+                IBinaryOperation binary => binary.OperatorMethod is null,
+                IConversionOperation conversion => conversion.OperatorMethod is null,
+                IIsPatternOperation
+                or IConstantPatternOperation
+                or INegatedPatternOperation
+                or IRelationalPatternOperation => true,
+                _ => op.ConstantValue.HasValue,
+            };
+        if (!condition.DescendantsAndSelf().All(IsLocalExpression))
+        {
+            return true;
+        }
+        var model = condition.SemanticModel!;
+        var read = model.AnalyzeDataFlow(condition.Syntax);
+        if (
+            read is not { Succeeded: true }
+            || read.Captured.Intersect(read.ReadInside, SymbolEqualityComparer.Default).Any()
+        )
+        {
+            return true;
+        }
+        bool WritesInput(IOperation region) =>
+            model.AnalyzeDataFlow(region.Syntax) is not { Succeeded: true } flow
+            || read.ReadInside.Intersect(flow.WrittenInside, SymbolEqualityComparer.Default).Any();
+
+        return loop is IForLoopOperation counted
+            ? WritesInput(counted.Body)
+                || (counted.Condition is not null && WritesInput(counted.Condition))
+                || counted.AtLoopBottom.Any(WritesInput)
+            : WritesInput(loop);
+    }
+
+    private static bool IsSinglePass(ILoopOperation loop, SemanticModel model)
+    {
+        if (loop is IWhileLoopOperation { Condition.ConstantValue: { Value: false } })
+        {
+            return true;
+        }
+        // For an ordinary counting loop only exclude another pass when its upper bound rules it out.
+        if (
+            loop is not IForLoopOperation { Locals.Length: 1, AtLoopBottom.Length: 1 } counted
+            || counted.Condition
+                is not IBinaryOperation
+                {
+                    LeftOperand: ILocalReferenceOperation index,
+                    RightOperand.ConstantValue: { Value: int limit }
+                } comparison
+            || comparison.OperatorKind
+                is not (BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual)
+            || !SymbolEqualityComparer.Default.Equals(index.Local, counted.Locals[0])
+            || index.Local.Type.SpecialType != SpecialType.System_Int32
+            || counted.Syntax is not ForStatementSyntax { Declaration: { } declaration }
+            || declaration.Variables[0].Initializer?.Value is not { } initializer
+            || model.GetConstantValue(initializer) is not { Value: int start and < int.MaxValue }
+        )
+        {
+            return false;
+        }
+        int next = start + 1;
+        bool pastEnd = comparison.OperatorKind == BinaryOperatorKind.LessThan ? next >= limit : next > limit;
+        var update = (counted.AtLoopBottom[0] as IExpressionStatementOperation)?.Operation;
+        return pastEnd
+            && update
+                is IIncrementOrDecrementOperation
+                {
+                    Kind: OperationKind.Increment,
+                    Target: ILocalReferenceOperation incremented
+                }
+            && SymbolEqualityComparer.Default.Equals(incremented.Local, index.Local)
+            && model.AnalyzeDataFlow(counted.Body.Syntax) is { Succeeded: true } bodyFlow
+            && !bodyFlow.WrittenInside.Contains(index.Local, SymbolEqualityComparer.Default);
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)

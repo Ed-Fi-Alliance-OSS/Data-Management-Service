@@ -254,6 +254,132 @@ public class Given_CancellationSource_properties
         select new GuardedAssignment(duration, targetTyped, before, after);
 
     [Test]
+    public Task It_requires_a_single_pass_allocation_to_reach_the_reset([Values] bool hasClock)
+    {
+        var branches =
+            from exit in Gen.OneOf("return;", "throw new Exception();", "")
+            from opposite in Gen.Bool
+            from inverted in Gen.Bool
+            select new
+            {
+                Exit = exit,
+                Opposite = opposite,
+                Inverted = inverted,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(branches, branch =>
+        {
+            var source = Start(hasClock);
+            source.Append("\n        Source? s = null;");
+            string write = $"{{ s = new(); {branch.Exit} }}";
+            var (before, after) = (branch.Opposite, branch.Inverted) switch
+            {
+                (true, true) => ("if (!choose) ", $" else {write}"),
+                (true, false) => ($"if (choose) {write} else ", ""),
+                (false, true) => ($"if (!choose) {{ }} else {write} ", ""),
+                (false, false) => ($"if (choose) {write} ", ""),
+            };
+            var reset = Statement(source, "s?.CancelAfter(1)", before);
+            source.Append(after);
+            string? id =
+                !branch.Opposite && branch.Exit.Length == 0 ? (hasClock ? "EDFI1002" : "EDFI1001") : null;
+            return VerifyAsync(source, (id, Reset, reset));
+        });
+    }
+
+    public enum CounterLoop
+    {
+        Retained,
+        BreakAfterWrite,
+        FreshLocal,
+        InfiniteReset,
+        SinglePass,
+        InvariantGuard,
+        ToggledGuard,
+        NullOnlyReset,
+        ContinueBeforeCommonReset,
+    }
+
+    [Test]
+    public Task It_follows_the_first_pass_allocation_to_the_second_pass_reset(
+        [Values] CounterLoop loop,
+        [Values] bool hasClock
+    )
+    {
+        var guards =
+            from beforeGuard in Gen.Bool
+            from inverted in Gen.Bool
+            from conditions in Gen.OneOf(("i == 0", "i != 0"), ("i is 0", "i is not 0"), ("i < 1", "i >= 1"))
+            from header in Gen.OneOf("i < 2; i++", "i <= 1; i++", "i < count; i++", "i < count; i += 1")
+            select new
+            {
+                BeforeGuard = beforeGuard,
+                Inverted = inverted,
+                First = conditions.Item1,
+                Second = conditions.Item2,
+                Header = header,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(guards, guard =>
+        {
+            var source = Start(hasClock, ", int count");
+            const string Declaration = "Source? s = null;";
+            if (loop != CounterLoop.FreshLocal)
+            {
+                source.Append($"\n        {Declaration}");
+            }
+            string header =
+                loop == CounterLoop.SinglePass
+                    ? (guard.Inverted ? "i <= 0; ++i" : "i < 1; i++")
+                    : guard.Header;
+            source.Append($"\n        for (int i = 0; {header}) {{ ");
+            if (loop == CounterLoop.FreshLocal)
+            {
+                source.Append(Declaration);
+            }
+            string first = guard.First;
+            string second = guard.Second;
+            if (loop is CounterLoop.InvariantGuard or CounterLoop.ToggledGuard)
+            {
+                first = guard.Inverted ? "choose == true" : "choose";
+                second = guard.Inverted ? "choose == false" : "!choose";
+            }
+            string write = loop == CounterLoop.BreakAfterWrite ? "{ s = new(); break; }" : "s = new();";
+            var (before, after) = (guard.BeforeGuard, guard.Inverted) switch
+            {
+                (true, _) => ("", $" if ({first}) {write}"),
+                (false, true) => ($"if ({second}) ", $" else {write}"),
+                (false, false) => ($"if ({first}) {write} else ", ""),
+            };
+            if (loop == CounterLoop.NullOnlyReset)
+            {
+                before += "{ if (s is null) ";
+                after = " }" + after;
+            }
+            if (loop == CounterLoop.ContinueBeforeCommonReset)
+            {
+                before = guard.Inverted
+                    ? $"if ({second}) {{ }} else {{ s = new(); continue; }} "
+                    : $"if ({first}) {{ s = new(); continue; }} ";
+                after = "";
+            }
+            string delay = loop == CounterLoop.InfiniteReset ? "Timeout.Infinite" : "1";
+            var reset = Statement(source, $"s?.CancelAfter({delay})", before);
+            string tail = loop == CounterLoop.ToggledGuard ? " choose = !choose;" : "";
+            source.Append($"{after}{tail} }}");
+            string? id =
+                loop
+                    is CounterLoop.Retained
+                        or CounterLoop.ToggledGuard
+                        or CounterLoop.ContinueBeforeCommonReset
+                || (loop == CounterLoop.InvariantGuard && guard.BeforeGuard)
+                    ? (hasClock ? "EDFI1002" : "EDFI1001")
+                    : null;
+            return VerifyAsync(source, (id, Reset, reset));
+        });
+    }
+
+    [Test]
     public Task It_preserves_reset_detection_when_the_null_guard_contains_unrelated_statements(
         [Values] bool hasClock
     ) => TimingAnalyzerTest.CheckPropertyAsync(_guardedAssignments, scenario =>
@@ -531,7 +657,7 @@ public class Given_CancellationSource_properties
             );
         });
 
-    private static TimingSource Start(bool hasClock)
+    private static TimingSource Start(bool hasClock, string extraParameter = "")
     {
         var source = new TimingSource();
         string parameter = hasClock ? ", TimeProvider clock" : "";
@@ -544,7 +670,7 @@ public class Given_CancellationSource_properties
             using Source = System.Threading.CancellationTokenSource;
             class Worker
             {
-                void Run(bool choose, Func<TimeProvider> getProvider{{parameter}})
+                void Run(bool choose, Func<TimeProvider> getProvider{{extraParameter}}{{parameter}})
                 {
             """
         );

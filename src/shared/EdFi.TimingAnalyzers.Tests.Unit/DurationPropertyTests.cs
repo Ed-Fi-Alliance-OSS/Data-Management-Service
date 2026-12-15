@@ -21,6 +21,36 @@ public class Given_Duration_properties
     }
 
     [Test]
+    public Task It_recognizes_one_unchanged_signed_local_in_integer_duration_overloads(
+        [Values] Operation operation,
+        [Values] bool hasClock
+    )
+    {
+        var scenarios =
+            from type in Gen.OneOf("short", "sbyte", "int")
+            from value in Gen.OneOf(-1, 0, 1)
+            let declaration = $"{type} ms = {value};"
+            from local in Gen.OneOf(
+                new { Code = declaration, Infinite = value == -1 },
+                new { Code = $"{declaration} if (count > 0) ms = 0;", Infinite = false },
+                new { Code = $"{type} original = {value}; {type} ms = original;", Infinite = false }
+            )
+            select local;
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, local =>
+        {
+            var snippet = new Snippet(operation, hasClock);
+            if (operation == Operation.Reset)
+            {
+                snippet.Append("        using var source = new CancellationTokenSource();");
+            }
+            snippet.Append($"        {local.Code}");
+            snippet.Check("ms", infinite: local.Infinite, resetReceiver: "source");
+            return snippet.VerifyAsync();
+        });
+    }
+
+    [Test]
     public Task It_distinguishes_direct_and_unchanged_infinite_values_from_finite_controls(
         [Values] Operation operation,
         [Values] bool hasClock
@@ -291,7 +321,11 @@ public class Given_Duration_properties
 
         public void Append(string text) => _source.Append($"\n{text}");
 
-        public void Check(string duration, bool infinite)
+        public void Check(
+            string duration,
+            bool infinite,
+            string resetReceiver = "new CancellationTokenSource()"
+        )
         {
             var (operation, expression) = _operation switch
             {
@@ -303,7 +337,7 @@ public class Given_Duration_properties
                 ),
                 Operation.Reset => (
                     "CancellationTokenSource.CancelAfter",
-                    $"new CancellationTokenSource().CancelAfter({duration})"
+                    $"{resetReceiver}.CancelAfter({duration})"
                 ),
                 _ => throw new ArgumentOutOfRangeException(),
             };

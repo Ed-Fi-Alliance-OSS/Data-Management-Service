@@ -15,12 +15,14 @@ namespace EdFi.TimingAnalyzers;
 
 internal sealed class ClockScope(
     SemanticModel model,
-    SyntaxNode timer,
+    IOperation timerOperation,
     INamedTypeSymbol containingType,
     INamedTypeSymbol timeProvider,
     CancellationToken cancellationToken
 )
 {
+    private readonly SyntaxNode _timer = timerOperation.Syntax;
+
     public static bool HasClock(OperationAnalysisContext context, INamedTypeSymbol? timeProvider)
     {
         var timer = context.Operation.Syntax;
@@ -35,7 +37,7 @@ internal sealed class ClockScope(
             return false;
         }
 
-        var scope = new ClockScope(model, timer, type, timeProvider, context.CancellationToken);
+        var scope = new ClockScope(model, context.Operation, type, timeProvider, context.CancellationToken);
         return scope.HasClock(enclosing);
     }
 
@@ -88,7 +90,7 @@ internal sealed class ClockScope(
         }
 
         return instanceMethod
-            && !timer
+            && !_timer
                 .Ancestors()
                 .Any(n => n is ConstructorInitializerSyntax or PrimaryConstructorBaseTypeSyntax)
             && HasClockMember(containingType, includeFields: true);
@@ -105,18 +107,21 @@ internal sealed class ClockScope(
         }
 
         // Name lookup excludes shadowed parameters and parameters of unrelated constructors.
-        if (
-            !IsVisible(parameter)
-            || (!IsClock(parameter.Type) && !HasClockMember(parameter.Type, includeFields: false))
-        )
+        if (!IsVisible(parameter))
         {
             return false;
         }
 
-        return parameter.RefKind != RefKind.Out
-            || model
-                .AnalyzeDataFlow(timer)
-                ?.DefinitelyAssignedOnEntry.Contains(parameter, SymbolEqualityComparer.Default) == true;
+        bool available = IsClock(parameter.Type)
+            ? !ParameterNullGuard.ProvesNull(parameter, timerOperation, cancellationToken)
+            : HasClockMember(parameter.Type, includeFields: false);
+        return available
+            && (
+                parameter.RefKind != RefKind.Out
+                || model
+                    .AnalyzeDataFlow(_timer)
+                    ?.DefinitelyAssignedOnEntry.Contains(parameter, SymbolEqualityComparer.Default) == true
+            );
     }
 
     private bool HasCapturedLocal(IMethodSymbol function)
@@ -128,7 +133,7 @@ internal sealed class ClockScope(
         }
 
         // The callback can assign a captured local itself before reaching the timer.
-        if (model.AnalyzeDataFlow(timer)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true)
+        if (model.AnalyzeDataFlow(_timer)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true)
         {
             return true;
         }
@@ -136,7 +141,7 @@ internal sealed class ClockScope(
         if (
             declaration is LocalFunctionStatementSyntax
             && model.GetOperation(declaration, cancellationToken)?.Parent is { } scope
-            && AssignedAtLocalFunctionUses(function, scope) is { } assigned
+            && AssignedAtLocalFunctionUses(function, declaration, scope) is { } assigned
         )
         {
             return assigned.Any(IsClockLocal);
@@ -150,11 +155,15 @@ internal sealed class ClockScope(
             && SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, function.ContainingSymbol)
             && IsClock(local.Type)
             // Lookup also finds locals declared after the function body.
-            && local.DeclaringSyntaxReferences.Any(r => r.Span.Start < timer.SpanStart)
+            && local.DeclaringSyntaxReferences.Any(r => r.Span.Start < _timer.SpanStart)
             && IsVisible(local);
     }
 
-    private HashSet<ISymbol>? AssignedAtLocalFunctionUses(IMethodSymbol function, IOperation scope)
+    private HashSet<ISymbol>? AssignedAtLocalFunctionUses(
+        IMethodSymbol function,
+        SyntaxNode declaration,
+        IOperation scope
+    )
     {
         if (scope is ISwitchCaseOperation { Parent: { } statement })
         {
@@ -162,7 +171,7 @@ internal sealed class ClockScope(
         }
 
         // Calls and method group conversions can precede the declaration. The same clock
-        // must be assigned at every direct use in the containing method.
+        // must be assigned at each use, including uses inside a sibling function.
         HashSet<ISymbol>? assigned = null;
         foreach (var operation in scope.Descendants())
         {
@@ -177,10 +186,8 @@ internal sealed class ClockScope(
             if (
                 target is null
                 || !SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, function)
-                || !SymbolEqualityComparer.Default.Equals(
-                    model.GetEnclosingSymbol(operation.Syntax.SpanStart, cancellationToken),
-                    function.ContainingSymbol
-                )
+                // Recursive uses already require an entry into this function.
+                || declaration.Span.Contains(operation.Syntax.Span)
             )
             {
                 continue;
@@ -211,12 +218,12 @@ internal sealed class ClockScope(
 
     private bool IsVisible(ISymbol symbol) =>
         model
-            .LookupSymbols(timer.SpanStart, name: symbol.Name)
+            .LookupSymbols(_timer.SpanStart, name: symbol.Name)
             .Contains(symbol, SymbolEqualityComparer.Default);
 
     private bool HasClockMember(ITypeSymbol receiver, bool includeFields)
     {
-        foreach (var member in model.LookupSymbols(timer.SpanStart, receiver))
+        foreach (var member in model.LookupSymbols(_timer.SpanStart, receiver))
         {
             if (member.IsStatic || !member.CanBeReferencedByName)
             {

@@ -211,6 +211,19 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
         private bool IsInfinite(IOperation duration, CancellationToken cancellationToken)
         {
             var value = UnwrapIdentityConversions(duration);
+            if (
+                value is IConversionOperation
+                {
+                    IsImplicit: true,
+                    Conversion.IsNumeric: true,
+                    Type.SpecialType: SpecialType.System_Int32,
+                    Operand.Type.SpecialType: SpecialType.System_SByte or SpecialType.System_Int16
+                } toInt
+            )
+            {
+                value = UnwrapIdentityConversions(toInt.Operand);
+            }
+
             bool canFollowMilliseconds = value is not ILocalReferenceOperation;
             if (value is ILocalReferenceOperation { Local.IsConst: false } local)
             {
@@ -219,7 +232,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                 );
             }
 
-            if (value?.ConstantValue is { HasValue: true, Value: -1 })
+            if (IsConstantMinusOne(value))
             {
                 return true;
             }
@@ -270,8 +283,11 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
             // Follow at most one local, either the TimeSpan or its millisecond argument.
             return canFollowMilliseconds
                 && UnwrapIdentityConversions(milliseconds) is ILocalReferenceOperation reference
-                && TimerProviderAnalysis.UnchangedValue(reference, cancellationToken)?.ConstantValue
-                    is { HasValue: true, Value: -1 or -1L or -1d or -1f or (short)-1 or (sbyte)-1 };
+                && IsConstantMinusOne(TimerProviderAnalysis.UnchangedValue(reference, cancellationToken));
         }
+
+        private static bool IsConstantMinusOne(IOperation? value) =>
+            value?.ConstantValue
+                is { HasValue: true, Value: -1 or -1L or -1d or -1f or (short)-1 or (sbyte)-1 };
     }
 }
