@@ -101,6 +101,84 @@ public class Given_TimerProvider_properties
             => new FakeTimeProvider().CreateTimer(callback, state, dueTime, period);
         """;
 
+    [Test]
+    public Task It_checks_captured_providers_assigned_before_or_after_a_local_function()
+    {
+        var scenarios =
+            from milliseconds in Gen.Int[0, 1000]
+            from named in Gen.Bool
+            from asTimeSpan in Gen.Bool
+            select new
+            {
+                Milliseconds = milliseconds,
+                Named = named,
+                AsTimeSpan = asTimeSpan,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, async scenario =>
+        {
+            var source = Start();
+            List<(string? Id, string Operation, TextSpan Span)> expected = [];
+            source.Append(
+                $$"""
+                class TimestampClock : TimeProvider { public override long GetTimestamp() => 42; }
+                class HiddenClock : TimeProvider { public new {{FakeTimer}} }
+                class ControlledClock : TimeProvider { public override {{FakeTimer}} }
+                class Worker
+                {
+                    void Replace(ref TimeProvider clock) => clock = new FakeTimeProvider();
+                """
+            );
+            string delay = $"TimeSpan.FromMilliseconds({scenario.Milliseconds})";
+            string arguments = scenario.Named ? $"timeProvider: clock, delay: {delay}" : $"{delay}, clock";
+            string reset = scenario.AsTimeSpan ? delay : scenario.Milliseconds.ToString();
+
+            Pair("SystemClock", "TimeProvider.System", true);
+            Pair("Timestamp", "new TimestampClock()", true);
+            Pair("Hidden", "new HiddenClock()", true);
+            Pair("Override", "new ControlledClock()", false);
+            Pair("Fake", "new FakeTimeProvider()", false);
+            Pair("Unknown", "supplied", false);
+            Pair("Changed", "TimeProvider.System", false, " clock = supplied;");
+            Pair("Escaped", "TimeProvider.System", false, " Replace(ref clock);");
+            source.Append("\n}");
+            await source.VerifyAsync("Worker.Tests.Unit", expected.ToArray());
+            await source.VerifyAsync("Worker");
+
+            void Pair(string name, string value, bool real, string update = "")
+            {
+                string? id = real ? "EDFI1001" : null;
+                string assignment = $"clock = {value};{update}";
+                foreach (bool before in new[] { true, false })
+                {
+                    source.Append(
+                        $$"""
+
+                            void {{name}}{{(before ? "Before" : "After")}}(TimeProvider supplied)
+                            {
+                                TimeProvider clock;
+                                {{(before ? assignment : "")}}
+                                void Wait()
+                                {
+                        """
+                    );
+                    source.Append("\n            _ = ");
+                    var wait = source.Append($"Task.Delay({arguments})");
+                    source.Append(";\n            using var deadline = ");
+                    var creation = source.Append($"new CancellationTokenSource({arguments})");
+                    source.Append(";\n            ");
+                    var renewal = source.Append($"deadline.CancelAfter({reset})");
+                    source.Append(
+                        $";\n        }}\n        {(before ? "" : assignment)}\n        Wait();\n    }}"
+                    );
+                    expected.Add((id, "Task.Delay", wait));
+                    expected.Add((id, "CancellationTokenSource", creation));
+                    expected.Add((id, "CancellationTokenSource.CancelAfter", renewal));
+                }
+            }
+        });
+    }
+
     [TestCase("null", true)]
     [TestCase("default(TimeProvider)", true)]
     [TestCase("new FakeTimeProvider()", false)]

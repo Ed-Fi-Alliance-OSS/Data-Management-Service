@@ -66,22 +66,38 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         value is IPropertyReferenceOperation property
         && SymbolEqualityComparer.Default.Equals(property.Property, _system);
 
+    private static IOperation UnwrapConversions(IOperation value)
+    {
+        while (
+            value is IConversionOperation conversion
+            && (
+                conversion.Conversion.IsIdentity
+                || conversion.Conversion is { IsReference: true, IsImplicit: true }
+                // Roslyn wraps target-typed new() in a separate implicit conversion.
+                || conversion is { IsImplicit: true, OperatorMethod: null, Operand: IObjectCreationOperation }
+            )
+        )
+        {
+            value = conversion.Operand;
+        }
+        return value;
+    }
+
     private IOperation Resolve(IOperation value, CancellationToken cancellationToken)
     {
         while (true)
         {
+            value = UnwrapConversions(value);
             switch (value)
             {
-                case IConversionOperation conversion
-                    when conversion.Conversion.IsIdentity
-                        || conversion.Conversion is { IsReference: true, IsImplicit: true }
-                        // Roslyn wraps target-typed new() in a separate implicit conversion.
-                        || conversion
-                            is { IsImplicit: true, OperatorMethod: null, Operand: IObjectCreationOperation }:
-                    value = conversion.Operand;
-                    break;
                 case ILocalReferenceOperation local
                     when UnchangedValue(local, cancellationToken) is { } assigned:
+                    // A later assignment must resolve directly so alias chains always lead backwards.
+                    if (assigned.Syntax.Span.End > local.Syntax.SpanStart)
+                    {
+                        var direct = UnwrapConversions(assigned);
+                        return direct is IObjectCreationOperation || IsSystem(direct) ? direct : local;
+                    }
                     value = assigned;
                     break;
                 case ICoalesceOperation coalesce:
@@ -101,8 +117,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
 
     internal static IOperation? UnchangedValue(
         ILocalReferenceOperation reference,
-        CancellationToken cancellationToken,
-        bool allowLaterAssignment = false
+        CancellationToken cancellationToken
     )
     {
         var local = reference.Local;
@@ -126,12 +141,11 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                 return null;
             }
 
-            // A local function can precede the sole assignment to a captured duration.
-            // C# requires assignment before the call. Provider aliases must always lead backwards.
+            // A local function can precede the sole assignment to a captured local.
+            // C# requires assignment before the call.
             int searchEnd = reference.Syntax.SpanStart;
             if (
-                allowLaterAssignment
-                && reference.Syntax.FirstAncestorOrSelf<LocalFunctionStatementSyntax>() is { } function
+                reference.Syntax.FirstAncestorOrSelf<LocalFunctionStatementSyntax>() is { } function
                 && block.Syntax.Span.Contains(function.Span)
             )
             {

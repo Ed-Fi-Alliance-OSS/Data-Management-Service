@@ -19,19 +19,27 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, ambiguous origins and ref escapes |
-| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 13 | 325 | Explicit and target-typed construction, inherited, hidden and overridden timers, aliases and nullable system fallbacks |
+| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 14 | 350 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable system fallbacks |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 16 | 400 | Finite and infinite values across all four APIs, grouped declarations, writes and assignment on either side of a local function declaration |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 60 cases and 1,500 samples. The category includes the harness for a total
-of **63 cases and 1,550 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 61 cases and 1,525 samples. The category includes the harness for a total
+of **64 cases and 1,575 samples**. One sample can exercise multiple operations and projects.
 
 The two-pass `CancelAfter` property checks the same reset with `source ??= new()`, a braced or
 unbraced `if (source is null)` assignment, and nested blocks. It also checks that a reachable
 `continue` can carry the source into the next pass, while an unconditional `break` prevents it.
 Each sample exercises both reset overloads and verifies the exact warning spans.
+
+The captured provider property moves a single assignment across a local function declaration.
+Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
+providers that inherit the system timer must produce EDFI1001 at the same operations in both
+versions — `Task.Delay`, timed `CancellationTokenSource` construction and a finite `CancelAfter`.
+Fake timers, timer overrides, unknown providers, reassignments and ref escapes stay silent.
+The deterministic regression also checks that a later assignment from another local stays
+unresolved. Provider aliases are followed only toward earlier assignments.
 
 Each evaluation and shrink attempt builds fresh source. The tests derive expectations from the
 scenario and record each operation's exact span as [TimingSource](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingSource.cs)
@@ -41,7 +49,8 @@ ID, default enablement, warning severity, source tree, span and message. Only
 
 ## Discovery and execution time
 
-The final runs used revision `15aa04c20d660fc64c5a3a3c5c6a3ac554537fa1` and .NET SDK 10.0.102.
+The original measurements used .NET SDK 10.0.102. The final run at
+`15aa04c20d660fc64c5a3a3c5c6a3ac554537fa1` predates the additional loop and captured provider coverage.
 With the analyzer restored, rebuild once and time each run separately. The `real` column includes
 test runner startup. The VSTest column shows the duration printed by `dotnet test`.
 
@@ -69,7 +78,9 @@ runs this project without a category filter.
 
 ## Mutation checks and replay
 
-Use the same revision and CsCheck version as the final runs. Start from a clean analyzer directory.
+The four mutations below refer to revision `15aa04c20` and CsCheck 5.0.1. Use that revision to
+replay them, since the captured provider fix removed the `allowLaterAssignment` parameter.
+Start from a clean analyzer directory.
 Apply one edit below and rerun the category with the build enabled. Check the failing assertion,
 project and printed source. Replay the selected case with the edit in place, restore the file even
 if the experiment fails, then repeat the same seed and filter. Verify `git diff HEAD -- src/shared`
@@ -112,6 +123,18 @@ All additional seeds also passed on the restored analyzer.
 Keep the generator revision, CsCheck version, NUnit parameters and failure output with the seed.
 For a real defect, add a deterministic NUnit regression using the reduced C# example. These four
 failures required deliberate edits. No new defect appeared with the original analyzer.
+
+## Captured provider regression
+
+With the new property and the analyzer from `9ded1883b`, CsCheck seed `4GY_iLA0dMb4` produced
+9 of 18 expected warnings. All nine missing warnings came from assignments after the local
+function declaration. Replay shrank the example from a positional 28 ms delay to a named 17 ms
+delay (seed `1JrfXd1sTFd1`). Both seeds passed after the fix.
+
+```bash
+CsCheck_Seed=1JrfXd1sTFd1 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_checks_captured_providers_assigned_before_or_after_a_local_function'
+```
 
 ## Service builds
 

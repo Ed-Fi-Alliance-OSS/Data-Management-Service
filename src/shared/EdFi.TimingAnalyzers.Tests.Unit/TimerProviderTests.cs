@@ -160,7 +160,7 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
-    public async Task It_follows_only_prior_unconditional_provider_assignments_without_other_writes()
+    public async Task It_follows_unconditional_provider_assignments_without_other_writes()
     {
         const string Source = """
             class RealClock(Action replace) : TimeProvider
@@ -203,6 +203,12 @@ public class Given_an_explicit_timer_provider
                     Task Wait() => Task.Delay(delay, later);
                     later = TimeProvider.System;
                     _ = Wait();
+
+                    // Only a direct value can be followed forward. Alias chains must lead backwards.
+                    TimeProvider indirect;
+                    Task WaitIndirect() => Task.Delay(delay, indirect);
+                    indirect = original;
+                    _ = WaitIndirect();
                 }
             }
             """;
@@ -210,7 +216,8 @@ public class Given_an_explicit_timer_provider
         await VerifyAsync(
             Source,
             ("Task.Delay", "Task.Delay(delay, alias)"),
-            ("Task.Delay", "Task.Delay(delay, unchanged)")
+            ("Task.Delay", "Task.Delay(delay, unchanged)"),
+            ("Task.Delay", "Task.Delay(delay, later)")
         );
     }
 
