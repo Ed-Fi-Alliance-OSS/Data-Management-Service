@@ -9,9 +9,10 @@
 # packages, so the workflows hold no signing job, attestation companion package, signing secret,
 # or signing environment. What remains is declarative CI wiring that no invoked-script test can
 # reach: which jobs publication waits for, which runs may publish, where the Azure publishing
-# token goes, how the SQL Server publication hold gates the callers, and that SBOM and
-# provenance attachment stays tied to its input. Following DmsPullRequestMssqlWorkflow.Tests.ps1,
-# no YAML parser is assumed: assertions run over the raw workflow text.
+# token goes, that the SQL Server callers run each job exactly when the PostgreSQL callers do, and
+# that SBOM and provenance attachment stays tied to its input. Following
+# DmsPullRequestMssqlWorkflow.Tests.ps1, no YAML parser is assumed: assertions run over the raw
+# workflow text.
 
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The publication stubs replace dotnet as a global function that the extracted workflow script resolves; global variables carry the model feed between them and are removed in AfterEach.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester stubs intentionally keep production-compatible signatures.')]
@@ -181,7 +182,7 @@ Describe "template build workflows publish without signing (<WorkflowFile>)" -Fo
     }
 }
 
-Describe "no template workflow references the removed signing configuration" {
+Describe "no template workflow references the removed signing or publication-gating configuration" {
     It "leaves <WorkflowFile> free of signing secrets, variables, environments, and jobs" -ForEach @(
         @{ WorkflowFile = "build-minimal-template.yml" }
         @{ WorkflowFile = "build-populated-template.yml" }
@@ -192,6 +193,57 @@ Describe "no template workflow references the removed signing configuration" {
     ) {
         $path = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../.github/workflows/$WorkflowFile"))
         (Get-Content -LiteralPath $path -Raw) | Should -Not -Match $script:removedSigningTerms
+    }
+
+    It "reads no repository variable in <WorkflowFile> but the feed URL, so none can gate publication" -ForEach @(
+        @{ WorkflowFile = "build-minimal-template.yml"; Variables = "AZURE_ARTIFACTS_FEED_URL" }
+        @{ WorkflowFile = "build-populated-template.yml"; Variables = "AZURE_ARTIFACTS_FEED_URL" }
+        @{ WorkflowFile = "EdFi.Api.Minimal.Template.MsSql.yml"; Variables = "" }
+        @{ WorkflowFile = "EdFi.Api.Minimal.Template.PostgreSQL.yml"; Variables = "" }
+        @{ WorkflowFile = "EdFi.Api.Populated.Template.MsSql.yml"; Variables = "" }
+        @{ WorkflowFile = "EdFi.Api.Populated.Template.PostgreSQL.yml"; Variables = "" }
+    ) {
+        $path = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../.github/workflows/$WorkflowFile"))
+        $names = @([regex]::Matches((Get-Content -LiteralPath $path -Raw), '\bvars\.([A-Za-z0-9_]+)') |
+                ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        ($names -join ",") | Should -BeExactly $Variables
+    }
+}
+
+Describe "SQL Server template callers run each job exactly when the PostgreSQL caller does (<MssqlFile>)" -ForEach @(
+    @{ MssqlFile = "EdFi.Api.Minimal.Template.MsSql.yml"; PostgresqlFile = "EdFi.Api.Minimal.Template.PostgreSQL.yml" }
+    @{ MssqlFile = "EdFi.Api.Populated.Template.MsSql.yml"; PostgresqlFile = "EdFi.Api.Populated.Template.PostgreSQL.yml" }
+) {
+    # The engines publish from the same events, so only engine values such as package names,
+    # provenance files, paths filters and database_engine may differ between the callers.
+    BeforeAll {
+        function script:Read-CallerWorkflow([string]$FileName) {
+            (Get-Content -LiteralPath ([System.IO.Path]::GetFullPath(
+                        (Join-Path $PSScriptRoot "../../../.github/workflows/$FileName"))) -Raw) -replace "`r`n", "`n"
+        }
+
+        function script:Get-CallerJobId([string]$Content) {
+            $jobs = $Content.Substring($Content.IndexOf("`njobs:`n"))
+            @([regex]::Matches($jobs, '(?m)^  ([a-z0-9_-]+):$') | ForEach-Object { $_.Groups[1].Value })
+        }
+
+        $script:mssqlContent = Read-CallerWorkflow $MssqlFile
+        $script:postgresqlContent = Read-CallerWorkflow $PostgresqlFile
+        $script:postgresqlJobs = Get-CallerJobId $script:postgresqlContent
+    }
+
+    It "defines exactly the jobs of <PostgresqlFile>, in its order" {
+        $script:postgresqlJobs | Should -Not -BeNullOrEmpty
+        (Get-CallerJobId $script:mssqlContent) -join "," | Should -BeExactly ($script:postgresqlJobs -join ",")
+    }
+
+    It "gives each job the if: of the same job in <PostgresqlFile>" {
+        foreach ($id in $script:postgresqlJobs) {
+            $expected = [regex]::Match((Get-WorkflowJobBlock -Content $script:postgresqlContent -JobName $id), '(?m)^    if:.*$').Value
+            $expected | Should -Not -BeNullOrEmpty -Because "every job of $PostgresqlFile states when it runs"
+            [regex]::Match((Get-WorkflowJobBlock -Content $script:mssqlContent -JobName $id), '(?m)^    if:.*$').Value |
+                Should -BeExactly $expected -Because "$id of $MssqlFile must run exactly when $id of $PostgresqlFile does"
+        }
     }
 }
 
@@ -336,10 +388,8 @@ Describe "template caller workflows publish without signing (<CallerFile>)" -For
         }
     }
 
-
-    It "disables release attachments only for the MSSQL verification call and passes no signing secret" {
-        $mssql = $CallerFile -like "*.MsSql.yml"
-        $script:buildCall.Contains("      attest_and_attach_release_assets: false") | Should -Be $mssql
+    It "leaves release attachments to the reusable workflow's default and passes no signing secret" {
+        $script:buildCall | Should -Not -Match 'attest_and_attach_release_assets:'
         $script:publishCall | Should -Not -Match 'attest_and_attach_release_assets:'
         $script:callerContent | Should -Not -Match $script:removedSigningTerms
     }
@@ -363,7 +413,6 @@ Describe "template caller workflows publish without signing (<CallerFile>)" -For
         $script:callerContent | Should -Not -Match 'AZURE_ARTIFACTS_USER_NAME' -Because "only the release promotion reads the feed user name"
     }
 
-
     It "runs exactly the <Expected> call for <Case>" -ForEach @(
         @{ Case = "a pull request"; Expected = "build"; Run = @{ "github.event_name" = "pull_request"; "github.ref" = "refs/pull/1185/merge"; "github.ref_type" = "branch" } }
         @{ Case = "a pull request whose ref reads as main"; Expected = "build"; Run = @{ "github.event_name" = "pull_request"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch" } }
@@ -371,44 +420,16 @@ Describe "template caller workflows publish without signing (<CallerFile>)" -For
         @{ Case = "a manual run on a branch whose ref reads as a version tag"; Expected = "build"; Run = @{ "github.event_name" = "workflow_dispatch"; "github.ref" = "refs/tags/v8.1.0"; "github.ref_type" = "branch"; "inputs.publish_package" = $true } }
         @{ Case = "a manual run on main with publishing off"; Expected = "build"; Run = @{ "github.event_name" = "workflow_dispatch"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch"; "inputs.publish_package" = $false } }
         @{ Case = "a manual run on main asking to publish"; Expected = "publish"; Run = @{ "github.event_name" = "workflow_dispatch"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch"; "inputs.publish_package" = $true } }
+        @{ Case = "a manual run on a version tag asking to publish"; Expected = "publish"; Run = @{ "github.event_name" = "workflow_dispatch"; "github.ref" = "refs/tags/v8.1.0"; "github.ref_type" = "tag"; "inputs.publish_package" = $true } }
         @{ Case = "a push to main"; Expected = "publish"; Run = @{ "github.event_name" = "push"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch" } }
         @{ Case = "a version tag push"; Expected = "publish"; Run = @{ "github.event_name" = "push"; "github.ref" = "refs/tags/v8.1.0"; "github.ref_type" = "tag" } }
     ) {
         $Run["github.event.pull_request.head.repo.fork"] = $(if ($Run["github.event_name"] -eq "pull_request") { $false } else { $null })
         $Run["github.event.pull_request.draft"] = $(if ($Run["github.event_name"] -eq "pull_request") { $false } else { $null })
         $Run["github.repository_owner"] = "Ed-Fi-Alliance-OSS"
-        $Run["vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED"] = 'true'
 
         Test-CallerCondition -Expression (Get-CallerCondition $script:buildCall) -Run $Run | Should -Be ($Expected -eq "build")
         Test-CallerCondition -Expression (Get-CallerCondition $script:publishCall) -Run $Run | Should -Be ($Expected -eq "publish")
-    }
-
-    It "runs the <Expected> call for <Case> during the MSSQL cutover" -ForEach @(
-        @{ Case = "main before cutover"; EventName = "push"; IsTag = $false; Enabled = ""; Expected = "build" }
-        @{ Case = "a tag before cutover"; EventName = "push"; IsTag = $true; Enabled = ""; Expected = "build" }
-        @{ Case = "main with the hold set to false"; EventName = "push"; IsTag = $false; Enabled = "false"; Expected = "build" }
-        @{ Case = "a manual publication request before cutover"; EventName = "workflow_dispatch"; IsTag = $false; Enabled = ""; Expected = "blocked" }
-        @{ Case = "a manual tag publication request before cutover"; EventName = "workflow_dispatch"; IsTag = $true; Enabled = ""; Expected = "blocked" }
-        @{ Case = "a manual tag publication request after cutover"; EventName = "workflow_dispatch"; IsTag = $true; Enabled = "true"; Expected = "publish" }
-        @{ Case = "main after cutover"; EventName = "push"; IsTag = $false; Enabled = "true"; Expected = "publish" }
-        @{ Case = "a tag push after cutover"; EventName = "push"; IsTag = $true; Enabled = "true"; Expected = "publish" }
-    ) -Skip:($CallerFile -notlike "*.MsSql.yml") {
-        $run = @{
-            "github.event_name" = $EventName
-            "github.event.pull_request.head.repo.fork" = $null
-            "github.event.pull_request.draft" = $null
-            "github.repository_owner" = "Ed-Fi-Alliance-OSS"
-            "github.ref" = $(if ($IsTag) { "refs/tags/v8.2.0" } else { "refs/heads/main" })
-            "github.ref_type" = $(if ($IsTag) { "tag" } else { "branch" })
-            "inputs.publish_package" = $true
-            "vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED" = $Enabled
-        }
-        Test-CallerCondition -Expression (Get-CallerCondition $script:buildCall) -Run $run | Should -Be ($Expected -eq "build")
-        Test-CallerCondition -Expression (Get-CallerCondition $script:publishCall) -Run $run | Should -Be ($Expected -eq "publish")
-        $blockedJob = Get-WorkflowJobBlock -Content $script:callerContent -JobName "publication-blocked"
-        Test-CallerCondition -Expression (Get-CallerCondition $blockedJob) -Run $run | Should -Be ($Expected -eq "blocked")
-        $blockedJob | Should -Match '(?m)^\s+exit 1$'
-        $blockedJob | Should -Match 'requires MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true\.'
     }
 
     It "runs neither call for <Case>" -ForEach @(

@@ -326,15 +326,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
-          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
         run: |
-          # A hold is released only by the variables the manifest names, so they are passed as read.
           $parameters = @{
-            Tag                 = $env:RELEASE_REF
-            SourceRoot          = '.'
-            RepositoryVariables = @{
-              MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED
-            }
+            Tag        = $env:RELEASE_REF
+            SourceRoot = '.'
           }
           # Without a variable, the script checks its own default image or feed. The promotion above
           # reads the feed variable and the image variable, so the check must read the same ones.

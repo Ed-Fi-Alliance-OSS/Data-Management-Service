@@ -20,10 +20,7 @@
         Asset:    every release asset the manifest lists is attached to the GitHub Release and
                   uploaded. An attached asset the manifest does not list is a warning row, not a
                   failure.
-        Feed:     every package is in the
-                  feed's Local view at its expected version. A package whose publication is held
-                  under RepositoryVariables is expected too, as the flip promotes it anyway; its
-                  failed rows name the hold.
+        Feed:     every package is in the feed's Local view at its expected version.
 
         The script prints one line per check, opening with PASS or FAIL, appends a markdown
         checklist to GITHUB_STEP_SUMMARY when that is set, and exits 1 when any check failed. It
@@ -43,9 +40,6 @@
         The feed's NuGet v3 service index. The feed is read anonymously. Default: Invoke-ReleaseReadiness's.
     .PARAMETER DmsImage
         The DMS image repository. Default: the release manifest's.
-    .PARAMETER RepositoryVariables
-        Repository variable names and values. A package whose publication hold lists a variable
-        that is not 'true' here, in any case, is held, and its failed rows say so.
     .PARAMETER InvokeGitHubApi
         Seam for tests: param($Path) returns the parsed GitHub REST response.
     .PARAMETER InspectImage
@@ -78,9 +72,6 @@ param(
 
     [string]
     $DmsImage,
-
-    [hashtable]
-    $RepositoryVariables = @{},
 
     [scriptblock]
     $InvokeGitHubApi,
@@ -116,7 +107,7 @@ foreach ($name in 'Repository', 'ServiceIndexUrl', 'DmsImage', 'InvokeGitHubApi'
 # Each is printed as the check emits it, so a later check that stalls leaves the earlier results in
 # the log; every row is kept for the summary and the exit code.
 $rows = [System.Collections.Generic.List[object]]::new()
-Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -RepositoryVariables $RepositoryVariables @optional | ForEach-Object {
+Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot @optional | ForEach-Object {
     $rows.Add($_)
     Write-Output ('{0} {1} {2}: expected {3}; actual {4}' -f $(if ($_.Passed) { 'PASS' } else { 'FAIL' }), $_.Category, $_.Item, $_.Expected, $_.Actual)
 }

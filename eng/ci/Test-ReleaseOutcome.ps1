@@ -17,10 +17,8 @@
                 resolve to the digest of the pre-release image dms-pre-X.Y.Z or cs-pre-X.Y.Z
                 they were promoted from. When a newer full release is published on the line, X.Y
                 belongs to it: its row passes, names that release and reads nothing.
-        Feed:   every package is in the
-                feed's Release view at its expected version. A package whose publication is held
-                under RepositoryVariables is expected too, exactly as Test-ReleaseReadiness.ps1
-                expects it; its failed rows name the hold.
+        Feed:   every package is in the feed's Release view at its expected version, the same
+                packages Test-ReleaseReadiness.ps1 expects.
 
         The script prints one line per check, opening with PASS or FAIL, appends a markdown
         checklist to GITHUB_STEP_SUMMARY when that is set, and exits 1 when any check failed. It
@@ -33,9 +31,6 @@
         The feed's NuGet v3 service index. The feed is read anonymously. Default: Invoke-ReleaseOutcome's.
     .PARAMETER DmsImage
         The DMS image repository. Default: the release manifest's.
-    .PARAMETER RepositoryVariables
-        Repository variable names and values. A package whose publication hold lists a variable
-        that is not 'true' here, in any case, is held, and its failed rows say so.
     .PARAMETER InspectImage
         Seam for tests: param($Reference) returns an image's top-level digest or $null.
     .PARAMETER TestPackageInView
@@ -61,9 +56,6 @@ param(
 
     [string]
     $DmsImage,
-
-    [hashtable]
-    $RepositoryVariables = @{},
 
     [scriptblock]
     $InspectImage,
@@ -97,7 +89,7 @@ foreach ($name in 'ServiceIndexUrl', 'DmsImage', 'InspectImage', 'TestPackageInV
 # One line per row, opening with its verdict, so no value from a registry or the feed ever starts a
 # line of the log, and printed as each row comes, as in Test-ReleaseReadiness.ps1.
 $rows = [System.Collections.Generic.List[object]]::new()
-Invoke-ReleaseOutcome -Tag $Tag -SourceRoot $SourceRoot -RepositoryVariables $RepositoryVariables @optional | ForEach-Object {
+Invoke-ReleaseOutcome -Tag $Tag -SourceRoot $SourceRoot @optional | ForEach-Object {
     $rows.Add($_)
     Write-Output ('{0} {1} {2}: expected {3}; actual {4}' -f $(if ($_.Passed) { 'PASS' } else { 'FAIL' }), $_.Category, $_.Item, $_.Expected, $_.Actual)
 }

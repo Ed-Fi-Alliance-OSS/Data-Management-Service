@@ -14,17 +14,12 @@
 # This module holds data and the derivation of each package's expected version from the release
 # source, plus Invoke-ReleasePackagePromotion, the release's one promotion function, which writes to
 # the feed. Nothing else here calls a network service, and nothing reads a repository variable: a
-# caller that needs to know whether a package is on hold, or whether a builder ran, answers that
-# itself.
+# caller that needs to know whether a builder ran answers that itself.
 
 $ErrorActionPreference = 'Stop'
 
 # No -Force, for the reason package-helpers.psm1 gives.
 Import-Module (Join-Path $PSScriptRoot '../../package-helpers.psm1')
-
-# Repository variable that holds the first publication of the SQL Server templates. It must be
-# 'true' before a tag push publishes them and attaches their SBOM and provenance assets.
-$script:MssqlTemplateHold = @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED')
 
 # Where each package's own version is declared, relative to the root of the release source. These
 # are the paths the release promotion steps read, so the manifest derives the version the release
@@ -39,7 +34,7 @@ $script:VersionSources = @{
 
 function Get-PackageEntry {
     # One package of the release. Every entry carries the same properties so a caller never has to
-    # test for one: a package without an SBOM or a hold carries $null or an empty value.
+    # test for one: a package without an SBOM carries $null.
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -48,8 +43,7 @@ function Get-PackageEntry {
         [Parameter(Mandatory)] [string] $Producer,
         [string] $Sbom,
         [string] $Provenance,
-        [string] $DataStandardVersion,
-        [string[]] $PublicationHold = @()
+        [string] $DataStandardVersion
     )
 
     [pscustomobject][ordered]@{
@@ -59,7 +53,6 @@ function Get-PackageEntry {
         Sbom                = if ($Sbom) { $Sbom } else { $null }
         Provenance          = if ($Provenance) { $Provenance } else { $null }
         DataStandardVersion = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
-        PublicationHold     = [string[]] @($PublicationHold | Where-Object { $_ })
     }
 }
 
@@ -73,9 +66,7 @@ function Get-ReleaseManifest {
         Packages: every NuGet package of the release. Each has Name; Kind (ReleaseVersion,
         SecurityMetadataTools, Contract, Template or Sdk); Producer, the workflow file that builds
         and publishes it; Sbom and Provenance, the names of its release assets, or $null when it
-        has none; DataStandardVersion; and PublicationHold, the names of the
-        repository variables that must all be 'true' before the package is first published, empty
-        for a package that is never held.
+        has none; and DataStandardVersion.
 
         Images: the container images. Each has Name, Repository and PrereleasePrefix, the tag
         prefix of the pre-release image that promotion retags.
@@ -86,8 +77,8 @@ function Get-ReleaseManifest {
 
         ExtraAssets: release assets that belong to no package.
 
-        The asset names are those of the v8.1.0 release with every publication switch on. The
-        entries are created afresh on every call, so a caller cannot change another caller's copy.
+        The asset names are those of the v8.1.0 release. The entries are created afresh on every
+        call, so a caller cannot change another caller's copy.
     .PARAMETER DmsImageRepository
         The repository of the DMS image. on-release.yml reads it from vars.IMAGE_NAME, so a caller
         that runs under a different name passes it here.
@@ -139,20 +130,18 @@ function Get-ReleaseManifest {
         }
     }
 
-    # SQL Server templates are held until the publication variable is 'true'.
+    # Built by the template workflows on the push of the v tag, one package per Data Standard version.
     $templates = @(
-        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Mssql = $false; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Mssql = $true; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Mssql = $false; Provenance = @{ '5.2.0' = 'populated.template.intoto.jsonl'; '6.1.0' = 'populated.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Mssql = $true; Provenance = @{ '5.2.0' = 'populated.template.mssql.intoto.jsonl'; '6.1.0' = 'populated.template.mssql.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'populated.template.intoto.jsonl'; '6.1.0' = 'populated.template.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Provenance = @{ '5.2.0' = 'populated.template.mssql.intoto.jsonl'; '6.1.0' = 'populated.template.mssql.6.1.0.intoto.jsonl' } }
     )
     foreach ($template in $templates) {
-        $isMssql = $template.Mssql
         foreach ($standard in '5.2.0', '6.1.0') {
             $name = "$($template.Base).$standard"
             $packages.Add((Get-PackageEntry -Name $name -Kind Template -Producer $template.Workflow `
-                    -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -DataStandardVersion $standard `
-                    -PublicationHold $(if ($isMssql) { $script:MssqlTemplateHold } else { @() })))
+                    -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -DataStandardVersion $standard))
         }
     }
 

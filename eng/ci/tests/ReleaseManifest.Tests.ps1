@@ -49,6 +49,7 @@ BeforeAll {
     # No -Force, for the reason package-helpers.psm1 gives.
     Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1') -ErrorAction Stop
     Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
+    Import-Module (Join-Path $PSScriptRoot 'WorkflowExpression.psm1') -ErrorAction Stop
 
     function Read-Workflow {
         param([Parameter(Mandatory)] [string] $Name)
@@ -351,36 +352,17 @@ Describe 'Get-ReleaseManifest' {
         }
     }
 
-    Context 'the first-publication hold' {
+    Context 'package entries' {
         It 'gives every package entry exactly the documented properties' {
             foreach ($entry in $script:manifest.Packages) {
                 ($entry.PSObject.Properties.Name -join ',') |
-                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion,PublicationHold'
+                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion'
             }
         }
 
         It 'has no companion property on any package entry' {
             foreach ($entry in $script:manifest.Packages) {
                 @($entry.PSObject.Properties.Name | Where-Object { $_ -like '*Companion*' }) | Should -HaveCount 0 -Because "$($entry.Name) has no companion package"
-            }
-        }
-
-        It 'holds exactly the SQL Server templates, and so exactly their assets, behind MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED alone' {
-            $held = @($script:manifest.Packages | Where-Object { @($_.PublicationHold).Count -gt 0 })
-            $sqlServerTemplates = @($script:manifest.Packages | Where-Object Name -like '*.Template.MsSql.*' | ForEach-Object Name)
-            $sqlServerTemplates | Should -Not -BeNullOrEmpty
-            @($held.Name | Sort-Object) | Should -Be @($sqlServerTemplates | Sort-Object)
-            foreach ($entry in $held) {
-                @($entry.PublicationHold) | Should -Be @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED')
-            }
-            $heldAssets = @($held | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ })
-            $heldAssets | Should -Not -BeNullOrEmpty
-            $heldAssets | Should -HaveCount (2 * $held.Count)
-        }
-
-        It 'gives every other package an empty hold' {
-            foreach ($entry in $script:manifest.Packages | Where-Object { $_.Name -notlike '*.Template.MsSql.*' }) {
-                @($entry.PublicationHold) | Should -HaveCount 0
             }
         }
     }
@@ -846,13 +828,25 @@ jobs: {}
             $value | Should -Match "^(true|\`$\{\{ github\.event_name != 'workflow_dispatch' \|\| .+ \}\})$" -Because "$Workflow must publish on the push of the release tag"
         }
 
-        It 'holds the packages of <Workflow> behind exactly the variables its publishing job requires' -ForEach $script:producers {
+        It 'publishes the packages of <Workflow> on the push of the release tag whatever the repository variables say' -ForEach $script:producers {
+            # The manifest expects every package it lists on the feed once the release tag is pushed,
+            # so no repository variable may decide whether the publishing job runs or what it does.
             $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
             $publishing | Should -HaveCount 1
-            $condition = [regex]::Match($publishing[0], '(?m)^    if:[ \t]*(.+)$').Groups[1].Value
-            $required = @([regex]::Matches($condition, "\bvars\.([A-Z0-9_]+) == 'true'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-            foreach ($package in $script:manifest.Packages | Where-Object Producer -ceq $Workflow) {
-                @($package.PublicationHold | Sort-Object) | Should -Be $required -Because "$($package.Name) is held by the variables $Workflow publishes it behind"
+            $publishing[0] | Should -Not -Match '\bvars\.' -Because "no repository variable may hold back the packages of $Workflow"
+            $condition = Get-WorkflowJobCondition $publishing[0]
+            if ($condition) {
+                # A run supplies no repository variable, so a condition that reads one throws.
+                $tagPush = @{
+                    'github.event_name'       = 'push'
+                    'github.ref'              = 'refs/tags/v8.1.0'
+                    'github.ref_type'         = 'tag'
+                    'github.repository_owner' = 'Ed-Fi-Alliance-OSS'
+                }
+                Test-WorkflowExpression -Expression $condition -Run $tagPush | Should -BeTrue -Because "$Workflow must publish on the push of the release tag"
+            }
+            else {
+                $publishing[0] | Should -Not -Match '(?m)^    if:' -Because "a condition of $Workflow's publishing job must be one this test can evaluate"
             }
         }
 

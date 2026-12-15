@@ -19,7 +19,7 @@ Publishing the pre-release starts these builders:
 - `on-dms-merge-or-tag.yml` and `on-config-merge-or-tag.yml`, which cut the `dms-pre-X.Y.Z` and `cs-pre-X.Y.Z` pre-releases.
 - `on-prerelease.yml`, once for each of those two pre-releases.
   It builds and pushes the application packages, the Security Metadata Tools package, the contracts and the pre-release images.
-- The four template workflows and the two SDK workflows, which build and push their packages.
+- The four template workflows, two for PostgreSQL and two for SQL Server, and the two SDK workflows, which build and push their packages.
 
 ## 1. Prepare
 
@@ -216,29 +216,3 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
 - **Verify Release.**
   It publishes nothing, so it can be rerun at will.
   It posts to Slack only when it succeeds.
-
-### If the SQL Server templates are still held
-
-The SQL Server templates are published only when the repository variable `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` is `true` on the run that pushes the tag.
-When it is not, the publish job of each SQL Server template workflow is skipped on the push of the `v` tag, so the SQL Server templates do not reach the feed.
-The variable is read when a workflow runs, so changing it afterwards does not publish anything by itself.
-
-The hold does not exempt a package from the release:
-
-- The readiness check treats a held package like any other.
-  Its Feed rows fail, and each failed row names the hold.
-  So the check is not green until the held packages are published.
-- If the release is flipped anyway, the promotion step fails for each held template, because a SQL Server template that was never published cannot be promoted.
-  The other packages are still promoted, and the step ends by naming the templates that failed.
-  Verify Release is skipped, so there is no Slack post.
-
-To recover, set `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` to `true`, then publish the templates from the tag by dispatching each SQL Server template workflow on the tag, and use **Re-run failed jobs** on On Release once they have published:
-
-```shell
-gh workflow run EdFi.Api.Minimal.Template.MsSql.yml --ref vX.Y.Z -f publish_package=true
-gh workflow run EdFi.Api.Populated.Template.MsSql.yml --ref vX.Y.Z -f publish_package=true
-```
-
-Those runs push to the feed, so they wait for the `publishing` approval like any other publication.
-Check readiness again before the rerun if you want to see the Feed rows pass.
-Its Release row fails at that point, because the release is already a full release.

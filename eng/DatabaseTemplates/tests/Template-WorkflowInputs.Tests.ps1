@@ -322,16 +322,12 @@ Describe "Assert-TemplateWorkflowInputs" {
                 Should -BeNullOrEmpty -Because "$($case.FileName) must run only for its own kind/engine plus shared template dependencies"
             @([regex]::Matches($workflowContent, '(?m)^      publish_package: true$')).Count |
                 Should -Be 1 -Because "$($case.FileName) must publish from one call only"
-            # SQL Server's cutover hold uses different conditions, exercised across event and
-            # publication states by TemplateWorkflowPublication.Tests.ps1.
-            if ($case.FileName -notlike "*.MsSql.yml") {
-                @([regex]::Matches($workflowContent, [regex]::Escape("$forkGate && $publishCall }}"))).Count |
-                    Should -Be 1 -Because "$($case.FileName) must never publish from a PR"
-                @([regex]::Matches($workflowContent, [regex]::Escape("$forkGate && !($publishCall) }}"))).Count |
-                    Should -Be 1 -Because "$($case.FileName) must build every run the publishing call skips"
-                @([regex]::Matches($workflowContent, [regex]::Escape($forkGate))).Count |
-                    Should -Be $case.ForkGuardCount -Because "secret-consuming PR jobs must skip fork and draft pull requests"
-            }
+            @([regex]::Matches($workflowContent, [regex]::Escape("$forkGate && $publishCall }}"))).Count |
+                Should -Be 1 -Because "$($case.FileName) must never publish from a PR"
+            @([regex]::Matches($workflowContent, [regex]::Escape("$forkGate && !($publishCall) }}"))).Count |
+                Should -Be 1 -Because "$($case.FileName) must build every run the publishing call skips"
+            @([regex]::Matches($workflowContent, [regex]::Escape($forkGate))).Count |
+                Should -Be $case.ForkGuardCount -Because "secret-consuming PR jobs must skip fork and draft pull requests"
             @([regex]::Matches($workflowContent, [regex]::Escape($concurrencyGroup))).Count | Should -Be 1
             @([regex]::Matches($workflowContent, [regex]::Escape($cancelInProgress))).Count |
                 Should -Be 1 -Because "new commits should cancel obsolete template builds only for the same PR"
