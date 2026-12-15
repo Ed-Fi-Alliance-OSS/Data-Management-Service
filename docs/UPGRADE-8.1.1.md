@@ -17,13 +17,15 @@ The upgrade runs offline and in place, in this order:
 
 1. Rehearse the whole procedure on test copies, including a restore.
 2. Stop every writer.
-3. Back up the Configuration Service database and every DMS primary.
+3. Back up the Configuration Service database and every DMS primary, and check that the
+   backups restore.
 4. Run `dry-run`, `apply`, then a final `dry-run`.
 5. Verify the result with everything still stopped.
 6. Decide whether to continue or restore. Client traffic and background writers are still stopped
    at this point.
-7. Then either restore the whole backup set and return to 8.1.0, or start 8.1.1 and return
-   traffic.
+7. Then either start 8.1.1, or restore the whole backup set and choose between retrying while
+   offline and returning to 8.1.0. On either path, bring snapshots and read replicas in line
+   before returning traffic, and keep CDC publication paused until feed continuity is confirmed.
 
 ## Rehearse in your test environment first
 
@@ -58,8 +60,10 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
 4. Practice the [restore path](#restore-path) once on each database engine you
    use. On a second set of disposable copies, follow the procedure up to the
    [rollback decision](#rollback-decision), then restore the whole backup set.
-   Confirm the restored databases match the observations from step 2, start the
-   8.1.0 services, and read the surviving resource by UUID.
+   Confirm the restored databases match the observations from step 2, and that a
+   repeated `dry-run` reports the same results as the saved preflight. Choose to
+   return to 8.1.0, start the 8.1.0 services, and read the surviving resource by
+   UUID.
 
 ### Optional recovery practice on disposable copies
 
@@ -118,7 +122,7 @@ FROM sys.dm_db_file_space_usage;
 
 ## Match the release and prepare the selection
 
-### Eligibility
+### Pilot eligibility
 
 This procedure upgrades existing 8.1.0 databases to the 8.1.1 release of
 EdFi.Api, EdFi.Api.SchemaTools and EdFi.Api.ConfigurationService. Each selected
@@ -316,7 +320,8 @@ tables and the SQL Server helper are in the `dmscs` schema.
 
 ## Production outage
 
-Run these steps only after the same package and builds passed the
+The rehearsal follows these same steps on test copies. For production use, run
+them only after the same package and builds passed the
 [rehearsal](#rehearse-in-your-test-environment-first).
 
 1. **Plan.** Inventory the CMS and selected primaries by physical database,
@@ -331,11 +336,14 @@ Run these steps only after the same package and builds passed the
    Keep the database engines available.
 3. **Back up.** After writers stop and before the first `dry-run`, take a
    mutually consistent backup set of the CMS database and every selected
-   primary. Check that each backup can be read. For example, restore it to a
-   scratch server, or use `RESTORE VERIFYONLY ... WITH CHECKSUM` on SQL Server
-   or `pg_restore --list` on a PostgreSQL custom-format archive. Keep the set
-   until the upgraded deployment is accepted. The operator owns backups,
-   restores, snapshots and replicas.
+   primary. Check that each backup can be restored by restoring it to a scratch
+   server. On PostgreSQL, `pg_restore --list` reads only the archive's table of
+   contents, so it does not show that the archive restores. On SQL Server,
+   `RESTORE VERIFYONLY ... WITH CHECKSUM` can additionally check a backup that
+   was created with backup checksums (`BACKUP ... WITH CHECKSUM` or the
+   instance's `backup checksum default`). Keep the set until the upgraded
+   deployment is accepted. The operator owns backups, restores, snapshots and
+   replicas.
 4. **Preflight.** Run the read-only preflight over the whole selection.
 
    ```sh
@@ -343,7 +351,9 @@ Run these steps only after the same package and builds passed the
    ```
 
    Require exit zero and a `[Pending]` or `[Target]` line for each database.
-   Keep this output: the restore path compares against it.
+   When preflight passes, save its output and record the pre-upgrade
+   observations listed in rehearsal step 2 for the CMS and every selected
+   primary. Keep them private. The restore path compares against both.
    A nonzero exit or a `[Blocked]` line requires attention. For example,
    resolve a per-tenant datastore-name collision using the reported CMS IDs,
    investigate a conflicting claim using its `dmscs.ResourceClaim.Id`, or
@@ -353,6 +363,9 @@ Run these steps only after the same package and builds passed the
    conflict with the database owner while the deployment remains offline.
    A blocker on the last primary prevents writes to the CMS and earlier
    primaries. Resolve the cause and repeat this step with the same selection.
+   If resolving a blocker changes any selected database, the backup set no
+   longer matches it. Take and check a fresh mutually consistent backup set of
+   the whole selection as in step 3, then repeat this step before applying.
 5. **Apply.** With the deployment still offline, run apply.
 
    ```sh
@@ -379,36 +392,64 @@ Run these steps only after the same package and builds passed the
 
 ### Rollback decision
 
-At this point client traffic, the Configuration Service, every Ed-Fi API
-instance and every background writer are still stopped, and nothing has
-written to the databases since the backup. Decide now: take the
-[continue path](#continue-path) or the [restore path](#restore-path).
+Client traffic, the Configuration Service, every Ed-Fi API instance and every
+background writer have stayed stopped since the backup. The only writes since
+then are the upgrade utility's own, from `apply`. Restoring the whole backup
+set reverses them. Decide now: take the [continue path](#continue-path) or the
+[restore path](#restore-path).
 
 Once the 8.1.1 services start, restoring the backup set discards everything
 they write. After that, a restore means accepting that loss.
 
 ### Restore path
 
-1. Restore the **whole backup set**: the CMS database and every selected
-   primary, never a subset.
-2. Confirm the restored databases. With the same settings file, a read-only
-   `dry-run` should report the same results as the preflight in step 4.
-3. Start the 8.1.0 Configuration Service, Ed-Fi API and background services,
-   check readiness and return client traffic.
-4. Then deal with snapshots, replicas and CDC. Rebuild or resynchronize
-   snapshots and replicas from the restored primaries. Redirecting an
-   established feed to a restored database is a separate CDC operation.
+1. With everything still stopped, restore the **whole backup set**: the CMS
+   database and every selected primary, never a subset.
+2. Confirm the restored databases against the pre-upgrade observations saved
+   in step 4. As a consistency check, run a read-only `dry-run` with the same
+   settings file. It should report the same results as the saved preflight.
+3. Choose explicitly, with the deployment still offline:
+   - **Retry while offline.** Return to step 4 of the
+     [production outage](#production-outage) and continue from there. The same
+     backup set and observations apply unless you change a selected database
+     first. In that case, take a fresh backup set as step 4 describes.
+   - **Return to 8.1.0.** Start the 8.1.0 Configuration Service, Ed-Fi API and
+     background services, check readiness, then continue with the steps below.
+4. Before reopening client traffic, bring
+   [snapshots and read replicas](#snapshots-and-read-replicas-before-traffic)
+   in line with the restored primaries.
+5. Return client traffic.
+6. Keep CDC publication paused until feed continuity with the restored
+   databases is confirmed. Redirecting an established feed to a restored
+   database is a separate CDC operation.
 
 ### Continue path
 
 1. Start the 8.1.1 Configuration Service, Ed-Fi API and background services on
    the upgraded databases.
 2. Check service readiness.
-3. Return client traffic.
-4. Resume publication only after verifying feed continuity. See
+3. Before reopening client traffic, bring
+   [snapshots and read replicas](#snapshots-and-read-replicas-before-traffic)
+   in line with the upgraded primaries.
+4. Return client traffic.
+5. Keep CDC publication paused until feed continuity is verified. See
    [CDC publication](#cdc-publication).
 
 From the moment these services start, a restore discards what they have written.
+
+### Snapshots and read replicas before traffic
+
+The Ed-Fi API routes eligible reads to a registered snapshot or read replica
+automatically and never falls back to the primary.
+[Routing rules](SNAPSHOTS-AND-READ-REPLICAS.md#what-each-derivative-does)
+On either path, check each derivative of an upgraded or restored primary
+before reopening traffic. Verify that it matches its primary, resynchronize
+it, or take it out of service by removing its registration.
+[Removing a derivative](SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)
+A registration change reaches a running Ed-Fi API only at its next
+configuration reload. If you change one after the API has started, wait for
+that reload or restart the API before reopening traffic.
+[When a change takes effect](SNAPSHOTS-AND-READ-REPLICAS.md#when-a-change-takes-effect)
 
 ### CDC publication
 
@@ -455,7 +496,7 @@ committing, the stopped database's commit outcome can be unknown.
    repeat the target-only dry-run before restart. Resolve any blockers while
    the deployment remains offline.
 3. If recovery requires a restore, follow the [restore path](#restore-path):
-   restore the **entire mutually consistent pre-upgrade backup set** and
-   recheck the physical sources, snapshots, replicas and any CDC continuity
-   requirements. From that consistent point, retry the upgrade or restart the
-   matching 8.1.0 services.
+   restore the **entire mutually consistent pre-upgrade backup set**, confirm
+   it, then choose between retrying while offline and returning to 8.1.0.
+   Either way, snapshots, replicas and CDC continuity are handled before
+   traffic and publication resume.
