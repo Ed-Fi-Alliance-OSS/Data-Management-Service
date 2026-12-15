@@ -128,8 +128,8 @@ omit the unknown property.
 > Sending `"Id": "bad"` returns **HTTP 400** with a validation error at `$.id`.
 > The same error applies to an empty string, any other malformed GUID string,
 > or a JSON number, boolean, object, or array. The API checks the ID before
-> type coercion. Before 8.1.1, only the schema spelling `id` was checked: a
-> case variant such as `"Id": "bad"` was dropped as an unknown property, and the
+> type coercion. In 8.1.0, only the schema spelling `id` was checked: a case
+> variant such as `"Id": "bad"` was dropped as an unknown property, and the
 > `PUT` succeeded.
 
 ### Null values are dropped
@@ -240,18 +240,22 @@ casing.
 
 When a resource query repeats a parameter, in the same or another letter case,
 only the last occurrence is applied and validated, and an earlier value,
-valid or not, is ignored. This covers resource filters and `limit`, `offset`,
-`totalCount`, `minChangeVersion` and `maxChangeVersion`:
+valid or not, is ignored. This covers resource filters and every reserved
+parameter listed in the table: `limit`, `offset`, `totalCount`, `pageToken`,
+`pageSize`, `minChangeVersion`, `maxChangeVersion`, and `number` on
+`/partitions`:
 
 - `?limit=1&LIMIT=5` returns up to five items and `?LIMIT=5&limit=1` returns at
   most one: the last value counts, not the largest. 8.1.0 also used the last
   `limit`.
 - `?schoolId=bad&schooLID=42` filters on `42`.
-- If the last value is invalid, the error names the parameter as spelled
-  there. For `?BEginDate=2024-05-15&BeginDate=2024-05-16&beginDATE=bad`, the
-  message is `The value 'bad' is not valid for beginDATE.` under `$.beginDate`.
-- An unknown name, repeated or not, appears once in the `X-EdFi-Warning` header,
-  in its first spelling: `?Foo=1&bar=2&FOO=3` lists `Foo, bar`.
+- If the last value of a resource filter is invalid, the error names the filter
+  as spelled there. For `?BEginDate=2024-05-15&BeginDate=2024-05-16&beginDATE=bad`,
+  the message is `The value 'bad' is not valid for beginDATE.` under
+  `$.beginDate`. An error for a reserved parameter can use its canonical name.
+- Starting in 8.1.1, each ignored name listed in the `X-EdFi-Warning` header
+  appears once, in its first spelling: `?Foo=1&bar=2&FOO=3` lists `Foo, bar`.
+  8.1.0 listed `FOO, bar` for the same query.
 
 The education-organization projection has its own rule: it refuses any of its
 four parameters when supplied more than once, and ignores unknown names without
