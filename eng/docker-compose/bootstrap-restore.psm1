@@ -1838,10 +1838,10 @@ function Assert-RestoreContainerArtifactSha256 {
     .SYNOPSIS
     The transfer-integrity check at the point of consumption: hashes the artifact copy INSIDE
     the database container, after the copy and before psql or RESTORE reads that same path, and
-    fails unless it equals the authenticated manifest's artifactSha256.
+    fails unless it equals the verified manifest's artifactSha256.
 
     .DESCRIPTION
-    The copy is streamed from the stage's retained authenticated bytes
+    The copy is streamed from the stage's retained hash-checked bytes
     (Copy-RestoreStagedArtifactToContainer), so no host file can change what is sent; this
     check additionally proves that what LANDED in the container is what was sent (a truncated
     or corrupted transfer is refused before any consumer runs). The in-container copy is
@@ -1872,7 +1872,7 @@ function Assert-RestoreContainerArtifactSha256 {
         throw "sha256sum in container '$ContainerName' returned no SHA-256 for the copied artifact; refusing $ConsumerDescription."
     }
     if ($actualSha256 -cne $ExpectedSha256) {
-        throw "The artifact copied into container '$ContainerName' has SHA-256 '$actualSha256', not the authenticated manifest's artifactSha256 '$ExpectedSha256'; the transfer into the container did not deliver the authenticated bytes. Refusing $ConsumerDescription."
+        throw "The artifact copied into container '$ContainerName' has SHA-256 '$actualSha256', not the verified manifest's artifactSha256 '$ExpectedSha256'; the transfer into the container did not deliver the hash-checked bytes. Refusing $ConsumerDescription."
     }
 }
 
@@ -1880,7 +1880,7 @@ function Assert-RestoreRetainedPackage {
     <#
     .SYNOPSIS
     Precondition of every transfer: the stage carries its retained package buffer, those bytes
-    are still the authenticated package (PackageSha256), and they hold exactly one entry named
+    are still the hash-checked package (PackageSha256), and they hold exactly one entry named
     ArtifactEntryName. Reads only memory; no host path is opened.
     #>
     param (
@@ -1896,11 +1896,11 @@ function Assert-RestoreRetainedPackage {
     $entryNameProperty = $Stage.PSObject.Properties["ArtifactEntryName"]
     if ($null -eq $packageBytesProperty -or $packageBytesProperty.Value -isnot [byte[]] -or
         $null -eq $entryNameProperty -or [string]::IsNullOrWhiteSpace([string]$entryNameProperty.Value)) {
-        throw "The restore stage does not carry its retained authenticated package bytes; $AbortDescription"
+        throw "The restore stage does not carry its retained hash-checked package bytes; $AbortDescription"
     }
     $retainedSha256 = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([byte[]]$Stage.PackageBytes)).ToLowerInvariant()
     if ($retainedSha256 -cne [string]$Stage.PackageSha256) {
-        throw "The retained package bytes hash to '$retainedSha256', not the authenticated '$($Stage.PackageSha256)'; $AbortDescription"
+        throw "The retained package bytes hash to '$retainedSha256', not the verified package hash '$($Stage.PackageSha256)'; $AbortDescription"
     }
 }
 
@@ -2133,7 +2133,7 @@ function Copy-RestoreStagedArtifactToContainer {
     <#
     .SYNOPSIS
     Copies the staged database artifact to -ContainerArtifactPath inside the container FROM THE
-    STAGE'S RETAINED AUTHENTICATED BYTES: the artifact entry is read from a read-only view of
+    STAGE'S RETAINED HASH-CHECKED BYTES: the artifact entry is read from a read-only view of
     Stage.PackageBytes and piped as a one-file tar to `docker cp - <container>:<directory>`.
 
     .DESCRIPTION
@@ -2579,7 +2579,7 @@ function Invoke-RestoreScratchValidation {
     claims against reality before anything destructive happens near the target.
 
     .DESCRIPTION
-    The artifact is streamed into the container from the stage's retained authenticated
+    The artifact is streamed into the container from the stage's retained hash-checked
     package bytes (never from a host path, so a replaced staging file cannot change it) and
     hashed THERE against the manifest (the transfer-integrity check: the copy psql or RESTORE
     reads is what was sent), replayed into
@@ -2631,7 +2631,7 @@ function Invoke-RestoreScratchValidation {
     $scratchDatabaseName = New-RestoreScratchDatabaseName
     Assert-SafeRestoreDatabaseName -DatabaseEngine $DatabaseEngine -DatabaseName $scratchDatabaseName -Purpose "restore scratch database"
 
-    # The replay source is the stage's retained authenticated bytes, never a host path; check
+    # The replay source is the stage's retained hash-checked bytes, never a host path; check
     # that it is present and intact BEFORE any docker activity.
     Assert-RestoreRetainedPackage -Stage $Stage -AbortDescription "aborting before any database activity."
 
@@ -3011,7 +3011,7 @@ function Invoke-RestoreTargetReplacement {
 
     .DESCRIPTION
     Re-runs the full non-destructive target-safety gate (Assert-RestoreTargetSafety), streams
-    the artifact into the container from the SAME retained authenticated bytes scratch
+    the artifact into the container from the SAME retained hash-checked bytes scratch
     validation replayed (never from a host path), hashes the copy inside the container (the
     transfer-integrity check), runs the target-safety gate once more immediately before the
     first destructive statement (a service may have started during the transfer), then
@@ -3076,7 +3076,7 @@ function Invoke-RestoreTargetReplacement {
     }
     Assert-RestoreTargetSafety @targetSafetyArguments
 
-    # The target consumes the same retained authenticated bytes scratch validation replayed,
+    # The target consumes the same retained hash-checked bytes scratch validation replayed,
     # never a host path; check that they are present and intact before the copy.
     Assert-RestoreRetainedPackage -Stage $Stage -AbortDescription "aborting before any destructive statement."
 

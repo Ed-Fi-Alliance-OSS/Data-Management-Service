@@ -2007,7 +2007,7 @@ Describe "Assert-RestoreManifestMatchesDatabase" {
             Should -Throw "*documentJsonColumnType: database 'nvarchar(4000)' vs the mssql baseline 'json'*"
     }
 
-    It "rejects a restored database whose marker differs from its authenticated manifest" {
+    It "rejects a restored database whose marker differs from its verified manifest" {
         $pair = New-MatchingFactsAndManifest -DatabaseEngine mssql
         $pair.Facts.MssqlPhysicalSchemaVersion = "v1"
         { Assert-RestoreManifestMatchesDatabase -Manifest $pair.Manifest -Facts $pair.Facts -DatabaseEngine mssql } |

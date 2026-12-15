@@ -210,7 +210,7 @@ public class DmsDataStoreProvisioningServiceStagingTests
     }
 
     /// <summary>
-    /// V4-05 end to end over real catalogs whose authenticated manifests name the two engine versions the operation
+    /// V4-05 end to end over real catalogs whose verified manifests name the two engine versions the operation
     /// precheck and target validation once read differently, on a major-18 server: <c>+18.1</c> is refused by the
     /// precheck before any staging database exists, and <c>18beta1</c> passes the precheck and the full validation of
     /// the restored database and is created.

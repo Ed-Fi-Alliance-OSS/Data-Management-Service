@@ -33,8 +33,8 @@
       directory-feed      Restore WITHOUT -PackageDirectory, resolving the same package from a
                           local directory feed via DATABASE_TEMPLATE_FEED_URL +
                           DATABASE_TEMPLATE_NUGET_VERSION - feed resolution end to
-                          end without Azure. (The HTTP companion-package transport is
-                          covered by mocked unit tests.)
+                          end without Azure. (The HTTP v3 feed transport is covered by
+                          mocked unit tests.)
       tampered-package    A copy of the .nupkg whose artifact bytes changed while its manifest
                           artifactSha256 did not; asserts staging refuses the artifact/manifest
                           hash mismatch (integrity, not authentication) BEFORE any Docker activity (no compose containers exist afterwards).

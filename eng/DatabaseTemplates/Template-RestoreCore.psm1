@@ -986,7 +986,7 @@ function Read-RestoreManifest {
     Reads and parses a restore-manifest.json file and validates it against the engine-specific
     contract via Assert-RestoreManifestShape. Returns the parsed manifest object. -Content
     parses manifest text the caller already holds (the restore stage reads it from the
-    authenticated package bytes), so no file is reopened; -Path names its source in messages.
+    hash-checked package bytes), so no file is reopened; -Path names its source in messages.
     #>
     [CmdletBinding(DefaultParameterSetName = "File")]
     param (

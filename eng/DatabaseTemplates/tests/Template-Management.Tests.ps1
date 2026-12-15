@@ -2492,4 +2492,78 @@ Describe "Build-TemplateNuGetPackage without signing" {
         finally {
             Pop-Location
         }
-    }}
+    }
+
+    It "never publishes a stale same-version package when <Name>" -ForEach @(
+        @{ Name = "dotnet restore fails"; RestoreExit = 1; PackExit = 0; Expected = "*dotnet restore failed*" }
+        @{ Name = "dotnet pack fails"; RestoreExit = 0; PackExit = 1; Expected = "*dotnet pack failed*" }
+        @{ Name = "dotnet pack succeeds without writing the package"; RestoreExit = 0; PackExit = 0; Expected = "*did not write the template package*" }
+    ) {
+        $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+        Push-Location $workDir
+        try {
+            InModuleScope Template-Management -Parameters @{
+                configPath  = (Join-Path (Split-Path $PSScriptRoot -Parent) "MinimalTemplateSettings.psd1")
+                workDir     = $workDir
+                restoreExit = $RestoreExit
+                packExit    = $PackExit
+                expected    = $Expected
+            } {
+                param($configPath, $workDir, $restoreExit, $packExit, $expected)
+
+                $configPath | Should -Exist
+                $exitCodes = @{ restore = $restoreExit; pack = $packExit }
+                $inventory = @{
+                    schemas    = @(@{ schemaName = "dms"; objects = @(@{ name = "Document"; type = "table" }) }, @{ schemaName = "edfi"; objects = @(@{ name = "School"; type = "table" }) }, @{ schemaName = "tracked_changes_edfi"; objects = @(@{ name = "School"; type = "table" }) }, @{ schemaName = "public"; objects = @() })
+                    principals = @()
+                }
+                $cleanFacts = [pscustomobject]@{
+                    ApiSchemaFormatVersion     = "1.0.0"
+                    EffectiveSchemaHash        = ("ab" * 32)
+                    ResourceKeyCount           = 42
+                    ResourceKeySeedHashB64     = [System.Convert]::ToBase64String([System.Convert]::FromHexString(("cd" * 32)))
+                    EngineVersion              = "16.8"
+                    DatabaseCompatibilityLevel = $null
+                    DocumentJsonColumnType     = "jsonb"
+                    FullInventory              = $inventory
+                    DatabaseLevelObjects       = @()
+                    ArtifactInventory          = $inventory
+                }
+
+                Mock Get-TemplateSourceCatalogFacts { $cleanFacts }
+                Mock Get-UserSchemaNames { @("dms", "edfi", "tracked_changes_edfi") }
+                Mock Get-TemplateAuthoritativeObjectInventory { $cleanFacts.FullInventory }
+                Mock Invoke-DatabaseDump {
+                    Set-Content -LiteralPath (Join-Path $BackupDirectory $BackupFileName) -Value "fake artifact bytes"
+                }
+                Mock New-DatabaseTemplateCsproj {}
+                Mock Add-FileToCsProjForNuget {}
+                # Build-NuGetPackage runs for real; only the dotnet CLI it calls is replaced.
+                Mock dotnet {
+                    $global:LASTEXITCODE = if (@($args)[0] -eq "restore") { $exitCodes.restore } else { $exitCodes.pack }
+                }
+
+                # An earlier run left a package with the same id and version in the workspace.
+                $stalePackagePath = Join-Path $workDir "EdFi.Api.Minimal.Template.PostgreSql.5.2.0.1.0.123.nupkg"
+                Set-Content -LiteralPath $stalePackagePath -Value "stale packed bytes"
+
+                {
+                    Build-TemplateNuGetPackage `
+                        -ConfigFilePath $configPath `
+                        -StandardVersion "5.2.0" `
+                        -PackageVersion "1.0.123" `
+                        -TemplateKind "Minimal" `
+                        -DumpAllUserSchemas `
+                        -SchemaFilePath "ApiSchema.json"
+                } | Should -Throw $expected
+
+                $stalePackagePath | Should -Not -Exist
+                @(Get-ChildItem -Path $workDir -Filter "*.nupkg").Count | Should -Be 0
+            }
+        }
+        finally {
+            Pop-Location
+        }
+    }
+}

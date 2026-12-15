@@ -138,7 +138,8 @@ PostgreSQL restore executes package-supplied SQL through `psql`, and MSSQL resto
 DMS does not authenticate who produced a template package.
 Templates are trusted at the feed level, like ODS templates and every other Ed-Fi package and image.
 ODS's minimal-template images download the template package from the same Ed-Fi Azure Artifacts feed and run its SQL with no hash or signature check (`Ed-Fi-ODS-Implementation`, `Docker/ods-api-db-ods-minimal/*/Dockerfile`).
-The plugin design likewise defers NuGet package signature verification (see [`plugins-DMS-1462/design.md`](../../../plugins-DMS-1462/design.md), deferred-items table at line 1691).
+The plugin design also defers NuGet package signature verification, but on a ground templates do not share: there, an operator-pinned digest already proves the operator approved the package bytes (see [Out of Scope and Deferred](../../../plugins-DMS-1462/design.md#out-of-scope-and-deferred)).
+Template packages have no operator-pinned digest, so that rationale does not carry over to them.
 Anyone who can publish to the feed or write to the package folder can run SQL with administrative rights where a template is restored.
 That is the same exposure ODS templates and DMS images have, and bootstrap replays inside the local database container.
 

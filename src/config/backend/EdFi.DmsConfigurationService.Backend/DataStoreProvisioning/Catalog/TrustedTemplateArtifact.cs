@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 
 /// <summary>
-/// An allowlisted template package that authenticated and matched the configuration, staged in its
+/// An allowlisted template package whose manifest verified and matched the configuration, staged in its
 /// operation's private directory with its pin. It stays open, holding the package copy through
 /// the stager's exclusive handle, until <see cref="Release"/>: the create path extracts the artifact from it
 /// and keeps it through the restore. <see cref="Release"/> closes the handle, deletes the

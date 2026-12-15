@@ -76,6 +76,10 @@ eng/docker-compose/.bootstrap-restore/
 eng/DatabaseTemplates/restore-manifest.json
 .dms-dotnet-diagnostics/
 
+# Private key files, such as signer keys earlier template tooling wrote, must never be committed.
+*.pem
+*.key
+
 # Local data-load credentials
 /dataload-creds.json
 

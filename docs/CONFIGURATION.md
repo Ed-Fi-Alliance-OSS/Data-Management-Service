@@ -497,8 +497,8 @@ catalog routes remain available when it is false.
 | False | Omitted or false | No managed provisioning settings required; managed routes return 400. |
 | False | True | Standalone provisioning retains its existing validation and readiness behavior. |
 
-Enable `DmsDataStoreProvisioning:Enabled` and configure its administrative credentials, trusted
-artifact catalog, allowlist and target adapter below. Also set
+Enable `DmsDataStoreProvisioning:Enabled` and configure its administrative credentials, artifact
+directory, allowlist and target adapter below. Also set
 `DataStoreManagement:RuntimeConnectionString` with **separate DMS runtime credentials**, using the
 same target endpoint and only the permissions DMS requires. It is never replaced by the admin
 connection. The managed handler supplies the database name, resolves one runtime snapshot,

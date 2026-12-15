@@ -161,10 +161,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
         public void It_accepts_mssql() => _mssql.Succeeded.Should().BeTrue();
 
         [Test]
-        public void It_needs_only_an_artifact_directory_for_the_packages() =>
-            _postgresql.Succeeded.Should().BeTrue();
-
-        [Test]
         public void It_accepts_secret_references_when_a_resolver_is_registered() =>
             _withSecrets.Succeeded.Should().BeTrue();
     }

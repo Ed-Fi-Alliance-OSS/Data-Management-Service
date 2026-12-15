@@ -136,7 +136,7 @@ public static class DmsDataStoreProvisioningStartup
             );
         }
 
-        // D-9 at startup: a server older than any authenticated template's engine is refused here,
+        // D-9 at startup: a server older than any verified template's engine is refused here,
         // not by every create later. Nothing is compared when the server or a manifest could not be read.
         IReadOnlyList<DmsReadinessReason> compatibilityReasons = serverMajorVersion is { } serverMajor
             ? DmsEngineCompatibility.Evaluate(serverMajor, engineRequirements)

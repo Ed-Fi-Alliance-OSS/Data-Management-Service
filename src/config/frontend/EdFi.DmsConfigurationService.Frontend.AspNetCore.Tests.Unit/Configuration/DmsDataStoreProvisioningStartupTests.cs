@@ -717,7 +717,7 @@ public partial class DmsDataStoreProvisioningStartupTests
     }
 
     /// <summary>
-    /// R001: a ready engine and a catalog whose templates authenticated but whose probe directory could not be
+    /// R001: a ready engine and a catalog whose templates verified but whose probe directory could not be
     /// released. The catalog's cleanup reason alone makes readiness <c>NotReady</c>.
     /// </summary>
     [TestFixture]
@@ -895,7 +895,7 @@ public partial class DmsDataStoreProvisioningStartupTests
 
     /// <summary>
     /// Step 4.9 review: an engine and a catalog that each report ready, for SQL Server, with templates whose
-    /// authenticated manifests name SQL Server 2025. A SQL Server 2022 server is <c>NotReady</c> with one
+    /// verified manifests name SQL Server 2025. A SQL Server 2022 server is <c>NotReady</c> with one
     /// <c>EngineIncompatible</c> reason per template and every create refused; the control, a server of the
     /// templates' major, is <c>Ready</c>.
     /// </summary>

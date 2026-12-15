@@ -262,7 +262,7 @@ restore documentation, including how to build a package locally.
 
 The older `setup-database-template.psm1` module remains available as a
 legacy/manual path only, pending its deletion gate; it performs none of the
-restore mode's authentication or validation.
+restore mode's integrity checks or validation.
 
 ## Stopping the Containers
 
