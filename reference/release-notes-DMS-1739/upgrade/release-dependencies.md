@@ -39,7 +39,11 @@ The four pairs covered:
 - **SQL Server cache:** the native JSON conversion.
 - **School years:** the missing Ed-Fi `SchoolYearType` years 2038–2050.
 - **Repeat runs:** a second apply that changed nothing.
-- **Catalog:** a fresh-target comparison of index and trigger counts.
+- **Catalog:** the explicit `It_matches_the_fresh_target_catalogs` test compared each migrated
+  Configuration Service database and primary with independently provisioned target databases. It
+  compared the SchemaTools manifests, shipped index definitions and their usability, enabled
+  triggers, and resource keys. The index and trigger counts in the pilot record summarize that
+  comparison; they are not the comparison itself.
 - **Restart:** a restart with authenticated reads and writes, and replay of a saved delete and key
   change.
 
@@ -59,7 +63,7 @@ The four pairs covered:
 | Item | Commit | Status at 2026-12-15 | Effect on an upgraded 8.1.0 database | Owner |
 | --- | --- | --- | --- | --- |
 | [DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) stamp triggers | `0717e6c45` (in `194ab081c`, not in the pilot target) | Done | Changes the generated stamp triggers on both engines; 6 PostgreSQL and 6 SQL Server expected DDL fixtures changed. An existing database keeps the old per-statement triggers until it is reprovisioned or the generated trigger DDL is run again, and startup validation does not report it ([stored stamps](../../../docs/RELATIONAL-BACKEND.md#stored-stamps-and-tracked-change-tables); [changelog](../../../docs/changelog/8.1.1.md)). The upgrade utility contains no trigger DDL. | DMS-1766 (listed as a known item) |
-| [DMS-1017](https://edfi.atlassian.net/browse/DMS-1017) instrumentation | `88dd3e4a7` (in `194ab081c`, not in the pilot target) | Done; fix versions 8.1.1 and 8.2 | SQL Server only. It adds canonical-write observation statements (`DMS1017` informational `RAISERROR` under the `edfi.dms.canonical_write` session context) to every SQL Server stamp trigger: 15 of 15 in the expected fixtures. No PostgreSQL fixture changed. A database upgraded without these definitions differs from a fresh final target. | **Final-release reconciliation item:** not in DMS-1766's known items |
+| [DMS-1017](https://edfi.atlassian.net/browse/DMS-1017) instrumentation | `88dd3e4a7` (in `194ab081c`, not in the pilot target) | Done; fix versions 8.1.1 and 8.2 | SQL Server only. It adds canonical-write observation statements (a `DMS1017` informational `RAISERROR` under the `edfi.dms.canonical_write` session context) to the SQL Server trigger bodies that stamp and track changes. That covers the resource stamp triggers, the tombstone and key-change tracked-change inserts written into them (`TrackedChangeTriggerBodyEmitter.EmitHistoryCapture` callers), and the `dms` descriptor stamping trigger. All 15 stamp triggers in the expected fixtures carry it; no PostgreSQL fixture changed. A database upgraded without these definitions differs from a fresh final target. | **Final-release reconciliation item:** not in DMS-1766's known items |
 | [DMS-1690](https://edfi.atlassian.net/browse/DMS-1690) Configuration Service deletes | `7a683b665` | Done | A code fix with no deploy script. The Configuration Service deploy scripts are unchanged since `5d6481323` (45 PostgreSQL, 43 SQL Server). DMS-1766 asks for the affected deletes to be verified on a restored test database. | DMS-1766 (known item) |
 | [DMS-1677](https://edfi.atlassian.net/browse/DMS-1677) Data Standard 6.1 survey permissions | not merged | In QA | Existing deployments must receive the `EdFiAPIPublisherReader` Read and ReadChanges grants through the shipped upgrade mechanism. | DMS-1766 (known item) |
 | [DMS-1764](https://edfi.atlassian.net/browse/DMS-1764) SQL Server CDC with native JSON | not merged | In Progress | Its result decides the runbook's CDC publication text: when a feed resumes and how continuity is verified. | DMS-1766 (known item) |
@@ -90,15 +94,19 @@ schema sets on both engines. The checks DMS-1739 needs from that run:
 4. **Stamp triggers on both engines (DMS-1723).**
    - How the package installed the shipped trigger definitions is stated from the observed
      `dry-run` and `apply` output.
-   - Every non-internal trigger and its function equal the fresh final target's, and every trigger
-     is enabled (`tgenabled` on PostgreSQL; `is_disabled = 0` on SQL Server).
+   - The comparison is scoped to the shipped triggers. Each shipped trigger, and on PostgreSQL its
+     backing function, equals the fresh final target's definition. Each is in its expected enabled
+     state (`tgenabled` on PostgreSQL; `is_disabled` on SQL Server).
    - After restart, one API write that changes several collection tables advances
      `dms.ChangeVersionSequence` by exactly one.
    - A matching effective schema hash is not accepted as evidence, because generated DDL is not an
      input to it.
-5. **DMS-1017 on SQL Server.** The final SQL Server stamp-trigger bodies on an upgraded database
-   equal the fresh final target's, including any DMS-1017 statements the final build ships.
-   Alternatively, DMS-1766 records why they may differ.
+5. **DMS-1017 on SQL Server.** The reconciliation covers the SQL Server stamp-trigger and
+   tracked-change trigger bodies.
+   - If the final release ships the instrumentation, the bodies on an upgraded database match the
+     shipped definitions.
+   - If the final release excludes it, the release inventory records that.
+   - An unexplained mismatch leaves qualification open.
 6. **Data.**
    - IDs, UUIDs, references, versions, timestamps, registrations and assignments are unchanged.
    - A second `apply` changes nothing.
@@ -133,6 +141,7 @@ The 8.1.1 release notes link the procedure only when all of these exist:
 4. **How the stamp triggers were installed.** If the package does not install the shipped
    definitions, that gap goes to review as a release dependency. It is not worked around in the
    release notes.
-5. **The DMS-1017 outcome** recorded in DMS-1766.
+5. **The DMS-1017 outcome:** either the instrumentation ships and upgraded databases match it, or
+   the release inventory records that it is excluded.
 6. **No superseded evidence.** If the runbook or utility changes after qualification, the freeze,
    build and qualification repeat. Evidence from superseded bytes is not reused.
