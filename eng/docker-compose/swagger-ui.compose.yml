@@ -5,7 +5,7 @@
 
 services:
   swagger-ui:
-    image: nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: ed-fi-api-swagger-ui
     ports:
       - "${DMS_SWAGGER_UI_PORT:-8082}:80"

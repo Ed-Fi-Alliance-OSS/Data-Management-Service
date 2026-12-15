@@ -1215,11 +1215,23 @@ Describe "Azure VM Swagger UI" {
         }
     }
 
+    It "pins the same stable Alpine nginx image for the gateway and both Swagger UIs" {
+        $local = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../swagger-ui.compose.yml") -Raw
+        $image = [regex]::Match($local, '(?m)^    image: (\S+)\s*$').Groups[1].Value
+        $image | Should -MatchExactly '^nginx:stable-alpine@sha256:[0-9a-f]{64}$'
+
+        $compose = Get-Content -LiteralPath (Join-Path $script:azureVmRoot "compose/docker-compose.yml") -Raw
+        foreach ($name in "gateway", "swagger-ui") {
+            $service = [regex]::Match($compose, "(?ms)^  ${name}:\s*\n(.*?)(?=^  \S|^\S)").Groups[1].Value
+            [regex]::Match($service, '(?m)^    image: (\S+)\s*$').Groups[1].Value |
+                Should -BeExactly $image -Because "$name must use the same nginx pin as local Swagger UI"
+        }
+    }
+
     It "serves Swagger UI behind the gateway at /swagger/" {
         $compose = Get-Content -LiteralPath (Join-Path $script:azureVmRoot "compose/docker-compose.yml") -Raw
         $service = [regex]::Match($compose, "(?ms)^  swagger-ui:\s*\n(.*?)(?=^  \S|^\S)").Groups[1].Value
         $service | Should -Match '<<: \*app-defaults' -Because "the service needs the shared logging cap and network"
-        $service | Should -Match 'image: nginx:1\.31-alpine'
         $service | Should -Match '\.\./\.\./docker-compose/custom-swagger-ui:[^\s]*:ro'
         $service | Should -Match '\./swagger-ui:[^\s]*:ro'
 
