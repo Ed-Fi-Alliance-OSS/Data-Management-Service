@@ -189,11 +189,18 @@ DocumentCache artifacts (`DocumentCache.Etag`, `UX_DocumentCache_DocumentUuid`, 
 enqueue-owner prerequisites, and the SQL Server DocumentCache physical-schema preflight:
 the SQL Server 2025 (major version 17) engine floor, rejection of the legacy v1
 `nvarchar(max)` `DocumentJson` shape, and, for an existing schema, the v2 physical marker,
-native `json` column type, and marker-object constraint checks. A legacy or incompatible
-SQL Server database requires fresh provisioning: drop and recreate the database, then
+native `json` column type, and marker-object constraint checks.
+
+If provisioning reports error `51129` on a populated SQL Server v1 database, check
+the offline upgrade pilot before dropping the database. Eligible deployments can
+convert the cache in place. [Pilot eligibility](../../../../docs/UPGRADE-8.1.1.md#pilot-eligibility)
+
+Outside the pilot, a legacy or incompatible SQL Server database requires fresh
+provisioning. Plan the data carry-forward, then drop and recreate the database and
 provision the v2 baseline. Dropping only `dms.DocumentCache` leaves other boundary objects
-in place and does not make the database eligible for fresh provisioning. It does not migrate old cache shapes, reconcile arbitrary
-drift, or classify every partial database state. A completed same-hash rerun preserves
+in place and does not make the database eligible for fresh provisioning. Provisioning
+does not migrate old cache shapes, reconcile arbitrary drift, or classify every partial
+database state. A completed same-hash rerun preserves
 `SourceIdentity`, projection lifecycle, `CacheAheadRecoveryRequired`, cache rows, pending
 work, and enqueue timestamps, while compatible existence checks and replaceable
 functions/triggers can finish or refresh generated definitions. Known legacy cache

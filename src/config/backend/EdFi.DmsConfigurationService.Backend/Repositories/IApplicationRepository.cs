@@ -49,6 +49,11 @@ public interface IApplicationRepository
     /// </summary>
     Task<ApplicationSyncStateResult> GetApplicationSyncState(int applicationId);
 
+    /// <summary>
+    /// Deletes the Application and its dependent rows. PostgreSQL explicitly removes its clients'
+    /// education organization rows in the same transaction before the parent, so a reversed
+    /// cascade order cannot block the delete.
+    /// </summary>
     Task<ApplicationDeleteResult> DeleteApplication(int id);
     Task<ApplicationApiClientsResult> GetApplicationApiClients(int id);
 }

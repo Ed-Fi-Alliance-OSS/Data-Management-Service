@@ -65,6 +65,16 @@ public class Given_Mssql_Ci_Shard_Guardrails
             );
     }
 
+    [Test]
+    public void It_isolates_write_parameter_plan_cache_reads_from_concurrent_database_drops()
+    {
+        typeof(Given_MssqlWriteParameterDeclarations)
+            .Should()
+            .BeDecoratedWith<NonParallelizableAttribute>(
+                "reading the server-wide plan cache can fail with SQL Server error 952 while another fixture drops its database"
+            );
+    }
+
     /// <summary>
     /// A <c>Category=MssqlCiShardN</c> filter puts the NUnit adapter into explicit-run mode, so a shard
     /// category on an explicit test would make PR CI run the very test that opted out of it.

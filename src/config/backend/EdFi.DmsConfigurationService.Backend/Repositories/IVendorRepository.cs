@@ -24,8 +24,10 @@ public interface IVendorRepository
     /// inserted under the vendor, or an ApiClient inserted into or moved onto one of its
     /// applications, either committed before the read and is seen by it, or waits until the
     /// deletion has finished. Any other client leaves every row in place and returns
-    /// <see cref="VendorDeleteResult.FailureClientsChanged"/>, as does a SQL Server transaction
-    /// chosen as a deadlock victim.
+    /// <see cref="VendorDeleteResult.FailureClientsChanged"/>, as does a transaction chosen as a
+    /// deadlock victim. Once that check passes, the education organization rows of every client of
+    /// the vendor's applications are removed before the vendor row, so a reversed cascade order
+    /// cannot block the delete.
     /// </summary>
     Task<VendorDeleteResult> DeleteVendor(int id, IReadOnlyCollection<VendorApiClient> cleanedClients);
 

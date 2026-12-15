@@ -1474,8 +1474,13 @@ Describe 'Invoke-ReleaseOutcome' {
         It 'checks the image named by DmsImage' {
             $state = Get-FakeOutcomeState
             $seams = New-FakeSeams -State $state
-            $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage 'example/other' -RepositoryVariables $script:bothVariables @{
-                    InspectImage = $seams.InspectImage; TestPackageInView = $seams.TestPackageInView; GetPackageVersion = $seams.GetPackageVersion; GetReleasedVersion = { @('8.1.0') } } )
+            $fakeParameters = @{
+                InspectImage       = $seams.InspectImage
+                TestPackageInView  = $seams.TestPackageInView
+                GetPackageVersion  = $seams.GetPackageVersion
+                GetReleasedVersion = { @('8.1.0') }
+            }
+            $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage 'example/other' -RepositoryVariables $script:bothVariables @fakeParameters)
             @(Get-Failed $rows | Where-Object Category -eq 'Image' | ForEach-Object Item) | Should -Contain 'example/other:8.1.0'
         }
     }

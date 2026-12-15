@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.DocumentCache;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -751,24 +752,36 @@ public class Given_DocumentCacheStatusService
         slowProviderObservation.Reason.Should().Be(DocumentCacheStatusReason.StatusObservationTimeout);
     }
 
-    [Test]
-    public async Task It_preserves_observation_timeout_when_provider_returns_cancelled_after_endpoint_timeout()
+    [TestCase(DocumentCacheStatusReason.StatusObservationTimeout)]
+    [TestCase(DocumentCacheStatusReason.StatusEndpointTimeout)]
+    public async Task It_preserves_the_first_timeout_when_the_provider_returns_cancelled_after_both_deadlines(
+        DocumentCacheStatusReason expectedReason
+    )
     {
+        FakeTimeProvider timeProvider = new(ProcessObservedAt);
+        TimeSpan firstTimeout = TimeSpan.FromMilliseconds(20);
+        TimeSpan secondTimeout = TimeSpan.FromMilliseconds(80);
+        bool observationFirst = expectedReason == DocumentCacheStatusReason.StatusObservationTimeout;
         DocumentCacheTargetEffectiveSettings effectiveSettings = EffectiveSettings(
-            statusObservationTimeout: TimeSpan.FromMilliseconds(20),
-            endpointTimeout: TimeSpan.FromMilliseconds(80)
+            statusObservationTimeout: observationFirst ? firstTimeout : secondTimeout,
+            endpointTimeout: observationFirst ? secondTimeout : firstTimeout
         );
         DocumentCacheTargetObservation target = ResolvedTarget(
             DocumentCacheTargetKey.Create("", 1),
             effectiveSettings
         );
         StaticTargetRegistry registry = new([target], [ExecutionContext(target)]);
+        bool cancelledAtFirstDeadline = false;
         ScriptedStatusObserver observer = new(
-            async (_, cancellationToken) =>
+            (_, cancellationToken) =>
             {
-                await WaitForCancellationAsync(cancellationToken);
-                await Task.Delay(TimeSpan.FromMilliseconds(120));
-                return DocumentCacheStatusCurrentSourceObservationResult.Cancelled("cancelled");
+                // Advance both timers before returning the task so WaitAsync cannot finish the request early.
+                timeProvider.Advance(firstTimeout);
+                cancelledAtFirstDeadline = cancellationToken.IsCancellationRequested;
+                timeProvider.Advance(secondTimeout - firstTimeout);
+                return Task.FromResult(
+                    DocumentCacheStatusCurrentSourceObservationResult.Cancelled("cancelled")
+                );
             }
         );
         CapturingStatusTelemetry telemetry = new();
@@ -776,16 +789,18 @@ public class Given_DocumentCacheStatusService
             registry,
             ObservationStore(target),
             observer,
-            telemetry
+            telemetry,
+            timeProvider: timeProvider
         );
 
         DocumentCacheStatusResponse response = await service.GetStatusAsync();
 
+        cancelledAtFirstDeadline.Should().BeTrue();
         DocumentCacheStatusTarget statusTarget = response.Targets.Should().ContainSingle().Which;
         statusTarget.OperationalHealth.Status.Should().Be(DocumentCacheOperationalHealthStatus.Unknown);
-        statusTarget.OperationalHealth.Reason.Should().Be(DocumentCacheStatusReason.StatusObservationTimeout);
+        statusTarget.OperationalHealth.Reason.Should().Be(expectedReason);
         statusTarget.CaughtUp.Status.Should().Be(DocumentCacheCaughtUpStatus.Unknown);
-        statusTarget.CaughtUp.Reason.Should().Be(DocumentCacheStatusReason.StatusObservationTimeout);
+        statusTarget.CaughtUp.Reason.Should().Be(expectedReason);
         statusTarget.Lifecycle.Availability.Should().Be(DocumentCacheStatusAvailability.Unknown);
 
         CapturedProviderObservation providerObservation = telemetry
@@ -795,7 +810,7 @@ public class Given_DocumentCacheStatusService
         providerObservation
             .Outcome.Should()
             .Be(DocumentCacheStatusProviderObservationTelemetryOutcome.TimedOut);
-        providerObservation.Reason.Should().Be(DocumentCacheStatusReason.StatusObservationTimeout);
+        providerObservation.Reason.Should().Be(expectedReason);
     }
 
     [Test]

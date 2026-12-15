@@ -168,7 +168,8 @@ public sealed record FlatteningInput
         bool emitEmptyExtensionBuffers = false,
         bool validateStorageCollapsedCollectionIdentityUniqueness = false,
         bool allowMissingDocumentReferencesForPrecedence = false,
-        bool deferRootNonNullableKeyUnificationCheck = false
+        bool deferRootNonNullableKeyUnificationCheck = false,
+        bool deferExtensionNonNullableKeyUnificationCheck = false
     )
     {
         OperationKind = operationKind;
@@ -182,6 +183,7 @@ public sealed record FlatteningInput
             validateStorageCollapsedCollectionIdentityUniqueness;
         AllowMissingDocumentReferencesForPrecedence = allowMissingDocumentReferencesForPrecedence;
         DeferRootNonNullableKeyUnificationCheck = deferRootNonNullableKeyUnificationCheck;
+        DeferExtensionNonNullableKeyUnificationCheck = deferExtensionNonNullableKeyUnificationCheck;
     }
 
     /// <summary>
@@ -251,6 +253,17 @@ public sealed record FlatteningInput
     /// its value from the stored row, and the merge repeats the check on the final row.
     /// </summary>
     public bool DeferRootNonNullableKeyUnificationCheck { get; init; }
+
+    /// <summary>
+    /// When true, a null key-unification canonical value on a root extension row or a
+    /// collection-aligned extension row does not fail the non-nullable check during flattening.
+    /// The profile merge sets this for every write, a create included: a member the profile hides
+    /// is absent from the shaped request, and only the merge knows whether the row updates a stored
+    /// row, which supplies the hidden value, is inserted, or is refused as not creatable. The merge
+    /// repeats the check on each extension row it updates or inserts. Collection rows keep the
+    /// check during flattening.
+    /// </summary>
+    public bool DeferExtensionNonNullableKeyUnificationCheck { get; init; }
 }
 
 /// <summary>

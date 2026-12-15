@@ -1247,19 +1247,21 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
             )
             .NumberOfTimes(count);
 
-    [TestCase("lag")]
-    [TestCase("backlog")]
-    [TestCase("both")]
-    public async Task It_completes_delayed_catch_up_in_the_same_acknowledged_invocation(string blocker)
+    [TestCase("lag", false)]
+    [TestCase("backlog", false)]
+    [TestCase("both", false)]
+    [TestCase("lag", true)]
+    [TestCase("backlog", true)]
+    public async Task It_completes_delayed_catch_up_in_the_same_acknowledged_invocation(
+        string blocker,
+        bool afterResumeCompletion
+    )
     {
         ShortTiming(1000);
         List<DateTimeOffset> observations = [];
         _onCall = step =>
         {
-            if (
-                !_effects.Contains("resume-after")
-                || !step.StartsWith("projection-", StringComparison.Ordinal)
-            )
+            if (!IsCatchUpObservation(step, afterResumeCompletion))
             {
                 return;
             }
@@ -1291,7 +1293,8 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         result.Succeeded.Should().BeTrue(because: JsonSerializer.Serialize(result));
         result.Ready.Should().BeTrue();
         result.Diagnostics.Should().BeEmpty();
-        observations.Should().HaveCount(6); // Four catch-up passes, then fresh completion/final passes.
+        // Four catch-up passes, then any remaining completion check and the ordinary final pass.
+        observations.Should().HaveCount(afterResumeCompletion ? 5 : 6);
         for (int i = 1; i < 4; i++)
         {
             (observations[i] - observations[i - 1])
@@ -1311,13 +1314,25 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
             .ContainSingle();
     }
 
-    [TestCase("lag", false)]
-    [TestCase("backlog", false)]
-    [TestCase("lag", true)]
-    [TestCase("backlog", true)]
+    private bool IsCatchUpObservation(string step, bool afterResumeCompletion) =>
+        step.StartsWith("projection-", StringComparison.Ordinal)
+        && _effects.Contains("resume-after")
+        && (
+            !afterResumeCompletion
+            || !ReadJournal()
+                .Operations.Single(o => o.Effect == CdcWorkflowEffect.ResumeConnector)
+                .Completions.IsEmpty
+        );
+
+    [TestCase("lag", false, false)]
+    [TestCase("backlog", false, false)]
+    [TestCase("lag", true, false)]
+    [TestCase("backlog", true, false)]
+    [TestCase("lag", false, true)]
     public async Task It_bounds_persistent_catch_up_and_propagates_caller_cancellation(
         string blocker,
-        bool cancel
+        bool cancel,
+        bool afterResumeCompletion
     )
     {
         CatchUpTiming(cancel);
@@ -1325,10 +1340,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         int observations = 0;
         _onCall = step =>
         {
-            if (
-                !_effects.Contains("resume-after")
-                || !step.StartsWith("projection-", StringComparison.Ordinal)
-            )
+            if (!IsCatchUpObservation(step, afterResumeCompletion))
             {
                 return;
             }
@@ -1370,7 +1382,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         journal
             .Operations.Single(o => o.Effect == CdcWorkflowEffect.ResumeConnector)
             .Completions.Should()
-            .BeEmpty();
+            .HaveCount(afterResumeCompletion ? 1 : 0);
         await using var released = await _store.AcquireAsync(
             _request.Timing.CallTimeout,
             _request.Timing.PollInterval,
