@@ -28,6 +28,7 @@ SUBSTITUTIONS = ("DMS_PROJECTION_DATA_STORE_ID",)
 PLACEHOLDER = re.compile(r"\$\{([A-Z_]+)\}")
 CREDENTIAL_VARIABLES = {"resource": "DMS_TOKEN", "projection": "DMS_PROJECTION_TOKEN"}
 TARGET_VARIABLES = {"data": "DMS_DATA_URL", "discovery": "DMS_DISCOVERY_URL"}
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 class CaseFailure(Exception):
@@ -38,6 +39,18 @@ class CaseFailure(Exception):
 def canonical(value):
     # JSON booleans and numbers are distinct even though Python's True equals 1.
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def origin(url):
+    """Scheme, host and effective port of an absolute HTTP(S) URL, or None when it has none."""
+    parts = urlsplit(url)
+    if parts.scheme not in DEFAULT_PORTS or not parts.hostname:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    return parts.scheme, parts.hostname, port if port is not None else DEFAULT_PORTS[parts.scheme]
 
 
 def required_variables(exchange):
@@ -74,6 +87,8 @@ def load(transcript):
         for name in sorted(required_variables(exchange)):
             if not os.environ.get(name):
                 raise CaseFailure(exchange["case"], f"environment variable {name} is not set")
+            if name in TARGET_VARIABLES.values() and origin(os.environ[name]) is None:
+                raise CaseFailure(exchange["case"], f"environment variable {name} is not an absolute HTTP(S) URL")
     return exchanges
 
 
@@ -144,10 +159,14 @@ def check(case, expect, url, status, headers, content, state):
 
     if expect.get("captureProjectionUrl"):
         projection = (body or {}).get("urls", {}).get("educationOrganizationProjection") if isinstance(body, dict) else None
-        if not isinstance(projection, str) or urlsplit(projection).scheme not in ("http", "https"):
+        if not isinstance(projection, str) or origin(projection) is None:
             raise CaseFailure(case, f"Discovery has no absolute urls.educationOrganizationProjection: {projection!r}")
         if "{" in projection or "?" in projection:
             raise CaseFailure(case, f"Discovery projection URL is not usable as advertised: {projection!r}")
+        # The projection credential goes only to the configured test origin; Discovery supplies the path.
+        if origin(projection) != origin(url):
+            expected = "{}://{}:{}".format(*origin(url))
+            raise CaseFailure(case, f"Discovery projection URL {projection!r} is not on the DMS_DISCOVERY_URL origin {expected}")
         state["projection"] = projection
 
 

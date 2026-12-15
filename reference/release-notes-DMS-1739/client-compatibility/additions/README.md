@@ -5,7 +5,9 @@ express. [`../kit/`](../kit/) stays unmodified; this folder holds a separate scr
 
 `replay_additions.py` sends each request body or query string exactly as written, so a case can repeat a
 JSON name or a query parameter. It checks the status, the body, and named response headers. It calls the
-education-organization projection at the URL that Discovery advertises; the URL is never composed.
+education-organization projection at the URL that Discovery advertises; the URL is never composed. That URL
+must have the same scheme, host and effective port as `DMS_DISCOVERY_URL`, so a credential is never sent to
+another origin.
 
 ## Cases
 
@@ -19,7 +21,7 @@ education-organization projection at the URL that Discovery advertises; the URL 
 | A4 | GET `academicSubjectDescriptors?LIMIT=5&limit=1` | 200, exactly 1 item: the last value wins, not the largest |
 | A5 | GET `academicWeeks?Foo=1&bar=2&FOO=3` | 200, exactly one `X-EdFi-Warning: Ignored query parameters: Foo, bar` |
 | A6 | GET `academicWeeks?BEginDate=2024-05-15&BeginDate=2024-05-16&beginDATE=bad` | 400; `validationErrors["$.beginDate"]` is `["The value 'bad' is not valid for beginDATE."]` |
-| D | GET Discovery | 200 with an absolute `urls.educationOrganizationProjection` and no placeholder |
+| D | GET Discovery | 200 with an absolute `urls.educationOrganizationProjection` on the `DMS_DISCOVERY_URL` origin, with no placeholder |
 | A7 | Projection `?dataStoreId=abc&limit=0&cursor=%21%21&LIMIT=1`, unknown bearer token | 401 `urn:ed-fi:api:security:authentication` |
 | A8 | The same query, the resource credential | 403 `urn:ed-fi:api:security:authorization:` |
 | A9 | The same query, the projection credential | 400 `parameter-validation-failed`; `errors` is only `Limit must not be supplied more than once.` |
@@ -61,7 +63,7 @@ In Bash, with Python 3:
 ```bash
 export DMS_DATA_URL=http://localhost:8080/data/ed-fi
 export DMS_DISCOVERY_URL=http://localhost:8080/
-export DMS_PROJECTION_DATA_STORE_ID=<the Configuration Service id of the store's data store>
+read -r -p 'Configuration Service id of the data store: ' DMS_PROJECTION_DATA_STORE_ID && export DMS_PROJECTION_DATA_STORE_ID
 read -rs -p 'Resource credential token: ' DMS_TOKEN && export DMS_TOKEN && echo
 read -rs -p 'Projection credential token: ' DMS_PROJECTION_TOKEN && export DMS_PROJECTION_TOKEN && echo
 python3 -I replay_additions.py rc-additions.jsonl
@@ -72,12 +74,14 @@ The script first prints its own SHA-256 and the transcript's, then one line per 
 with status 1. It never retries. These conditions fail:
 
 - an empty transcript or a line that is not JSON;
-- a missing environment variable, which is reported before any request is sent;
+- a missing environment variable, or a URL variable that is not an absolute HTTP(S) URL, which is reported
+  before any request is sent;
 - a request that cannot be sent;
 - a status, body member, item count, or header that differs from the expected value;
 - a header that must be absent but is present;
 - a create that does not return 201 with a new `Location` under the request URL;
-- a Discovery document without a usable projection URL.
+- a Discovery document without a usable projection URL, or with one on another origin; the script stops
+  before sending any projection request.
 
 Tokens are never printed.
 
@@ -89,7 +93,7 @@ Each line of `rc-additions.jsonl` is one exchange:
 | --- | --- |
 | `case`, `title` | Label printed with each request and failure |
 | `method` | HTTP method |
-| `target` | `data` (`DMS_DATA_URL` plus `path`), `discovery` (`DMS_DISCOVERY_URL`), or `projection` (the URL read by case D) |
+| `target` | `data` (`DMS_DATA_URL` plus `path`), `discovery` (`DMS_DISCOVERY_URL`), or `projection` (the URL read by case D, on the `DMS_DISCOVERY_URL` origin) |
 | `query` | Query string sent as written; `${DMS_PROJECTION_DATA_STORE_ID}` is the only substitution |
 | `credential` | `resource` (`DMS_TOKEN`), `projection` (`DMS_PROJECTION_TOKEN`), `unknown` (a fixed token no provider issued), or `none` |
 | `rawBody` / `body` | Request body: sent byte for byte, or serialized from JSON |
