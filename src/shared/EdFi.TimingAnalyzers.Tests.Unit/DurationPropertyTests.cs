@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using CsCheck;
+using Microsoft.CodeAnalysis.Text;
+
+namespace EdFi.TimingAnalyzers.Tests.Unit;
+
+[TestFixture]
+[Category("TimingAnalyzerProperty")]
+public class Given_Duration_properties
+{
+    public enum Operation
+    {
+        Delay,
+        Sleep,
+        Construction,
+        Reset,
+    }
+
+    [Test]
+    public Task It_distinguishes_direct_and_unchanged_infinite_values_from_finite_controls(
+        [Values] Operation operation,
+        [Values] bool hasClock
+    )
+    {
+        var scenarios =
+            from milliseconds in Gen.Int[1, 1000]
+            from microseconds in Gen.Int[1000, 10000]
+            from named in Gen.Bool
+            from grouped in Gen.Bool
+            select new
+            {
+                Milliseconds = milliseconds,
+                Microseconds = microseconds,
+                Named = named,
+                Grouped = grouped,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, scenario =>
+        {
+            var snippet = new Snippet(operation, hasClock);
+            int n = scenario.Milliseconds;
+            string Factory(int microseconds) =>
+                scenario.Named
+                    ? $"TimeSpan.FromMilliseconds(microseconds: {microseconds}, milliseconds: -1)"
+                    : $"TimeSpan.FromMilliseconds(-1, {microseconds})";
+
+            // Vary which expressions share a declaration, covering both shapes in every sample.
+            Pair("int", "Timeout.Infinite", "0", scenario.Grouped);
+            Pair("int", $"{n} - {n + 1}", n.ToString(), !scenario.Grouped);
+            Pair("TimeSpan", "Timeout.InfiniteTimeSpan", "interval", scenario.Grouped);
+            Pair("TimeSpan", $"TimeSpan.FromMilliseconds({n}L - {n + 1})", "_budget", !scenario.Grouped);
+            Pair(
+                "TimeSpan",
+                "TimeSpan.FromMilliseconds(-1d)",
+                $"interval + TimeSpan.FromMilliseconds({n})",
+                scenario.Grouped
+            );
+            Pair("TimeSpan", Factory(0), Factory(scenario.Microseconds), !scenario.Grouped);
+            return snippet.VerifyAsync();
+
+            void Pair(string type, string infinite, string finite, bool grouped)
+            {
+                string separator = grouped ? ", " : $";\n            {type} ";
+                snippet.Append(
+                    $"        {{\n            {type} control = {finite}{separator}forever = {infinite};"
+                );
+                snippet.Check(infinite, infinite: true);
+                snippet.Check(finite, infinite: false);
+                snippet.Check("forever", infinite: true);
+                snippet.Check("control", infinite: false);
+                snippet.Append("        }");
+            }
+        });
+    }
+
+    private sealed record Duration(string Type, string Infinite, string Finite);
+
+    [Test]
+    public Task It_exempts_only_unchanged_infinite_durations_assigned_before_or_after_a_local_function(
+        [Values] Operation operation,
+        [Values] bool hasClock
+    )
+    {
+        var scenarios =
+            from milliseconds in Gen.Int[1, 1000]
+            from useTimeout in Gen.Bool
+            from asTimeSpan in Gen.Bool
+            let minusOne = $"{milliseconds} - {milliseconds + 1}"
+            select asTimeSpan
+                ? new Duration(
+                    "TimeSpan",
+                    useTimeout ? "Timeout.InfiniteTimeSpan" : $"TimeSpan.FromMilliseconds({minusOne})",
+                    $"TimeSpan.FromMilliseconds({milliseconds})"
+                )
+                : new Duration("int", useTimeout ? "Timeout.Infinite" : minusOne, $"count + {milliseconds}");
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, duration =>
+        {
+            var (type, infinite, finite) = duration;
+            var snippet = new Snippet(operation, hasClock);
+            snippet.Append(
+                $$"""
+                        {{type}} Replace(ref {{type}} value) => value = {{finite}};
+                        {{type}} written = {{infinite}}, copy = written = {{finite}};
+                        {{type}} passed = {{infinite}}, result = Replace(ref passed);
+                        {{type}} early, earlyControl, earlyChanged, earlyEscaped;
+                        {{type}} late, lateControl, lateChanged, lateEscaped;
+                """
+            );
+
+            // Both sets of locals are assigned before Wait runs. Only one precedes its declaration.
+            Assign("early");
+            snippet.Append("        void Wait()\n        {");
+            snippet.Check("written", infinite: false);
+            snippet.Check("passed", infinite: false);
+            foreach (string name in new[] { "early", "late" })
+            {
+                snippet.Check(name, infinite: true);
+                snippet.Check($"{name}Control", infinite: false);
+                snippet.Check($"{name}Changed", infinite: false);
+                snippet.Check($"{name}Escaped", infinite: false);
+            }
+            snippet.Append("        }");
+            Assign("late");
+            snippet.Append("        Wait();");
+            return snippet.VerifyAsync();
+
+            void Assign(string name) =>
+                snippet.Append(
+                    $$"""
+                            {{name}} = {{infinite}};
+                            {{name}}Control = {{finite}};
+                            {{name}}Changed = {{infinite}};
+                            {{name}}Changed = {{finite}};
+                            {{name}}Escaped = {{infinite}};
+                            ref var {{name}}Alias = ref {{name}}Escaped;
+                            {{name}}Alias = {{finite}};
+                    """
+                );
+        });
+    }
+
+    private sealed class Snippet
+    {
+        private readonly TimingSource _source = new();
+        private readonly List<(string? Id, string Operation, TextSpan Span)> _expected = [];
+        private readonly Operation _operation;
+        private readonly string _finiteId;
+
+        public Snippet(Operation operation, bool hasClock)
+        {
+            _operation = operation;
+            _finiteId = hasClock && operation != Operation.Sleep ? "EDFI1002" : "EDFI1001";
+            string clock = hasClock ? ", TimeProvider clock" : "";
+            _source.Append(
+                $$"""
+                using System;
+                using System.Threading;
+                using System.Threading.Tasks;
+                class Worker
+                {
+                    readonly TimeSpan _budget = TimeSpan.FromSeconds(1);
+                    void Run(CancellationToken token, int count, TimeSpan interval{{clock}})
+                    {
+                """
+            );
+        }
+
+        public void Append(string text) => _source.Append($"\n{text}");
+
+        public void Check(string duration, bool infinite)
+        {
+            var (operation, expression) = _operation switch
+            {
+                Operation.Delay => ("Task.Delay", $"Task.Delay({duration}, token)"),
+                Operation.Sleep => ("Thread.Sleep", $"Thread.Sleep({duration})"),
+                Operation.Construction => (
+                    "CancellationTokenSource",
+                    $"new CancellationTokenSource({duration})"
+                ),
+                Operation.Reset => (
+                    "CancellationTokenSource.CancelAfter",
+                    $"new CancellationTokenSource().CancelAfter({duration})"
+                ),
+                _ => throw new ArgumentOutOfRangeException(),
+            };
+            Append("            ");
+            var span = _source.Append(expression);
+            _source.Append(";");
+            _expected.Add((infinite ? null : _finiteId, operation, span));
+        }
+
+        public async Task VerifyAsync()
+        {
+            Append("    }\n}");
+            await _source.VerifyAsync("Worker.Tests.Unit", _expected.ToArray());
+            await _source.VerifyAsync("Worker", _expected.Where(o => o.Id == "EDFI1002").ToArray());
+        }
+    }
+}
