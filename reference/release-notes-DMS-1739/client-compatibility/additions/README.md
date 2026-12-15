@@ -34,6 +34,11 @@ authorization answer before any parameter is parsed. A9 shows what the parser th
 Expected bodies are compared after removing `correlationId`, `_etag` and `_lastModifiedDate`. Where a case
 lists body members, only those members are compared.
 
+[`8.1.0-limit.jsonl`](8.1.0-limit.jsonl) holds lines 4–10 of `rc-additions.jsonl` unchanged: the five
+seed creates, A3 and A4. It runs the same `limit` assertions on an 8.1.0 store, which has no projection,
+and needs only `DMS_DATA_URL` and `DMS_TOKEN`. It ends with `Verified 7 HTTP exchanges.` The
+[8.1.0 baseline](../results/baseline-8.1.0.md) records that run.
+
 ## Store and credentials
 
 Use a fresh store prepared like the kit's: DS 5.2 with the Ed-Fi, Sample, TPDM and Homograph schema
