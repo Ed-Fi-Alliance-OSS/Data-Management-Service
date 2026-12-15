@@ -4,6 +4,9 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using CsCheck;
+using FluentAssertions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 
 namespace EdFi.TimingAnalyzers.Tests.Unit;
@@ -249,6 +252,65 @@ public class Given_ClockScope_properties
                 snippet.Append("    Invoke();");
             }
             snippet.Append("    }\n}");
+            return snippet.VerifyAsync();
+        });
+    }
+
+    [Test]
+    public Task It_matches_the_compiler_when_local_function_uses_and_clock_assignment_are_reordered()
+    {
+        var scenarios =
+            from clock in _scenarios
+            from conversion in Gen.OneOf(
+                "Action action = Run;",
+                "var action = (Action)Run;",
+                "var action = new Action(Run);"
+            )
+            from statements in Gen.Shuffle(
+                new[] { "Run();", conversion, $"{clock.Name} = new FakeTimeProvider();" }
+            )
+            from declaration in Gen.Int[0, statements.Length]
+            select new
+            {
+                Clock = clock,
+                Statements = statements,
+                Declaration = declaration,
+            };
+
+        var compiler = CSharpCompilation.Create(
+            "ClockRead",
+            references: [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        );
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, scenario =>
+        {
+            var (type, name, delay) = scenario.Clock;
+            string before =
+                $"class Worker {{ static void Start() {{ {type} {name};\n"
+                + string.Join("\n", scenario.Statements.Take(scenario.Declaration));
+            string after = string.Join("\n", scenario.Statements.Skip(scenario.Declaration)) + "\n} }";
+
+            // Ask C# whether reading the clock in place of the delay would compile.
+            var read = CSharpSyntaxTree.ParseText(
+                $$"""
+                using System;
+                class FakeTimeProvider : TimeProvider { }
+                {{before}}
+                void Run() => _ = {{name}};
+                {{after}}
+                """
+            );
+            var errors = compiler
+                .AddSyntaxTrees(read)
+                .GetDiagnostics()
+                .Where(d => d.Severity == DiagnosticSeverity.Error)
+                .ToArray();
+            errors.Should().NotContain(d => d.Id != "CS0165", "only the clock read can fail in {0}", read);
+
+            var snippet = new Snippet(delay);
+            snippet.Append(before);
+            snippet.Delay("void Run() => _ = ", hasClock: errors.Length == 0);
+            snippet.Append(after);
             return snippet.VerifyAsync();
         });
     }

@@ -3,11 +3,13 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace EdFi.TimingAnalyzers;
 
@@ -125,21 +127,86 @@ internal sealed class ClockScope(
             return false;
         }
 
-        // Local functions have their own definite assignment state. Check the enclosing scope
-        // at declaration and the callback body for captures assigned before the timer.
-        var owner = function.ContainingSymbol;
-        return HasAssignedClock(declaration) || HasAssignedClock(timer);
+        // The callback can assign a captured local itself before reaching the timer.
+        if (model.AnalyzeDataFlow(timer)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true)
+        {
+            return true;
+        }
 
-        bool HasAssignedClock(SyntaxNode node) =>
-            model
-                .AnalyzeDataFlow(node)
-                ?.DefinitelyAssignedOnEntry.OfType<ILocalSymbol>()
-                .Any(local =>
-                    local.RefKind == RefKind.None
-                    && SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, owner)
-                    && IsClock(local.Type)
-                    && IsVisible(local)
-                ) == true;
+        if (
+            declaration is LocalFunctionStatementSyntax
+            && model.GetOperation(declaration, cancellationToken)?.Parent is { } scope
+            && AssignedAtLocalFunctionUses(function, scope) is { } assigned
+        )
+        {
+            return assigned.Any(IsClockLocal);
+        }
+
+        // For lambdas and unused local functions, keep the state at the declaration.
+        return model.AnalyzeDataFlow(declaration)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true;
+
+        bool IsClockLocal(ISymbol symbol) =>
+            symbol is ILocalSymbol { RefKind: RefKind.None } local
+            && SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, function.ContainingSymbol)
+            && IsClock(local.Type)
+            // Lookup also finds locals declared after the function body.
+            && local.DeclaringSyntaxReferences.Any(r => r.Span.Start < timer.SpanStart)
+            && IsVisible(local);
+    }
+
+    private HashSet<ISymbol>? AssignedAtLocalFunctionUses(IMethodSymbol function, IOperation scope)
+    {
+        if (scope is ISwitchCaseOperation { Parent: { } statement })
+        {
+            scope = statement;
+        }
+
+        // Calls and method group conversions can precede the declaration. The same clock
+        // must be assigned at every direct use in the containing method.
+        HashSet<ISymbol>? assigned = null;
+        foreach (var operation in scope.Descendants())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var target = operation switch
+            {
+                IInvocationOperation call => call.TargetMethod,
+                IDelegateCreationOperation { Target: IMethodReferenceOperation reference } =>
+                    reference.Method,
+                _ => null,
+            };
+            if (
+                target is null
+                || !SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, function)
+                || !SymbolEqualityComparer.Default.Equals(
+                    model.GetEnclosingSymbol(operation.Syntax.SpanStart, cancellationToken),
+                    function.ContainingSymbol
+                )
+            )
+            {
+                continue;
+            }
+
+            // Arguments execute before the function, but its own writes happen after entry.
+            var atUse = (
+                operation.Syntax is InvocationExpressionSyntax invocation
+                && invocation.ArgumentList.Arguments.LastOrDefault() is { } last
+                    ? model.AnalyzeDataFlow(last.Expression)?.DefinitelyAssignedOnExit
+                    : model.AnalyzeDataFlow(operation.Syntax)?.DefinitelyAssignedOnEntry
+            ) ?? [];
+            if (assigned is null)
+            {
+                assigned = new HashSet<ISymbol>(atUse, SymbolEqualityComparer.Default);
+            }
+            else
+            {
+                assigned.IntersectWith(atUse);
+            }
+            if (assigned.Count == 0)
+            {
+                break;
+            }
+        }
+        return assigned;
     }
 
     private bool IsVisible(ISymbol symbol) =>

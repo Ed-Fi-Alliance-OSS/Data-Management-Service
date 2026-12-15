@@ -281,6 +281,129 @@ public class Given_clock_scope_at_an_implicit_timer
     }
 
     [Test]
+    public async Task It_checks_clock_assignment_at_calls_and_conversions_of_a_local_function()
+    {
+        const string Source = """
+            class Worker
+            {
+                static void EarlyCall()
+                {
+                    Run();
+                    var clock = new FakeTimeProvider();
+                    void Run() => _ = Task.Delay(1);
+                }
+                static void EarlyConversion()
+                {
+                    Action action = Run;
+                    var clock = new FakeTimeProvider();
+                    void Run() => _ = Task.Delay(2);
+                    Run();
+                    action();
+                }
+                static void LateAssignment()
+                {
+                    TimeProvider clock;
+                    void Run() => _ = Task.Delay(3);
+                    _ = nameof(Run);
+                    clock = new FakeTimeProvider();
+                    Action action = Run;
+                    Run();
+                }
+                static void LateDeclaration()
+                {
+                    void Run() => _ = Task.Delay(4);
+                    var clock = new FakeTimeProvider();
+                    Run();
+                }
+                static void AssignedInside()
+                {
+                    Run();
+                    var clock = new FakeTimeProvider();
+                    void Run()
+                    {
+                        _ = Task.Delay(5);
+                        clock = new FakeTimeProvider();
+                        _ = Task.Delay(6);
+                    }
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1001", "Task.Delay(1)"),
+            ("EDFI1001", "Task.Delay(2)"),
+            ("EDFI1002", "Task.Delay(3)"),
+            ("EDFI1001", "Task.Delay(4)"),
+            ("EDFI1001", "Task.Delay(5)"),
+            ("EDFI1002", "Task.Delay(6)")
+        );
+    }
+
+    [Test]
+    public async Task It_checks_captures_after_argument_evaluation_and_before_the_local_function_runs()
+    {
+        const string Source = """
+            class Worker
+            {
+                static void Start()
+                {
+                    TimeProvider clock;
+                    void Run(object value) => _ = Task.Delay(1);
+                    Run(clock = new FakeTimeProvider());
+                }
+                static void AssignedOnReturn()
+                {
+                    TimeProvider clock;
+                    Run();
+                    void Run()
+                    {
+                        _ = Task.Delay(2);
+                        clock = new FakeTimeProvider();
+                    }
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(Source, ("EDFI1002", "Task.Delay(1)"), ("EDFI1001", "Task.Delay(2)"));
+    }
+
+    [Test]
+    public async Task It_requires_the_same_clock_to_be_available_at_every_local_function_use()
+    {
+        const string Source = """
+            class Worker
+            {
+                static void Start(bool choose)
+                {
+                    TimeProvider first, second;
+                    if (choose)
+                    {
+                        first = new FakeTimeProvider();
+                        Run();
+                    }
+                    else
+                    {
+                        second = new FakeTimeProvider();
+                        Action action = Run;
+                    }
+                    first = second = new FakeTimeProvider();
+                    void Run() => _ = Task.Delay(1);
+                }
+                static void WithFallback()
+                {
+                    var available = new FakeTimeProvider();
+                    Run();
+                    var late = new FakeTimeProvider();
+                    void Run() => _ = Task.Delay(2);
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(Source, ("EDFI1001", "Task.Delay(1)"), ("EDFI1002", "Task.Delay(2)"));
+    }
+
+    [Test]
     public async Task It_requires_an_output_parameter_to_be_readable_at_the_timer()
     {
         const string Source = """
