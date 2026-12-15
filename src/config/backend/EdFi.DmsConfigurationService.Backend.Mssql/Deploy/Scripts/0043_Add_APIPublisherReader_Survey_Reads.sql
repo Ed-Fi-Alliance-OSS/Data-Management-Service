@@ -397,7 +397,7 @@ BEGIN TRY
         ActIdx INT NOT NULL,
         ActType INT NOT NULL,
         ActValue NVARCHAR(MAX) NULL,
-        ActName NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        ActName NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2 NULL,
         StratType INT NULL,
         StratJson NVARCHAR(MAX) NULL,
         StratCount INT NOT NULL DEFAULT 0,
@@ -413,13 +413,16 @@ BEGIN TRY
     WHERE n.Rel = 1 AND n.DefaultActionsType = 4;
 
     UPDATE d
-    SET ActName = JSON_VALUE(d.ActValue, N'$.name'),
+    SET ActName = x.ActName,
         NameType = x.NameType,
         StratType = x.StratType,
         StratJson = x.StratJson
     FROM #DefActs d
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[value] END) AS ActName,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
                 THEN o.[type] END) AS NameType,
@@ -471,7 +474,7 @@ BEGIN TRY
         GrantIdx INT NOT NULL,
         GrantType INT NOT NULL,
         GrantValue NVARCHAR(MAX) NULL,
-        GrantName NVARCHAR(4000) NULL,
+        GrantName NVARCHAR(MAX) NULL,
         GrantNameType INT NULL,
         ActionsType INT NULL,
         ActionsJson NVARCHAR(MAX) NULL,
@@ -485,13 +488,16 @@ BEGIN TRY
     WHERE n.Rel = 1 AND n.ClaimSetsType = 4;
 
     UPDATE g
-    SET GrantName = JSON_VALUE(g.GrantValue, N'$.name'),
+    SET GrantName = x.GrantName,
         GrantNameType = x.NameType,
         ActionsType = x.ActionsType,
         ActionsJson = x.ActionsJson
     FROM #Grants g
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[value] END) AS GrantName,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
                 THEN o.[type] END) AS NameType,
@@ -526,7 +532,7 @@ BEGIN TRY
         ActIdx INT NOT NULL,
         ActType INT NOT NULL,
         ActValue NVARCHAR(MAX) NULL,
-        ActName NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        ActName NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2 NULL,
         NameType INT NULL,
         OverridesType INT NULL,
         OverridesJson NVARCHAR(MAX) NULL,
@@ -543,13 +549,16 @@ BEGIN TRY
     WHERE g.ActionsType = 4;
 
     UPDATE a
-    SET ActName = JSON_VALUE(a.ActValue, N'$.name'),
+    SET ActName = x.ActName,
         NameType = x.NameType,
         OverridesType = x.OverridesType,
         OverridesJson = x.OverridesJson
     FROM #Actions a
     CROSS APPLY (
         SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                THEN o.[value] END) AS ActName,
             MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
                       AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
                 THEN o.[type] END) AS NameType,

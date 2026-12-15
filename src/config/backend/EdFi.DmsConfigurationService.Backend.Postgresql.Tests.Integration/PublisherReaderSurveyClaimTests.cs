@@ -1524,6 +1524,8 @@ public class Given_PublisherReaderSurvey_effectively_correct_leaf_policies
     [TestCase("sur\nvey", false)]
     [TestCase("sur\tvey", true)]
     [TestCase("sur\nvey", true)]
+    [TestCase("\u017Furvey", false)]
+    [TestCase("\u017Furvey", true)]
     public async Task It_preserves_distinct_custom_names(string suffix, bool underDomain)
     {
         string custom = $"http://ed-fi.org/identity/claims/ed-fi/{suffix}";
@@ -1553,6 +1555,78 @@ public class Given_PublisherReaderSurvey_effectively_correct_leaf_policies
                     .Journal.Should()
                     .Equal(before.Journal.Append(SurveyCatalog.ScriptName));
             }
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_an_unused_long_policy_name
+{
+    [TestCase("default", false)]
+    [TestCase("default", true)]
+    [TestCase("other-action", false)]
+    [TestCase("other-action", true)]
+    [TestCase("unused-grant", false)]
+    [TestCase("unused-grant", true)]
+    public async Task It_preserves_long_policy_names_without_changing_the_Reader_contract(
+        string nameLocation,
+        bool alreadyCorrect
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: !alreadyCorrect);
+            string name = new('x', 5000);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                if (nameLocation == "other-action")
+                {
+                    JsonNode seedLoader = ClaimSetsOf(domain).Single(c => NameOf(c) == "SeedLoader")!;
+                    seedLoader["actions"]!.AsArray().Add(new JsonObject { ["name"] = name });
+                }
+                else if (nameLocation == "unused-grant")
+                {
+                    ClaimSetsOf(domain).Add(Assignment(name, "Read"));
+                }
+                else
+                {
+                    domain["defaultAuthorization"]!["actions"]!
+                        .AsArray()
+                        .Add(DefaultFor(name, "NamespaceBased")["actions"]![0]!.DeepClone());
+                }
+            });
+            JsonArray before = await catalog.RootsAsync();
+            SurveyCatalog.State stateBefore = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> namedBefore = await catalog.NamedPolicyAsync("6.1");
+
+            catalog.DeployOk();
+
+            JsonNode
+                .DeepEquals(WithoutReader(await catalog.RootsAsync()), WithoutReader(before))
+                .Should()
+                .BeTrue();
+            (await catalog.NamedPolicyAsync("6.1")).Should().Equal(namedBefore);
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+            }
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(stateBefore.ClaimSets);
+            after.ResourceClaims.Should().Equal(stateBefore.ResourceClaims);
+            after.Journal.Should().Equal(stateBefore.Journal.Append(SurveyCatalog.ScriptName));
+            if (alreadyCorrect)
+            {
+                after.Hierarchy.Should().Equal(stateBefore.Hierarchy, "including token and audit values");
+            }
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after, "replay is a complete no-op");
         }
         finally
         {

@@ -831,9 +831,12 @@ from the configured source after an upload. Verify the persisted Reader policy w
 `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. That endpoint lists leaf
 resources with their effective actions and strategies, and those are what to verify: every shipped
 survey leaf present in the shipped policy (nine on DS 6.1, eight on DS 5.2) should have exactly `Read`
-and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves customized DS 5.2
-policies, including a Reader policy with only `Read`; verify those against the deployment's intended
-policy rather than expecting the upgrade to add `ReadChanges`. Where the grant sits is a separate
+and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves policies recognized
+as the nested DS 5.2 layout described above, including a Reader policy with only `Read`; verify those
+against the deployment's intended policy rather than expecting the upgrade to add `ReadChanges`.
+A customized DS 5.2 catalog with `surveyDomain` moved to the root is instead eligible for the root
+edit: it can gain missing actions or stop deployment if those actions would newly reach TPDM or
+other non-survey leaves. Where the grant sits is a separate
 matter. In the shipped DS 6.1 claims it is assigned directly on the survey domain; in the shipped DS 5.2
 claims it is
 inherited from `relationshipBasedData`. A compatible custom catalog may place grants elsewhere, and

@@ -224,11 +224,6 @@ public static class PublisherReaderSurveyPolicy
                 "reader-nonsurvey-leaf-gains-access"
             ),
             new(
-                "survey_resource_long_s_alias_without_a_grant",
-                roots => roots.Add(new JsonObject { ["name"] = Leaf("\u017Furvey") }),
-                "reader-leaf-not-granted"
-            ),
-            new(
                 "survey_resource_ignorable_character_alias_without_a_grant",
                 roots => roots.Add(new JsonObject { ["name"] = Leaf("sur\u200Bvey") }),
                 "reader-leaf-not-granted"
