@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
@@ -184,6 +185,7 @@ public sealed class Given_CdcWorkerDockerCommand
         using var tree = new ReparentingProcessTree();
         using var caller = new CancellationTokenSource();
         using var guard = ReparentingProcessTree.CreateHangGuard(TimeSpan.FromSeconds(15));
+        var cleanupClock = new FakeTimeProvider();
         int cleanupCalls = 0;
         CancellationToken cleanupToken = default;
         CapturedDescendant? grandchild = null;
@@ -205,7 +207,8 @@ public sealed class Given_CdcWorkerDockerCommand
                     },
                     process =>
                     {
-                        tree.ReparentGrandchild(token);
+                        // Reparenting must finish before the signal that lets us advance cleanup time.
+                        tree.ReparentGrandchild(guard.Token);
                         process.Kill(entireProcessTree: true);
                     },
                     LinuxProcessSignals.Native with
@@ -213,7 +216,8 @@ public sealed class Given_CdcWorkerDockerCommand
                         Send = SendSignal,
                     }
                 );
-            }
+            },
+            cleanupClock
         );
         var docker = tree.CreateDockerStartInfo();
         UseDockerFrom(Path.GetDirectoryName(docker.FileName)!);
@@ -227,6 +231,10 @@ public sealed class Given_CdcWorkerDockerCommand
             {
                 run.IsCompleted.Should().BeFalse("the denied grandchild is still alive");
                 await tree.ShutDownAsync(guard.Token);
+            }
+            else
+            {
+                ExpireCleanup(cleanupClock, cleanupToken, run);
             }
 
             Func<Task> act = () => run.WaitAsync(guard.Token);
@@ -277,9 +285,10 @@ public sealed class Given_CdcWorkerDockerCommand
     public async Task It_reports_an_observation_failure_after_the_root_wait_expires_on_output_overflow()
     {
         var observationFailure = new IOException("Worker existence probe failed.");
+        var cleanupClock = new FakeTimeProvider();
+        var probedChild = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken cleanupToken = default;
         bool rootStillRunning = false;
-        int probedChild = 0;
         _command = new(
             async (root, token) =>
             {
@@ -304,7 +313,7 @@ public sealed class Given_CdcWorkerDockerCommand
                         {
                             ProbePid = id =>
                             {
-                                probedChild = id;
+                                probedChild.SetResult(id);
                                 throw observationFailure;
                             },
                         }
@@ -315,19 +324,23 @@ public sealed class Given_CdcWorkerDockerCommand
                     rootStillRunning = !root.HasExited;
                     throw;
                 }
-            }
+            },
+            cleanupClock
         );
         await WithDockerAsync("stdout", async (run, _, directory) =>
         {
+            // The writer records its PID before it starts writing the overflowing output.
+            (await probedChild.Task.WaitAsync(CommandHangGuard))
+                .Should()
+                .Be(ReadPid(directory, "child.pid"));
+            ExpireCleanup(cleanupClock, cleanupToken, run);
+
             Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should()
                 .ThrowAsync<IOException>()
                 .WithMessage("Docker inspection output exceeded its bound.");
             thrown.Which.Data["CdcWorkerProcessCleanup"].Should().Be("Failed");
-            // The writer records its PID before it starts writing the overflowing output.
-            probedChild.Should().Be(ReadPid(directory, "child.pid"));
             rootStillRunning.Should().BeTrue();
-            cleanupToken.IsCancellationRequested.Should().BeTrue();
         });
     }
 
@@ -373,6 +386,17 @@ public sealed class Given_CdcWorkerDockerCommand
             capturedChild.Should().Be(writer.Id);
             HasTerminated(writer).Should().BeTrue("the worker captured the writer before inventory failed");
         });
+    }
+
+    private static void ExpireCleanup(FakeTimeProvider clock, CancellationToken cleanupToken, Task run)
+    {
+        var lastTick = TimeSpan.FromTicks(1);
+        clock.Advance(TimeSpan.FromSeconds(5) - lastTick);
+        cleanupToken.IsCancellationRequested.Should().BeFalse();
+        run.IsCompleted.Should().BeFalse("cleanup is still waiting for a live process");
+
+        clock.Advance(lastTick);
+        cleanupToken.IsCancellationRequested.Should().BeTrue();
     }
 
     private void UseDockerFrom(string directory) =>
