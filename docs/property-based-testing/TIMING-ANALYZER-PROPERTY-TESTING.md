@@ -18,15 +18,15 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
-| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 24 | 600 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments in either branch, ambiguous origins and ref escapes |
+| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 26 | 650 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments in either branch, ambiguous origins and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 15 | 375 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across assignment orders |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
-| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
+| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 14 | 350 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 78 cases and 1,950 samples. The category includes the harness for a total
-of **81 cases and 2,000 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 81 cases and 2,025 samples. The category includes the harness for a total
+of **84 cases and 2,075 samples**. One sample can exercise multiple operations and projects.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -48,6 +48,16 @@ swaps the branches. With an accessible clock, both forms must report only EDFI10
 Without a clock, both must report EDFI1001 in unit tests and stay silent in production. A second
 property checks which branch exits the loop. A `break` after assignment prevents the reset,
 while a `break` after the reset still allows the first pass to initialize the source.
+
+The two-arm guard property checks a reset before the guard and another in the non-null branch.
+Both can see the source on a later pass only if the assignment reaches that pass. The property
+moves `continue` between the two branches and the common loop tail, and checks that a single
+pass through opposite branches cannot trigger a warning.
+
+The local function property shuffles a direct call, a delegate conversion and a clock assignment
+around the function declaration. It compiles a second snippet that reads the clock in place of
+the delay. If C# rejects the read because the clock is unassigned, the delay should produce
+EDFI1001 only in unit tests. A legal capture should produce EDFI1002 in both projects.
 
 The captured provider properties move an assignment across a local function declaration.
 Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
@@ -218,6 +228,23 @@ CsCheck_Seed=878K7-cXDnq1 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_preserves_reset_diagnostics_when_the_null_check_is_inverted&Name~True'
 CsCheck_Seed=9z0rN6J9_7R1 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_reports_an_else_arm_reset&Name~False'
+```
+
+## Two-arm guards and clock captures in local functions
+
+With the new tests and the analyzer from `48627502c`, the cancellation property caught both
+missing and unexpected warnings. The clock property caught cases where the diagnostic disagreed
+with the compiler's definite assignment check. All four seeds passed with both fixes at `3be7abaf6`.
+
+```bash
+for seed in 2L0QgGvjtJt1 9a6HSucHobp3; do
+  CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore \
+    --filter 'Name~It_follows_only_the_write_path_through_either_orientation_of_a_two_arm_guard'
+done
+for seed in 31LTKwTY-oL8 001BfrAeXCg5; do
+  CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore \
+    --filter 'Name~It_matches_the_compiler_when_local_function_uses_and_clock_assignment_are_reordered'
+done
 ```
 
 ## Service builds
