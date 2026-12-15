@@ -611,8 +611,10 @@ psql "$PRIMARY_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql 
 ```
 
 **SQL Server.** Save this query as `catalog-checks.mssql.sql`. The login needs
-`VIEW DEFINITION` on the database. A trigger whose text it cannot read is
-reported as `definition unreadable`.
+`VIEW DEFINITION` on the database. Without it, the login can still see the
+triggers, but not their text. Such a trigger is reported as
+`definition unreadable`, and the comparison treats the catalog as not
+collected.
 
 ```sql
 SET NOCOUNT ON;
@@ -709,6 +711,9 @@ for side in reference primary; do
   tr -d '\r' < "$raw" | sort > "$out/$side.txt"
   other=$(search -c -v -E '^(index|trigger|function)\|' "$out/$side.txt")
   [ "$other" -eq 0 ] || not_run "$raw has $other lines that are not catalog lines, such as an error message"
+  unreadable=$(search -c -F 'definition unreadable' "$out/$side.txt")
+  [ "$unreadable" -eq 0 ] ||
+    not_run "$raw has $unreadable trigger definitions the login could not read: grant VIEW DEFINITION and collect again"
   indexes=$(search -c '^index|' "$out/$side.txt")
   triggers=$(search -c '^trigger|' "$out/$side.txt")
   [ "$indexes" -gt 0 ] && [ "$triggers" -gt 0 ] || not_run "$raw lists $indexes indexes and $triggers triggers"
@@ -779,7 +784,8 @@ Read the result by its exit status:
   - `extra-triggers-functions` lists a trigger or function that the reference
     does not have.
 - **`2`: the check did not run.** The message names the cause: a missing,
-  empty or incomplete catalog file, a reference that is not a clean baseline,
+  empty or incomplete catalog file, a trigger definition the login could not
+  read, a reference that is not a clean baseline,
   or an inventory that is missing, invalid or for another engine or schema
   set. Correct it and run the script again. An empty difference counts only
   when the exit status is `0`.

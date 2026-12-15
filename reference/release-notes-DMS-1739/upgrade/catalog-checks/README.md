@@ -5,16 +5,16 @@ This folder tests the [catalog checks](../../../../docs/UPGRADE-8.1.1.md#catalog
 
 - On each engine, two freshly provisioned databases show no difference.
 - Each of four databases that received one change has that difference reported by name.
-- A failed collection, or a missing, invalid or mismatched inventory, stops the comparison with
-  exit status `2`. It never passes as an empty difference.
+- A failed collection, an unreadable trigger definition, or a missing, invalid or mismatched
+  inventory stops the comparison with exit status `2`. It never passes as an empty difference.
 
 The same checks run again on the upgraded databases during final-package qualification (step 2.5),
 against a reference provisioned by the final SchemaTools.
 
 ## Result
 
-On 2026-12-15, all 86 checks passed (42 on PostgreSQL, 44 on SQL Server) with no failures. The full
-log is in [`results/run.log`](results/run.log).
+On 2026-12-15, run `overlap_20261215202015` passed all 96 checks (42 on PostgreSQL, 54 on SQL
+Server) with no failures. The full log is in [`results/run.log`](results/run.log).
 
 ### Comparison of altered databases
 
@@ -41,6 +41,9 @@ line of each message.
 | Query error during collection (a copy of the runbook query with `ORDER BY 99`) | `psql` `3`, `sqlcmd -b` `1` | The PostgreSQL output is empty; the SQL Server output holds the error message, which is not a catalog line |
 | The same query error with `sqlcmd` but without `-b` | `0` | The error message in the output file is not a catalog line |
 | Connection to a database that does not exist | `psql` `2`, `sqlcmd -b` `1` | An empty output on PostgreSQL; an error message on SQL Server |
+| SQL Server collection by a login without `VIEW DEFINITION` (`db_datareader` only) | `0` | 623 trigger definitions could not be read |
+| Matching SQL Server catalogs with every trigger row `definition unreadable` | — | 623 trigger definitions could not be read |
+| One unreadable trigger row in the primary catalog, or in the reference catalog | — | 1 trigger definition could not be read |
 | Empty reference or primary catalog file | — | Missing or empty |
 | Inventory file that does not exist | — | Not found |
 | Inventory that is not JSON, has no index lists, or has an entry without a name | — | Not a valid index inventory |
@@ -49,23 +52,40 @@ line of each message.
 | Reference with an obsolete index, or with a disabled trigger | — | The reference is not a clean baseline |
 
 Without `-b`, `sqlcmd` reports success after a query error. That is why the runbook requires `-b`,
-and why the comparison also refuses any line that is not a catalog line.
+and why the comparison also refuses any line that is not a catalog line. A login without
+`VIEW DEFINITION` also collects with exit status `0`: it sees every trigger but none of their text.
+Before this check, two such catalogs compared as identical.
 
 ### Harness safety
 
-The harness writes only to the databases it creates. Before the recorded run, each guard was
-exercised once. Their output is in [`results/safety-checks.txt`](results/safety-checks.txt).
+The harness writes only to the databases it creates. Its output for each guard is in
+[`results/safety-checks.txt`](results/safety-checks.txt).
+
+- **Disposable containers.** Each container must carry the label `dms.catalog-checks=disposable`
+  and publish the given port on `127.0.0.1`.
+- **Exclusive creation.** The harness creates each database itself with `CREATE DATABASE`, which
+  fails if the name exists. It records the database as its own only after that statement succeeds,
+  with the settings SchemaTools applies to a database it creates: `ENCODING 'UTF8'` on PostgreSQL,
+  and `READ_COMMITTED_SNAPSHOT` and `ALLOW_SNAPSHOT_ISOLATION` on SQL Server. SchemaTools then
+  provisions that database through the host port without `--create-database`. The harness confirms
+  through the container that the database holds the provisioned schema.
+- **Cleanup.** The harness drops only databases, and removes only logins, that it created,
+  including when it stops early.
+- **Separate files.** Each invocation uses a new random token that no environment variable
+  controls. Its files live in `/tmp/catalog-checks-<token>` in each container and in
+  `run-<token>` under the work directory, both created with `mkdir`, which fails if the directory
+  exists. Results are staged there and published only after a complete, passing run.
 
 | Guard | Test | Result |
 | --- | --- | --- |
-| Each container must carry the label `dms.catalog-checks=disposable` | The earlier containers, started without the label | Stopped before any database access |
-| Each container must publish the given port on `127.0.0.1` | PostgreSQL port given as `55433` instead of `55432` | Stopped before any database access |
-| A database name must not already exist | `cat_guardtest_pgsql_reference` created in advance with a marker table, then a run with `CATALOG_RUN_ID=guardtest` | Stopped before provisioning. The database kept its single marker table and was not dropped |
+| Label | `PG_CONTAINER=ed-fi-api`, an existing container without the label | Stopped before any database access |
+| Port | PostgreSQL port given as `55433` instead of `55432` | Stopped before any database access |
+| Existing name | `cat_guardtest_pgsql_reference` created in advance with a marker table, then a run with `CATALOG_RUN_ID=guardtest` | `CREATE DATABASE` failed and the run stopped. The database kept its single marker table and was not dropped. No container directory remained, and nothing was published |
+| Overlapping run | A second run with the same `CATALOG_RUN_ID`, started while the recorded run held `cat_overlap_20261215202015_mssql_reference` | The second run's `CREATE DATABASE` failed and it stopped. The first run's database was still present, only the first run's container directory remained, and the second run published nothing. The first run then passed all its checks |
 
-Run names carry a UTC timestamp and three random bytes, for example `cat_20261215191556_f6b7f2_pgsql_match`.
-After provisioning through the host port, the harness confirms through the container that the
-database appeared there. It drops only databases this invocation created, including when it stops
-early. After the run, neither server held a `cat%` database.
+Run names carry a UTC timestamp and three random bytes unless `CATALOG_RUN_ID` replaces them.
+After the recorded run, neither server held a `cat%` database or login, and neither container held
+a `/tmp/catalog-checks-*` directory.
 
 ## How it ran
 
