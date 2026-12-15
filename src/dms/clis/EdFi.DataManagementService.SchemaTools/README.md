@@ -193,7 +193,7 @@ native `json` column type, and marker-object constraint checks.
 
 If provisioning reports error `51129` on a populated SQL Server v1 database, check
 the offline upgrade pilot before dropping the database. Eligible deployments can
-convert the cache in place. [Pilot eligibility](../../../../docs/UPGRADE-8.1.1.md#pilot-eligibility)
+convert the cache in place. [Upgrade eligibility](../../../../docs/UPGRADE-8.1.1.md#eligibility)
 
 Outside the pilot, a legacy or incompatible SQL Server database requires fresh
 provisioning. Plan the data carry-forward, then drop and recreate the database and

@@ -1,5 +1,30 @@
 # Offline upgrade from Ed-Fi API 8.1.0 to 8.1.1
 
+> [!IMPORTANT]
+> **Draft release procedure.** This procedure is being qualified against the final upgrade
+> package ([DMS-1766](https://edfi.atlassian.net/browse/DMS-1766)). Statements marked
+> **Pending qualification** describe the interim pilot package or are not settled yet:
+>
+> - the package name and digests;
+> - eligibility and the expected index work;
+> - how the package installs the 8.1.1 stamp triggers, and what `dry-run` reports for them;
+> - the catalog checks;
+> - CDC publication.
+>
+> Production use waits for the qualified package and the final revision of this procedure.
+
+The upgrade runs offline and in place, in this order:
+
+1. Rehearse the whole procedure on test copies, including a restore.
+2. Stop every writer.
+3. Back up the Configuration Service database and every DMS primary.
+4. Run `dry-run`, `apply`, then a final `dry-run`.
+5. Verify the result with everything still stopped.
+6. Decide whether to continue or restore. Client traffic and background writers are still stopped
+   at this point.
+7. Then either restore the whole backup set and return to 8.1.0, or start 8.1.1 and return
+   traffic.
+
 ## Rehearse in your test environment first
 
 Run the complete procedure on disposable, populated copies of your 8.1.0
@@ -14,7 +39,8 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    `maxChangeVersion` values. Save the responses and a surviving resource's
    UUID, references, change version and timestamps. Let the projector catch up
    if the cache is active.
-2. Follow the production procedure below on the test copies. After stopping
+2. Follow the [production procedure](#production-outage) below on the test
+   copies, including the backup set. After stopping
    writers and before apply, capture the CMS registrations, client assignments and
    connection settings, school-year rows (including gaps through 2037 and any
    customized rows or current flags), and cache IDs, JSON and exact `StreamEtag`
@@ -29,6 +55,11 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    added school year (for example `2050`), verify it can be referenced, and make
    a test write confirming it appears when querying from the saved newest
    version plus one.
+4. Practice the [restore path](#restore-path) once on each database engine you
+   use. On a second set of disposable copies, follow the procedure up to the
+   [rollback decision](#rollback-decision), then restore the whole backup set.
+   Confirm the restored databases match the observations from step 2, start the
+   8.1.0 services, and read the surviving resource by UUID.
 
 ### Optional recovery practice on disposable copies
 
@@ -87,43 +118,60 @@ FROM sys.dm_db_file_space_usage;
 
 ## Match the release and prepare the selection
 
-### Pilot eligibility
+### Eligibility
 
-This limited prerelease pilot upgrades existing 8.1.0 databases to EdFi.Api and
+This procedure upgrades existing 8.1.0 databases to the 8.1.1 release of
+EdFi.Api, EdFi.Api.SchemaTools and EdFi.Api.ConfigurationService. Each selected
+primary must match one of the complete schema sets in the packaged
+`ReleaseData/Dms/inventory.json`.
+
+**Pending qualification:** the exact versions, schema sets and ApiSchema package
+version of the final package. The interim pilot package targeted EdFi.Api and
 EdFi.Api.SchemaTools `8.1.1-alpha.0.52` and EdFi.Api.ConfigurationService
-`8.1.1-alpha.0.43`. Each selected primary must match one of the two complete
-schema sets in the packaged `ReleaseData/Dms/inventory.json`. The API uses the
-standard ApiSchema packages at `1.0.335`.
+`8.1.1-alpha.0.43`, used the standard ApiSchema packages at `1.0.335`, and
+supported these two schema sets:
 
 | Settings schemaSet | Core | Extensions |
 | --- | --- | --- |
 | `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 |
 | `ds-6.1-sample-homograph` | 6.1.0 | Sample 1.0.0, Homograph 1.0.0 |
 
-On SQL Server, SchemaTools `8.1.1-alpha.0.52` raises error `51129` when
-`ddl provision` recognizes a legacy v1 `dms.DocumentCache.DocumentJson` column.
-Its drop-and-recreate guidance applies to fresh provisioning. For a populated
-deployment matching this pilot, stop writers and run the offline utility's
+On SQL Server, the pilot's SchemaTools `8.1.1-alpha.0.52` raises error `51129`
+when `ddl provision` recognizes a legacy v1 `dms.DocumentCache.DocumentJson`
+column. Its drop-and-recreate guidance applies to fresh provisioning. For a
+populated 8.1.0 deployment, stop writers and run the offline utility's
 `dry-run` over the CMS and every selected primary before considering fresh
-provisioning.
+provisioning. **Pending qualification:** whether the final SchemaTools behaves
+the same way.
 
-Match your package to the digests in the pilot handoff. The published directory contains
-`package-inventory.json` for the utility and CMS providers, `ReleaseData/Cms/inventory.json`
-for the CMS release and `ReleaseData/Dms/references.json` for the API, SchemaTools,
-database engines and schema packages.
+Match your package to its published checksum and release inventory.
+**Pending qualification:** the package name and its SHA-256, which the 8.1.1
+release notes publish with the qualification record. The published directory
+contains `package-inventory.json` for the utility and CMS providers,
+`ReleaseData/Cms/inventory.json` for the CMS release and
+`ReleaseData/Dms/references.json` for the API, SchemaTools, database engines
+and schema packages.
 
 | Selected database | Expected work |
 | --- | --- |
 | CMS, either provider | Apply the pending journaled scripts on the existing CMS database and verify its target journal and catalog. Registrations, assignments and connection settings are preserved. |
-| PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending pilot indexes and insert only missing Ed-Fi `SchoolYearType` resources for `2038`–`2050` in the same local transaction. The cache retains its data and physical shape. |
+| PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending indexes and insert only missing Ed-Fi `SchoolYearType` resources for `2038`–`2050` in the same local transaction. The cache retains its data and physical shape. |
 | SQL Server DMS, native JSON (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes and inserts only missing Ed-Fi `SchoolYearType` resources for `2038`–`2050`. An already-native cache needs only catalog inspection, including when indexes or school years are pending. |
+
+**Pending qualification:** how the final package installs the 8.1.1 stamp
+triggers ([DMS-1723](https://edfi.atlassian.net/browse/DMS-1723)) on each
+engine, and what `dry-run` and `apply` report for them. A database provisioned
+for 8.1.0 keeps its per-statement stamp triggers until the shipped trigger
+definitions are installed, and startup validation does not report the
+difference.
 
 Both engines keep the original physical datastore and its Change Query
 history. The utility checks the cache, indexes and required school years
 independently of the logical schema hash. On either engine a complete 8.1.0
-index set is pending. Apply drops the 44 obsolete indexes and creates 47 target
-indexes for the 5.2 pilot set, or drops 63 and creates 66 for 6.1. It verifies
-every target definition and the absence of the obsolete indexes before commit.
+index set is pending. With the pilot package, apply drops the 44 obsolete
+indexes and creates 47 target indexes for the 5.2 set, or drops 63 and creates
+66 for 6.1 (**Pending qualification** for the final package). It verifies every
+target definition and the absence of the obsolete indexes before commit.
 Unrelated operator indexes carry forward.
 
 ### Ed-Fi school years (2038–2050)
@@ -171,13 +219,13 @@ restarting services. A second `apply` is a no-op that leaves all `DocumentId`s,
 `ContentVersion`s and projection work intact.
 
 Install the .NET 10 and ASP.NET Core 10 runtimes on the utility host. In a
-private shell, set `PILOT_OUTPUT` to the published directory and copy its secret-free
-`settings.example.json` file.
+private shell, set `UPGRADE_PACKAGE` to the published directory and copy its
+secret-free `settings.example.json` file.
 
 ```sh
-UPGRADE_DLL="$PILOT_OUTPUT/EdFi.DmsConfigurationService.Upgrade811.dll"
+UPGRADE_DLL="$UPGRADE_PACKAGE/EdFi.DmsConfigurationService.Upgrade811.dll"
 SETTINGS="$PWD/upgrade811-settings.json"
-cp "$PILOT_OUTPUT/settings.example.json" "$SETTINGS"
+cp "$UPGRADE_PACKAGE/settings.example.json" "$SETTINGS"
 ```
 
 Edit `cms` and the ordered `primaries` list. Give each database a distinct
@@ -268,24 +316,34 @@ tables and the SQL Server helper are in the `dmscs` schema.
 
 ## Production outage
 
-1. Inventory the CMS and selected primaries by physical database, provider,
-   Data Standard and extensions. Match them to the settings. Record the
-   current service builds, cache targets and any established CDC bindings.
+Run these steps only after the same package and builds passed the
+[rehearsal](#rehearse-in-your-test-environment-first).
+
+1. **Plan.** Inventory the CMS and selected primaries by physical database,
+   provider, Data Standard and extensions. Match them to the settings. Record
+   the current service builds, cache targets and any established CDC bindings.
    Plan how snapshots and replicas will be kept consistent. Run one upgrade
    at a time.
-2. Close traffic and stop CMS, all Ed-Fi API instances, background jobs,
-   projectors and other writers. Pause publication and wait for in-flight work
-   to finish. Record the paused feeds' committed offsets. Keep the database
-   engines available. Take and retain a mutually consistent pre-upgrade backup
-   set of the CMS and all selected primaries.
-   The operator owns backups, restores, snapshots and replicas.
-3. Run the read-only preflight over the whole selection.
+2. **Stop every writer.** Close client traffic. Stop the Configuration
+   Service, every Ed-Fi API instance, projectors, background job workers,
+   publication and any other process that writes to these databases. Wait for
+   in-flight work to finish and record the paused feeds' committed offsets.
+   Keep the database engines available.
+3. **Back up.** After writers stop and before the first `dry-run`, take a
+   mutually consistent backup set of the CMS database and every selected
+   primary. Check that each backup can be read. For example, restore it to a
+   scratch server, or use `RESTORE VERIFYONLY ... WITH CHECKSUM` on SQL Server
+   or `pg_restore --list` on a PostgreSQL custom-format archive. Keep the set
+   until the upgraded deployment is accepted. The operator owns backups,
+   restores, snapshots and replicas.
+4. **Preflight.** Run the read-only preflight over the whole selection.
 
    ```sh
    dotnet "$UPGRADE_DLL" dry-run --settings "$SETTINGS"
    ```
 
    Require exit zero and a `[Pending]` or `[Target]` line for each database.
+   Keep this output: the restore path compares against it.
    A nonzero exit or a `[Blocked]` line requires attention. For example,
    resolve a per-tenant datastore-name collision using the reported CMS IDs,
    investigate a conflicting claim using its `dmscs.ResourceClaim.Id`, or
@@ -295,7 +353,7 @@ tables and the SQL Server helper are in the `dmscs` schema.
    conflict with the database owner while the deployment remains offline.
    A blocker on the last primary prevents writes to the CMS and earlier
    primaries. Resolve the cause and repeat this step with the same selection.
-4. With the deployment still offline, run apply.
+5. **Apply.** With the deployment still offline, run apply.
 
    ```sh
    dotnet "$UPGRADE_DLL" apply --settings "$SETTINGS"
@@ -307,17 +365,57 @@ tables and the SQL Server helper are in the `dmscs` schema.
    index, cache and school-year work together. Each completed database reports
    `[Target]`. On a nonzero exit, keep the deployment offline and follow
    [Interrupted apply or unknown commit outcome](#interrupted-apply-or-unknown-commit-outcome).
-5. Run a final dry-run. Require exit zero and **`[Target]` for every database**.
+6. **Final dry-run.** Require exit zero and **`[Target]` for every database**.
 
    ```sh
    dotnet "$UPGRADE_DLL" dry-run --settings "$SETTINGS"
    ```
 
-   Restart the qualified target CMS, Ed-Fi API and background services on
-   those same databases. Check service readiness and return traffic. Resume
-   publication only after verifying feed continuity.
+7. **Verify with everything still stopped.** Do not start any service yet.
+   **Pending qualification:** the read-only catalog checks for the shipped
+   index and trigger definitions on each engine, and how the stamp triggers are
+   confirmed. A matching effective schema hash does not show that the generated
+   DDL, such as the stamp triggers, matches the release.
+
+### Rollback decision
+
+At this point client traffic, the Configuration Service, every Ed-Fi API
+instance and every background writer are still stopped, and nothing has
+written to the databases since the backup. Decide now: take the
+[continue path](#continue-path) or the [restore path](#restore-path).
+
+Once the 8.1.1 services start, restoring the backup set discards everything
+they write. After that, a restore means accepting that loss.
+
+### Restore path
+
+1. Restore the **whole backup set**: the CMS database and every selected
+   primary, never a subset.
+2. Confirm the restored databases. With the same settings file, a read-only
+   `dry-run` should report the same results as the preflight in step 4.
+3. Start the 8.1.0 Configuration Service, Ed-Fi API and background services,
+   check readiness and return client traffic.
+4. Then deal with snapshots, replicas and CDC. Rebuild or resynchronize
+   snapshots and replicas from the restored primaries. Redirecting an
+   established feed to a restored database is a separate CDC operation.
+
+### Continue path
+
+1. Start the 8.1.1 Configuration Service, Ed-Fi API and background services on
+   the upgraded databases.
+2. Check service readiness.
+3. Return client traffic.
+4. Resume publication only after verifying feed continuity. See
+   [CDC publication](#cdc-publication).
+
+From the moment these services start, a restore discards what they have written.
 
 ### CDC publication
+
+**Pending qualification:** the final worker and its native JSON capability, and
+when an established SQL Server feed can resume publication
+([DMS-1764](https://edfi.atlassian.net/browse/DMS-1764)). The text below
+describes the interim pilot.
 
 For a native SQL Server release, both verbs report confirmed absence,
 established capture or uncertain capture status per primary, along with the
@@ -356,7 +454,8 @@ committing, the stopped database's commit outcome can be unknown.
 2. If every database passes, retry `apply` over the whole selection, then
    repeat the target-only dry-run before restart. Resolve any blockers while
    the deployment remains offline.
-3. If recovery requires a restore, restore the **entire mutually consistent
-   pre-upgrade backup set**. Recheck the physical sources, snapshots, replicas
-   and any CDC continuity requirements. From that consistent point, retry the
-   upgrade or restart the matching 8.1.0 services.
+3. If recovery requires a restore, follow the [restore path](#restore-path):
+   restore the **entire mutually consistent pre-upgrade backup set** and
+   recheck the physical sources, snapshots, replicas and any CDC continuity
+   requirements. From that consistent point, retry the upgrade or restart the
+   matching 8.1.0 services.

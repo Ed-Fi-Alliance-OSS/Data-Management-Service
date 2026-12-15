@@ -436,7 +436,7 @@ Before manually replacing any index on a populated 8.1.0 primary, check whether 
 deployment qualifies for the offline upgrade pilot. The utility expects either the
 complete source set or the complete target set of affected indexes on each primary.
 A mix of old and new indexes blocks preflight for the whole selection. Eligible
-operators should run the utility's `dry-run` before changing indexes. [Pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility)
+operators should run the utility's `dry-run` before changing indexes. [Upgrade eligibility](UPGRADE-8.1.1.md#eligibility)
 
 For deployments outside the pilot, choose one of the following paths.
 
@@ -661,7 +661,7 @@ the shipped DMS-1722 index changes and inserts missing Ed-Fi `SchoolYearType`
 resources for `2038`–`2050` on both engines. PostgreSQL retains its `jsonb`
 cache. SQL Server applies any pending index, school-year and cache changes
 in the same transaction. Both engines retain the physical source. Follow the
-[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md#pilot-eligibility), including its publication
+[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md#eligibility), including its publication
 hold for established or uncertain CDC.
 
 Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires a
