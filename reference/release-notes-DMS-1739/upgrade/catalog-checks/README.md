@@ -1,39 +1,83 @@
 # Catalog checks: test on disposable databases (step 2.3)
 
 This folder tests the [catalog checks](../../../../docs/UPGRADE-8.1.1.md#catalog-checks) in the
-8.1.1 runbook. On each engine, the checks must find no difference between two freshly provisioned
-databases, and must name the difference in each of four databases that received one change. The same
-checks run again on the upgraded databases during final-package qualification (step 2.5), against a
-reference provisioned by the final SchemaTools.
+8.1.1 runbook. The checks have three outcomes:
+
+- On each engine, two freshly provisioned databases show no difference.
+- Each of four databases that received one change has that difference reported by name.
+- A failed collection, or a missing, invalid or mismatched inventory, stops the comparison with
+  exit status `2`. It never passes as an empty difference.
+
+The same checks run again on the upgraded databases during final-package qualification (step 2.5),
+against a reference provisioned by the final SchemaTools.
 
 ## Result
 
-On 2026-12-15, every check passed on both engines: 20 checks each, no failures.
+On 2026-12-15, all 86 checks passed (42 on PostgreSQL, 44 on SQL Server) with no failures. The full
+log is in [`results/run.log`](results/run.log).
 
-| Case | Change | PostgreSQL | SQL Server |
-| --- | --- | --- | --- |
-| Reference baseline | None | Every index usable, every trigger enabled, no obsolete index | Same |
-| Matching database | None | Identical output, digest `349c6a08…`; all three commands print nothing | Identical output, digest `7ca4872a…`; all three commands print nothing |
-| Stale stamp trigger | The 8.1.0 body of one stamp trigger | First command names function `edfi.TF_TR_StudentEducationOrganizationAssociationAddress_Stamp_ins()` | First command names trigger `edfi.StudentEducationOrganizationAssociationAddress.TR_StudentEducationOrganizationAssociationAddress_Stamp` |
-| Disabled trigger | `TR_StudentSchoolAssociation_Stamp` disabled | First command names it as `enabled`; second as `disabled` | Same |
-| Old index left in place | The first parent-first index of the 5.2 inventory created again | Third command names `IX_CommunityOrganizationAddressPeriod_ParentCollecti_6aa8425e21` | Third command names `IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId` |
-| Unrelated operator index | `IX_Operator_Student_LastSurname` added | First and third commands print nothing; the second lists the index | Same |
+### Comparison of altered databases
+
+| Case | Change | Exit | PostgreSQL | SQL Server |
+| --- | --- | --- | --- | --- |
+| Matching database | None | `0` | Identical catalogs, digest `349c6a08…` | Identical catalogs, digest `7ca4872a…` |
+| Stale stamp trigger | The 8.1.0 body of one stamp trigger | `1` | `missing-or-different` names function `edfi.TF_TR_StudentEducationOrganizationAssociationAddress_Stamp_ins()` | `missing-or-different` names trigger `TR_StudentEducationOrganizationAssociationAddress_Stamp` |
+| Disabled trigger | `TR_StudentSchoolAssociation_Stamp` disabled | `1` | Named as `enabled` in the reference and `disabled` in `primary-form.txt` | Same |
+| Old index left in place | The first parent-first index of the 5.2 inventory created again | `1` | `obsolete-present` names `IX_CommunityOrganizationAddressPeriod_ParentCollecti_6aa8425e21` | `obsolete-present` names `IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId` |
+| Unrelated operator index | `IX_Operator_Student_LastSurname` added | `0` | Counted under `operator-indexes` and left out | Same |
 
 The PostgreSQL stale case confirms why the checks include functions. Between 8.1.0 and this branch,
 DMS-1723 changed 1,403 PostgreSQL stamp functions and no PostgreSQL trigger definition, so a stale
 stamp trigger differs only in its function. On SQL Server, 578 trigger bodies changed.
 
-Each case's output is in `results/<dialect>/<case>/`: `first.txt`, `second.txt` and `third.txt` hold
-the output of the three comparison commands. `results/<dialect>/catalogs.txt` gives the line count and
-SHA-256 of each sorted catalog output. The reference outputs held 3,307 index, 1,450 trigger and 1,452
-function lines on PostgreSQL, and 3,308 index and 623 trigger lines on SQL Server.
+### Failures that must stop the comparison
+
+Each case below ended with comparison exit status `2` and a message naming the cause.
+`results/<dialect>/negative-cases.txt` records the client and comparison exit statuses with the first
+line of each message.
+
+| Case | Client exit | Cause named by the comparison |
+| --- | --- | --- |
+| Query error during collection (a copy of the runbook query with `ORDER BY 99`) | `psql` `3`, `sqlcmd -b` `1` | The PostgreSQL output is empty; the SQL Server output holds the error message, which is not a catalog line |
+| The same query error with `sqlcmd` but without `-b` | `0` | The error message in the output file is not a catalog line |
+| Connection to a database that does not exist | `psql` `2`, `sqlcmd -b` `1` | An empty output on PostgreSQL; an error message on SQL Server |
+| Empty reference or primary catalog file | — | Missing or empty |
+| Inventory file that does not exist | — | Not found |
+| Inventory that is not JSON, has no index lists, or has an entry without a name | — | Not a valid index inventory |
+| Inventory for the other engine | — | 43 target indexes are not in the reference |
+| Inventory for another schema set (`ds-6.1-sample-homograph`) | — | 33 target indexes are not in the reference |
+| Reference with an obsolete index, or with a disabled trigger | — | The reference is not a clean baseline |
+
+Without `-b`, `sqlcmd` reports success after a query error. That is why the runbook requires `-b`,
+and why the comparison also refuses any line that is not a catalog line.
+
+### Harness safety
+
+The harness writes only to the databases it creates. Before the recorded run, each guard was
+exercised once. Their output is in [`results/safety-checks.txt`](results/safety-checks.txt).
+
+| Guard | Test | Result |
+| --- | --- | --- |
+| Each container must carry the label `dms.catalog-checks=disposable` | The earlier containers, started without the label | Stopped before any database access |
+| Each container must publish the given port on `127.0.0.1` | PostgreSQL port given as `55433` instead of `55432` | Stopped before any database access |
+| A database name must not already exist | `cat_guardtest_pgsql_reference` created in advance with a marker table, then a run with `CATALOG_RUN_ID=guardtest` | Stopped before provisioning. The database kept its single marker table and was not dropped |
+
+Run names carry a UTC timestamp and three random bytes, for example `cat_20261215191556_f6b7f2_pgsql_match`.
+After provisioning through the host port, the harness confirms through the container that the
+database appeared there. It drops only databases this invocation created, including when it stops
+early. After the run, neither server held a `cat%` database.
 
 ## How it ran
 
-[`run-catalog-checks.sh`](run-catalog-checks.sh) extracts both queries from the runbook text, so it
-tests the runbook as written. It provisions one database at a time, applies the case's change, runs
-the query with the runbook's `psql` or `sqlcmd` options, and drops the database. It then runs the
-runbook's comparison commands and checks the expected output for each case.
+[`run-catalog-checks.sh`](run-catalog-checks.sh) extracts both queries and `compare-catalogs.sh`
+from the runbook text, so it tests the runbook as written. It provisions one database at a time,
+applies the case's change, collects the catalog with the runbook's `psql` or `sqlcmd` options, and
+drops the database. It then runs the runbook's comparison script for each case. Each case's output
+is in `results/<dialect>/<case>/`: the script's report (`result.txt`), its exit status and the
+files it writes. `results/<dialect>/catalogs.txt` gives the line count and SHA-256 of each sorted
+catalog. The reference catalogs held 3,307 index, 1,450 trigger and 1,452 function lines on
+PostgreSQL, and 3,308 index and 623 trigger lines on SQL Server. Recorded paths are relative to the
+work directory (`<work>`) and the repository (`<repo>`).
 
 | Input | Value |
 | --- | --- |
@@ -41,24 +85,33 @@ runbook's comparison commands and checks the expected output for each case.
 | Schema set | `ds-5.2-tpdm-sample-homograph`: ApiSchema packages `1.0.335`, with the `ApiSchema.json` digests pinned in [`references.json`](../../../../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/references.json). Effective schema hash `fd0c20a4…51f1` on every database |
 | PostgreSQL | 18.6, image `postgres@sha256:9ba53c7d…085b` |
 | SQL Server | 2025 RTM-CU11 17.0.5065.9, image `mssql/server@sha256:05644dad…d9d9`, data on tmpfs |
-| Obsolete index names | The pilot inventory in `ReleaseData/Dms/Indexes/` |
-| Comparison tools | GNU coreutils `sort` and `comm`, `grep` and `jq` 1.8.2 in Git Bash on Windows |
+| Inventories | The pilot inventories in `ReleaseData/Dms/Indexes/` |
+| Comparison tools | GNU coreutils, `grep`, `sed` and `jq` 1.8.2 in Git Bash on Windows |
 
 The stale bodies in [`fixtures/`](fixtures/) come from `ddl emit` of SchemaTools built at `v8.1.0`
 (`59937bba5`) for the same schema set: the `edfi` `TF_TR_StudentEducationOrganizationAssociationAddress_Stamp_ins`
 function from `pgsql.sql` (SHA-256 `2199148a…`) and the `TR_StudentEducationOrganizationAssociationAddress_Stamp`
 trigger batch from `mssql.sql` (SHA-256 `dd65af30…`).
 
-To repeat the run, start disposable containers and set the variables listed in the script's header.
+To repeat the run, start disposable containers with the label, then set the variables listed in the
+script's header.
 
 ```bash
+docker run -d --name catalog-pg --label dms.catalog-checks=disposable -e POSTGRES_PASSWORD=postgres \
+  -p 127.0.0.1:55432:5432 postgres@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+docker run -d --name catalog-mssql --label dms.catalog-checks=disposable --memory 3g --memory-swap 3g \
+  -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$MSSQL_SA_PASSWORD" --tmpfs /var/opt/mssql:rw,size=6g,mode=1777 \
+  -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9
 bash run-catalog-checks.sh "$WORK_DIR"
 ```
 
 ## Findings that shaped the runbook text
 
-- `jq` on Windows writes CRLF line endings. With a `\r` in the obsolete-name patterns, `grep -F -f`
-  matches nothing. The runbook removes carriage returns from every file before comparing.
+- Without `-b`, `sqlcmd` exits with status `0` after a query error and writes the error message to
+  the `-o` file. The runbook requires `-b`, and the comparison refuses lines that are not catalog
+  lines.
+- `jq` on Windows writes CRLF line endings. Inventory keys with a trailing `\r` match nothing. The
+  comparison removes carriage returns from every file it reads.
 - `sqlcmd -W` truncates long values at 256 characters. With `-y 0`, `sqlcmd` prints whole lines
   without headers or padding.
 - On SQL Server, `CONCAT_WS` over catalog columns has no single collation. `ORDER BY` then fails with
@@ -67,3 +120,5 @@ bash run-catalog-checks.sh "$WORK_DIR"
   (checked on PostgreSQL 18.6: `EXECUTE FUNCTION f()` with `search_path = s`, `s.f()` with
   `search_path = pg_catalog`). The query sets `search_path = pg_catalog`, so both databases render
   qualified names whatever the login's default search path is.
+- With six SQL Server databases on tmpfs in a 3 GB container, provisioning timed out. The harness
+  now keeps one database at a time.

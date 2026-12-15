@@ -549,14 +549,16 @@ for schema in "${schemas[@]}"; do inputs+=(-s "$schema"); done
 
 Use `-d mssql` for SQL Server. The command writes only to the reference
 database. Keep it unused until the upgraded deployment is accepted, then drop
-it. Run the checks below against the reference once as a baseline: every index
-line must end in `usable`, every trigger line in `enabled`, and the obsolete
-index check must print nothing.
+it. Collect the reference catalog once, as described below. The comparison
+script refuses a reference with an unusable index, a disabled trigger or an
+obsolete index.
 
 ### Run the checks
 
 Run the query for the engine against the reference and against each upgraded
-primary, connected to that database. Each output line describes one object as
+primary, connected to that database. Each command must exit with status `0`.
+A nonzero exit means the catalog was not collected: fix the cause and collect
+it again. Each output line describes one object as
 `kind|schema.table|name|definition|state`. Function lines read
 `function|schema|name(arguments)|sha256=<digest>`, and SQL Server trigger
 definitions also appear as a SHA-256 digest of the text.
@@ -600,11 +602,12 @@ WHERE p.prokind IN ('f', 'p')
 ORDER BY 1;
 ```
 
-Run it with `psql` and a libpq connection string for each database.
+Run it with `psql` and a libpq connection string for each database. With
+`ON_ERROR_STOP=1`, `psql` stops at the first error and exits with status `3`.
 
 ```sh
 psql "$REFERENCE_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql -o reference.raw
-psql "$PRIMARY_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql -o upgraded.raw
+psql "$PRIMARY_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql -o primary.raw
 ```
 
 **SQL Server.** Save this query as `catalog-checks.mssql.sql`. The login needs
@@ -663,43 +666,123 @@ WHERE g.parent_class = 1 AND g.is_ms_shipped = 0
 ORDER BY 1;
 ```
 
-Run it with `sqlcmd`, adding your authentication options. With `-y 0`,
-`sqlcmd` prints each line in full, without headers or padding.
+Run it with `sqlcmd`, adding your authentication options. Without `-b`,
+`sqlcmd` exits with status `0` after an error in the query and writes the
+error message to the output file. With `-y 0`, it prints each line in full,
+without headers or padding.
 
 ```sh
-sqlcmd -S "$REFERENCE_SERVER" -d "$REFERENCE_DATABASE" -y 0 -i catalog-checks.mssql.sql -o reference.raw
-sqlcmd -S "$PRIMARY_SERVER" -d "$PRIMARY_DATABASE" -y 0 -i catalog-checks.mssql.sql -o upgraded.raw
+sqlcmd -S "$REFERENCE_SERVER" -d "$REFERENCE_DATABASE" -b -y 0 -i catalog-checks.mssql.sql -o reference.raw
+sqlcmd -S "$PRIMARY_SERVER" -d "$PRIMARY_DATABASE" -b -y 0 -i catalog-checks.mssql.sql -o primary.raw
 ```
 
 ### Compare the results
 
-Set `DIALECT` to `pgsql` or `mssql` and `SCHEMA_SET` to the primary's
-`schemaSet`. These commands remove carriage returns, which Windows tools
-add, and sort both files the same way.
+Save this script as `compare-catalogs.sh`. It needs `bash`, `jq` and the
+standard `sort`, `comm`, `grep`, `sed`, `cut` and `tr` tools. It removes the
+carriage returns that Windows tools add, and sorts both files the same way.
 
-```sh
+```bash
+#!/usr/bin/env bash
+# Usage: compare-catalogs.sh REFERENCE_RAW PRIMARY_RAW INVENTORY_JSON OUTPUT_DIR
+# Exit status: 0 no difference, 1 differences found, 2 the check did not run.
+set -euo pipefail
 export LC_ALL=C
-tr -d '\r' < reference.raw | sort > reference.txt
-tr -d '\r' < upgraded.raw | sort > upgraded.txt
-jq -r '.sourceOnly[] | "index|\(.schema).\(.table)|\(.name)|"' \
-  "$UPGRADE_PACKAGE/ReleaseData/Dms/Indexes/$SCHEMA_SET.$DIALECT.json" | tr -d '\r' > obsolete.txt
-comm -23 reference.txt upgraded.txt   # shipped objects missing or different on the primary
-comm -13 reference.txt upgraded.txt   # objects only on the primary, or their changed form
-grep -F -f obsolete.txt upgraded.txt  # obsolete indexes left in place
+
+not_run() { echo "CHECK NOT RUN: $*" >&2; exit 2; }
+# grep, where status 1 means no match and any other failure stops the check.
+search() {
+  local status=0
+  grep "$@" || status=$?
+  [ "$status" -le 1 ] || not_run "grep $* failed with status $status"
+}
+keys() { cut -d'|' -f1-3 "$1" | sed 's/$/|/' | sort -u; }
+
+[ "$#" -eq 4 ] || not_run "usage: compare-catalogs.sh REFERENCE_RAW PRIMARY_RAW INVENTORY_JSON OUTPUT_DIR"
+out=$4
+mkdir -p "$out"
+
+# Both catalogs must be complete query output.
+for side in reference primary; do
+  if [ "$side" = reference ]; then raw=$1; else raw=$2; fi
+  [ -s "$raw" ] || not_run "$raw is missing or empty"
+  tr -d '\r' < "$raw" | sort > "$out/$side.txt"
+  other=$(search -c -v -E '^(index|trigger|function)\|' "$out/$side.txt")
+  [ "$other" -eq 0 ] || not_run "$raw has $other lines that are not catalog lines, such as an error message"
+  indexes=$(search -c '^index|' "$out/$side.txt")
+  triggers=$(search -c '^trigger|' "$out/$side.txt")
+  [ "$indexes" -gt 0 ] && [ "$triggers" -gt 0 ] || not_run "$raw lists $indexes indexes and $triggers triggers"
+done
+unclean=$(search -c -v -E '^index\|.*\|usable$|^trigger\|.*\|enabled$|^function\|' "$out/reference.txt")
+[ "$unclean" -eq 0 ] || not_run "the reference has $unclean unusable indexes or triggers that are not enabled"
+
+# The inventory must be valid and match the reference's engine and schema set.
+[ -f "$3" ] || not_run "inventory $3 not found"
+jq -e -r '
+  def entry: (.schema | type) == "string" and (.table | type) == "string" and (.name | type) == "string";
+  if (.sourceOnly | type) == "array" and (.targetOnly | type) == "array"
+     and (.sourceOnly | length) > 0 and (.targetOnly | length) > 0
+     and all(.sourceOnly[], .targetOnly[]; entry)
+  then (.sourceOnly[] | "obsolete index|\(.schema).\(.table)|\(.name)|"),
+       (.targetOnly[] | "target index|\(.schema).\(.table)|\(.name)|")
+  else error("sourceOnly and targetOnly must be nonempty lists of schema, table and name entries")
+  end' "$3" > "$out/inventory.raw" 2> "$out/inventory.err" ||
+  not_run "$3 is not a valid index inventory: $(head -n 1 "$out/inventory.err")"
+tr -d '\r' < "$out/inventory.raw" > "$out/inventory.txt"
+sed -n 's/^obsolete //p' "$out/inventory.txt" | sort -u > "$out/obsolete.keys"
+sed -n 's/^target //p' "$out/inventory.txt" | sort -u > "$out/target.keys"
+keys "$out/reference.txt" > "$out/reference.keys"
+keys "$out/primary.txt" > "$out/primary.keys"
+unmatched=$(comm -23 "$out/target.keys" "$out/reference.keys" | wc -l)
+[ "$unmatched" -eq 0 ] ||
+  not_run "$unmatched target indexes in $3 are not in the reference: select the inventory for its engine and schema set"
+stale=$(comm -12 "$out/obsolete.keys" "$out/reference.keys" | wc -l)
+[ "$stale" -eq 0 ] || not_run "the reference has $stale obsolete indexes: provision it with the release's SchemaTools"
+
+# Differences.
+comm -23 "$out/reference.txt" "$out/primary.txt" > "$out/missing-or-different.txt"
+comm -13 "$out/reference.txt" "$out/primary.txt" > "$out/primary-form.txt"
+comm -12 "$out/obsolete.keys" "$out/primary.keys" > "$out/obsolete-present.txt"
+comm -23 "$out/primary.keys" "$out/reference.keys" > "$out/extra.keys"
+search -v '^index|' "$out/extra.keys" > "$out/extra-triggers-functions.txt"
+search '^index|' "$out/extra.keys" | comm -23 - "$out/obsolete.keys" > "$out/operator-indexes.txt"
+
+status=0
+for result in missing-or-different obsolete-present extra-triggers-functions; do
+  count=$(wc -l < "$out/$result.txt")
+  echo "$result: $((count))"
+  if [ "$count" -gt 0 ]; then sed 's/^/  /' "$out/$result.txt"; status=1; fi
+done
+echo "operator-indexes (left out of the comparison): $(($(wc -l < "$out/operator-indexes.txt")))"
+[ "$status" -eq 0 ] || echo "The primary's form of each listed object is in $out/primary-form.txt"
+exit "$status"
 ```
 
-Read the output as follows:
+Run it for each primary with the inventory for the primary's engine and
+`schemaSet`. Set `DIALECT` to `pgsql` or `mssql` and `SCHEMA_SET` to the
+primary's `schemaSet`.
 
-- **First command.** It must print nothing. Each line names a shipped object
-  as the reference defines it, which the primary lacks or holds with a
-  different definition, usability or enabled state.
-- **Second command.** For each object the first command names, it shows the
-  primary's form, if any. A line naming no reference object is an extra
-  object. An extra trigger or function is a difference to investigate. An
-  extra index that is not obsolete is an unrelated operator index and is left
-  out.
-- **Third command.** It must print nothing. Each line is an obsolete index
-  still on the primary.
+```sh
+bash compare-catalogs.sh reference.raw primary.raw \
+  "$UPGRADE_PACKAGE/ReleaseData/Dms/Indexes/$SCHEMA_SET.$DIALECT.json" catalog-comparison
+```
+
+Read the result by its exit status:
+
+- **`0`: no difference.** Unrelated operator indexes are counted but left out.
+- **`1`: differences found.** Each one is listed by name:
+  - `missing-or-different` lists a shipped object, as the reference defines
+    it, that the primary lacks or holds with a different definition, usability
+    or enabled state. `primary-form.txt` shows the primary's form of the same
+    object.
+  - `obsolete-present` lists an obsolete index still on the primary.
+  - `extra-triggers-functions` lists a trigger or function that the reference
+    does not have.
+- **`2`: the check did not run.** The message names the cause: a missing,
+  empty or incomplete catalog file, a reference that is not a clean baseline,
+  or an inventory that is missing, invalid or for another engine or schema
+  set. Correct it and run the script again. An empty difference counts only
+  when the exit status is `0`.
 
 To see why a definition differs, compare the object's full text on both
 databases: `pg_get_functiondef` or `pg_get_triggerdef` on PostgreSQL, or

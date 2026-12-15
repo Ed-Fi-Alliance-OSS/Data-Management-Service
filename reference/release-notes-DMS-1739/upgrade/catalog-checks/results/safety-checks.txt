@@ -1,0 +1,16 @@
+# Guard runs on 2026-12-15, before the recorded run. Each command ran run-catalog-checks.sh with the standard variables except as noted.
+
+## 1. Containers started without the label dms.catalog-checks=disposable
+ABORT: container dms1739-cat-pg lacks the label dms.catalog-checks=disposable
+exit=1
+
+## 2. PG_PORT=55433, while the PostgreSQL container publishes 127.0.0.1:55432
+ABORT: container dms1739-cat-pg does not publish port 5432 on 127.0.0.1:55433
+exit=1
+
+## 3. CATALOG_RUN_ID=guardtest after creating cat_guardtest_pgsql_reference with one marker table (row 'pre-existing')
+run guardtest
+== pgsql
+ABORT: database cat_guardtest_pgsql_reference already exists; this run neither provisions nor drops it
+exit=1
+after: marker row 'pre-existing', 1 user table; cat_guardtest_pgsql_reference still present (dropped by hand afterwards)

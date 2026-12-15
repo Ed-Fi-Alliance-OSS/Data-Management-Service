@@ -1,1 +1,0 @@
-index|edfi.CommunityOrganizationAddressPeriod|IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId|NONCLUSTERED ([ParentCollectionItemId], [CommunityOrganization_DocumentId])|usable

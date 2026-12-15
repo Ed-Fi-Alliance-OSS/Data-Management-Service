@@ -1,0 +1,6 @@
+missing-or-different: 1
+  trigger|edfi.StudentSchoolAssociation|TR_StudentSchoolAssociation_Stamp|CREATE TRIGGER "TR_StudentSchoolAssociation_Stamp" BEFORE INSERT OR DELETE OR UPDATE ON edfi."StudentSchoolAssociation" FOR EACH ROW EXECUTE FUNCTION edfi."TF_TR_StudentSchoolAssociation_Stamp"()|enabled
+obsolete-present: 0
+extra-triggers-functions: 0
+operator-indexes (left out of the comparison): 0
+The primary's form of each listed object is in <repo>/reference/release-notes-DMS-1739/upgrade/catalog-checks/results/pgsql/disabled/primary-form.txt

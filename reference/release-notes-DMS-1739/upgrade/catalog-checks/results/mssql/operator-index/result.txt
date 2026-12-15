@@ -1,0 +1,4 @@
+missing-or-different: 0
+obsolete-present: 0
+extra-triggers-functions: 0
+operator-indexes (left out of the comparison): 1

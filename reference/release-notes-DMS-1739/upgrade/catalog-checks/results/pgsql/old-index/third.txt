@@ -1,1 +1,0 @@
-index|edfi.CommunityOrganizationAddressPeriod|IX_CommunityOrganizationAddressPeriod_ParentCollecti_6aa8425e21|CREATE INDEX "IX_CommunityOrganizationAddressPeriod_ParentCollecti_6aa8425e21" ON edfi."CommunityOrganizationAddressPeriod" USING btree ("ParentCollectionItemId", "CommunityOrganization_DocumentId")|usable

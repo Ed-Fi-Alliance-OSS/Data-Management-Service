@@ -2,11 +2,16 @@
 # Runs the catalog checks from docs/UPGRADE-8.1.1.md on disposable databases.
 #
 # For each engine it provisions six databases, one at a time, from the given SchemaTools build: a
-# reference, a matching database, and four databases that each receive one change. Each database
-# is dropped once its query output is saved. It extracts both queries from
-# the runbook text, runs them with the runbook's psql or sqlcmd options inside the database
-# containers, runs the runbook's comparison commands, and checks the expected result per case.
-# The script writes only to the disposable databases it creates.
+# reference, a matching database, and four databases that each receive one change. It extracts both
+# queries and the comparison script from the runbook text, collects each catalog with the runbook's
+# psql or sqlcmd options inside the database container, and checks the comparison script's exit
+# status and output for each case. Negative cases check that a failed collection or a missing,
+# invalid or mismatched inventory stops the comparison instead of passing as an empty difference.
+#
+# Safety: each container must carry the label dms.catalog-checks=disposable and publish the given
+# host port. Database names carry a unique run ID. The script refuses a name that already exists,
+# confirms through the container that each provisioned database appeared there, and drops only the
+# databases this invocation created, including when it stops early.
 #
 # Usage: run-catalog-checks.sh <work-dir>
 # Environment:
@@ -15,6 +20,7 @@
 #   APISCHEMA_VERSION  for example 1.0.335
 #   PG_CONTAINER, PG_PORT, PG_PASSWORD               disposable PostgreSQL container
 #   MSSQL_CONTAINER, MSSQL_PORT, MSSQL_SA_PASSWORD   disposable SQL Server container
+#   CATALOG_RUN_ID     optional; replaces the generated run ID (lowercase letters, digits, _)
 set -euo pipefail
 
 : "${SCHEMA_TOOLS_DLL:?}" "${APISCHEMA_ROOT:?}" "${APISCHEMA_VERSION:?}"
@@ -42,69 +48,116 @@ schemas=(
   "$APISCHEMA_ROOT/edfi.datastandard52.homograph.apischema/$APISCHEMA_VERSION/$payload"
 )
 cases=(match stale disabled old-index operator-index)
+run_id="${CATALOG_RUN_ID:-$(date -u +%Y%m%d%H%M%S)_$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
+[[ "$run_id" =~ ^[0-9a-z_]+$ ]] || { echo "ABORT: invalid run ID $run_id" >&2; exit 1; }
 failures=0
+created=()
 
-# The fenced sql block after "Save this query as `<name>`" in the runbook.
-extract_query() {
-  awk -v marker="Save this query as \`$1\`" '
-    index($0, marker) { found = 1; next }
-    found && /^```sql$/ { inside = 1; next }
-    inside && /^```$/ { exit }
-    inside { print }' "$runbook"
+die() { echo "ABORT: $*" >&2; exit 1; }
+
+# ---- Database access through the containers ----------------------------------------------------
+
+container_of() { if [ "$1" = pgsql ]; then echo "$PG_CONTAINER"; else echo "$MSSQL_CONTAINER"; fi; }
+psql_c() { docker exec "$PG_CONTAINER" psql -U postgres -d "$1" -X -q -v ON_ERROR_STOP=1 -c "$2" > /dev/null; }
+sqlcmd_q() {
+  docker exec "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
+    -C -b -d "$1" -Q "$2" > /dev/null
+}
+db_count() { # dialect database: prints 1 if the container's server has the database, else 0
+  if [ "$1" = pgsql ]; then
+    docker exec "$PG_CONTAINER" psql -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 \
+      -c "SELECT count(*) FROM pg_database WHERE datname = '$2'"
+  else
+    docker exec "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
+      -C -b -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name = N'$2'"
+  fi | tr -d '\r '
+}
+
+require_disposable() { # container host-port container-port
+  local label
+  label=$(docker inspect -f '{{ index .Config.Labels "dms.catalog-checks" }}' "$1")
+  [ "$label" = disposable ] || die "container $1 lacks the label dms.catalog-checks=disposable"
+  docker port "$1" "$3/tcp" | tr -d '\r' | grep -qx "127.0.0.1:$2" ||
+    die "container $1 does not publish port $3 on 127.0.0.1:$2"
 }
 
 provision() { # dialect database
-  local connection inputs=()
+  local connection inputs=() status=0 made=0
+  [ "$(db_count "$1" "$2")" = 0 ] || die "database $2 already exists; this run neither provisions nor drops it"
   for schema in "${schemas[@]}"; do inputs+=(-s "$schema"); done
   if [ "$1" = pgsql ]; then
     connection="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=$PG_PASSWORD;Database=$2"
   else
     connection="Server=127.0.0.1,$MSSQL_PORT;User Id=sa;Password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true;Database=$2"
   fi
-  if ! dotnet "$SCHEMA_TOOLS_DLL" ddl provision "${inputs[@]}" -d "$1" -c "$connection" --create-database \
-    > "$work/provision-$2.log" 2>&1; then
-    tail -20 "$work/provision-$2.log"
-    return 1
-  fi
+  dotnet "$SCHEMA_TOOLS_DLL" ddl provision "${inputs[@]}" -d "$1" -c "$connection" --create-database \
+    > "$work/provision-$2.log" 2>&1 || status=$?
+  # The database was absent before, so if it exists now this invocation created it.
+  if [ "$(db_count "$1" "$2")" = 1 ]; then created+=("$1:$2"); made=1; fi
+  if [ "$status" -ne 0 ]; then tail -20 "$work/provision-$2.log"; die "provisioning $2 failed"; fi
+  [ "$made" = 1 ] ||
+    die "$2 was provisioned through port 127.0.0.1 but is not in $(container_of "$1"); the port reaches another server"
   echo "  provisioned $2: $(grep -h '^Effective schema hash' "$work/provision-$2.log")"
 }
 
-psql_c() { docker exec "$PG_CONTAINER" psql -U postgres -d "$1" -X -q -v ON_ERROR_STOP=1 -c "$2" > /dev/null; }
-sqlcmd_q() {
-  docker exec "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
-    -C -b -d "$1" -Q "$2" > /dev/null
+drop() { # dialect database: drops it only if this invocation created it
+  local kept=() entry found=0
+  for entry in "${created[@]}"; do
+    if [ "$entry" = "$1:$2" ]; then found=1; else kept+=("$entry"); fi
+  done
+  [ "$found" = 1 ] || die "refusing to drop $2: this run did not create it"
+  if [ "$1" = pgsql ]; then psql_c postgres "DROP DATABASE \"$2\""; else sqlcmd_q master "DROP DATABASE [$2]"; fi
+  created=("${kept[@]+"${kept[@]}"}")
 }
 
-run_query() { # dialect database -> $work/<database>.raw, with the runbook's client options
+cleanup() {
+  local entry
+  for entry in "${created[@]+"${created[@]}"}"; do
+    echo "cleanup: dropping ${entry#*:}" >&2
+    drop "${entry%%:*}" "${entry#*:}" || true
+  done
+}
+trap cleanup EXIT
+
+# Runs a query file with the runbook's client options; prints the client's exit status.
+collect() { # dialect database container-query-file local-output [no-b]
+  local status=0 container
+  container=$(container_of "$1")
+  docker exec "$container" rm -f /tmp/collect.raw
   if [ "$1" = pgsql ]; then
     docker exec "$PG_CONTAINER" psql -U postgres -d "$2" -X -A -t -q -v ON_ERROR_STOP=1 \
-      -f /tmp/catalog-checks.pgsql.sql -o "/tmp/$2.raw"
-    docker cp "$PG_CONTAINER:/tmp/$2.raw" "$work/$2.raw" > /dev/null
+      -f "$3" -o /tmp/collect.raw > /dev/null 2>&1 || status=$?
   else
+    local b=-b
+    [ "${5:-}" = no-b ] && b=
     docker exec "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
-      -C -b -d "$2" -y 0 -i /tmp/catalog-checks.mssql.sql -o "/tmp/$2.raw"
-    docker cp "$MSSQL_CONTAINER:/tmp/$2.raw" "$work/$2.raw" > /dev/null
+      -C $b -d "$2" -y 0 -i "$3" -o /tmp/collect.raw > /dev/null 2>&1 || status=$?
   fi
+  docker cp "$container:/tmp/collect.raw" "$4" > /dev/null 2>&1 || : > "$4"
+  echo "$status"
 }
 
-# The runbook's "Compare the results" commands, writing each command's output to a file.
-compare() { # dialect reference.raw upgraded.raw output-dir
-  mkdir -p "$4"
-  cp "$2" "$4/reference.raw"
-  cp "$3" "$4/upgraded.raw"
-  (
-    cd "$4"
-    export LC_ALL=C DIALECT="$1" SCHEMA_SET="$schema_set"
-    tr -d '\r' < reference.raw | sort > reference.txt
-    tr -d '\r' < upgraded.raw | sort > upgraded.txt
-    jq -r '.sourceOnly[] | "index|\(.schema).\(.table)|\(.name)|"' \
-      "$indexes/$SCHEMA_SET.$DIALECT.json" | tr -d '\r' > obsolete.txt
-    comm -23 reference.txt upgraded.txt > first.txt
-    comm -13 reference.txt upgraded.txt > second.txt
-    grep -F -f obsolete.txt upgraded.txt > third.txt || true
-    rm reference.raw upgraded.raw
-  )
+# ---- Runbook text ------------------------------------------------------------------------------
+
+extract_block() { # marker-name fence-language
+  awk -v marker="Save this $3 as \`$1\`" -v fence="\`\`\`$2" '
+    index($0, marker) { found = 1; next }
+    found && $0 == fence { inside = 1; next }
+    inside && /^```$/ { exit }
+    inside { print }' "$runbook"
 }
+compare_script="$work/compare-catalogs.sh"
+extract_block compare-catalogs.sh bash script > "$compare_script"
+[ -s "$compare_script" ] || die "no comparison script found in the runbook"
+
+compare() { # reference.raw primary.raw inventory output-dir: prints the exit status
+  local status=0
+  rm -rf "$4"
+  bash "$compare_script" "$1" "$2" "$3" "$4" > "$4.stdout" 2> "$4.stderr" || status=$?
+  echo "$status"
+}
+
+# ---- Checks ------------------------------------------------------------------------------------
 
 check() { # description command...
   if "${@:2}"; then echo "  pass: $1"; else echo "  FAIL: $1"; failures=$((failures + 1)); fi
@@ -112,22 +165,33 @@ check() { # description command...
 lines() { [ "$(wc -l < "$1" | tr -d ' ')" = "$2" ]; }
 only_prefix() { lines "$1" 1 && [ "$(cut -c1-${#2} "$1")" = "$2" ]; }
 ends_with() { lines "$1" 1 && grep -q -- "$2\$" "$1"; }
+is() { [ "$1" = "$2" ]; }
+says() { grep -q -F -- "$2" "$1"; }
+
+require_disposable "$PG_CONTAINER" "$PG_PORT" 5432
+require_disposable "$MSSQL_CONTAINER" "$MSSQL_PORT" 1433
+echo "run $run_id"
 
 for dialect in pgsql mssql; do
   echo "== $dialect"
+  container=$(container_of "$dialect")
   query="$work/catalog-checks.$dialect.sql"
-  extract_query "catalog-checks.$dialect.sql" > "$query"
-  [ -s "$query" ] || { echo "No $dialect query found in the runbook"; exit 1; }
-  container=$([ "$dialect" = pgsql ] && echo "$PG_CONTAINER" || echo "$MSSQL_CONTAINER")
-  docker cp "$query" "$container:/tmp/catalog-checks.$dialect.sql" > /dev/null
+  extract_block "catalog-checks.$dialect.sql" sql query > "$query"
+  [ -s "$query" ] || die "no $dialect query found in the runbook"
+  [ "$(tail -n 1 "$query")" = "ORDER BY 1;" ] || die "the $dialect query no longer ends in ORDER BY 1"
+  # A copy that fails at run time: the ORDER BY position does not exist.
+  sed '$ s/^ORDER BY 1;$/ORDER BY 99;/' "$query" > "$work/catalog-checks.$dialect.failing.sql"
+  docker cp "$query" "$container:/tmp/catalog-checks.sql" > /dev/null
+  docker cp "$work/catalog-checks.$dialect.failing.sql" "$container:/tmp/catalog-checks.failing.sql" > /dev/null
+  docker cp "$here/fixtures/stale-8.1.0.$dialect.sql" "$container:/tmp/stale.sql" > /dev/null
+  inventory="$indexes/$schema_set.$dialect.json"
+  other_dialect=$([ "$dialect" = pgsql ] && echo mssql || echo pgsql)
 
-  # The obsolete index and the trigger names each case uses.
-  old_name=$(jq -r '.sourceOnly[0].name' "$indexes/$schema_set.$dialect.json" | tr -d '\r')
-  old_keys=$(jq -r '.sourceOnly[0] | [.firstKey, .secondKey] | join(" ")' "$indexes/$schema_set.$dialect.json" | tr -d '\r')
+  old_name=$(jq -r '.sourceOnly[0].name' "$inventory" | tr -d '\r')
+  old_keys=$(jq -r '.sourceOnly[0] | [.firstKey, .secondKey] | join(" ")' "$inventory" | tr -d '\r')
   read -r first_key second_key <<< "$old_keys"
   old_table=CommunityOrganizationAddressPeriod
-  [ "$(jq -r '.sourceOnly[0].table' "$indexes/$schema_set.$dialect.json" | tr -d '\r')" = "$old_table" ]
-  docker cp "$here/fixtures/stale-8.1.0.$dialect.sql" "$container:/tmp/stale.sql" > /dev/null
+  [ "$(jq -r '.sourceOnly[0].table' "$inventory" | tr -d '\r')" = "$old_table" ]
   if [ "$dialect" = pgsql ]; then
     stale_prefix='function|edfi|TF_TR_StudentEducationOrganizationAssociationAddress_Stamp_ins()|'
   else
@@ -137,8 +201,15 @@ for dialect in pgsql mssql; do
   old_prefix="index|edfi.$old_table|$old_name|"
   operator_prefix='index|edfi.Student|IX_Operator_Student_LastSurname|'
 
-  # One database at a time: provision, apply the case's change, run the query, drop it.
-  prefix="cat_$(date +%H%M%S)"
+  out="$results/$dialect"
+  rm -rf "$out"
+  mkdir -p "$out"
+  negative="$out/negative-cases.txt"
+  : > "$negative"
+  prefix="cat_${run_id}_${dialect}"
+  declare -A collected=()
+
+  # One database at a time: provision, apply the case's change, collect, drop.
   for name in reference "${cases[@]}"; do
     db="${prefix}_${name//-/_}"
     provision "$dialect" "$db"
@@ -149,8 +220,6 @@ for dialect in pgsql mssql; do
         old-index) psql_c "$db" "CREATE INDEX \"$old_name\" ON edfi.\"$old_table\" (\"$first_key\", \"$second_key\")" ;;
         operator-index) psql_c "$db" 'CREATE INDEX "IX_Operator_Student_LastSurname" ON edfi."Student" ("LastSurname")' ;;
       esac
-      run_query "$dialect" "$db"
-      psql_c postgres "DROP DATABASE \"$db\""
     else
       case "$name" in
         stale) docker exec "$MSSQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
@@ -159,66 +228,113 @@ for dialect in pgsql mssql; do
         old-index) sqlcmd_q "$db" "CREATE INDEX [$old_name] ON [edfi].[$old_table] ([$first_key], [$second_key])" ;;
         operator-index) sqlcmd_q "$db" 'CREATE INDEX [IX_Operator_Student_LastSurname] ON [edfi].[Student] ([LastSurname])' ;;
       esac
-      run_query "$dialect" "$db"
-      sqlcmd_q master "DROP DATABASE [$db]"
     fi
+    status=$(collect "$dialect" "$db" /tmp/catalog-checks.sql "$work/$db.raw")
+    [ "$status" = 0 ] || die "collecting $db exited with status $status"
+    collected[$name]="$work/$db.raw"
+
+    if [ "$name" = reference ]; then
+      # Failed collections, against the live reference database.
+      status=$(collect "$dialect" "$db" /tmp/catalog-checks.failing.sql "$work/failing.raw")
+      echo "query error: client exit $status" >> "$negative"
+      check "a query error makes the client exit nonzero" test "$status" != 0
+      result=$(compare "$work/$db.raw" "$work/failing.raw" "$inventory" "$work/neg-query-error")
+      echo "query error: comparison exit $result: $(head -n 1 "$work/neg-query-error.stderr")" >> "$negative"
+      check "the comparison does not run on its output" is "$result" 2
+      if [ "$dialect" = mssql ]; then
+        status=$(collect "$dialect" "$db" /tmp/catalog-checks.failing.sql "$work/failing-no-b.raw" no-b)
+        echo "query error without -b: client exit $status" >> "$negative"
+        check "without -b, sqlcmd exits 0 after the query error" is "$status" 0
+        result=$(compare "$work/$db.raw" "$work/failing-no-b.raw" "$inventory" "$work/neg-no-b")
+        echo "query error without -b: comparison exit $result: $(head -n 1 "$work/neg-no-b.stderr")" >> "$negative"
+        check "the comparison still refuses the error message in the file" is "$result" 2
+      fi
+      absent="${prefix}_absent"
+      [ "$(db_count "$dialect" "$absent")" = 0 ] || die "$absent unexpectedly exists"
+      status=$(collect "$dialect" "$absent" /tmp/catalog-checks.sql "$work/absent.raw")
+      echo "missing database: client exit $status" >> "$negative"
+      check "a connection failure makes the client exit nonzero" test "$status" != 0
+      result=$(compare "$work/$db.raw" "$work/absent.raw" "$inventory" "$work/neg-absent")
+      echo "missing database: comparison exit $result: $(head -n 1 "$work/neg-absent.stderr")" >> "$negative"
+      check "the comparison does not run on its output" is "$result" 2
+    fi
+    drop "$dialect" "$db"
   done
 
-  out="$results/$dialect"
-  rm -rf "$out"
-  for name in reference "${cases[@]}"; do
-    compare "$dialect" "$work/${prefix}_reference.raw" "$work/${prefix}_${name//-/_}.raw" "$out/$name"
+  echo " comparison results"
+  for name in "${cases[@]}"; do
+    status=$(compare "${collected[reference]}" "${collected[$name]}" "$inventory" "$out/$name")
+    echo "$status" > "$out/$name.exit"
   done
+  check "match: exit 0" is "$(cat "$out/match.exit")" 0
+  check "match: identical catalogs" cmp -s "$out/match/reference.txt" "$out/match/primary.txt"
+  check "match: no operator index" says "$out/match.stdout" 'operator-indexes (left out of the comparison): 0'
+  check "stale: exit 1" is "$(cat "$out/stale.exit")" 1
+  check "stale: names the stale object" only_prefix "$out/stale/missing-or-different.txt" "$stale_prefix"
+  check "stale: primary form of the same object" only_prefix "$out/stale/primary-form.txt" "$stale_prefix"
+  check "stale: nothing else" lines "$out/stale/obsolete-present.txt" 0
+  check "disabled: exit 1" is "$(cat "$out/disabled.exit")" 1
+  check "disabled: names the trigger as enabled" ends_with "$out/disabled/missing-or-different.txt" "^$disabled_prefix.*|enabled"
+  check "disabled: names the expected trigger" only_prefix "$out/disabled/missing-or-different.txt" "$disabled_prefix"
+  check "disabled: primary form is disabled" ends_with "$out/disabled/primary-form.txt" '|disabled'
+  check "old index: exit 1" is "$(cat "$out/old-index.exit")" 1
+  check "old index: names the obsolete index" only_prefix "$out/old-index/obsolete-present.txt" "$old_prefix"
+  check "old index: no shipped object missing" lines "$out/old-index/missing-or-different.txt" 0
+  check "old index: not counted as an operator index" lines "$out/old-index/operator-indexes.txt" 0
+  check "operator index: exit 0" is "$(cat "$out/operator-index.exit")" 0
+  check "operator index: counted and left out" only_prefix "$out/operator-index/operator-indexes.txt" "$operator_prefix"
+  check "operator index: nothing listed" lines "$out/operator-index/missing-or-different.txt" 0
 
-  echo " reference baseline"
-  r="$out/reference"
-  check "index lines all end in usable" \
-    test "$(grep -c '^index|' "$r/reference.txt")" = "$(grep -c '^index|.*|usable$' "$r/reference.txt")"
-  check "trigger lines all end in enabled" \
-    test "$(grep -c '^trigger|' "$r/reference.txt")" = "$(grep -c '^trigger|.*|enabled$' "$r/reference.txt")"
-  check "no obsolete index" lines "$r/third.txt" 0
-  check "the reference contains the disabled-case trigger" grep -q -F "$disabled_prefix" "$r/reference.txt"
-  check "the reference contains the stale-case object" grep -q -F "$stale_prefix" "$r/reference.txt"
-
-  echo " match"
-  check "identical catalog output" cmp -s "$out/match/reference.txt" "$out/match/upgraded.txt"
-  check "first, second and third print nothing" \
-    test ! -s "$out/match/first.txt" -a ! -s "$out/match/second.txt" -a ! -s "$out/match/third.txt"
-
-  echo " stale (8.1.0 stamp body)"
-  check "first names the stale object" only_prefix "$out/stale/first.txt" "$stale_prefix"
-  check "second names the same object" only_prefix "$out/stale/second.txt" "$stale_prefix"
-  check "third prints nothing" lines "$out/stale/third.txt" 0
-
-  echo " disabled trigger"
-  check "first names the trigger as enabled" ends_with "$out/disabled/first.txt" "^$disabled_prefix.*|enabled"
-  check "first names the expected trigger" only_prefix "$out/disabled/first.txt" "$disabled_prefix"
-  check "second names it as disabled" ends_with "$out/disabled/second.txt" '|disabled'
-  check "third prints nothing" lines "$out/disabled/third.txt" 0
-
-  echo " old parent-first index left in place"
-  check "first prints nothing" lines "$out/old-index/first.txt" 0
-  check "third names the obsolete index" only_prefix "$out/old-index/third.txt" "$old_prefix"
-  check "second shows the same extra index" only_prefix "$out/old-index/second.txt" "$old_prefix"
-
-  echo " unrelated operator index"
-  check "first prints nothing" lines "$out/operator-index/first.txt" 0
-  check "third prints nothing" lines "$out/operator-index/third.txt" 0
-  check "second shows only the operator index" only_prefix "$out/operator-index/second.txt" "$operator_prefix"
+  echo " inventory and catalog file negative cases"
+  ref="${collected[reference]}"
+  match="${collected[match]}"
+  printf '{"sourceOnly": [' > "$work/invalid.json"
+  echo '{}' > "$work/no-lists.json"
+  jq '.targetOnly[0] |= del(.name)' "$inventory" > "$work/missing-name.json"
+  : > "$work/empty.raw"
+  negative_case() { # description expected-message reference primary inventory
+    local result
+    result=$(compare "$3" "$4" "$5" "$work/neg-case")
+    echo "$1: comparison exit $result: $(head -n 1 "$work/neg-case.stderr")" >> "$negative"
+    check "$1: the comparison does not run" is "$result" 2
+    check "$1: the message names the cause" says "$work/neg-case.stderr" "$2"
+  }
+  negative_case "missing inventory" "not found" "$ref" "$match" "$indexes/$schema_set.missing.json"
+  negative_case "inventory that is not JSON" "is not a valid index inventory" "$ref" "$match" "$work/invalid.json"
+  negative_case "inventory without index lists" "is not a valid index inventory" "$ref" "$match" "$work/no-lists.json"
+  negative_case "inventory entry without a name" "is not a valid index inventory" "$ref" "$match" "$work/missing-name.json"
+  negative_case "inventory for the other engine" "are not in the reference" "$ref" "$match" "$indexes/$schema_set.$other_dialect.json"
+  negative_case "inventory for another schema set" "are not in the reference" "$ref" "$match" "$indexes/ds-6.1-sample-homograph.$dialect.json"
+  negative_case "empty primary catalog" "is missing or empty" "$ref" "$work/empty.raw" "$inventory"
+  negative_case "empty reference catalog" "is missing or empty" "$work/empty.raw" "$match" "$inventory"
+  negative_case "reference with an obsolete index" "the reference has 1 obsolete indexes" \
+    "${collected[old-index]}" "$match" "$inventory"
+  negative_case "reference with a disabled trigger" "triggers that are not enabled" \
+    "${collected[disabled]}" "$match" "$inventory"
 
   # Keep the outputs small: the full catalogs are summarized by line counts and digests.
   {
-    echo "dialect $dialect, databases ${prefix}_*"
+    echo "dialect $dialect, run $run_id"
     for name in reference "${cases[@]}"; do
-      printf '%s upgraded.txt lines=%s sha256=%s\n' "$name" "$(wc -l < "$out/$name/upgraded.txt" | tr -d ' ')" \
-        "$(sha256sum "$out/$name/upgraded.txt" | cut -d' ' -f1)"
+      printf '%s catalog lines=%s sha256=%s\n' "$name" \
+        "$(tr -d '\r' < "${collected[$name]}" | LC_ALL=C sort | wc -l | tr -d ' ')" \
+        "$(tr -d '\r' < "${collected[$name]}" | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
     done
     for kind in index trigger function; do
-      printf 'reference %s lines=%s\n' "$kind" "$(grep -c "^$kind|" "$out/reference/reference.txt" || true)"
+      printf 'reference %s lines=%s\n' "$kind" "$(grep -c "^$kind|" "${collected[reference]}" || true)"
     done
   } > "$out/catalogs.txt"
-  for name in reference "${cases[@]}"; do rm "$out/$name/reference.txt" "$out/$name/upgraded.txt" "$out/$name/obsolete.txt"; done
+  for name in "${cases[@]}"; do
+    mv "$out/$name.stdout" "$out/$name/result.txt"
+    mv "$out/$name.exit" "$out/$name/exit-status.txt"
+    rm -f "$out/$name.stderr" "$out/$name"/*.keys "$out/$name"/inventory.* \
+      "$out/$name/reference.txt" "$out/$name/primary.txt"
+  done
+  # Record paths relative to the work directory and the repository, not the local machine.
+  find "$out" -type f -exec sed -i -e "s|$work|<work>|g" -e "s|$repo|<repo>|g" {} +
+  unset collected
 done
 
+[ "${#created[@]}" -eq 0 ] || die "databases left behind: ${created[*]}"
 echo "failures: $failures"
 [ "$failures" -eq 0 ]
