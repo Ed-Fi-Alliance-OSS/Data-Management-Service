@@ -1,0 +1,1 @@
+index|edfi.Student|IX_Operator_Student_LastSurname|NONCLUSTERED ([LastSurname])|usable

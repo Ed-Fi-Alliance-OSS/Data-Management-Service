@@ -9,6 +9,7 @@ the work.
 | [client-compatibility/additions/](client-compatibility/additions/) | A separate script and transcript for the cases the kit cannot express |
 | [client-compatibility/results/](client-compatibility/results/) | Run records, starting with the [8.1.0 baseline](client-compatibility/results/baseline-8.1.0.md) |
 | [upgrade/](upgrade/) | [Release dependencies](upgrade/release-dependencies.md) for the final upgrade package (DMS-1766) |
+| [upgrade/catalog-checks/](upgrade/catalog-checks/) | A test of the runbook's catalog checks on disposable databases |
 
 Files under `client-compatibility/kit/` are copies of a Jira attachment and must not be edited. Results are
 added as separate files.

@@ -1,0 +1,10 @@
+dialect mssql, databases cat_112315_*
+reference upgraded.txt lines=3931 sha256=7ca4872ae54d47fd557fd0d76622df6141c48a9f6da0147de437460ee6395791
+match upgraded.txt lines=3931 sha256=7ca4872ae54d47fd557fd0d76622df6141c48a9f6da0147de437460ee6395791
+stale upgraded.txt lines=3931 sha256=00791b938f928ee62cf2bcb60cbe309f204e241b77cf8748ff429f504e65b7ad
+disabled upgraded.txt lines=3931 sha256=acb975773446866c7766333b02d5a115b43c5ad603f6798d264d65236cff983f
+old-index upgraded.txt lines=3932 sha256=6d56f88884d439ec29d87f37d996249b3e3fc2f3fd9f3c524934d6ada73600c8
+operator-index upgraded.txt lines=3932 sha256=797d32fe50d3f7896efdbe23f3be0282d16ea547a3603b6252f9d0c51db9b4c0
+reference index lines=3308
+reference trigger lines=623
+reference function lines=0

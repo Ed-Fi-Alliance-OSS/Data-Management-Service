@@ -8,7 +8,7 @@
 > - the package name and digests;
 > - eligibility and the expected index work;
 > - how the package installs the 8.1.1 stamp triggers, and what `dry-run` reports for them;
-> - the catalog checks;
+> - the SchemaTools build and index inventory that the catalog checks compare against;
 > - CDC publication.
 >
 > Production use waits for the qualified package and the final revision of this procedure.
@@ -385,10 +385,11 @@ them only after the same package and builds passed the
    ```
 
 7. **Verify with everything still stopped.** Do not start any service yet.
-   **Pending qualification:** the read-only catalog checks for the shipped
-   index and trigger definitions on each engine, and how the stamp triggers are
-   confirmed. A matching effective schema hash does not show that the generated
-   DDL, such as the stamp triggers, matches the release.
+   Run the [catalog checks](#catalog-checks) on every selected primary and
+   require no difference. A matching effective schema hash does not show that
+   the generated DDL, such as the stamp triggers, matches the release.
+   **Pending qualification:** how the final package installs the stamp
+   triggers.
 
 ### Rollback decision
 
@@ -502,3 +503,205 @@ committing, the stopped database's commit outcome can be unknown.
    it, then choose between retrying while offline and returning to 8.1.0.
    Either way, snapshots, replicas and CDC continuity are handled before
    traffic and publication resume.
+
+## Catalog checks
+
+`dry-run` verifies the shipped indexes, the cache and the school years. It
+does not compare trigger or function definitions, and a matching effective
+schema hash does not show that the generated DDL matches the release. These
+read-only checks compare each upgraded primary with a reference database
+that the release's SchemaTools provisioned fresh for the same schema set:
+
+- **Indexes.** Every index in the reference must exist on the primary with the
+  same definition and be usable. The definition covers key order and
+  direction, included columns, uniqueness and filter. Usable means valid,
+  ready and live on PostgreSQL, and neither disabled nor hypothetical on SQL
+  Server.
+- **Obsolete indexes.** No index named as obsolete in the package's index
+  inventory may remain.
+- **Triggers.** Every non-internal trigger in the reference must exist on the
+  primary with the same definition and enabled state.
+- **PostgreSQL functions.** Every function in the reference's schemas,
+  including the trigger functions that hold the stamp logic, must exist with
+  the same definition. On PostgreSQL, a stale stamp trigger differs only in its
+  function.
+
+Unrelated operator indexes are left out of the comparison.
+
+**Pending qualification:** the SchemaTools build and ApiSchema packages for the
+reference, and the obsolete index names in the final package. The interim
+pilot package lists them in `ReleaseData/Dms/references.json` and
+`ReleaseData/Dms/Indexes/`.
+
+### Prepare a reference database
+
+Before the outage, provision one empty reference database for each engine
+and schema set in the selection. Use the release's SchemaTools and the same
+engine version as the primaries. Set `schemas` to the `ApiSchema.json` files
+of the core and extension packages for the schema set, core first.
+
+```sh
+tool=(dotnet "$SCHEMA_TOOLS_DLL")
+inputs=()
+for schema in "${schemas[@]}"; do inputs+=(-s "$schema"); done
+"${tool[@]}" ddl provision "${inputs[@]}" -d pgsql -c "$REFERENCE_CONNECTION" --create-database
+```
+
+Use `-d mssql` for SQL Server. The command writes only to the reference
+database. Keep it unused until the upgraded deployment is accepted, then drop
+it. Run the checks below against the reference once as a baseline: every index
+line must end in `usable`, every trigger line in `enabled`, and the obsolete
+index check must print nothing.
+
+### Run the checks
+
+Run the query for the engine against the reference and against each upgraded
+primary, connected to that database. Each output line describes one object as
+`kind|schema.table|name|definition|state`. Function lines read
+`function|schema|name(arguments)|sha256=<digest>`, and SQL Server trigger
+definitions also appear as a SHA-256 digest of the text.
+
+**PostgreSQL.** Save this query as `catalog-checks.pgsql.sql`. It changes only
+session settings, so that both databases render definitions the same way.
+
+```sql
+SET search_path = pg_catalog;
+SET quote_all_identifiers = off;
+WITH dms_schema AS (
+    SELECT oid, nspname FROM pg_namespace
+    WHERE nspname NOT IN ('information_schema', 'public') AND nspname NOT LIKE 'pg\_%'
+)
+SELECT concat_ws('|', 'index', s.nspname || '.' || t.relname, i.relname,
+       pg_get_indexdef(x.indexrelid),
+       CASE WHEN x.indisvalid AND x.indisready AND x.indislive THEN 'usable'
+            ELSE format('valid=%s ready=%s live=%s', x.indisvalid, x.indisready, x.indislive) END)
+FROM pg_index x
+JOIN pg_class i ON i.oid = x.indexrelid
+JOIN pg_class t ON t.oid = x.indrelid
+JOIN dms_schema s ON s.oid = t.relnamespace
+UNION ALL
+SELECT concat_ws('|', 'trigger', s.nspname || '.' || t.relname, g.tgname,
+       pg_get_triggerdef(g.oid),
+       CASE g.tgenabled WHEN 'O' THEN 'enabled' WHEN 'D' THEN 'disabled'
+                        WHEN 'R' THEN 'replica only' ELSE 'always' END)
+FROM pg_trigger g
+JOIN pg_class t ON t.oid = g.tgrelid
+JOIN dms_schema s ON s.oid = t.relnamespace
+WHERE NOT g.tgisinternal
+UNION ALL
+SELECT concat_ws('|', 'function', s.nspname,
+       p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')',
+       'sha256=' || encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), E'\r', ''), 'UTF8')), 'hex'))
+FROM pg_proc p
+JOIN dms_schema s ON s.oid = p.pronamespace
+WHERE p.prokind IN ('f', 'p')
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+ORDER BY 1;
+```
+
+Run it with `psql` and a libpq connection string for each database.
+
+```sh
+psql "$REFERENCE_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql -o reference.raw
+psql "$PRIMARY_PSQL" -X -A -t -q -v ON_ERROR_STOP=1 -f catalog-checks.pgsql.sql -o upgraded.raw
+```
+
+**SQL Server.** Save this query as `catalog-checks.mssql.sql`. The login needs
+`VIEW DEFINITION` on the database. A trigger whose text it cannot read is
+reported as `definition unreadable`.
+
+```sql
+SET NOCOUNT ON;
+SELECT CONCAT_WS('|', 'index', s.name + '.' + t.name, i.name,
+       CONCAT(i.type_desc,
+              CASE WHEN i.is_primary_key = 1 THEN ' PRIMARY KEY'
+                   WHEN i.is_unique_constraint = 1 THEN ' UNIQUE CONSTRAINT'
+                   WHEN i.is_unique = 1 THEN ' UNIQUE' ELSE '' END,
+              ' (', k.keys, ')',
+              CASE WHEN inc.includes IS NULL THEN '' ELSE ' INCLUDE (' + inc.includes + ')' END,
+              CASE WHEN i.has_filter = 1 THEN ' WHERE ' + i.filter_definition ELSE '' END),
+       CASE WHEN i.is_disabled = 1 THEN 'disabled'
+            WHEN i.is_hypothetical = 1 THEN 'hypothetical' ELSE 'usable' END)
+       COLLATE Latin1_General_100_BIN2
+FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+OUTER APPLY (
+    SELECT STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(c.name))
+                      + CASE WHEN ic.is_descending_key = 1 THEN ' DESC' ELSE '' END, ', ')
+           WITHIN GROUP (ORDER BY ic.key_ordinal) AS keys
+    FROM sys.index_columns ic
+    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+    WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0
+) k
+OUTER APPLY (
+    SELECT STRING_AGG(CONVERT(nvarchar(max), QUOTENAME(c.name)), ', ')
+           WITHIN GROUP (ORDER BY c.name COLLATE Latin1_General_100_BIN2) AS includes
+    FROM sys.index_columns ic
+    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+    WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 1
+) inc
+WHERE i.type > 0 AND t.is_ms_shipped = 0
+UNION ALL
+SELECT CONCAT_WS('|', 'trigger', s.name + '.' + t.name, g.name,
+       CONCAT(CASE WHEN g.is_instead_of_trigger = 1 THEN 'INSTEAD OF ' ELSE 'AFTER ' END, ev.events,
+              CASE WHEN m.definition IS NULL THEN ' definition unreadable'
+                   ELSE ' sha256=' + CONVERT(varchar(64),
+                        HASHBYTES('SHA2_256', REPLACE(m.definition, NCHAR(13), N'')), 2) END),
+       CASE WHEN g.is_disabled = 1 THEN 'disabled' ELSE 'enabled' END)
+       COLLATE Latin1_General_100_BIN2
+FROM sys.triggers g
+JOIN sys.tables t ON t.object_id = g.parent_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+LEFT JOIN sys.sql_modules m ON m.object_id = g.object_id
+OUTER APPLY (
+    SELECT STRING_AGG(e.type_desc, ',') WITHIN GROUP (ORDER BY e.type_desc) AS events
+    FROM sys.trigger_events e WHERE e.object_id = g.object_id
+) ev
+WHERE g.parent_class = 1 AND g.is_ms_shipped = 0
+ORDER BY 1;
+```
+
+Run it with `sqlcmd`, adding your authentication options. With `-y 0`,
+`sqlcmd` prints each line in full, without headers or padding.
+
+```sh
+sqlcmd -S "$REFERENCE_SERVER" -d "$REFERENCE_DATABASE" -y 0 -i catalog-checks.mssql.sql -o reference.raw
+sqlcmd -S "$PRIMARY_SERVER" -d "$PRIMARY_DATABASE" -y 0 -i catalog-checks.mssql.sql -o upgraded.raw
+```
+
+### Compare the results
+
+Set `DIALECT` to `pgsql` or `mssql` and `SCHEMA_SET` to the primary's
+`schemaSet`. These commands remove carriage returns, which Windows tools
+add, and sort both files the same way.
+
+```sh
+export LC_ALL=C
+tr -d '\r' < reference.raw | sort > reference.txt
+tr -d '\r' < upgraded.raw | sort > upgraded.txt
+jq -r '.sourceOnly[] | "index|\(.schema).\(.table)|\(.name)|"' \
+  "$UPGRADE_PACKAGE/ReleaseData/Dms/Indexes/$SCHEMA_SET.$DIALECT.json" | tr -d '\r' > obsolete.txt
+comm -23 reference.txt upgraded.txt   # shipped objects missing or different on the primary
+comm -13 reference.txt upgraded.txt   # objects only on the primary, or their changed form
+grep -F -f obsolete.txt upgraded.txt  # obsolete indexes left in place
+```
+
+Read the output as follows:
+
+- **First command.** It must print nothing. Each line names a shipped object
+  as the reference defines it, which the primary lacks or holds with a
+  different definition, usability or enabled state.
+- **Second command.** For each object the first command names, it shows the
+  primary's form, if any. A line naming no reference object is an extra
+  object. An extra trigger or function is a difference to investigate. An
+  extra index that is not obsolete is an unrelated operator index and is left
+  out.
+- **Third command.** It must print nothing. Each line is an obsolete index
+  still on the primary.
+
+To see why a definition differs, compare the object's full text on both
+databases: `pg_get_functiondef` or `pg_get_triggerdef` on PostgreSQL, or
+`OBJECT_DEFINITION` on SQL Server. Resolve every difference with the database
+owner before taking the [rollback decision](#rollback-decision).

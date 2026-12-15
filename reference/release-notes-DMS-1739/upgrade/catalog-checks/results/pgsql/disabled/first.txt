@@ -1,0 +1,1 @@
+trigger|edfi.StudentSchoolAssociation|TR_StudentSchoolAssociation_Stamp|CREATE TRIGGER "TR_StudentSchoolAssociation_Stamp" BEFORE INSERT OR DELETE OR UPDATE ON edfi."StudentSchoolAssociation" FOR EACH ROW EXECUTE FUNCTION edfi."TF_TR_StudentSchoolAssociation_Stamp"()|enabled
