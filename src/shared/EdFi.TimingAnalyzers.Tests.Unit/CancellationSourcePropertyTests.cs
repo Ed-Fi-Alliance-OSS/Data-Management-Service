@@ -314,6 +314,67 @@ public class Given_CancellationSource_properties
     }
 
     [Test]
+    public Task It_follows_only_the_write_path_through_either_orientation_of_a_two_arm_guard(
+        [Values] bool hasClock
+    )
+    {
+        var layouts =
+            from guard in _guardedAssignments
+            from braced in Gen.Bool
+            from returns in Gen.Bool
+            select new
+            {
+                guard.Duration,
+                guard.Write,
+                Arm = braced ? $"{{ {guard.WithReads} }}" : guard.Write,
+                Exit = returns ? "return;" : "break;",
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(layouts, scenario =>
+        {
+            var source = Start(hasClock);
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            string early = $"source?.CancelAfter({scenario.Duration.Argument()})";
+            string guarded = $"source.CancelAfter({scenario.Duration.OtherOverload().Argument()})";
+            List<(string? Id, string Operation, TextSpan Span)> expected = [];
+
+            // Both resets see the same value on the second pass, regardless of branch order.
+            void Pair(string writeArm, string afterReset, string tail, string? expectedId)
+            {
+                foreach (bool inverted in new[] { false, true })
+                {
+                    source.Append("\n        { Source? source = null; for (int i = 0; i < 2; i++) {");
+                    var before = Statement(source, early);
+                    string prefix = inverted
+                        ? "if (source is not null) { "
+                        : $"if (source is null) {writeArm} else {{ ";
+                    var inside = Statement(source, guarded, prefix);
+                    source.Append($" {afterReset} }}");
+                    if (inverted)
+                    {
+                        source.Append($" else {writeArm}");
+                    }
+                    source.Append($" {tail} }} }}");
+                    expected.Add((expectedId, Reset, before));
+                    expected.Add((expectedId, Reset, inside));
+                }
+            }
+
+            source.Append($"\n        {{ Source? source = null; if (choose) {scenario.Write} else ");
+            expected.Add((null, Reset, Statement(source, early)));
+            source.Append(" }");
+
+            Pair(scenario.Arm, scenario.Exit, "", id);
+            Pair($"{{ {scenario.Write} {scenario.Exit} }}", "", "", null);
+            Pair(scenario.Arm, "continue;", scenario.Exit, null);
+            Pair($"{{ if (choose) continue; {scenario.Write} }}", "", scenario.Exit, null);
+            Pair($"{{ {scenario.Write} if (choose) continue; }}", "", scenario.Exit, id);
+            Pair(scenario.Arm, "", $"if (choose) continue; {scenario.Exit}", id);
+            return VerifyAsync(source, expected.ToArray());
+        });
+    }
+
+    [Test]
     public Task It_reports_an_else_arm_reset_only_when_the_assignment_reaches_the_next_iteration(
         [Values] bool hasClock
     ) => TimingAnalyzerTest.CheckPropertyAsync(_durations, duration =>

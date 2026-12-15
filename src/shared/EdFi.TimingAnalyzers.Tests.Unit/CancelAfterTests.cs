@@ -339,6 +339,116 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_resets_before_either_orientation_of_a_two_arm_guard(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? source = null, inverted = null;
+                    while (true)
+                    {
+                        source?.CancelAfter(1);
+                        if (source is null) source = new();
+                        else break;
+                    }
+                    while (true)
+                    {
+                        inverted?.CancelAfter(2);
+                        if (inverted is not null) { break; }
+                        else { inverted = new(); }
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "source?.CancelAfter(1)"),
+            (id, Reset, "inverted?.CancelAfter(2)")
+        );
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase(", TimeProvider clock", "EDFI1002")]
+    public async Task It_requires_another_pass_to_reach_the_opposite_arm(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start(bool choose{{parameter}})
+                {
+                    Source? once = null, guarded = null, retained = null, pattern = null, bare = null;
+                    if (choose) once = new();
+                    else once?.CancelAfter(1);
+                    if (guarded is null) { guarded = new(); }
+                    else { guarded.CancelAfter(2); }
+
+                    for (int i = 0; i < 2; i++)
+                    {
+                        if (i == 0) retained = new();
+                        else retained?.CancelAfter(3);
+                        if (i is 0) pattern = new();
+                        else pattern?.CancelAfter(3);
+                        Source? fresh = null;
+                        if (fresh is null) fresh = new();
+                        else fresh.CancelAfter(4);
+                    }
+                    for (int i = 0; i < 2; i++)
+                        if (bare is not null) bare.CancelAfter(5);
+                        else bare = new();
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "retained?.CancelAfter(3)"),
+            (id, Reset, "pattern?.CancelAfter(3)"),
+            (id, Reset, "bare.CancelAfter(5)")
+        );
+    }
+
+    [TestCase("")]
+    [TestCase("TimeProvider clock")]
+    public async Task It_skips_resets_when_only_the_other_arm_can_repeat(string parameter)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? stopped = null, skipped = null, returned = null;
+                    while (true)
+                    {
+                        if (stopped is null) { stopped = new(); break; }
+                        else stopped.CancelAfter(1);
+                    }
+                    while (true)
+                    {
+                        skipped?.CancelAfter(2);
+                        if (skipped is null) skipped = new();
+                        else { skipped.CancelAfter(3); continue; }
+                        break;
+                    }
+                    while (true)
+                    {
+                        if (returned is not null) returned.CancelAfter(4);
+                        else { returned = new(); return; }
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(code);
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_checks_a_retained_source_read_after_its_guarded_assignment(
         string parameter,
         string id
