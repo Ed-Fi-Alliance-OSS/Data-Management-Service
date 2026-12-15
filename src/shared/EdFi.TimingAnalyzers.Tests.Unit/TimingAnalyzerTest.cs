@@ -4,6 +4,8 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using CsCheck;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -24,10 +26,32 @@ internal static class TimingAnalyzerTest
         .Select(path => MetadataReference.CreateFromFile(path))
         .ToArray();
 
-    public static async Task VerifyAsync(
+    public static Task CheckPropertyAsync<T>(Gen<T> scenarios, Func<T, Task> verify) =>
+        scenarios.SampleAsync(verify, iter: 25, threads: 1, print: scenario =>
+            JsonSerializer.Serialize(scenario)
+        );
+
+    public static Task VerifyAsync(
         string projectName,
         string source,
         params (string Id, string Operation, string Expression)[] expected
+    ) =>
+        VerifyAsync(
+            projectName,
+            source,
+            expected.Select(e =>
+                (
+                    e.Id,
+                    e.Operation,
+                    new TextSpan(source.IndexOf(e.Expression, StringComparison.Ordinal), e.Expression.Length)
+                )
+            )
+        );
+
+    public static async Task VerifyAsync(
+        string projectName,
+        string source,
+        IEnumerable<(string Id, string Operation, TextSpan Span)> expected
     )
     {
         // Keep the assembly name and linked file path independent of the compiling project.
@@ -45,24 +69,23 @@ internal static class TimingAnalyzerTest
             .WithAnalyzers([new TimingAnalyzer()], options)
             .GetAnalyzerDiagnosticsAsync();
         diagnostics.Should().NotContain(d => d.Id == "AD0001" || d.Id == "AD0002");
-        diagnostics.Should().HaveCount(expected.Length);
 
         // A direct construction and its CancelAfter call can start at the same character.
-        var ordered = diagnostics
+        var orderedExpected = expected.OrderBy(e => e.Span.Start).ThenBy(e => e.Span.Length).ToArray();
+        diagnostics.Should().HaveCount(orderedExpected.Length);
+        var orderedActual = diagnostics
             .OrderBy(d => d.Location.SourceSpan.Start)
             .ThenBy(d => d.Location.SourceSpan.Length)
             .ToArray();
-        for (int i = 0; i < expected.Length; i++)
+        for (int i = 0; i < orderedExpected.Length; i++)
         {
-            var (id, operation, expression) = expected[i];
-            var diagnostic = ordered[i];
+            var (id, operation, span) = orderedExpected[i];
+            var diagnostic = orderedActual[i];
             diagnostic.Id.Should().Be(id);
             diagnostic.Descriptor.IsEnabledByDefault.Should().BeTrue();
             diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
             diagnostic.Location.SourceTree.Should().BeSameAs(tree);
-            diagnostic
-                .Location.SourceSpan.Should()
-                .Be(new TextSpan(source.IndexOf(expression, StringComparison.Ordinal), expression.Length));
+            diagnostic.Location.SourceSpan.Should().Be(span);
             var expectedMessage =
                 id == "EDFI1001"
                     ? $"{operation} uses real time and makes the test depend on scheduling. Await an explicit signal or advance controlled time."
