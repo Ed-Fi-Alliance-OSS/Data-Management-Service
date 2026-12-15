@@ -734,6 +734,116 @@ public class Given_Extension_Scopes_That_Derive_Table_Names_Differing_Only_In_Ca
 }
 
 /// <summary>
+/// Test fixture for a resource extension child collection and an inlined object's extension whose table
+/// names exceed SQL Server's 128-character limit and differ only in case. Shortening hashes each whole name,
+/// so the final names differ in their hash suffixes.
+/// </summary>
+[TestFixture]
+public class Given_Extension_Scopes_That_Derive_Over_Limit_Table_Names_Differing_Only_In_Case
+{
+    private const string InlinedObjectName =
+        "classRankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetail";
+
+    private const string CollectionName =
+        "classrankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetails";
+
+    private const string InlinedObjectTableName =
+        "SchoolExtensionClassRankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetail";
+
+    private const string CollectionTableName =
+        "SchoolExtensionClassrankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetail";
+
+    private IReadOnlyList<(string Name, string Scope)> _sampleTables = default!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _sampleTables = InlinedObjectExtensionTestSchemas
+            .BuildDefault(
+                InlinedObjectExtensionTestSchemas.BuildClassRankingCollisionSchema(
+                    CollectionName,
+                    InlinedObjectName
+                ),
+                SqlDialect.Mssql
+            )
+            .ConcreteResourcesInNameOrder.Single(model =>
+                model.ResourceKey.Resource.ProjectName == "Ed-Fi"
+                && model.ResourceKey.Resource.ResourceName == "School"
+            )
+            .RelationalModel.TablesInDependencyOrder.Where(table => table.Table.Schema.Value == "sample")
+            .Select(table => (table.Table.Name, table.JsonScope.Canonical))
+            .ToList();
+    }
+
+    [Test]
+    public void It_should_keep_both_tables_under_their_shortened_names_on_sql_server()
+    {
+        var rules = new MssqlDialectRules();
+
+        InlinedObjectTableName.Length.Should().BeGreaterThan(rules.MaxIdentifierLength);
+        _sampleTables
+            .Should()
+            .BeEquivalentTo([
+                ("SchoolExtension", "$._ext.sample"),
+                (rules.ShortenIdentifier(InlinedObjectTableName), $"$.{InlinedObjectName}._ext.sample"),
+                (rules.ShortenIdentifier(CollectionTableName), $"$._ext.sample.{CollectionName}[*]"),
+            ]);
+    }
+
+    [Test]
+    public void It_should_give_the_tables_names_sql_server_keeps_apart()
+    {
+        _sampleTables
+            .Select(table => table.Name)
+            .Should()
+            .OnlyHaveUniqueItems(name => name.ToUpperInvariant());
+    }
+}
+
+/// <summary>
+/// Test fixture for a resource extension child collection and an inlined object's extension that derive the
+/// same table name over SQL Server's 128-character limit, which shortening maps to one name.
+/// </summary>
+[TestFixture]
+public class Given_Extension_Scopes_That_Derive_The_Same_Over_Limit_Table_Name
+{
+    private const string InlinedObjectName =
+        "classRankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetail";
+
+    private const string TableName =
+        "SchoolExtensionClassRankingDetailDetailDetailDetailDetailDetailDetailDetailDetailDetail"
+        + "DetailDetailDetailDetailDetailDetailDetailDetailDetailDetail";
+
+    [Test]
+    public void It_should_name_the_derived_table_and_both_scopes_on_sql_server()
+    {
+        var build = () =>
+            InlinedObjectExtensionTestSchemas.BuildDefault(
+                InlinedObjectExtensionTestSchemas.BuildClassRankingCollisionSchema(
+                    InlinedObjectName + "s",
+                    InlinedObjectName
+                ),
+                SqlDialect.Mssql
+            );
+
+        build
+            .Should()
+            .Throw<InvalidOperationException>()
+            .Which.Message.Should()
+            .Be(
+                "Resource extension 'Sample:School' derives duplicate extension table names: "
+                    + $"table 'sample.{TableName}' for scopes "
+                    + $"'$._ext.sample.{InlinedObjectName}s[*]', '$.{InlinedObjectName}._ext.sample'."
+            );
+    }
+}
+
+/// <summary>
 /// Test fixture for a lone extension of an inlined object whose Program reference declares an extension
 /// site in its <c>link</c>. Derivation skips reference links, so that site neither gets a table nor makes
 /// the lone site share its table scope.
@@ -899,10 +1009,14 @@ internal static class InlinedObjectExtensionTestSchemas
 
     /// <summary>
     /// Builds a Sample School extension whose resource extension has the child collection
-    /// <paramref name="collectionName"/> beside an extension of the inlined <c>classRanking</c>, whose table
-    /// names match for <c>classRankings</c>.
+    /// <paramref name="collectionName"/> beside an extension of the inlined
+    /// <paramref name="inlinedObjectName"/>, whose table names match when the collection's name is the
+    /// object's name plus <c>s</c>, such as <c>classRankings</c> for <c>classRanking</c>.
     /// </summary>
-    internal static JsonObject BuildClassRankingCollisionSchema(string collectionName) =>
+    internal static JsonObject BuildClassRankingCollisionSchema(
+        string collectionName,
+        string inlinedObjectName = "classRanking"
+    ) =>
         BuildSchoolExtensionSchema(
             $$"""
             {
@@ -927,7 +1041,7 @@ internal static class InlinedObjectExtensionTestSchemas
                     }
                   }
                 },
-                "classRanking": {
+                "{{inlinedObjectName}}": {
                   "type": "object",
                   "properties": {
                     "_ext": {

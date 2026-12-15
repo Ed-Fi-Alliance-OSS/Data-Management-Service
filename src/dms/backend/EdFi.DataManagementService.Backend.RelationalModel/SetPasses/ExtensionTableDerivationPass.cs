@@ -104,7 +104,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 $"{resource.ProjectName}:{resource.ResourceName}",
                 baseModel.RelationalModel,
                 resourceContext.Project.ProjectSchema,
-                context.Dialect
+                context.DialectRules
             );
 
             if (extensionResult.Tables.Count == 0 && extensionResult.DescriptorEdgeSources.Count == 0)
@@ -176,7 +176,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         string resourceLabel,
         RelationalResourceModel baseModel,
         ProjectSchemaInfo extensionProject,
-        SqlDialect dialect
+        ISqlDialectRules dialectRules
     )
     {
         var jsonSchemaForInsert = extensionContext.JsonSchemaForInsert
@@ -242,7 +242,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             .ThenBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
             .ToArray();
 
-        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel, dialect);
+        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel, dialectRules);
 
         return new ExtensionDerivationResult(orderedTables, descriptorEdgeSources.ToArray());
     }
@@ -250,30 +250,36 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
     /// <summary>
     /// Fails when two extension scopes of one resource extension derive the same physical table name, before
     /// later passes index the resource's tables by name. All of them are in the extension project's schema.
-    /// SQL Server's default collations compare names without case, so names that differ only in case also
-    /// collide there; PostgreSQL's quoted names stay distinct. A collision is reported under the first name in
-    /// table order, with each scope whose name differs from it only in case.
+    /// Names are compared after identifier shortening, as the dialect creates them. SQL Server's default
+    /// collations compare names without case, so names that differ only in case also collide there;
+    /// PostgreSQL's quoted names stay distinct. Shortening hashes the whole derived name, so over-limit names
+    /// that differ only in case get different hash suffixes and do not collide on either engine. A collision
+    /// is reported under the first derived name in table order, with each scope whose derived name differs
+    /// from it.
     /// </summary>
     private static void ThrowIfDuplicateExtensionTableNames(
         IReadOnlyList<DbTableModel> tables,
         string resourceLabel,
-        SqlDialect dialect
+        ISqlDialectRules dialectRules
     )
     {
         var nameComparer =
-            dialect == SqlDialect.Mssql ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            dialectRules.Dialect == SqlDialect.Mssql
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
         var duplicates = tables
-            .GroupBy(table => table.Table.Name, nameComparer)
+            .GroupBy(table => dialectRules.ShortenIdentifier(table.Table.Name), nameComparer)
             .Where(group => group.Count() > 1)
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group =>
-                $"table '{group.First().Table.Schema.Value}.{group.Key}' for scopes "
+            .Select(group => (Name: group.First().Table.Name, Tables: group))
+            .OrderBy(duplicate => duplicate.Name, StringComparer.Ordinal)
+            .Select(duplicate =>
+                $"table '{duplicate.Tables.First().Table.Schema.Value}.{duplicate.Name}' for scopes "
                 + string.Join(
                     ", ",
-                    group
-                        .OrderBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
+                    duplicate
+                        .Tables.OrderBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
                         .Select(table =>
-                            string.Equals(table.Table.Name, group.Key, StringComparison.Ordinal)
+                            string.Equals(table.Table.Name, duplicate.Name, StringComparison.Ordinal)
                                 ? $"'{table.JsonScope.Canonical}'"
                                 : $"'{table.JsonScope.Canonical}' (as '{table.Table.Name}')"
                         )
