@@ -281,7 +281,8 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
 
     /// <summary>
     /// Every page shape under both projections: a non-empty, an empty and a zero-limit page with a total
-    /// count, and a <c>ContentVersion</c>-anchored page whose boundary is the highest selected version.
+    /// count, a <c>ContentVersion</c>-anchored page whose boundary is the highest selected version, and
+    /// an anchored zero-limit page with a total count that follows it and must clear its ids.
     /// </summary>
     private async Task RunEveryShapeAndProjectionAsync(
         NpgsqlConnection connection,
@@ -341,6 +342,22 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
                 ),
                 anchoredPage,
                 anchoredPage.Max(id => _contentVersionsByDocumentId[id])
+            );
+            AssertPage(
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    Page(
+                        limit: 0,
+                        offset: 0,
+                        totalCount: true,
+                        orderingMode: PageOrderingMode.ContentVersion
+                    ),
+                    projection
+                ),
+                [],
+                null,
+                expectedTotalCount: _documentIds.Length
             );
         }
     }

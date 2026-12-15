@@ -21,7 +21,8 @@ public static class KeysetTableConventions
     public const string PgsqlCarrierSettingName = "dms.page_keyset";
 
     /// <summary>
-    /// Bare name of the SQL Server batch variable that carries the candidate-metadata page as JSON.
+    /// Bare name of the SQL Server batch variable that carries the selected keys as JSON, for resource
+    /// candidate-metadata reads and descriptor page reads.
     /// </summary>
     public const string MssqlCarrierVariableName = "page_keyset";
 

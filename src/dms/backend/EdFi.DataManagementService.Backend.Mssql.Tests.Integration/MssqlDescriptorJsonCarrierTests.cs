@@ -106,7 +106,8 @@ public class Given_A_Mssql_Descriptor_Page_On_A_Json_Carrier
 
     public static IEnumerable<string> Projections => ["candidate", "full-row"];
 
-    public static IEnumerable<string> Shapes => ["non-empty", "empty", "zero-limit", "anchored", "cursor"];
+    public static IEnumerable<string> Shapes =>
+        ["non-empty", "empty", "zero-limit", "anchored-zero-limit", "anchored", "cursor"];
 
     public static IEnumerable<TestCaseData> ShapesAndProjections =>
         from shape in Shapes
@@ -296,6 +297,7 @@ public class Given_A_Mssql_Descriptor_Page_On_A_Json_Carrier
                 return (_documentIds[1..3], _documentIds[2], total);
             case "empty":
             case "zero-limit":
+            case "anchored-zero-limit":
                 return ([], null, total);
             case "anchored":
                 long[] anchored =
@@ -321,6 +323,12 @@ public class Given_A_Mssql_Descriptor_Page_On_A_Json_Carrier
             "non-empty" => Page(limit: 2, offset: 1, totalCount: true),
             "empty" => Page(limit: 2, offset: 100, totalCount: true),
             "zero-limit" => Page(limit: 0, offset: 0, totalCount: true),
+            "anchored-zero-limit" => Page(
+                limit: 0,
+                offset: 0,
+                totalCount: true,
+                orderingMode: PageOrderingMode.ContentVersion
+            ),
             "anchored" => Page(limit: 2, offset: 3, orderingMode: PageOrderingMode.ContentVersion),
             "cursor" => Plan(
                 new CollectionPaging.Cursor(
