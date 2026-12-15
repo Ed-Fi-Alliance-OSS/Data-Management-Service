@@ -312,6 +312,33 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_a_source_initialized_in_the_else_arm_on_the_previous_pass(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    CancellationTokenSource? source = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        if (source is not null)
+                            source.CancelAfter(1);
+                        else
+                            source = new();
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "source.CancelAfter(1)"));
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_checks_a_retained_source_read_after_its_guarded_assignment(
         string parameter,
         string id
@@ -348,6 +375,7 @@ public class Given_a_cancellation_timer_reset
                 void Start()
                 {
                     Source? inverted = null, unrelated = null, deferred = null, guarded = null;
+                    Source? wrongArm = null, wrongGuard = null;
                     using var other = new Source();
                     for (int i = 0; i < 2; i++)
                     {
@@ -362,6 +390,10 @@ public class Given_a_cancellation_timer_reset
                             guarded?.CancelAfter(1);
                             guarded = new();
                         }
+                        if (wrongArm is null) wrongArm?.CancelAfter(1);
+                        else wrongArm = new();
+                        if (other is not null) wrongGuard?.CancelAfter(1);
+                        else wrongGuard = new();
                     }
                 }
             }

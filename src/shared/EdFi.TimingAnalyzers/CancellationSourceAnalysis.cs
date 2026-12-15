@@ -167,7 +167,7 @@ internal static class CancellationSourceAnalysis
             } block
         )
         {
-            // The guard's false path can fall through even when the assignment always exits the loop.
+            // The other arm can fall through even when the assignment always exits the loop.
             // A reset inside the null guard cannot see a source retained from the previous pass.
             if (
                 arm.Span.Contains(receiver.Syntax.Span)
@@ -180,15 +180,22 @@ internal static class CancellationSourceAnalysis
             statement = block;
         }
 
-        // A sole assignment guarded by "if (source is null)" carries the same value as ??=.
+        // The null arm can initialize the source for the next pass, even when the reset
+        // appears first in "if (source is not null) ... else ...".
         if (
-            statement.Parent
-                is IConditionalOperation { WhenFalse: null, Condition: IIsPatternOperation test } guard
-            && test.Pattern
-                is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } }
+            statement.Parent is IConditionalOperation { Condition: IIsPatternOperation test } guard
             && test.Value is ILocalReferenceOperation tested
             && receiver is ILocalReferenceOperation source
             && SymbolEqualityComparer.Default.Equals(tested.Local, source.Local)
+            && (
+                (guard.WhenFalse is null && IsNull(test.Pattern))
+                || (
+                    guard.WhenFalse == statement
+                    && test.Pattern is INegatedPatternOperation negated
+                    && IsNull(negated.Pattern)
+                    && guard.WhenTrue.Syntax.Span.Contains(receiver.Syntax.Span)
+                )
+            )
         )
         {
             statement = EnclosingStatement(guard);
@@ -225,9 +232,14 @@ internal static class CancellationSourceAnalysis
         bool IsReachable(StatementSyntax statement) =>
             model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };
 
+        static bool IsNull(IPatternOperation pattern) =>
+            pattern is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } };
+
         static IOperation EnclosingStatement(IOperation statement)
         {
-            while (statement.Parent is IBlockOperation { Operations.Length: 1 } block)
+            while (
+                statement.Parent is IBlockOperation { Operations.Length: 1, Parent: not ILoopOperation } block
+            )
             {
                 statement = block;
             }

@@ -227,39 +227,127 @@ public class Given_CancellationSource_properties
             );
         });
 
+    private sealed record GuardedAssignment(Duration Duration, bool TargetTyped, int Before, int After)
+    {
+        public string Write => TargetTyped ? "source = new();" : "source = new CancellationTokenSource();";
+
+        public string WithReads =>
+            string.Concat(Enumerable.Repeat("_ = i; ", Before))
+            + Write
+            + string.Concat(Enumerable.Repeat(" _ = source.Token;", After));
+    }
+
+    private static readonly Gen<GuardedAssignment> _guardedAssignments =
+        from duration in _durations
+        from targetTyped in Gen.Bool
+        from before in Gen.Int[0, 3]
+        from after in Gen.Int[before == 0 ? 1 : 0, 3]
+        select new GuardedAssignment(duration, targetTyped, before, after);
+
     [Test]
     public Task It_preserves_reset_detection_when_the_null_guard_contains_unrelated_statements(
         [Values] bool hasClock
-    )
-    {
-        var scenarios =
-            from duration in _durations
-            from targetTyped in Gen.Bool
-            from before in Gen.Int[0, 3]
-            from after in Gen.Int[before == 0 ? 1 : 0, 3]
-            select new
-            {
-                Duration = duration,
-                TargetTyped = targetTyped,
-                Before = before,
-                After = after,
-            };
-
-        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, scenario =>
+    ) => TimingAnalyzerTest.CheckPropertyAsync(_guardedAssignments, scenario =>
         {
             var source = Start(hasClock);
-            string assignment = scenario.TargetTyped
-                ? "source = new();"
-                : "source = new CancellationTokenSource();";
-            string before = string.Concat(Enumerable.Repeat("_ = i; ", scenario.Before));
-            string after = string.Concat(Enumerable.Repeat(" _ = source.Token;", scenario.After));
-            var original = GuardedReset(source, scenario.Duration, assignment);
-            var expanded = GuardedReset(source, scenario.Duration, before + assignment + after);
+            var original = GuardedReset(source, scenario.Duration, scenario.Write);
+            var expanded = GuardedReset(source, scenario.Duration, scenario.WithReads);
 
             string id = hasClock ? "EDFI1002" : "EDFI1001";
             return VerifyAsync(source, (id, Reset, original), (id, Reset, expanded));
         });
+
+    [Test]
+    public Task It_preserves_reset_diagnostics_when_the_null_check_is_inverted([Values] bool hasClock)
+    {
+        var layouts =
+            from guard in _guardedAssignments
+            from braced in Gen.Bool
+            from sibling in Gen.Bool
+            select new
+            {
+                guard.Duration,
+                Write = braced ? $"{{ {guard.Write} }}" : guard.Write,
+                guard.WithReads,
+                Tail = sibling ? " _ = i;" : "",
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(layouts, scenario =>
+        {
+            var source = Start(hasClock);
+            string reset = $"source.CancelAfter({scenario.Duration.Argument()})";
+            string alternate = $"source.CancelAfter({scenario.Duration.OtherOverload().Argument()})";
+            var original = LoopReset(
+                source,
+                $"if (source is null) {scenario.Write} else ",
+                reset,
+                scenario.Tail
+            );
+            var inverted = LoopReset(
+                source,
+                "if (source is not null) ",
+                reset,
+                $"else {scenario.Write}{scenario.Tail}"
+            );
+            var expanded = LoopReset(
+                source,
+                $"if (source is null) {{ {scenario.WithReads} }} else {{ ",
+                alternate,
+                "}" + scenario.Tail
+            );
+            var reversed = LoopReset(
+                source,
+                "if (source is not null) { ",
+                alternate,
+                $"}} else {{ {scenario.WithReads} }}{scenario.Tail}"
+            );
+
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(
+                source,
+                (id, Reset, original),
+                (id, Reset, inverted),
+                (id, Reset, expanded),
+                (id, Reset, reversed)
+            );
+        });
     }
+
+    [Test]
+    public Task It_reports_an_else_arm_reset_only_when_the_assignment_reaches_the_next_iteration(
+        [Values] bool hasClock
+    ) => TimingAnalyzerTest.CheckPropertyAsync(_durations, duration =>
+        {
+            var source = Start(hasClock);
+            string reset = $"source.CancelAfter({duration.Argument()})";
+            TextSpan AfterWrite(string tail) =>
+                LoopReset(source, "if (source is not null) ", reset, $"else {{ source = new(); {tail} }}");
+
+            var fallsThrough = AfterWrite("");
+            var resumed = AfterWrite("continue;");
+            var optionalBreak = AfterWrite("if (choose) break;");
+            var stopped = AfterWrite("break;");
+            var returned = AfterWrite("return;");
+            var readThenStopped = AfterWrite("_ = source.Token; break;");
+            var breakAfterReset = LoopReset(
+                source,
+                "if (source is not null) { ",
+                reset,
+                "break; } else { source = new(); }"
+            );
+
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(
+                source,
+                (id, Reset, fallsThrough),
+                (id, Reset, resumed),
+                (id, Reset, optionalBreak),
+                (null, Reset, stopped),
+                (null, Reset, returned),
+                (null, Reset, readThenStopped),
+                (id, Reset, breakAfterReset)
+            );
+        });
 
     [Test]
     public Task It_reports_a_guarded_reset_only_when_the_assignment_can_reach_the_next_iteration(
@@ -298,6 +386,19 @@ public class Given_CancellationSource_properties
         Duration duration,
         string guardBody,
         string loopTail = ""
+    ) =>
+        LoopReset(
+            source,
+            "",
+            $"source?.CancelAfter({duration.Argument()})",
+            $"if (source is null) {{ {guardBody} }} {loopTail}"
+        );
+
+    private static TextSpan LoopReset(
+        TimingSource source,
+        string beforeReset,
+        string expression,
+        string afterReset
     )
     {
         source.Append(
@@ -309,12 +410,11 @@ public class Given_CancellationSource_properties
                         {
             """
         );
-        var reset = Statement(source, $"source?.CancelAfter({duration.Argument()})", "        ");
+        var reset = Statement(source, expression, $"        {beforeReset}");
         source.Append(
             $$"""
 
-                            if (source is null) { {{guardBody}} }
-                            {{loopTail}}
+                            {{afterReset}}
                         }
                     }
             """

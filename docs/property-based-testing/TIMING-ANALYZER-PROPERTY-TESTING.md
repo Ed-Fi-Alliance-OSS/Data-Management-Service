@@ -18,15 +18,15 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
-| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 20 | 500 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments, ambiguous origins and ref escapes |
+| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 24 | 600 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments in either branch, ambiguous origins and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 15 | 375 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across assignment orders |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 74 cases and 1,850 samples. The category includes the harness for a total
-of **77 cases and 1,900 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 78 cases and 1,950 samples. The category includes the harness for a total
+of **81 cases and 2,000 samples**. One sample can exercise multiple operations and projects.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -42,6 +42,12 @@ Two more properties check multi-statement null guards. Adding harmless reads bef
 the sole assignment preserves the warning. A `break` or `return` that always exits after the
 assignment prevents a second pass. When the loop ends with `break`, moving a conditional
 `continue` from before the assignment to after it makes the reset reachable with a live source.
+
+When the assignment and reset occupy opposite branches, each sample inverts the null check and
+swaps the branches. With an accessible clock, both forms must report only EDFI1002 at the reset.
+Without a clock, both must report EDFI1001 in unit tests and stay silent in production. A second
+property checks which branch exits the loop. A `break` after assignment prevents the reset,
+while a `break` after the reset still allows the first pass to initialize the source.
 
 The captured provider properties move an assignment across a local function declaration.
 Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
@@ -197,6 +203,21 @@ Both seeds passed with the fix.
 ```bash
 CsCheck_Seed=001zOwK3ybk1 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name=It_preserves_proven_null_fallback_diagnostics_across_local_function_assignment_order'
+```
+
+## `CancelAfter` with initialization in the `else` branch
+
+With the analyzer from `5c80a4ea5`, seed `878K7-cXDnq1` produced two of four expected EDFI1002
+warnings. Both inverted checks missed the 18 ms reset. Removing the assignment branch's
+`CanReachEndOrContinue` check from the fix produced seven EDFI1001 warnings instead of four
+with seed `9z0rN6J9_7R1`. Three loops always exited after assignment, so none could reach
+`CancelAfter(0)` on the next pass. Both seeds passed with the fix in place.
+
+```bash
+CsCheck_Seed=878K7-cXDnq1 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_preserves_reset_diagnostics_when_the_null_check_is_inverted&Name~True'
+CsCheck_Seed=9z0rN6J9_7R1 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_reports_an_else_arm_reset&Name~False'
 ```
 
 ## Service builds
