@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using CsCheck;
+using Microsoft.CodeAnalysis.Text;
+
+namespace EdFi.TimingAnalyzers.Tests.Unit;
+
+[TestFixture]
+[Category("TimingAnalyzerProperty")]
+public class Given_CancellationSource_properties
+{
+    private const string Constructor = "CancellationTokenSource";
+    private const string Reset = "CancellationTokenSource.CancelAfter";
+
+    public enum Origin
+    {
+        Ordinary,
+        LinkedToFake,
+        Implicit,
+        SystemTimer,
+        Fake,
+        Unknown,
+    }
+
+    private sealed record Duration(int Milliseconds, bool AsTimeSpan, bool Named)
+    {
+        public Duration OtherOverload() => this with { AsTimeSpan = !AsTimeSpan, Named = !Named };
+
+        public string Argument(bool infinite = false)
+        {
+            string name = AsTimeSpan ? "delay" : "millisecondsDelay";
+            string value = AsTimeSpan
+                ? (infinite ? "Timeout.InfiniteTimeSpan" : $"TimeSpan.FromMilliseconds({Milliseconds})")
+                : (infinite ? "Timeout.Infinite" : Milliseconds.ToString());
+            return Named ? $"{name}: {value}" : value;
+        }
+    }
+
+    private static readonly Gen<Duration> _durations =
+        from milliseconds in Gen.Int[0, 1000]
+        from asTimeSpan in Gen.Bool
+        from named in Gen.Bool
+        select new Duration(milliseconds, asTimeSpan, named);
+
+    private sealed record Scenario(Duration Deadline, Duration Reset, bool Coalesce, bool Conditional);
+
+    private static readonly Gen<Scenario> _scenarios =
+        from deadline in _durations
+        from reset in _durations
+        from coalesce in Gen.Bool
+        from conditional in Gen.Bool
+        select new Scenario(deadline, reset, coalesce, conditional);
+
+    [Test]
+    public Task It_preserves_the_timer_for_direct_assigned_and_captured_resets(
+        [Values] Origin origin,
+        [Values] bool hasClock
+    ) => TimingAnalyzerTest.CheckPropertyAsync(_scenarios, scenario =>
+        {
+            var source = Start(hasClock);
+            string access = scenario.Conditional ? "?." : ".";
+            string finiteSource = Create(origin, scenario.Deadline, infinite: false);
+            string infiniteSource = Create(origin, scenario.Deadline, infinite: true);
+            var otherOverload = scenario.Reset.OtherOverload();
+            string finite = $"CancelAfter({otherOverload.Argument()})";
+
+            // The direct reset and its receiver start at the same offset.
+            source.Append("\n        ");
+            var creation = source.Append(finiteSource);
+            var suffix = source.Append($"{access}CancelAfter({scenario.Reset.Argument()})");
+            var chained = TextSpan.FromBounds(creation.Start, suffix.End);
+
+            // The first call sees null. The identical callback runs after assignment with its own clock.
+            source.Append(";\n        Source? pending = null;");
+            var early = Statement(source, $"pending?.{finite}");
+            var captured = Statement(
+                source,
+                $"pending?.{finite}",
+                "Action<TimeProvider> renew = injected => "
+            );
+            var assignment = Statement(
+                source,
+                infiniteSource,
+                scenario.Coalesce ? "pending ??= " : "pending = "
+            );
+            source.Append("\n        renew(TimeProvider.System);");
+            var assigned = Statement(source, $"pending{access}{finite}");
+            var disabled = Statement(
+                source,
+                $"pending{access}CancelAfter({otherOverload.Argument(infinite: true)})"
+            );
+
+            source.Append("\n        Source active;");
+            var initialized = Statement(source, finiteSource, "active = ");
+            var stopped = Statement(
+                source,
+                $"active{access}CancelAfter({scenario.Reset.Argument(infinite: true)})"
+            );
+
+            var (constructorId, resetId) = FiniteDiagnostics(origin, hasClock);
+            return VerifyAsync(
+                source,
+                (constructorId, Constructor, creation),
+                (resetId, Reset, chained),
+                (null, Reset, early),
+                (FiniteDiagnostics(origin, hasClock: true).Reset, Reset, captured),
+                (null, Constructor, assignment),
+                (resetId, Reset, assigned),
+                (null, Reset, disabled),
+                (constructorId, Constructor, initialized),
+                (null, Reset, stopped)
+            );
+        });
+
+    private static (string? Constructor, string? Reset) FiniteDiagnostics(Origin origin, bool hasClock)
+    {
+        string implicitId = hasClock ? "EDFI1002" : "EDFI1001";
+        return origin switch
+        {
+            Origin.Ordinary or Origin.LinkedToFake => (null, implicitId),
+            Origin.Implicit => (implicitId, implicitId),
+            Origin.SystemTimer => ("EDFI1001", "EDFI1001"),
+            Origin.Fake or Origin.Unknown => (null, null),
+            _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+        };
+    }
+
+    private static string Create(Origin origin, Duration deadline, bool infinite)
+    {
+        if (origin == Origin.Ordinary)
+        {
+            return "new Source()";
+        }
+        if (origin == Origin.LinkedToFake)
+        {
+            return "Source.CreateLinkedTokenSource(new Source(TimeSpan.FromSeconds(1), new FakeTimeProvider()).Token)";
+        }
+        if (origin == Origin.Implicit)
+        {
+            return $"new Source({deadline.Argument(infinite)})";
+        }
+
+        string provider = origin switch
+        {
+            Origin.SystemTimer => "TimeProvider.System",
+            Origin.Fake => "new FakeTimeProvider()",
+            Origin.Unknown => "getProvider()",
+            _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+        };
+        string delay = (deadline with { AsTimeSpan = true }).Argument(infinite);
+        return deadline.Named
+            ? $"new Source(timeProvider: {provider}, {delay})"
+            : $"new Source({delay}, {provider})";
+    }
+
+    [Test]
+    public Task It_resets_only_the_source_retained_for_a_second_pass([Values] bool hasClock) =>
+        TimingAnalyzerTest.CheckPropertyAsync(_durations, duration =>
+        {
+            var source = Start(hasClock);
+            string finite = $"CancelAfter({duration.Argument()})";
+            string infinite = $"CancelAfter({duration.OtherOverload().Argument(infinite: true)})";
+            source.Append(
+                """
+
+                        Source? retained = null, fake = null, disabled = null;
+                        for (int i = 0; i < 2; i++)
+                        {
+                            Source? fresh = null;
+                """
+            );
+            source.Append("\n            ");
+            var reset = source.Append($"retained?.{finite}");
+            source.Append(
+                $$"""
+                ;
+                            retained ??= new();
+                            fresh?.{{finite}};
+                            fresh ??= new();
+                            fake?.{{finite}};
+                            fake ??= new(TimeSpan.FromSeconds(1), new FakeTimeProvider());
+                            disabled?.{{infinite}};
+                            disabled ??= new();
+                        }
+                        Source? once = null;
+                        for (int i = 0; i < 2; i++)
+                        {
+                            once?.{{finite}};
+                            once ??= new();
+                            break;
+                        }
+                """
+            );
+
+            return VerifyAsync(source, (hasClock ? "EDFI1002" : "EDFI1001", Reset, reset));
+        });
+
+    [Test]
+    public Task It_checks_construction_but_skips_resets_with_ambiguous_origins([Values] bool hasClock) =>
+        TimingAnalyzerTest.CheckPropertyAsync(_scenarios, scenario =>
+        {
+            var source = Start(hasClock);
+            string creation = Create(Origin.Implicit, scenario.Deadline, infinite: false);
+            string access = scenario.Conditional ? "?." : ".";
+            string reset = $"{access}CancelAfter({scenario.Reset.Argument()})";
+
+            source.Append("\n        Source? changed = null;");
+            var changed = Statement(source, creation, scenario.Coalesce ? "changed ??= " : "changed = ");
+            source.Append("\n        changed = new Source();");
+            var overwritten = Statement(source, $"changed{reset}");
+            var mixed = Statement(
+                source,
+                creation,
+                "var mixed = choose ? ",
+                " : new Source(TimeSpan.Zero, new FakeTimeProvider())"
+            );
+            var conditional = Statement(source, $"mixed{reset}");
+            var escaped = Statement(source, creation, "var escaped = ");
+            source.Append("\n        ref var alias = ref escaped;");
+            var byRef = Statement(
+                source,
+                $"escaped{access}CancelAfter({scenario.Reset.OtherOverload().Argument()})"
+            );
+
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(
+                source,
+                (id, Constructor, changed),
+                (null, Reset, overwritten),
+                (id, Constructor, mixed),
+                (null, Reset, conditional),
+                (id, Constructor, escaped),
+                (null, Reset, byRef)
+            );
+        });
+
+    private static TimingSource Start(bool hasClock)
+    {
+        var source = new TimingSource();
+        string parameter = hasClock ? ", TimeProvider clock" : "";
+        source.Append(
+            $$"""
+            #nullable enable
+            using System;
+            using System.Threading;
+            using Microsoft.Extensions.Time.Testing;
+            using Source = System.Threading.CancellationTokenSource;
+            class Worker
+            {
+                void Run(bool choose, Func<TimeProvider> getProvider{{parameter}})
+                {
+            """
+        );
+        return source;
+    }
+
+    private static TextSpan Statement(
+        TimingSource source,
+        string expression,
+        string prefix = "",
+        string suffix = ""
+    )
+    {
+        source.Append($"\n        {prefix}");
+        var span = source.Append(expression);
+        source.Append($"{suffix};");
+        return span;
+    }
+
+    private static async Task VerifyAsync(
+        TimingSource source,
+        params (string? Id, string Operation, TextSpan Span)[] operations
+    )
+    {
+        source.Append("\n    }\n}");
+        await source.VerifyAsync("Worker.Tests.Unit", operations);
+        await source.VerifyAsync("Worker", operations.Where(o => o.Id == "EDFI1002").ToArray());
+    }
+}
