@@ -30,9 +30,11 @@ ran only "Create Pre-Releases" and no tests.
 
 ## Evidence level
 
-- **Case-level:** a result names the test or scenario. This applies to all API integration tests and all
-  E2E scenarios below. It also applies to the unit fixtures whose reported count equals the number of tests
-  and cases in their source:
+- **Case-level:** a CI result names the individual test or scenario. This applies only to the API
+  integration tests and the E2E scenarios below.
+- **Inferred from fixture totals:** no CI result names the case, but the fixture's passed count equals the
+  number of tests and cases in its source, with none failed or skipped, so each case in it ran and passed.
+  The inference supports coverage; it is not a per-case result. It applies to these unit fixtures:
   - `ValidateQueryMiddlewareIgnoredParameterTests+Given_Repeated_Query_Parameters`, 10 of 10. It holds
     `?limit=1&LIMIT=5`, the `Foo, bar` warning, the `beginDATE` message and the `MINCHANGEVERSION` repeat.
   - `ParseEducationOrganizationProjectionRequestMiddlewareTests`: `+Given_A_Repeated_Projection_Parameter`
@@ -42,10 +44,10 @@ ran only "Create Pre-Releases" and no tests.
   - `Given_Projection_Requests_That_Fail_Before_Reading_Served_Over_Http` in
     `EducationOrganizationProjectionHttpTests.cs`, 6 of 6: three repeated-parameter cases, a single
     parameter in any letter case, an unknown parameter without a warning, and an unauthenticated request.
-- **Fixture-level:** only a fixture's pass, fail and skip counts are known. This applies to every other
-  unit fixture below. In each one, every test that ran passed and none was skipped; individual cases are
-  not named. None of these classes carries `[Ignore]` or `[Explicit]`, and the job runs whole
-  `*.Tests.Unit` assemblies with no category filter.
+- **Fixture-level:** only a fixture's pass, fail and skip counts are known, and they are not compared with
+  its source. This applies to every other unit fixture below. In each one, every test that ran passed and
+  none was skipped; individual cases are not named. None of these classes carries `[Ignore]` or
+  `[Explicit]`, and the job runs whole `*.Tests.Unit` assemblies with no category filter.
 
 Unit assembly totals in that job: `Core.Tests.Unit` 11433 passed, 0 skipped. `Frontend.AspNetCore.Tests.Unit`
 1707 passed, 0 skipped.
@@ -292,7 +294,8 @@ SQL Server lane TRX counters: 621 total, 620 executed, 620 passed, 0 failed. Not
 2. **CI ran a different SQL Server image from the replay.** The CI integration lane pulled `2025-latest` at
    `sha256:8b398054…`, and its engine build is not logged. The step 1.6 replay ran
    `sha256:05644dad…`, SQL Server 2025 RTM-CU11 (17.0.5065.9).
-3. **Most unit results are fixture-level,** as marked above.
+3. **No unit result is case-level.** The fixtures listed above are inferred from fixture totals; the rest
+   are fixture-level.
 4. **Mapping to spec F11:**
    - "Core tests" for mixed-case writes are the six DMS-1732 groups listed under unit fixtures.
    - The F11 projection HTTP tests are the `Given_Projection_Requests_That_Fail_Before_Reading_Served_Over_Http`
