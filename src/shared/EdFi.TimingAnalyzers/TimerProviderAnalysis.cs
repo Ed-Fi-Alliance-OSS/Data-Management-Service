@@ -127,7 +127,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             || reference.SemanticModel is not { } model
             || local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
                 is not VariableDeclaratorSyntax declaration
-            || declaration.Parent?.Parent is not LocalDeclarationStatementSyntax statement
+            || declaration.Parent is not VariableDeclarationSyntax variables
             || declaration.Span.End > reference.Syntax.SpanStart
         )
         {
@@ -136,7 +136,10 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
 
         if (declaration.Initializer is null)
         {
-            if (model.GetOperation(statement, cancellationToken)?.Parent is not IBlockOperation block)
+            if (
+                variables.Parent is not LocalDeclarationStatementSyntax statement
+                || model.GetOperation(statement, cancellationToken)?.Parent is not IBlockOperation block
+            )
             {
                 return null;
             }
@@ -161,14 +164,29 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                 : null;
         }
 
-        if (!NoWritesOutside(statement))
+        // A for local is scoped to the loop. WrittenOutside on the whole statement would
+        // miss every write that can change the value on this or a later iteration.
+        if (variables.Parent is ForStatementSyntax loop)
+        {
+            if (
+                (loop.Condition is not null && !NoWritesInside(loop.Condition))
+                || !NoWritesInside(loop.Statement)
+                || loop.Incrementors.Any(step => !NoWritesInside(step))
+            )
+            {
+                return null;
+            }
+        }
+        else if (
+            variables.Parent is not LocalDeclarationStatementSyntax definition
+            || !NoWritesOutside(definition)
+        )
         {
             return null;
         }
 
-        // WrittenOutside excludes the entire statement. Check callbacks in this local's
-        // own initializer as well as writes and ref escapes in later initializers.
-        foreach (var sibling in statement.Declaration.Variables)
+        // Check callbacks in this local's own initializer and writes or ref escapes in later ones.
+        foreach (var sibling in variables.Variables)
         {
             if (sibling.SpanStart < declaration.SpanStart || sibling.Initializer is null)
             {
@@ -191,8 +209,8 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             model.AnalyzeDataFlow(definition) is { Succeeded: true } flow
             && !flow.WrittenOutside.Contains(local, SymbolEqualityComparer.Default);
 
-        bool NoWritesInside(SyntaxNode expression) =>
-            model.AnalyzeDataFlow(expression) is { Succeeded: true } flow
+        bool NoWritesInside(SyntaxNode region) =>
+            model.AnalyzeDataFlow(region) is { Succeeded: true } flow
             && !flow.WrittenInside.Contains(local, SymbolEqualityComparer.Default);
     }
 

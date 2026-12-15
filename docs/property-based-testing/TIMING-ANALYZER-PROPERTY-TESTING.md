@@ -20,13 +20,18 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | --- | ---: | ---: | --- |
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, ambiguous origins and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 14 | 350 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable system fallbacks |
-| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 16 | 400 | Finite and infinite values across all four APIs, grouped declarations, writes and assignment on either side of a local function declaration |
+| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 61 cases and 1,525 samples. The category includes the harness for a total
-of **64 cases and 1,575 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 69 cases and 1,725 samples. The category includes the harness for a total
+of **72 cases and 1,775 samples**. One sample can exercise multiple operations and projects.
+
+The `for` initializer property checks that moving an unchanged infinite duration into the loop
+initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
+sibling initializer, the condition, the body and an incrementor. It also covers `ref` and `out`
+arguments and a write through a ref alias. Changing only the loop counter keeps the exemption.
 
 The two-pass `CancelAfter` property checks the same reset with `source ??= new()`, a braced or
 unbraced `if (source is null)` assignment, and nested blocks. It also checks that a reachable
@@ -135,6 +140,22 @@ delay (seed `1JrfXd1sTFd1`). Both seeds passed after the fix.
 CsCheck_Seed=1JrfXd1sTFd1 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_checks_captured_providers_assigned_before_or_after_a_local_function'
 ```
+
+## Infinite duration in a `for` initializer
+
+With the analyzer from `101da3d43`, seed `apTxl7TjlnF2` produced ten EDFI1002 warnings where
+eight were expected. The extra warnings were on unchanged infinite durations in single and
+grouped loop declarations. Replay also reproduced the failure with
+`TimeSpan.FromMilliseconds(18 - 19)` (seed `am1KNWALkGS1`). Both seeds passed after the fix.
+
+```bash
+CsCheck_Seed=apTxl7TjlnF2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~declared_in_for_initializers&Name~Delay&Name~True'
+```
+
+All eight property cases failed when the analyzer trusted the initializer unconditionally or
+checked only the body. Removing the condition, body or incrementor check individually also
+failed all eight cases.
 
 ## Service builds
 

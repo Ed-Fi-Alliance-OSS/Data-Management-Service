@@ -226,6 +226,36 @@ public class Given_direct_waits_and_deadlines
         );
     }
 
+    [Test]
+    public async Task It_skips_an_infinite_for_initializer_only_while_the_duration_is_unchanged()
+    {
+        const string Source = """
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                async Task Wait(CancellationToken token)
+                {
+                    for (int ms = Timeout.Infinite; !token.IsCancellationRequested;)
+                        await Task.Delay(ms, token);
+                }
+
+                void Schedule(CancellationToken token)
+                {
+                    for (int delay = Timeout.Infinite, i = 0; i < 2; i++, delay = 50)
+                        _ = Task.Delay(delay, token);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1001", "Task.Delay", "Task.Delay(delay, token)")
+        );
+    }
+
     [TestCase("TimeSpan finite = TimeSpan.Zero, forever = Timeout.InfiniteTimeSpan;")]
     [TestCase("TimeSpan finite = TimeSpan.Zero; TimeSpan forever = Timeout.InfiniteTimeSpan;")]
     [TestCase("TimeSpan finite, forever; finite = TimeSpan.Zero; forever = Timeout.InfiniteTimeSpan;")]

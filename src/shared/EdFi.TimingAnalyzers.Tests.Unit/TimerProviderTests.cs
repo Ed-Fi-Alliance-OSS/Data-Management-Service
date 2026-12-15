@@ -236,11 +236,23 @@ public class Given_an_explicit_timer_provider
                     _ = Task.Delay(delay, alias);
                     _ = Task.Delay(delay, changed);
                     _ = Task.Delay(delay, replaced);
+
+                    for (TimeProvider stable = TimeProvider.System, swapped = stable; ; )
+                    {
+                        swapped = new FakeTimeProvider();
+                        _ = Task.Delay(delay, stable);
+                        _ = Task.Delay(delay, swapped);
+                        break;
+                    }
                 }
             }
             """;
 
-        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, alias)"));
+        await VerifyAsync(
+            Source,
+            ("Task.Delay", "Task.Delay(delay, alias)"),
+            ("Task.Delay", "Task.Delay(delay, stable)")
+        );
     }
 
     [Test]

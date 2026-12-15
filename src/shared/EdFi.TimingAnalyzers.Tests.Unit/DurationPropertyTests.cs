@@ -79,26 +79,90 @@ public class Given_Duration_properties
 
     private sealed record Duration(string Type, string Infinite, string Finite);
 
+    private static Gen<Duration> Durations() =>
+        from milliseconds in Gen.Int[1, 1000]
+        from useTimeout in Gen.Bool
+        from asTimeSpan in Gen.Bool
+        let minusOne = $"{milliseconds} - {milliseconds + 1}"
+        select asTimeSpan
+            ? new Duration(
+                "TimeSpan",
+                useTimeout ? "Timeout.InfiniteTimeSpan" : $"TimeSpan.FromMilliseconds({minusOne})",
+                $"TimeSpan.FromMilliseconds({milliseconds})"
+            )
+            : new Duration("int", useTimeout ? "Timeout.Infinite" : minusOne, $"count + {milliseconds}");
+
+    [Test]
+    public Task It_exempts_only_unchanged_infinite_durations_declared_in_for_initializers(
+        [Values] Operation operation,
+        [Values] bool hasClock
+    )
+    {
+        return TimingAnalyzerTest.CheckPropertyAsync(Durations(), duration =>
+        {
+            var (type, infinite, finite) = duration;
+            var snippet = new Snippet(operation, hasClock);
+            snippet.Append(
+                $$"""
+                        {{type}} outside = {{infinite}};
+                        for ({{type}} moved = {{infinite}}; count > 0; count--)
+                        {
+                """
+            );
+            snippet.Check("outside", infinite: true);
+            snippet.Check("moved", infinite: true);
+
+            // Each write affects only its own declarator. The incrementor changes the second pass.
+            snippet.Append(
+                $$"""
+                        }
+                        count = 2;
+                        for ({{type}} unchanged = {{infinite}}, control = {{finite}},
+                                 sibling = {{infinite}}, copy = sibling = {{finite}},
+                                 condition = {{infinite}}, body = {{infinite}}, step = {{infinite}};
+                             count > 0 && (condition = {{finite}}) != {{infinite}};
+                             count--, step = {{finite}})
+                        {
+                            body = {{finite}};
+                """
+            );
+            snippet.Check("unchanged", infinite: true);
+            snippet.Check("control", infinite: false);
+            snippet.Check("sibling", infinite: false);
+            snippet.Check("condition", infinite: false);
+            snippet.Check("body", infinite: false);
+            snippet.Check("step", infinite: false);
+
+            snippet.Append(
+                $$"""
+                        }
+                        static void Pass(ref {{type}} value) { }
+                        void Set(out {{type}} value) => value = {{finite}};
+                        count = 2;
+                        for ({{type}} passed = {{infinite}}, output = {{infinite}}, aliased = {{infinite}};
+                             count > 0; count--)
+                        {
+                            Pass(ref passed);
+                            Set(out output);
+                            ref var alias = ref aliased;
+                            alias = {{finite}};
+                """
+            );
+            snippet.Check("passed", infinite: false);
+            snippet.Check("output", infinite: false);
+            snippet.Check("aliased", infinite: false);
+            snippet.Append("        }");
+            return snippet.VerifyAsync();
+        });
+    }
+
     [Test]
     public Task It_exempts_only_unchanged_infinite_durations_assigned_before_or_after_a_local_function(
         [Values] Operation operation,
         [Values] bool hasClock
     )
     {
-        var scenarios =
-            from milliseconds in Gen.Int[1, 1000]
-            from useTimeout in Gen.Bool
-            from asTimeSpan in Gen.Bool
-            let minusOne = $"{milliseconds} - {milliseconds + 1}"
-            select asTimeSpan
-                ? new Duration(
-                    "TimeSpan",
-                    useTimeout ? "Timeout.InfiniteTimeSpan" : $"TimeSpan.FromMilliseconds({minusOne})",
-                    $"TimeSpan.FromMilliseconds({milliseconds})"
-                )
-                : new Duration("int", useTimeout ? "Timeout.Infinite" : minusOne, $"count + {milliseconds}");
-
-        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, duration =>
+        return TimingAnalyzerTest.CheckPropertyAsync(Durations(), duration =>
         {
             var (type, infinite, finite) = duration;
             var snippet = new Snippet(operation, hasClock);
