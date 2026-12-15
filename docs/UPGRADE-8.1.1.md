@@ -24,7 +24,7 @@ The upgrade runs offline and in place, in this order:
 6. Decide whether to continue or restore. Client traffic and background writers are still stopped
    at this point.
 7. Then either start 8.1.1, or restore the whole backup set and choose between retrying while
-   offline and returning to 8.1.0. On either path, bring snapshots and read replicas in line
+   offline and returning to 8.1.0. On either path, check snapshots and read replicas
    before returning traffic, and keep CDC publication paused until feed continuity is confirmed.
 
 ## Rehearse in your test environment first
@@ -415,9 +415,9 @@ they write. After that, a restore means accepting that loss.
      first. In that case, take a fresh backup set as step 4 describes.
    - **Return to 8.1.0.** Start the 8.1.0 Configuration Service, Ed-Fi API and
      background services, check readiness, then continue with the steps below.
-4. Before reopening client traffic, bring
+4. Before reopening client traffic, check the
    [snapshots and read replicas](#snapshots-and-read-replicas-before-traffic)
-   in line with the restored primaries.
+   of the restored primaries.
 5. Return client traffic.
 6. Keep CDC publication paused until feed continuity with the restored
    databases is confirmed. Redirecting an established feed to a restored
@@ -428,9 +428,9 @@ they write. After that, a restore means accepting that loss.
 1. Start the 8.1.1 Configuration Service, Ed-Fi API and background services on
    the upgraded databases.
 2. Check service readiness.
-3. Before reopening client traffic, bring
+3. Before reopening client traffic, check the
    [snapshots and read replicas](#snapshots-and-read-replicas-before-traffic)
-   in line with the upgraded primaries.
+   of the upgraded primaries.
 4. Return client traffic.
 5. Keep CDC publication paused until feed continuity is verified. See
    [CDC publication](#cdc-publication).
@@ -439,12 +439,14 @@ From the moment these services start, a restore discards what they have written.
 
 ### Snapshots and read replicas before traffic
 
-The Ed-Fi API routes eligible reads to a registered snapshot or read replica
-automatically and never falls back to the primary.
+A registered snapshot serves eligible reads that explicitly send
+`Use-Snapshot: true`. A registered read replica automatically serves eligible
+reads that do not request a snapshot. Neither falls back to the primary.
 [Routing rules](SNAPSHOTS-AND-READ-REPLICAS.md#what-each-derivative-does)
-On either path, check each derivative of an upgraded or restored primary
-before reopening traffic. Verify that it matches its primary, resynchronize
-it, or take it out of service by removing its registration.
+On either path, before reopening traffic, check each derivative of an upgraded
+or restored primary. Verify that each snapshot is suitable for its intended
+point-in-time reads and that each read replica is synchronized with the
+correct primary, or remove its registration.
 [Removing a derivative](SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)
 A registration change reaches a running Ed-Fi API only at its next
 configuration reload. If you change one after the API has started, wait for
