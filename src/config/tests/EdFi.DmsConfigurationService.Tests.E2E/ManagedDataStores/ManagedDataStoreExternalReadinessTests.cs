@@ -124,12 +124,18 @@ public class Given_external_managed_data_store_readiness
                 )
                     .Should()
                     .Be(2);
-                (await connection.ExecuteScalarAsync<int>("""SELECT COUNT(*) FROM dmscs."Job";"""))
+                (
+                    await connection.ExecuteScalarAsync<int>(
+                        $"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                        ManagedDataStoreExternalDeployment.ManagedJobParameters
+                    )
+                )
                     .Should()
                     .Be(4);
                 (
                     await connection.ExecuteScalarAsync<int>(
-                        """SELECT COUNT(*) FROM dmscs."Job" WHERE "AttemptCount" = 1 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL;"""
+                        $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "AttemptCount" = 1 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                        ManagedDataStoreExternalDeployment.ManagedJobParameters
                     )
                 )
                     .Should()
@@ -228,7 +234,10 @@ public class Given_external_managed_data_store_readiness
                     await connection.QueryAsync("""SELECT * FROM dmscs."DataStoreManage" ORDER BY "Id";""")
                 ).ToArray();
                 var jobs = (
-                    await connection.QueryAsync("""SELECT * FROM dmscs."Job" ORDER BY "JobId";""")
+                    await connection.QueryAsync(
+                        $"""SELECT * FROM dmscs."Job" WHERE {ManagedDataStoreExternalDeployment.ManagedJob} ORDER BY "JobId";""",
+                        ManagedDataStoreExternalDeployment.ManagedJobParameters
+                    )
                 ).ToArray();
                 var catalog = (
                     await connection.QueryAsync("""SELECT * FROM dmscs."DataStore" ORDER BY "Id";""")
@@ -302,7 +311,8 @@ public class Given_external_managed_data_store_readiness
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 while (
                     await connection.ExecuteScalarAsync<int>(
-                        """SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed';"""
+                        $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed' AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                        ManagedDataStoreExternalDeployment.ManagedJobParameters
                     ) != count
                 )
                 {
