@@ -19,14 +19,14 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 20 | 500 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments, ambiguous origins and ref escapes |
-| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 14 | 350 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable system fallbacks |
+| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 15 | 375 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across assignment orders |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 73 cases and 1,825 samples. The category includes the harness for a total
-of **76 cases and 1,875 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 74 cases and 1,850 samples. The category includes the harness for a total
+of **77 cases and 1,900 samples**. One sample can exercise multiple operations and projects.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -43,13 +43,18 @@ the sole assignment preserves the warning. A `break` or `return` that always exi
 assignment prevents a second pass. When the loop ends with `break`, moving a conditional
 `continue` from before the assignment to after it makes the reset reachable with a live source.
 
-The captured provider property moves a single assignment across a local function declaration.
+The captured provider properties move an assignment across a local function declaration.
 Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
 providers that inherit the system timer must produce EDFI1001 at the same operations in both
 versions — `Task.Delay`, timed `CancellationTokenSource` construction and a finite `CancelAfter`.
 Fake timers, timer overrides, unknown providers, reassignments and ref escapes stay silent.
 The deterministic regression also checks that a later assignment from another local stays
 unresolved. Provider aliases are followed only toward earlier assignments.
+
+For `clock ?? TimeProvider.System`, each sample checks `null`, `default` and `default(TimeProvider)`
+in both assignment orders. Each must produce EDFI1001 on all three operations in unit projects.
+A fake fallback, a fake or unknown clock, a reassignment and a ref escape stay silent.
+The same snippets must produce no diagnostics in production projects.
 
 Each evaluation and shrink attempt builds fresh source. The tests derive expectations from the
 scenario and record each operation's exact span as [TimingSource](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingSource.cs)
@@ -178,6 +183,20 @@ CsCheck_Seed=001zoCZdzLA2 dotnet test "$tests" -c Release --no-restore \
 
 Skipping the control-flow check inside the guard produced three extra warnings for unconditional
 exits. Counting a `continue` before the assignment produced one extra warning.
+
+## Captured null fallback regression
+
+With the analyzer from `ef66e0418`, seed `99a_OGhpmku4` produced 9 of 18 expected EDFI1001
+warnings. All nine missing warnings came from the three null forms assigned after the local
+function declaration. Removing only `IsNullConstant(direct)` from the forward assignment check
+reproduced the failure. CsCheck reduced it to a positional zero-millisecond delay and a
+`TimeSpan` reset. The reduced seed reproduced the failure without further shrinking.
+Both seeds passed with the fix.
+
+```bash
+CsCheck_Seed=001zOwK3ybk1 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name=It_preserves_proven_null_fallback_diagnostics_across_local_function_assignment_order'
+```
 
 ## Service builds
 

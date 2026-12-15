@@ -286,6 +286,25 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
+    public async Task It_reports_the_system_fallback_when_null_is_assigned_after_the_local_function()
+    {
+        const string Source = """
+            class Scheduler
+            {
+                Task Start(TimeSpan delay)
+                {
+                    TimeProvider? clock;
+                    Task Wait() => Task.Delay(delay, clock ?? TimeProvider.System);
+                    clock = null;
+                    return Wait();
+                }
+            }
+            """;
+
+        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, clock ?? TimeProvider.System)"));
+    }
+
+    [Test]
     public async Task It_does_not_assume_an_optional_concrete_provider_will_be_used()
     {
         const string Source = """

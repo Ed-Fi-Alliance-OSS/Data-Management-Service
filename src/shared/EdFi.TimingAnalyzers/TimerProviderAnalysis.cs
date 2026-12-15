@@ -33,7 +33,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         // Only a construction or a sealed type rules out a runtime subtype with its own timer.
         if (
             _createTimer is null
-            || value.ConstantValue is { HasValue: true, Value: null }
+            || IsNullConstant(value)
             || (value is not IObjectCreationOperation && value.Type is not { IsSealed: true })
         )
         {
@@ -66,6 +66,9 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         value is IPropertyReferenceOperation property
         && SymbolEqualityComparer.Default.Equals(property.Property, _system);
 
+    private static bool IsNullConstant(IOperation value) =>
+        value.ConstantValue is { HasValue: true, Value: null };
+
     private static IOperation UnwrapConversions(IOperation value)
     {
         while (
@@ -96,13 +99,16 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                     if (assigned.Syntax.Span.End > local.Syntax.SpanStart)
                     {
                         var direct = UnwrapConversions(assigned);
-                        return direct is IObjectCreationOperation || IsSystem(direct) ? direct : local;
+                        return
+                            direct is IObjectCreationOperation || IsSystem(direct) || IsNullConstant(direct)
+                            ? direct
+                            : local;
                     }
                     value = assigned;
                     break;
                 case ICoalesceOperation coalesce:
                     var left = Resolve(coalesce.Value, cancellationToken);
-                    if (left.ConstantValue is { HasValue: true, Value: null })
+                    if (IsNullConstant(left))
                     {
                         value = coalesce.WhenNull;
                         break;

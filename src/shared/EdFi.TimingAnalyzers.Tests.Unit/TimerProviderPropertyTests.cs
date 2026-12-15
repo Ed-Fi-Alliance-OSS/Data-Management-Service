@@ -102,7 +102,40 @@ public class Given_TimerProvider_properties
         """;
 
     [Test]
-    public Task It_checks_captured_providers_assigned_before_or_after_a_local_function()
+    public Task It_checks_captured_providers_assigned_before_or_after_a_local_function() =>
+        CheckCapturedProvidersAsync(
+            "TimeProvider",
+            ("SystemClock", "clock = TimeProvider.System;", "clock", true),
+            ("Timestamp", "clock = new TimestampClock();", "clock", true),
+            ("Hidden", "clock = new HiddenClock();", "clock", true),
+            ("Override", "clock = new ControlledClock();", "clock", false),
+            ("Fake", "clock = new FakeTimeProvider();", "clock", false),
+            ("Unknown", "clock = supplied;", "clock", false),
+            ("Changed", "clock = TimeProvider.System; clock = supplied;", "clock", false),
+            ("Escaped", "clock = TimeProvider.System; Replace(ref clock);", "clock", false)
+        );
+
+    [Test]
+    public Task It_preserves_proven_null_fallback_diagnostics_across_local_function_assignment_order()
+    {
+        const string SystemFallback = "clock ?? TimeProvider.System";
+        return CheckCapturedProvidersAsync(
+            "TimeProvider?",
+            ("Null", "clock = null;", SystemFallback, true),
+            ("DefaultLiteral", "clock = default;", SystemFallback, true),
+            ("TypedDefault", "clock = default(TimeProvider);", SystemFallback, true),
+            ("FakeFallback", "clock = null;", "clock ?? new FakeTimeProvider()", false),
+            ("Fake", "clock = new FakeTimeProvider();", SystemFallback, false),
+            ("Unknown", "clock = supplied;", SystemFallback, false),
+            ("Changed", "clock = null; clock = supplied;", SystemFallback, false),
+            ("Escaped", "clock = null; Replace(ref clock);", SystemFallback, false)
+        );
+    }
+
+    private static Task CheckCapturedProvidersAsync(
+        string clockType,
+        params (string Name, string Assignment, string Provider, bool Real)[] cases
+    )
     {
         var scenarios =
             from milliseconds in Gen.Int[0, 1000]
@@ -126,37 +159,26 @@ public class Given_TimerProvider_properties
                 class ControlledClock : TimeProvider { public override {{FakeTimer}} }
                 class Worker
                 {
-                    void Replace(ref TimeProvider clock) => clock = new FakeTimeProvider();
+                    void Replace(ref {{clockType}} clock) => clock = new FakeTimeProvider();
                 """
             );
             string delay = $"TimeSpan.FromMilliseconds({scenario.Milliseconds})";
-            string arguments = scenario.Named ? $"timeProvider: clock, delay: {delay}" : $"{delay}, clock";
             string reset = scenario.AsTimeSpan ? delay : scenario.Milliseconds.ToString();
 
-            Pair("SystemClock", "TimeProvider.System", true);
-            Pair("Timestamp", "new TimestampClock()", true);
-            Pair("Hidden", "new HiddenClock()", true);
-            Pair("Override", "new ControlledClock()", false);
-            Pair("Fake", "new FakeTimeProvider()", false);
-            Pair("Unknown", "supplied", false);
-            Pair("Changed", "TimeProvider.System", false, " clock = supplied;");
-            Pair("Escaped", "TimeProvider.System", false, " Replace(ref clock);");
-            source.Append("\n}");
-            await source.VerifyAsync("Worker.Tests.Unit", expected.ToArray());
-            await source.VerifyAsync("Worker");
-
-            void Pair(string name, string value, bool real, string update = "")
+            foreach (var (name, assignment, provider, real) in cases)
             {
+                string arguments = scenario.Named
+                    ? $"timeProvider: {provider}, delay: {delay}"
+                    : $"{delay}, {provider}";
                 string? id = real ? "EDFI1001" : null;
-                string assignment = $"clock = {value};{update}";
                 foreach (bool before in new[] { true, false })
                 {
                     source.Append(
                         $$"""
 
-                            void {{name}}{{(before ? "Before" : "After")}}(TimeProvider supplied)
+                            void {{name}}{{(before ? "Before" : "After")}}({{clockType}} supplied)
                             {
-                                TimeProvider clock;
+                                {{clockType}} clock;
                                 {{(before ? assignment : "")}}
                                 void Wait()
                                 {
@@ -176,6 +198,9 @@ public class Given_TimerProvider_properties
                     expected.Add((id, "CancellationTokenSource.CancelAfter", renewal));
                 }
             }
+            source.Append("\n}");
+            await source.VerifyAsync("Worker.Tests.Unit", expected.ToArray());
+            await source.VerifyAsync("Worker");
         });
     }
 
