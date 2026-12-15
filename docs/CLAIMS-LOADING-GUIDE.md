@@ -771,12 +771,18 @@ upgrade stops if its effective Reader policy is missing, grants writes, or uses 
 strategies. A resource a custom catalog intentionally omits is left omitted. A survey domain placed
 under a custom parent is never changed; it is accepted only when its effective Reader policy already
 passes that check. The upgrade does not move resources or add grants outside the root survey domain.
+Any other leaf under the root survey domain, such as a custom claim, is not checked as a survey
+resource, but the new grant must not newly reach it: if such a leaf would gain `Read` or
+`ReadChanges` by inheritance, deployment stops. Move the claim out of the survey domain, or give it
+its own Reader grant of that action so its access is explicit, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
-domains, are left unchanged with a diagnostic. A nested domain counts as DS 5.2 only when the catalog
-holds the `tpdm` survey association claims and none of the DS 6.1 `ed-fi` ones; any other nested
-domain is validated like a custom placement. On PostgreSQL the skip reason is returned as a result
-set (`Migration0043Skipped`), which the deployment log records.
+domains, are left unchanged with a diagnostic. A nested domain counts as DS 5.2 unless the catalog
+holds one of the three survey claims that only DS 6.1 ships under `ed-fi` (the two person-target
+associations and `surveySectionAggregateResponse`); the `tpdm` claims are optional and are not
+required. With such a claim the nested domain is validated like a custom placement. On PostgreSQL
+the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
+records.
 
 Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
 The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or

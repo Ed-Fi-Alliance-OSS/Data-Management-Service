@@ -524,20 +524,38 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
         }
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task It_keeps_inherited_ds52_policy_unchanged(bool readOnlyCustomization)
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task It_keeps_inherited_ds52_policy_unchanged(
+        bool readOnlyCustomization,
+        bool omitTpdmClaims
+    )
     {
         SurveyCatalog catalog = new();
         try
         {
             await catalog.PrepareAsync("5.2", oldCatalog: false);
-            if (readOnlyCustomization)
+            if (readOnlyCustomization || omitTpdmClaims)
             {
                 await catalog.MutateAsync(hierarchy =>
                 {
-                    JsonNode reader = ReaderOf(Claim(hierarchy, RelationshipBasedData))!;
-                    reader["actions"] = new JsonArray(new JsonObject { ["name"] = "Read" });
+                    if (readOnlyCustomization)
+                    {
+                        JsonNode reader = ReaderOf(Claim(hierarchy, RelationshipBasedData))!;
+                        reader["actions"] = new JsonArray(new JsonObject { ["name"] = "Read" });
+                    }
+
+                    if (omitTpdmClaims)
+                    {
+                        // The tpdm survey claims are optional; a catalog may omit both.
+                        foreach (string name in Leaves("5.2").Where(l => l.Contains("/tpdm/")))
+                        {
+                            JsonObject resource = Claim(hierarchy, name);
+                            resource.Parent!.AsArray().Remove(resource);
+                        }
+                    }
                 });
             }
             JsonArray roots = await catalog.RootsAsync();
@@ -555,7 +573,7 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
             before.Journal.Should().NotContain(SurveyCatalog.ScriptName);
             after.Journal.Count(s => s == SurveyCatalog.ScriptName).Should().Be(1);
             SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
-            foreach (string leaf in Leaves("5.2"))
+            foreach (string leaf in Leaves("5.2").Where(l => !omitTpdmClaims || !l.Contains("/tpdm/")))
             {
                 reader[leaf]
                     .Should()
@@ -946,6 +964,36 @@ public class Given_PublisherReaderSurvey_a_compatible_custom_catalog
             after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
             after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
             SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);
+            }
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_keeps_the_Reader_policy_of_a_custom_domain_leaf_that_has_its_own_grant()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+                ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(Assignment(Reader, "Read", "ReadChanges"))
+            );
+            JsonArray before = await catalog.RootsAsync();
+            SortedDictionary<string, string> readerBefore = await catalog.EffectiveAsync(Reader);
+            readerBefore[CustomDomainLeaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+
+            catalog.DeployOk();
+
+            JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), before).Should().BeTrue();
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            reader[CustomDomainLeaf].Should().Be(readerBefore[CustomDomainLeaf]);
             foreach (string resource in Leaves("6.1"))
             {
                 reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);

@@ -16,6 +16,7 @@ public static class PublisherReaderSurveyPolicy
     public const string RelationshipBasedData =
         "http://ed-fi.org/identity/claims/domains/relationshipBasedData";
     public const string Reader = "EdFiAPIPublisherReader";
+    public const string CustomDomainLeaf = "http://example.org/identity/claims/custom/surveyExtension";
     public static readonly string[] NamedClaimSets =
     [
         "EdFiSandbox",
@@ -136,6 +137,14 @@ public static class PublisherReaderSurveyPolicy
         return assignment;
     }
 
+    /// <summary>Add a custom, non-survey leaf under the survey domain and return it.</summary>
+    public static JsonObject AddCustomDomainLeaf(JsonArray roots)
+    {
+        JsonObject leaf = new() { ["name"] = CustomDomainLeaf };
+        Domain(roots)["claims"]!.AsArray().Add(leaf);
+        return leaf;
+    }
+
     /// <summary>Move a shipped resource under a custom root to exercise resolver lineage outside the domain.</summary>
     public static JsonObject ReparentSurveyResource(JsonArray roots, string leaf)
     {
@@ -203,6 +212,16 @@ public static class PublisherReaderSurveyPolicy
                     parent["claims"]!.AsArray().Add(domain);
                 },
                 "reader-leaf-not-granted"
+            ),
+            new(
+                "domain_custom_leaf_without_a_reader_grant",
+                roots => AddCustomDomainLeaf(roots),
+                "reader-nonsurvey-leaf-gains-access"
+            ),
+            new(
+                "domain_custom_leaf_with_a_partial_reader_grant",
+                roots => ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(Assignment(Reader, "Read")),
+                "reader-nonsurvey-leaf-gains-access"
             ),
             new(
                 "survey_resource_long_s_alias_without_a_grant",

@@ -19,16 +19,19 @@
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed. A nested
---     domain is DS 5.2 only when the catalog holds a tpdm survey resource and no DS 6.1-only ed-fi
---     one; otherwise it is a custom placement.
+--     domain is DS 5.2 unless the catalog holds a survey resource that only DS 6.1 ships under
+--     ed-fi; with one it is a custom placement. The optional tpdm claims are not required.
 --   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
---   * For a root or custom domain, the resulting effective Reader policy of every domain leaf and
---     every shipped survey resource that exists (including custom placements; an omitted resource
---     is not an error) must be
---     exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union and
---     nearest-default rules. Any other state is a conflict: the script raises an exception naming a
---     stable reason and the JSON location, writes nothing and is not journaled.
+--   * For a root or custom domain, the resulting effective Reader policy of every shipped survey
+--     resource that exists (including custom placements; an omitted resource is not an error) must
+--     be exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union
+--     and nearest-default rules. Any other state is a conflict: the script raises an exception
+--     naming a stable reason and the JSON location, writes nothing and is not journaled.
+--   * Any other leaf under a root domain is not a survey resource and is not validated, but the
+--     grant this script adds to the domain must not newly reach it: a leaf that would gain Read or
+--     ReadChanges through inheritance is a conflict (reader-nonsurvey-leaf-gains-access). Such a
+--     leaf keeps its policy when it carries its own Reader grant of that action.
 --
 -- Claim-set names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names
 -- that is "equal after ASCII upper-casing"; the "C" collation keeps upper() ASCII-only and
@@ -65,15 +68,11 @@ DECLARE
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
     ];
-    -- Resources that only the DS 6.1 standard ships under ed-fi, and the DS 5.2 tpdm counterparts.
+    -- Resources that only the DS 6.1 standard ships under ed-fi (DS 5.2 ships them under tpdm).
     c_ds61_only constant text[] := ARRAY[
         'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
-    ];
-    c_ds52_marks constant text[] := ARRAY[
-        'http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation',
-        'http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation'
     ];
     load_sql constant text := $load$
         INSERT INTO pg_temp."dms1677_nodes" (path, parent_path, depth, node, child_count)
@@ -119,6 +118,8 @@ DECLARE
     loc text;
     names text[];
     expected_name text;
+    added_actions text[] := ARRAY[]::text[];
+    gained text;
 BEGIN
     SELECT count(*) INTO claim_set_rows FROM "dmscs"."ClaimSet";
     SELECT count(*) INTO hierarchy_rows FROM "dmscs"."ClaimsHierarchy";
@@ -242,15 +243,14 @@ BEGIN
     FROM pg_temp."dms1677_nodes" n
     WHERE jsonb_typeof(n.node -> 'name') = 'string';
 
-    -- DS 5.2 is recognized by its tpdm survey resources and the absence of the DS 6.1 ed-fi ones. A
-    -- nested domain without that evidence is a customized DS 6.1 catalog and is validated.
+    -- A nested domain is DS 5.2 unless the catalog holds a resource that only DS 6.1 ships under
+    -- ed-fi; the optional tpdm survey claims are not required, so a DS 5.2 catalog that omits them
+    -- keeps its inherited policy. With that DS 6.1 evidence it is a customized DS 6.1 catalog and
+    -- is validated.
     IF placement = 'nested' THEN
         IF EXISTS (
             SELECT 1 FROM pg_temp."dms1677_names" s
             WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_ds61_only) r)
-        ) OR NOT EXISTS (
-            SELECT 1 FROM pg_temp."dms1677_names" s
-            WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_ds52_marks) r)
         ) THEN
             placement := 'custom';
         ELSE
@@ -265,17 +265,22 @@ BEGIN
         RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
     END IF;
 
-    -- Validate every domain leaf and every shipped survey resource that exists, even when a custom
+    -- Survey targets are validated: every shipped survey resource that exists, even when a custom
     -- hierarchy places it elsewhere; an intentionally omitted resource is left alone. Ancestors
-    -- supply grants and defaults to the resolver.
+    -- supply grants and defaults to the resolver. Under a root domain, every other leaf of the
+    -- domain is a non-survey leaf: it is not validated, but the grant this script adds to the
+    -- domain must not newly reach it.
     DROP TABLE IF EXISTS pg_temp."dms1677_targets";
-    CREATE TEMP TABLE "dms1677_targets" ON COMMIT DROP AS
-    SELECT n.path FROM pg_temp."dms1677_nodes" n
-    WHERE (n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0)
-       OR n.path IN (
-           SELECT s.path FROM pg_temp."dms1677_names" s
-           WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_resources) r)
-       );
+    CREATE TEMP TABLE "dms1677_targets" (path text[] PRIMARY KEY, survey boolean NOT NULL) ON COMMIT DROP;
+    INSERT INTO pg_temp."dms1677_targets" (path, survey)
+    SELECT s.path, true FROM pg_temp."dms1677_names" s
+    WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_resources) r);
+    IF placement = 'root' THEN
+        INSERT INTO pg_temp."dms1677_targets" (path, survey)
+        SELECT n.path, false FROM pg_temp."dms1677_nodes" n
+        WHERE n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0
+          AND NOT EXISTS (SELECT 1 FROM pg_temp."dms1677_targets" t WHERE t.path = n.path);
+    END IF;
 
     SELECT t.path::text INTO loc FROM pg_temp."dms1677_targets" t
     JOIN pg_temp."dms1677_nodes" n ON n.path = t.path
@@ -446,6 +451,9 @@ BEGIN
                 SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
             );
 
+            SELECT COALESCE(array_agg(m.value ->> 'name'), ARRAY[]::text[]) INTO added_actions
+            FROM jsonb_array_elements(missing) m;
+
             IF jsonb_array_length(missing) > 0 THEN
                 patched := jsonb_set(
                     doc,
@@ -454,6 +462,7 @@ BEGIN
                 );
             END IF;
         ELSE
+            added_actions := ARRAY['Read', 'ReadChanges'];
             patched := jsonb_set(
                 doc,
                 domain_path || 'claimSets'::text,
@@ -471,11 +480,12 @@ BEGIN
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it.
     FOR leaf IN
-        SELECT t.path FROM pg_temp."dms1677_targets" t ORDER BY t.path::text
+        SELECT t.path, t.survey FROM pg_temp."dms1677_targets" t ORDER BY t.path::text
     LOOP
         granted := '{}'::jsonb;
         defaults := '{}'::jsonb;
         included := false;
+        gained := NULL;
         cur_path := leaf.path;
 
         LOOP
@@ -516,6 +526,10 @@ BEGIN
                                     CASE WHEN jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
                                          THEN act.value -> 'authorizationStrategyOverrides' ELSE '[]'::jsonb END
                                 );
+                                -- The nearest grant is the one this script just added to the domain.
+                                IF cur_path = domain_path AND act.value ->> 'name' = ANY (added_actions) THEN
+                                    gained := act.value ->> 'name';
+                                END IF;
                             END IF;
                         END LOOP;
                     END IF;
@@ -525,6 +539,15 @@ BEGIN
             EXIT WHEN cur.parent_path IS NULL;
             cur_path := cur.parent_path;
         END LOOP;
+
+        IF NOT leaf.survey THEN
+            -- A custom leaf under the domain must keep the Reader policy it had before the upgrade.
+            IF gained IS NOT NULL THEN
+                RAISE EXCEPTION '%: reader-nonsurvey-leaf-gains-access (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, leaf.path::text, gained;
+            END IF;
+            CONTINUE;
+        END IF;
 
         IF NOT included THEN
             RAISE EXCEPTION '%: reader-leaf-not-granted (hierarchy %, location %)',

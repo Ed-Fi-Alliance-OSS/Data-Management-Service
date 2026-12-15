@@ -13,16 +13,22 @@
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
 --     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
 --     directly under relationshipBasedData (DS 5.2) or at a custom placement. A nested domain is
---     DS 5.2 only when the catalog holds a tpdm survey resource and no DS 6.1-only ed-fi one.
+--     DS 5.2 unless the catalog holds a survey resource that only DS 6.1 ships under ed-fi; the
+--     optional tpdm claims are not required.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
 --   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
---   * For a root or custom domain, every domain leaf and every shipped survey resource that exists
---     (including custom placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
---     rules. Anything else raises an error naming a stable reason and JSON location, writes
---     nothing and is not journaled.
+--   * For a root or custom domain, every shipped survey resource that exists (including custom
+--     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
+--     NamespaceBased, by the resolver's leaf-to-root union and nearest-default rules. Anything
+--     else raises an error naming a stable reason and JSON location, writes nothing and is not
+--     journaled.
+--   * Any other leaf under a root domain is not validated, but the grant this script adds to the
+--     domain must not newly reach it: a leaf that would gain Read or ReadChanges through
+--     inheritance is a conflict (reader-nonsurvey-leaf-gains-access). Such a leaf keeps its policy
+--     when it carries its own Reader grant of that action.
 --
 -- Names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names that is an
 -- ASCII-only name of the same length that is equal after ASCII upper-casing. Comparisons use a
@@ -288,23 +294,19 @@ BEGIN TRY
     ELSE
         SET @placement = N'custom';
 
-    -- DS 5.2 is recognized by its tpdm survey resources and the absence of the DS 6.1 ed-fi ones. A
-    -- nested domain without that evidence is a customized DS 6.1 catalog and is validated.
+    -- A nested domain is DS 5.2 unless the catalog holds a resource that only DS 6.1 ships under
+    -- ed-fi; the optional tpdm survey claims are not required, so a DS 5.2 catalog that omits them
+    -- keeps its inherited policy. With that DS 6.1 evidence it is a customized DS 6.1 catalog and
+    -- is validated.
     IF @placement = N'nested'
     BEGIN
         IF EXISTS (
                 SELECT 1 FROM #Nodes n
-                WHERE UPPER(n.NameSkeleton) IN (
+                WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(RTRIM(n.NameSkeleton))
+                  AND UPPER(n.NameSkeleton) IN (
                     N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYRESPONSEPERSONTARGETASSOCIATION',
                     N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONRESPONSEPERSONTARGETASSOCIATION',
                     N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONAGGREGATERESPONSE')
-            )
-           OR NOT EXISTS (
-                SELECT 1 FROM #Nodes n
-                WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(RTRIM(n.NameSkeleton))
-                  AND UPPER(n.NameSkeleton) IN (
-                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/TPDM/SURVEYRESPONSEPERSONTARGETASSOCIATION',
-                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/TPDM/SURVEYSECTIONRESPONSEPERSONTARGETASSOCIATION')
             )
             SET @placement = N'custom';
         ELSE
@@ -322,9 +324,11 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Every domain leaf and every shipped survey resource that exists is a target, including custom
-    -- placements; an intentionally omitted resource is left alone. Include its ancestors, whose
-    -- grants and defaults determine effective policy.
+    -- Every shipped survey resource that exists is a survey target, including custom placements; an
+    -- intentionally omitted resource is left alone. Under a root domain, every other leaf of the
+    -- domain is a non-survey target: it is not validated, but the grant this script adds to the
+    -- domain must not newly reach it. Ancestors are included, since their grants and defaults
+    -- determine effective policy.
     DECLARE @resources TABLE (Name NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL);
     INSERT INTO @resources (Name) VALUES
         (N'http://ed-fi.org/identity/claims/ed-fi/survey'),
@@ -337,15 +341,23 @@ BEGIN TRY
         (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation'),
         (N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse');
 
-    CREATE TABLE #Targets (Path NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY);
-    INSERT INTO #Targets (Path)
-    SELECT n.Path FROM #Nodes n
-    WHERE (n.ChildCount = 0 AND (n.Path = @dp OR LEFT(n.Path, LEN(@dp) + 1) = @dp + N'.'))
-       OR EXISTS (
-           SELECT 1 FROM @resources r
-           WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(r.Name)
-             AND UPPER(n.NameSkeleton) = UPPER(r.Name)
-       );
+    CREATE TABLE #Targets (
+        Path NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
+        IsSurvey BIT NOT NULL
+    );
+    INSERT INTO #Targets (Path, IsSurvey)
+    SELECT n.Path, s.IsSurvey
+    FROM #Nodes n
+    CROSS APPLY (
+        SELECT CASE WHEN EXISTS (
+            SELECT 1 FROM @resources r
+            WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(r.Name)
+              AND UPPER(n.NameSkeleton) = UPPER(r.Name)
+        ) THEN 1 ELSE 0 END AS IsSurvey
+    ) s
+    WHERE s.IsSurvey = 1
+       OR (@placement = N'root' AND n.ChildCount = 0
+           AND (n.Path = @dp OR LEFT(n.Path, LEN(@dp) + 1) = @dp + N'.'));
 
     SELECT TOP (1) @loc = t.Path FROM #Targets t JOIN #Nodes n ON n.Path = t.Path
     WHERE n.ChildCount > 0 ORDER BY t.Path;
@@ -536,7 +548,8 @@ BEGIN TRY
         OverridesJson NVARCHAR(MAX) NULL,
         OverridesCount INT NOT NULL DEFAULT 0,
         OverridesInvalid INT NOT NULL DEFAULT 0,
-        FirstOverride NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL
+        FirstOverride NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        Added BIT NOT NULL DEFAULT 0
     );
 
     INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActValue)
@@ -722,11 +735,11 @@ BEGIN TRY
 
                 -- The same completion, as the effective policy check below will see it.
                 IF @hasRead = 0
-                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                    VALUES (@dp, @readerIndex, 1000, 5, N'Read');
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
+                    VALUES (@dp, @readerIndex, 1000, 5, N'Read', 1);
                 IF @hasReadChanges = 0
-                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                    VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
+                    VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges', 1);
             END;
         END;
         ELSE
@@ -743,8 +756,8 @@ BEGIN TRY
 
             INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
             VALUES (@dp, -1, 5, @readerName, 4, 1);
-            INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-            VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
+            INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
+            VALUES (@dp, -1, 0, 5, N'Read', 1), (@dp, -1, 1, 5, N'ReadChanges', 1);
         END;
     END;
 
@@ -755,23 +768,24 @@ BEGIN TRY
         LeafPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
         NodePath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
         Rnk INT NOT NULL,
-        ParentPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NULL
+        ParentPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NULL,
+        IsSurvey BIT NOT NULL
     );
 
     WITH Walk AS (
-        SELECT l.Path AS LeafPath, l.Path AS NodePath, 0 AS Rnk, l.ParentPath
+        SELECT l.Path AS LeafPath, l.Path AS NodePath, 0 AS Rnk, l.ParentPath, t.IsSurvey
         FROM #Targets t
         JOIN #Nodes l ON l.Path = t.Path
         UNION ALL
-        SELECT w.LeafPath, p.Path, w.Rnk + 1, p.ParentPath
+        SELECT w.LeafPath, p.Path, w.Rnk + 1, p.ParentPath, w.IsSurvey
         FROM Walk w
         JOIN #Nodes p ON p.Path = w.ParentPath
     )
-    INSERT INTO #Lineage (LeafPath, NodePath, Rnk, ParentPath)
-    SELECT LeafPath, NodePath, Rnk, ParentPath FROM Walk;
+    INSERT INTO #Lineage (LeafPath, NodePath, Rnk, ParentPath, IsSurvey)
+    SELECT LeafPath, NodePath, Rnk, ParentPath, IsSurvey FROM Walk;
 
     SELECT TOP (1) @loc = leaf.LeafPath
-    FROM (SELECT DISTINCT LeafPath FROM #Lineage) leaf
+    FROM (SELECT DISTINCT LeafPath FROM #Lineage WHERE IsSurvey = 1) leaf
     WHERE NOT EXISTS (
         SELECT 1 FROM #Lineage li
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
@@ -784,10 +798,10 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.FirstOverride
+    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.FirstOverride, g.Added, g.IsSurvey
     INTO #LeafGranted
     FROM (
-        SELECT li.LeafPath, a.ActName, a.OverridesCount, a.FirstOverride,
+        SELECT li.LeafPath, li.IsSurvey, a.ActName, a.OverridesCount, a.FirstOverride, a.Added,
                ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName, DATALENGTH(a.ActName) ORDER BY li.Rnk, a.ActIdx) AS rn
         FROM #Lineage li
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
@@ -809,13 +823,13 @@ BEGIN TRY
     SELECT TOP (1) @loc = x.LeafPath, @detail = x.ActName
     FROM (
         SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg
-        WHERE NOT (
+        WHERE lg.IsSurvey = 1 AND NOT (
             (lg.ActName = N'Read' AND DATALENGTH(lg.ActName) = DATALENGTH(N'Read'))
             OR (lg.ActName = N'ReadChanges' AND DATALENGTH(lg.ActName) = DATALENGTH(N'ReadChanges'))
         )
         UNION ALL
         SELECT lf.LeafPath, r.ActName
-        FROM (SELECT DISTINCT LeafPath FROM #Lineage) lf
+        FROM (SELECT DISTINCT LeafPath FROM #Lineage WHERE IsSurvey = 1) lf
         CROSS JOIN (VALUES (N'Read'), (N'ReadChanges')) r(ActName)
         WHERE NOT EXISTS (
             SELECT 1 FROM #LeafGranted lg
@@ -836,7 +850,7 @@ BEGIN TRY
     FROM #LeafGranted lg
     LEFT JOIN #LeafDefaults ld ON ld.LeafPath = lg.LeafPath AND ld.ActName = lg.ActName
                               AND DATALENGTH(ld.ActName) = DATALENGTH(lg.ActName)
-    WHERE NOT (
+    WHERE lg.IsSurvey = 1 AND NOT (
         CASE
             WHEN lg.OverridesCount > 0 THEN
                 CASE WHEN lg.OverridesCount = 1 AND lg.FirstOverride = N'NamespaceBased'
@@ -851,6 +865,18 @@ BEGIN TRY
     IF @loc IS NOT NULL
     BEGIN
         SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- A non-survey leaf must keep the Reader policy it had: none of its effective actions may come
+    -- from the Read or ReadChanges grant this script added to the domain.
+    SELECT TOP (1) @loc = lg.LeafPath, @detail = lg.ActName
+    FROM #LeafGranted lg
+    WHERE lg.IsSurvey = 0 AND lg.Added = 1
+    ORDER BY lg.LeafPath, lg.ActName;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-nonsurvey-leaf-gains-access (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');
         THROW 50000, @msg, 1;
     END;
 
