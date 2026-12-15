@@ -259,8 +259,8 @@ Describe "populated template notify-results waits only for jobs that exist" {
 Describe "template publication keeps each workflow's duplicate handling (<WorkflowFile>)" -ForEach @(
     # Minimal pushed through build-dms.ps1 Push, which never passed --skip-duplicate, so a
     # duplicate fails; Populated always passed --skip-duplicate.
-    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; UnattestedPushArguments = ""; UnattestedDuplicateFails = $true }
-    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; UnattestedPushArguments = " --skip-duplicate"; UnattestedDuplicateFails = $false }
+    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; PushArguments = ""; DuplicateFails = $true }
+    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; PushArguments = " --skip-duplicate"; DuplicateFails = $false }
 ) {
     # Runs the push step's own script. Its run block is cut from the workflow text and its
     # expressions are bound to test values; dotnet is replaced by a model
@@ -346,21 +346,21 @@ Describe "template publication keeps each workflow's duplicate handling (<Workfl
     It "publishes the template with no feed check and the workflow's historical duplicate handling" {
         Invoke-PushStep
 
-        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$UnattestedPushArguments")
+        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$PushArguments")
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](1, 1, 1))
     }
 
-    It "on a duplicate, <WorkflowFile> fails the push: <UnattestedDuplicateFails>" {
+    It "on a duplicate, <WorkflowFile> fails the push: <DuplicateFails>" {
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](9, 9, 9)
 
-        if ($UnattestedDuplicateFails) {
+        if ($DuplicateFails) {
             { Invoke-PushStep } | Should -Throw "Package push failed for '$script:templateFile' with exit code 1."
         }
         else {
             Invoke-PushStep
         }
 
-        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$UnattestedPushArguments")
+        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$PushArguments")
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](9, 9, 9))
     }
 }

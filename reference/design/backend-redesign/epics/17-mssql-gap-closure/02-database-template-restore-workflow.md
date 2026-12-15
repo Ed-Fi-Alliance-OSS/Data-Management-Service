@@ -140,8 +140,17 @@ Templates are trusted at the feed level, like ODS templates and every other Ed-F
 ODS's minimal-template images download the template package from the same Ed-Fi Azure Artifacts feed and run its SQL with no hash or signature check (`Ed-Fi-ODS-Implementation`, `Docker/ods-api-db-ods-minimal/*/Dockerfile`).
 The plugin design also defers NuGet package signature verification, but on a ground templates do not share: there, an operator-pinned digest already proves the operator approved the package bytes (see [Out of Scope and Deferred](../../../plugins-DMS-1462/design.md#out-of-scope-and-deferred)).
 Template packages have no operator-pinned digest, so that rationale does not carry over to them.
-Anyone who can publish to the feed or write to the package folder can run SQL with administrative rights where a template is restored.
-That is the same exposure ODS templates and DMS images have, and bootstrap replays inside the local database container.
+
+Anyone who can publish to the feed, or write to the folder a restore reads packages from (`ArtifactDirectory` for the Configuration Service, `-PackageDirectory` for bootstrap), gets this reach:
+
+- Configuration Service, PostgreSQL: the service runs `psql --file <artifact>` on its own host, as the account that runs the service, with the administrative superuser login.
+  The package can therefore run SQL as that superuser on the target server, and, through `psql` meta-commands such as `\!`, operating-system commands on the Configuration Service host as the account that runs the service.
+  `--no-psqlrc` and `ON_ERROR_STOP` do not stop meta-commands.
+- Bootstrap, PostgreSQL: the replay is `docker exec <container> psql -f <artifact>` inside the local database container, so the same reach is SQL as the configured PostgreSQL user (`postgres` by default) and commands inside that container as its default user (`root` in the default `postgres` image).
+- SQL Server, both paths: the server restores the `.bak` itself (`RESTORE DATABASE ... FROM DISK`), so no package-supplied script runs on the client host.
+  The package decides the restored database's objects, permissions, and data.
+
+ODS templates and DMS images rely on the same feed-level trust.
 
 The integrity checks stay:
 

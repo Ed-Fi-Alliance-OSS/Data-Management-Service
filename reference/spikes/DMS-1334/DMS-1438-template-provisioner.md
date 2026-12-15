@@ -2,6 +2,11 @@
 
 [Back to DMS-1334 story index](candidate-implementation-stories.md)
 
+> **Superseded in part by DMS-1769.**
+> DMS-1769 later decided that DMS does not authenticate who produced a template package: templates are trusted at the feed level.
+> The producer-trust and producer-authentication requirements below are superseded; the integrity checks remain (see [Package Integrity and Staging](../../design/backend-redesign/epics/17-mssql-gap-closure/02-database-template-restore-workflow.md#package-integrity-and-staging)).
+> This spike record is otherwise kept as written.
+
 ## Summary
 
 Build the CMS-owned runtime provisioner that managed lifecycle jobs use to create and delete DMS target databases from trusted Minimal/Sample template artifacts.

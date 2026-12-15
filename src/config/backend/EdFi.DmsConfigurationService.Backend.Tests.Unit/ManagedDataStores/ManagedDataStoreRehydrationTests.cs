@@ -460,57 +460,6 @@ public class Given_Persisted_Managed_Data_Store
         }
     }
 
-    // A create that failed before an upgrade, stored with the provisioning code it had then.
-    private static ManagedDataStoreRow StoredCreateError(string provisioningCode) =>
-        new()
-        {
-            Id = 7,
-            TenantId = 23,
-            Name = "School",
-            Template = DmsDatabaseTemplate.MinimalWireValue,
-            Status = nameof(ManagedDataStoreStatus.CreateError),
-            TargetDatabaseName = "EdFi_Ods_School_Minimal",
-            ExpectedSourceIdentity = Guid.Parse("543d9edb-382f-44c2-a0ac-942f83ebea54"),
-            EndpointDescriptor = new ManagedDataStoreEndpoint(
-                "postgresql",
-                "tcp",
-                "db.example.test",
-                5432,
-                null,
-                "postgres"
-            ).CanonicalEncoding,
-            CreateJobId = "retained-create-job",
-            LastAttempt = 3,
-            LastFailureCategory = nameof(DmsProvisioningFailureCategory.OperatorInspectionRequired),
-            LastFailureProvisioningCode = provisioningCode,
-            CreatedAt = AcceptedAt.UtcDateTime,
-            UpdatedAt = AcceptedAt.AddMinutes(8).UtcDateTime,
-            LastRefreshed = AcceptedAt.AddMinutes(6).UtcDateTime,
-            LastModifiedDate = AcceptedAt.AddMinutes(8).UtcDateTime,
-        };
-
-    [Test]
-    public void It_restores_a_row_whose_stored_failure_code_a_later_release_removed()
-    {
-        var restored = StoredCreateError("ArtifactUntrusted")
-            .Restore(ProtectedDatabaseNames.Create("cms", []));
-
-        restored.Status.Should().Be(ManagedDataStoreStatus.CreateError);
-        restored.LastFailure.Should().NotBeNull();
-        restored.LastFailure!.Category.Should().Be(DmsProvisioningFailureCategory.OperatorInspectionRequired);
-        restored.LastFailure.ProvisioningCode.Should().BeNull();
-        restored.LastFailure.JobCode.Should().BeNull();
-    }
-
-    [Test]
-    public void It_rejects_a_stored_failure_code_that_could_never_have_been_a_code()
-    {
-        const string unknown = "Password=secret; /private/path";
-        Action restore = () => StoredCreateError(unknown).Restore(ProtectedDatabaseNames.Create("cms", []));
-
-        restore.Should().Throw<ArgumentException>().Which.Message.Should().NotContain(unknown);
-    }
-
     private static IEnumerable<TestCaseData> InvalidStates()
     {
         var pending = State(ManagedDataStoreStatus.PendingCreate);

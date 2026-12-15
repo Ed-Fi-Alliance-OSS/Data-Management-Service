@@ -55,6 +55,9 @@ public sealed class ManagedDataStoreRow
         {
             throw new ArgumentException("Invalid persisted managed target.");
         }
+        DmsProvisioningFailureCode? failureCode = LastFailureProvisioningCode is null
+            ? null
+            : Enum.Parse<DmsProvisioningFailureCode>(LastFailureProvisioningCode);
         return ManagedDataStore.Rehydrate(
             new(
                 Id,
@@ -88,7 +91,13 @@ public sealed class ManagedDataStoreRow
                 CreateJobId,
                 DeleteJobId,
                 LastAttempt,
-                RestoreLastFailure(),
+                LastFailureCategory is null
+                    ? null
+                    : ManagedDataStoreFailure.Rehydrate(
+                        Enum.Parse<DmsProvisioningFailureCategory>(LastFailureCategory),
+                        failureCode,
+                        LastFailureJobCode
+                    ),
                 Utc(CreatedAt),
                 Utc(UpdatedAt),
                 DeletedAt is { } deleted ? Utc(deleted) : null,
@@ -97,33 +106,6 @@ public sealed class ManagedDataStoreRow
             )
         );
     }
-
-    private ManagedDataStoreFailure? RestoreLastFailure()
-    {
-        if (LastFailureCategory is null)
-        {
-            return null;
-        }
-        var category = Enum.Parse<DmsProvisioningFailureCategory>(LastFailureCategory);
-        if (LastFailureProvisioningCode is null)
-        {
-            return ManagedDataStoreFailure.Rehydrate(category, null, LastFailureJobCode);
-        }
-        if (Enum.TryParse(LastFailureProvisioningCode, out DmsProvisioningFailureCode code))
-        {
-            return ManagedDataStoreFailure.Rehydrate(category, code, LastFailureJobCode);
-        }
-        if (IsCodeName(LastFailureProvisioningCode))
-        {
-            // Keep the category, which decides the only status the API shows; no current code names this cause.
-            return ManagedDataStoreFailure.RehydrateRemovedProvisioningCode(category, LastFailureJobCode);
-        }
-        throw new ArgumentException("Invalid persisted provisioning failure code.");
-    }
-
-    /// <summary>Spelled like a <see cref="DmsProvisioningFailureCode"/> member name, as every stored code is.</summary>
-    private static bool IsCodeName(string value) =>
-        value.Length > 0 && char.IsAsciiLetterUpper(value[0]) && value.All(char.IsAsciiLetter);
 
     private static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 }

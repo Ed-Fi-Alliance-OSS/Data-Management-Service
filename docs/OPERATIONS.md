@@ -1565,6 +1565,10 @@ uses guarded provisioning jobs. Management defaults to **true** and requires pro
 configuration unless explicitly disabled; read its upgrade and credential prerequisites before deployment.
 
 DMS does not authenticate who produced a template package: templates are trusted at the feed level, like ODS templates and every other Ed-Fi package and image.
+Anyone who can publish to the feed or write to `ArtifactDirectory` therefore decides what a create restores.
+On PostgreSQL the Configuration Service runs `psql --file <artifact>` on its own host, as the account that runs the service, with the administrative superuser login.
+The package can run SQL as that superuser on the target server and, through `psql` meta-commands such as `\!`, operating-system commands on the Configuration Service host as that account; `--no-psqlrc` and `ON_ERROR_STOP` do not stop meta-commands.
+On SQL Server the server restores the `.bak` itself (`RESTORE DATABASE ... FROM DISK`), so no package-supplied script runs on the Configuration Service host, and the package decides the restored database's objects, permissions, and data.
 The Configuration Service still checks integrity: the manifest, the package and artifact SHA-256, and the compatibility settings.
 
 How a create works, in short: the allowlisted package is copied into a private operation directory, its

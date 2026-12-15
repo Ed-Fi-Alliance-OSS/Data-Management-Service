@@ -18,8 +18,9 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 /// duplicate-name detection, so <see cref="TryParse(string, out JsonDocument?, out ParseFailure)"/> walks the
 /// whole tree and reports <see cref="ParseFailure.MalformedText"/> instead of letting an
 /// <see cref="InvalidOperationException"/> escape a later read. A member is read only when it has exactly the
-/// expected JSON kind, so a string <c>"1"</c> never passes an integer gate and a number or null never passes a
-/// string gate (the delivered <c>Test-TrustJsonInteger</c> rule). Unknown members are ignored.
+/// expected JSON kind, so a string <c>"1"</c> never passes an integer gate (the delivered
+/// <c>Test-RestoreManifestInteger</c> rule) and a number or null never passes a string gate. Unknown members are
+/// ignored.
 /// </summary>
 internal static partial class ManifestJsonContract
 {
@@ -109,16 +110,6 @@ internal static partial class ManifestJsonContract
 
         document = null;
         return false;
-    }
-
-    /// <summary>True when the member is a JSON number that is an <see cref="int"/> with no fraction or exponent.</summary>
-    public static bool TryGetInteger(JsonElement element, string name, out int value)
-    {
-        value = 0;
-        return element.ValueKind == JsonValueKind.Object
-            && element.TryGetProperty(name, out JsonElement member)
-            && member.ValueKind == JsonValueKind.Number
-            && member.TryGetInt32(out value);
     }
 
     /// <summary>True when the member is a JSON string (empty allowed).</summary>

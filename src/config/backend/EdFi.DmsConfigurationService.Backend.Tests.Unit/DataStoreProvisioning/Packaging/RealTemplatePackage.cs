@@ -144,7 +144,12 @@ public sealed class RealTemplatePackage
         entry.ExtractToFile(path);
     }
 
-    /// <summary>Inverts one byte in the middle of a published copy, so it no longer matches the manifest's artifact hash.</summary>
+    /// <summary>
+    /// Inverts one byte in the middle of a published copy, which in a real package falls inside the artifact entry's
+    /// compressed data. The archive still opens and its manifest still reads, but the package's SHA-256 changes, so
+    /// a create sees it first as a package that no longer matches its pin (<c>ArtifactChangedSinceCreate</c>),
+    /// before extraction would check the artifact against the manifest's hash.
+    /// </summary>
     public static void Tamper(string packagePath)
     {
         using FileStream package = new(packagePath, FileMode.Open, FileAccess.ReadWrite);

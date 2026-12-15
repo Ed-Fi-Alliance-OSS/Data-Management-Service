@@ -60,22 +60,6 @@ public sealed record ManagedDataStoreFailure
         return new(category, provisioningCode, jobCode);
     }
 
-    /// <summary>
-    /// Restore stored evidence whose provisioning code a later release removed: the category stays, and no code
-    /// is claimed in place of the removed one.
-    /// </summary>
-    internal static ManagedDataStoreFailure RehydrateRemovedProvisioningCode(
-        DmsProvisioningFailureCategory category,
-        string? jobCode
-    )
-    {
-        if (jobCode is not null || !Enum.IsDefined(category))
-        {
-            throw new ArgumentException("Invalid persisted provisioning failure metadata.");
-        }
-        return new(category, null, null);
-    }
-
     public static ManagedDataStoreFailure FromProvisioner(DmsProvisioningFailure failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
