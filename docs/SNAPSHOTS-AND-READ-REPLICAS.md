@@ -208,6 +208,11 @@ DMS passes a client's education organization ids as the table type `dms.BigIntTa
 
 A read replica is whatever your platform provides for streaming or managed replication.
 Its credentials must be read-only, and it serves the same reads as a snapshot, so the grants above apply to it as well.
+
+**DMS 8.1.0 only.** On DMS 8.1.0, a resource or descriptor GET-many on a read-only PostgreSQL replica, including an Aurora reader, answers `500`, and PostgreSQL rejects the batch with SQLSTATE `25006`: `cannot execute DROP TABLE in a read-only transaction`.
+The batch runs temporary-table DDL, and a read-only transaction refuses that DDL whatever the role's privileges, so granting `TEMPORARY` cannot resolve this failure.
+DMS 8.1.1 contains the fix: GET-many on PostgreSQL no longer creates temporary tables.
+
 The SQL Server step that revokes `CONNECT` in the primary is for snapshots only: it relies on a snapshot keeping the permissions it captured, and a replica's permissions can follow the primary's.
 Register it with the type `ReadReplica`, as described next.
 
