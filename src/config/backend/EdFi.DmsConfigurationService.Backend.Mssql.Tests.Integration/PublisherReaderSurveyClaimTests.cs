@@ -1690,3 +1690,51 @@ public class Given_PublisherReaderSurvey_an_unrelated_long_claim_name
         }
     }
 }
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_scalar_strategy
+{
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    public async Task It_reports_the_location_and_preserves_all_data(bool isOverride, bool first)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            JsonArray roots = await catalog.RootsAsync();
+            JsonObject domain = Domain(roots);
+            string location = $"$[{roots.IndexOf(domain)}]";
+            JsonArray strategies;
+            if (isOverride)
+            {
+                JsonObject reader = Assignment(Reader, "Read");
+                strategies = new JsonArray(new JsonObject { ["name"] = "NamespaceBased" });
+                reader["actions"]![0]!["authorizationStrategyOverrides"] = strategies;
+                ClaimSetsOf(domain).Add(reader);
+            }
+            else
+            {
+                strategies = domain["defaultAuthorization"]!["actions"]![0]![
+                    "authorizationStrategies"
+                ]!.AsArray();
+            }
+            strategies.Insert(first ? 0 : strategies.Count, JsonValue.Create("not an object"));
+            await catalog.WriteHierarchyAsync(roots);
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            string error = ErrorText(catalog.Deploy());
+
+            error.Should().Contain("malformed-policy").And.Contain($"location {location},");
+            (await catalog.SnapshotAsync())
+                .Should()
+                .BeEquivalentTo(before, "failure preserves policy, audits and journal");
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}

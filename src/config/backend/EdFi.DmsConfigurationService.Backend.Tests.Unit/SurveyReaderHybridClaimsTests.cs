@@ -3,17 +3,21 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DmsConfigurationService.Backend.Claims;
 using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Backend.ClaimsDataLoader;
 using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Claims;
+using EdFi.DmsConfigurationService.Claims.AuthorizationMetadata;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using static EdFi.DmsConfigurationService.Backend.Tests.Unit.Helpers.PublisherReaderSurveyPolicy;
+using HierarchyClaim = EdFi.DmsConfigurationService.Backend.Models.ClaimsHierarchy.Claim;
 using InitialClaimsLoader = EdFi.DmsConfigurationService.Backend.ClaimsDataLoader.ClaimsDataLoader;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit;
@@ -22,12 +26,16 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit;
 public class Given_Hybrid_survey_extension_claims
 {
     private string _directory = null!;
+    private ILogger<ClaimsProvider> _logger = null!;
+    private const string DomainLookup = "domains/surveyDomain";
+    private const string ExtensionLookup = "custom/surveyExtension";
 
     [SetUp]
     public void Setup()
     {
         _directory = Path.Combine(Path.GetTempPath(), $"survey-fragments-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
+        _logger = A.Fake<ILogger<ClaimsProvider>>();
     }
 
     [TearDown]
@@ -35,7 +43,7 @@ public class Given_Hybrid_survey_extension_claims
 
     private ClaimsProvider Provider(string standard = "6.1", ClaimsSource source = ClaimsSource.Hybrid) =>
         new(
-            NullLogger<ClaimsProvider>.Instance,
+            _logger,
             Options.Create(
                 new ClaimsOptions
                 {
@@ -48,7 +56,7 @@ public class Given_Hybrid_survey_extension_claims
             new ClaimsFragmentComposer(NullLogger<ClaimsFragmentComposer>.Instance)
         );
 
-    private void WriteFragments(string name, params string[] actions)
+    private void WriteFragments(params string[] actions)
     {
         File.WriteAllText(
             Path.Combine(_directory, "001-extension-claims.json"),
@@ -57,9 +65,9 @@ public class Given_Hybrid_survey_extension_claims
                 ["resourceClaims"] = new JsonArray(
                     new JsonObject
                     {
-                        ["name"] = SurveyDomain,
+                        ["name"] = DomainLookup,
                         ["isParent"] = true,
-                        ["children"] = new JsonArray(new JsonObject { ["name"] = name }),
+                        ["children"] = new JsonArray(new JsonObject { ["name"] = CustomDomainLeaf }),
                     }
                 ),
             }.ToJsonString()
@@ -75,7 +83,7 @@ public class Given_Hybrid_survey_extension_claims
                     ["resourceClaims"] = new JsonArray(
                         new JsonObject
                         {
-                            ["name"] = name,
+                            ["name"] = ExtensionLookup,
                             ["authorizationStrategyOverridesForCRUD"] = new JsonArray([
                                 .. actions.Select(action =>
                                     (JsonNode)
@@ -99,7 +107,7 @@ public class Given_Hybrid_survey_extension_claims
     [TestCase(true)]
     public async Task It_rejects_implicit_extension_access_before_initialization_or_reload(bool partialGrant)
     {
-        WriteFragments(CustomDomainLeaf, partialGrant ? ["Read"] : []);
+        WriteFragments(partialGrant ? ["Read"] : []);
         ClaimsProvider provider = Provider();
         ClaimsLoadResult result = provider.LoadClaimsFromSource();
         result.Nodes.Should().BeNull();
@@ -145,25 +153,33 @@ public class Given_Hybrid_survey_extension_claims
         (await uploads.ReloadClaimsAsync()).Success.Should().BeFalse();
         A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._)).MustNotHaveHappened();
         provider.ReloadId.Should().Be(reloadId);
+        Fake.GetCalls(_logger)
+            .Where(call =>
+                call.Method.Name == nameof(ILogger.Log) && call.GetArgument<LogLevel>(0) == LogLevel.Error
+            )
+            .Select(call => call.Arguments[2]!.ToString() ?? string.Empty)
+            .Should()
+            .Contain(message => message.Contains("SurveyExtensionAccessExpansion"));
     }
 
     [Test]
     public void It_accepts_explicit_extension_actions_from_a_later_fragment()
     {
-        WriteFragments(CustomDomainLeaf, "Read", "ReadChanges");
+        WriteFragments("Read", "ReadChanges");
         ClaimsLoadResult result = Provider().LoadClaimsFromSource();
         result.Failures.Should().BeEmpty();
         JsonObject extension = Claim(result.Nodes!.ClaimsHierarchyNode.AsArray(), CustomDomainLeaf);
         ReaderOf(extension)!["actions"]!.AsArray().Select(NameOf).Should().Equal("Read", "ReadChanges");
+        AssertExtensionPolicy(result.Nodes, "6.1", "Read=NamespaceBased", "ReadChanges=NamespaceBased");
     }
 
     [Test]
     public void It_keeps_ds52_extension_inheritance()
     {
-        WriteFragments(CustomDomainLeaf);
+        WriteFragments();
         ClaimsLoadResult result = Provider("5.2").LoadClaimsFromSource();
         result.Failures.Should().BeEmpty();
-        Claim(result.Nodes!.ClaimsHierarchyNode.AsArray(), CustomDomainLeaf).Should().NotBeNull();
+        AssertExtensionPolicy(result.Nodes!, "5.2", "Read=NamespaceBased", "ReadChanges=NamespaceBased");
     }
 
     [Test]
@@ -178,9 +194,90 @@ public class Given_Hybrid_survey_extension_claims
                 ["claimsHierarchy"] = document.ClaimsHierarchyNode.DeepClone(),
             }.ToJsonString()
         );
-        WriteFragments(CustomDomainLeaf);
+        WriteFragments();
         ClaimsLoadResult result = Provider(source: ClaimsSource.Filesystem).LoadClaimsFromSource();
         result.Failures.Should().BeEmpty();
-        Claim(result.Nodes!.ClaimsHierarchyNode.AsArray(), CustomDomainLeaf).Should().NotBeNull();
+        AssertExtensionPolicy(result.Nodes!, "6.1", "Read=NamespaceBased", "ReadChanges=NamespaceBased");
+    }
+
+    private static void AssertExtensionPolicy(
+        ClaimsDocument document,
+        string standard,
+        params string[] expected
+    )
+    {
+        JsonArray roots = document.ClaimsHierarchyNode.AsArray();
+        AllClaims(roots).Where(c => NameOf(c) == SurveyDomain).Should().ContainSingle();
+        JsonObject domain = Domain(roots);
+        domain["claims"]!.AsArray().Should().Contain(c => NameOf(c) == CustomDomainLeaf);
+        if (standard == "6.1")
+        {
+            roots.Should().Contain(domain);
+        }
+        else
+        {
+            Claim(roots, RelationshipBasedData)["claims"]!.AsArray().Should().Contain(domain);
+        }
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], document.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        var extension = metadata.Claims.Single(c => c.Name == CustomDomainLeaf);
+        metadata
+            .Authorizations.Single(a => a.Id == extension.AuthorizationId)
+            .Actions.Select(a =>
+                $"{a.Name}={string.Join("+", a.AuthorizationStrategies.Select(s => s.Name))}"
+            )
+            .Order(StringComparer.Ordinal)
+            .Should()
+            .Equal(expected.Order(StringComparer.Ordinal));
+    }
+
+    [TestCase("Read", "NamespaceBased")]
+    [TestCase("Read", "NoFurtherAuthorizationRequired")]
+    [TestCase("Create", "NoFurtherAuthorizationRequired")]
+    public void It_preserves_an_existing_domain_fragment_and_its_extension_access(
+        string action,
+        string strategy
+    )
+    {
+        WriteFragments();
+        File.WriteAllText(
+            Path.Combine(_directory, "000-domain-reader-claims.json"),
+            new JsonObject
+            {
+                ["name"] = Reader,
+                ["resourceClaims"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["name"] = DomainLookup,
+                        ["authorizationStrategyOverridesForCRUD"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["actionName"] = action,
+                                ["authorizationStrategies"] = new JsonArray(
+                                    new JsonObject { ["name"] = strategy }
+                                ),
+                            }
+                        ),
+                    }
+                ),
+            }.ToJsonString()
+        );
+        ClaimsDocument legacy = BundledClaimsProvider.Load("6.1").Nodes!;
+        RemoveReader(Domain(legacy.ClaimsHierarchyNode.AsArray()));
+        ClaimsLoadResult before = new ClaimsFragmentComposer(
+            NullLogger<ClaimsFragmentComposer>.Instance
+        ).ComposeClaimsFromFragments(legacy, _directory);
+        before.Failures.Should().BeEmpty();
+
+        ClaimsLoadResult after = Provider().LoadClaimsFromSource();
+
+        after.Failures.Should().BeEmpty();
+        JsonNode
+            .DeepEquals(after.Nodes!.ClaimsHierarchyNode, before.Nodes!.ClaimsHierarchyNode)
+            .Should()
+            .BeTrue();
+        JsonNode.DeepEquals(after.Nodes.ClaimSetsNode, before.Nodes.ClaimSetsNode).Should().BeTrue();
+        AssertExtensionPolicy(after.Nodes, "6.1", $"{action}={strategy}");
     }
 }

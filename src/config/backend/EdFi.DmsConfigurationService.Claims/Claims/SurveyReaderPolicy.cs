@@ -6,14 +6,17 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DmsConfigurationService.Backend.AuthorizationMetadata;
+using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Backend.Models.ClaimsHierarchy;
 using EdFi.DmsConfigurationService.Claims.AuthorizationMetadata;
+using EdFi.DmsConfigurationService.Claims.Composition;
 
 namespace EdFi.DmsConfigurationService.Claims;
 
 /// <summary>Runtime policy checks for the Publisher Reader survey correction.</summary>
 public static class SurveyReaderPolicy
 {
+    public const string ExtensionAccessExpansion = "SurveyExtensionAccessExpansion";
     private const string Reader = "EdFiAPIPublisherReader";
     private const string Domain = "http://ed-fi.org/identity/claims/domains/surveyDomain";
     private static readonly string[] _resources =
@@ -34,6 +37,85 @@ public static class SurveyReaderPolicy
         _resources
             .Select(r => $"http://ed-fi.org/identity/claims/ed-fi/{r}")
             .FirstOrDefault(r => string.Equals(r, name, StringComparison.InvariantCultureIgnoreCase));
+
+    /// <summary>
+    /// Compose against the bundled policy before the survey correction so existing fragment
+    /// precedence is preserved. Add the bundled grant only when fragments supplied no domain
+    /// assignment, and reject any extension access that this added grant would introduce.
+    /// Filesystem composition does not use this bundled-policy compatibility step.
+    /// </summary>
+    public static ClaimsCompositionResult ComposeBundledClaims(
+        ClaimsDocument bundled,
+        string fragmentsPath,
+        Func<ClaimsDocument, string, ClaimsCompositionResult> compose
+    )
+    {
+        JsonObject? domain = RootDomain(bundled.ClaimsHierarchyNode);
+        JsonObject? embeddedReader = ReaderAssignment(domain);
+        if (embeddedReader is null)
+        {
+            return compose(bundled, fragmentsPath);
+        }
+
+        int readerIndex = domain!["claimSets"]!.AsArray().IndexOf(embeddedReader);
+        ClaimsDocument beforeCorrection = new(
+            bundled.ClaimSetsNode.DeepClone(),
+            bundled.ClaimsHierarchyNode.DeepClone()
+        );
+        JsonObject originalDomain = RootDomain(beforeCorrection.ClaimsHierarchyNode)!;
+        originalDomain["claimSets"]!.AsArray().Remove(ReaderAssignment(originalDomain));
+        ClaimsCompositionResult composed = compose(beforeCorrection, fragmentsPath);
+        if (composed.LoadResult is not { Nodes: { } nodes, Failures.Count: 0 })
+        {
+            return composed;
+        }
+
+        JsonObject? composedDomain = RootDomain(nodes.ClaimsHierarchyNode);
+        if (composedDomain is null || ReaderAssignment(composedDomain) is not null)
+        {
+            // An explicit fragment assignment has the same actions, overrides and precedence
+            // that it had before the bundled correction. It is not a newly inherited grant.
+            return composed;
+        }
+
+        if (composedDomain["claimSets"] is not JsonArray assignments)
+        {
+            assignments = [];
+            composedDomain["claimSets"] = assignments;
+        }
+        assignments.Insert(Math.Min(readerIndex, assignments.Count), embeddedReader.DeepClone());
+        if (!ExpandsExtensionAccess(nodes.ClaimsHierarchyNode))
+        {
+            return composed;
+        }
+
+        return composed with
+        {
+            LoadResult = new ClaimsLoadResult(
+                null,
+                [
+                    new ClaimsFailure(
+                        ExtensionAccessExpansion,
+                        "The bundled surveyDomain grant would add Reader access to an extension leaf. Review its intended policy and grant the actions explicitly before retrying."
+                    ),
+                ]
+            ),
+        };
+    }
+
+    private static JsonObject? RootDomain(JsonNode hierarchy) =>
+        (hierarchy as JsonArray)
+            ?.OfType<JsonObject>()
+            .FirstOrDefault(c =>
+                string.Equals(c["name"]?.ToString(), Domain, StringComparison.OrdinalIgnoreCase)
+            );
+
+    private static JsonObject? ReaderAssignment(JsonObject? domain) =>
+        (domain?["claimSets"] as JsonArray)
+            ?.OfType<JsonObject>()
+            .FirstOrDefault(c =>
+                string.Equals(c["name"]?.ToString(), Reader, StringComparison.OrdinalIgnoreCase)
+            );
 
     /// <summary>
     /// True only when every present survey resource already has the required effective policy.
@@ -66,11 +148,11 @@ public static class SurveyReaderPolicy
     }
 
     /// <summary>
-    /// Hybrid fragments must explicitly grant the Reader each action that the new embedded root
-    /// grant would otherwise add to an extension leaf. Check the completed composition, so grants
-    /// in later fragments count too. The supplied document is never mutated.
+    /// Checks only the newly reapplied bundled grant. Explicit fragment domain assignments have
+    /// already been preserved by ComposeBundledClaims. Grants in later fragments count too.
+    /// The supplied document is never mutated.
     /// </summary>
-    public static bool ExpandsExtensionAccess(JsonNode hierarchy)
+    private static bool ExpandsExtensionAccess(JsonNode hierarchy)
     {
         List<Claim>? claims = ReadHierarchy(hierarchy);
         if (claims is null)

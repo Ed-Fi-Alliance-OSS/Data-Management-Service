@@ -473,6 +473,12 @@ Resolved metadata cannot be used as the input to resolve, verify, or upload.
 The existing `convert-ods-xml --input export.xml --output Claims.json` command also
 produces a complete document suitable for this workflow.
 
+For the bundled DS 6.1 survey policy, `merge` preserves an existing Reader assignment
+from a domain fragment, including its actions and overrides. When no fragment supplies
+that assignment, the bundled survey grant is applied only if it does not newly grant
+Reader actions to extension leaves. Hybrid loading uses the same check; a rejected
+merge leaves the output unchanged. Review the intended extension policy before retrying.
+
 All file-producing commands require an existing parent directory. Add `--force`
 only to permit replacement of an existing output. Validation and serialization
 complete before same-directory staging and atomic publication; failures preserve
@@ -796,8 +802,15 @@ concurrency token so a stale writer cannot overwrite the grant.
 Configuration Service version runs it. With it disabled, run the installer yourself, supplying the
 connection string from your own secret store (do not paste credentials into scripts or tickets):
 
-```
-EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --connectionString <value>
+Set `CMS_DATABASE_CONNECTION_STRING` in your environment from that secret store, using the
+connection string for the selected CMS database. Run the example for your engine:
+
+```powershell
+# PostgreSQL
+EdFi.DmsConfigurationService.Backend.Installer --engine postgresql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
+
+# SQL Server
+EdFi.DmsConfigurationService.Backend.Installer --engine mssql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
 ```
 
 **Keep the claims source current.** `POST /management/reload-claims` and
@@ -805,10 +818,13 @@ EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --conne
 one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
 that predates this change removes the Reader's survey grant when applied. Update it to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
-starts from the corrected embedded base. If a fragment adds an extension leaf under the DS 6.1 survey
-domain, initialization and reload reject the composition when the new embedded grant would implicitly
+preserves existing domain Reader assignments from fragments, including their actions and overrides.
+When no fragment supplies that assignment, the corrected embedded grant is applied. If a fragment adds
+an extension leaf under the DS 6.1 survey domain, initialization and reload reject the composition when
+the new embedded grant would implicitly
 give that leaf Reader access. Review the extension's intended access and either move it outside the
-domain or explicitly grant its Reader actions in the fragments before retrying. Filesystem and uploaded
+domain or explicitly grant its intended Reader actions in the fragments before retrying. The offline
+`merge` command uses the same bundled-policy safeguard. Filesystem and uploaded
 documents remain under their owner's policy control. `GET /management/current-claims`
 returns the document held by the serving process, which may predate the database correction or differ
 from the configured source after an upload. Verify the persisted Reader policy with

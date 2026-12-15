@@ -5,6 +5,7 @@
 
 using System.CommandLine;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Claims;
@@ -12,6 +13,7 @@ using EdFi.DmsConfigurationService.Claims.AuthorizationMetadata;
 using EdFi.DmsConfigurationService.Claims.Composition;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using HierarchyClaim = EdFi.DmsConfigurationService.Backend.Models.ClaimsHierarchy.Claim;
 
 namespace EdFi.DmsConfigurationService.SecurityMetadataTools.Tests.Unit;
 
@@ -767,5 +769,124 @@ public class Given_MergeCommand_null_structure(string scenario, string safeClaim
         File.Delete(Destination);
         await RunFixture(Path.Combine(Fixtures, "base.json"));
         AssertNoOutput(false);
+    }
+}
+
+[TestFixture]
+public class Given_MergeCommand_survey_reader_compatibility : MergeCommandTests
+{
+    private const string Reader = "EdFiAPIPublisherReader";
+    private const string Domain = "http://ed-fi.org/identity/claims/domains/surveyDomain";
+    private const string Extension = "http://example.org/identity/claims/custom/surveyExtension";
+
+    private void WriteFragments(bool partial = false, bool complete = false, bool domainGrant = false)
+    {
+        File.WriteAllText(
+            Path.Combine(Fragments, "001-extension-claims.json"),
+            new JsonObject
+            {
+                ["resourceClaims"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["name"] = "domains/surveyDomain",
+                        ["isParent"] = true,
+                        ["children"] = new JsonArray(new JsonObject { ["name"] = Extension }),
+                    }
+                ),
+            }.ToJsonString()
+        );
+        if (partial || complete || domainGrant)
+        {
+            string[] actions = complete ? ["Read", "ReadChanges"] : ["Read"];
+            File.WriteAllText(
+                Path.Combine(Fragments, "002-reader-claims.json"),
+                new JsonObject
+                {
+                    ["name"] = Reader,
+                    ["resourceClaims"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["name"] = domainGrant ? "domains/surveyDomain" : "custom/surveyExtension",
+                            ["authorizationStrategyOverridesForCRUD"] = new JsonArray([
+                                .. actions.Select(action =>
+                                    (JsonNode)
+                                        new JsonObject
+                                        {
+                                            ["actionName"] = action,
+                                            ["authorizationStrategies"] = new JsonArray(
+                                                new JsonObject
+                                                {
+                                                    ["name"] = domainGrant
+                                                        ? "NoFurtherAuthorizationRequired"
+                                                        : "NamespaceBased",
+                                                }
+                                            ),
+                                        }
+                                ),
+                            ]),
+                        }
+                    ),
+                }.ToJsonString()
+            );
+        }
+    }
+
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task It_rejects_new_extension_access_without_publishing(bool partial, bool existing)
+    {
+        WriteFragments(partial: partial);
+        if (existing)
+        {
+            await File.WriteAllTextAsync(Destination, Sentinel);
+        }
+
+        await RunHost(["--data-standard-version", "6.1"]);
+
+        AssertNoOutput(existing);
+        Error.Should().Contain("SurveyExtensionAccessExpansion");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_explicit_extension_or_domain_policy(bool domainGrant)
+    {
+        WriteFragments(complete: !domainGrant, domainGrant: domainGrant);
+
+        await RunHost(["--data-standard-version", "6.1"]);
+
+        ExitCode.Should().Be(0, Error);
+        ClaimsDocument document = ReadDocument(Destination);
+        JsonObject domain = document
+            .ClaimsHierarchyNode.AsArray()
+            .OfType<JsonObject>()
+            .Single(c => c["name"]!.GetValue<string>() == Domain);
+        domain["claims"]!.AsArray().Should().Contain(c => c!["name"]!.GetValue<string>() == Extension);
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], document.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        var extension = metadata.Claims.Single(c => c.Name == Extension);
+        var actions = metadata.Authorizations.Single(a => a.Id == extension.AuthorizationId).Actions;
+        IEnumerable<string> expectedActions = domainGrant ? ["Read"] : ["Read", "ReadChanges"];
+        actions.Select(a => a.Name).Should().Equal(expectedActions);
+        actions
+            .Should()
+            .OnlyContain(a =>
+                a.AuthorizationStrategies.Length == 1
+                && a.AuthorizationStrategies[0].Name
+                    == (domainGrant ? "NoFurtherAuthorizationRequired" : "NamespaceBased")
+            );
+        if (domainGrant)
+        {
+            var survey = metadata.Claims.Single(c =>
+                c.Name == "http://ed-fi.org/identity/claims/ed-fi/survey"
+            );
+            metadata
+                .Authorizations.Single(a => a.Id == survey.AuthorizationId)
+                .Actions.Should()
+                .Equal(actions);
+        }
     }
 }

@@ -453,7 +453,7 @@ BEGIN TRY
             )
         ),
         FirstStrat = (
-            SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(d.StratJson) s
+            SELECT TOP (1) JSON_VALUE(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END, N'$.name') FROM OPENJSON(d.StratJson) s
             ORDER BY CAST(s.[key] AS INT)
         )
     FROM #DefActs d
@@ -583,7 +583,7 @@ BEGIN TRY
             )
         ),
         FirstOverride = (
-            SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(a.OverridesJson) s
+            SELECT TOP (1) JSON_VALUE(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END, N'$.name') FROM OPENJSON(a.OverridesJson) s
             ORDER BY CAST(s.[key] AS INT)
         )
     FROM #Actions a

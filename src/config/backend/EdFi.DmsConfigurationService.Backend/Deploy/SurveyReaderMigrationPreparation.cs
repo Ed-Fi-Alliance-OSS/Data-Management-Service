@@ -53,11 +53,22 @@ public static class SurveyReaderMigrationPreparation
             );
             command.ExecuteNonQuery();
         }
-        catch
+        catch (Exception preparationException)
         {
-            command.Parameters.Clear();
-            command.CommandText = "ROLLBACK;";
-            command.ExecuteNonQuery();
+            try
+            {
+                command.Parameters.Clear();
+                command.CommandText = "ROLLBACK;";
+                command.ExecuteNonQuery();
+            }
+            catch (Exception rollbackException)
+            {
+                // Cleanup is best effort. In particular, SQL Server may already have aborted
+                // the transaction. Keep the preparation error as the primary failure.
+                preparationException.Data["SurveyReaderMigrationRollbackFailureType"] = rollbackException
+                    .GetType()
+                    .Name;
+            }
             throw;
         }
     }

@@ -82,7 +82,11 @@ internal static class MergeCommand
                 {
                     // Match the default CMS container's culture-sensitive fragment ordering.
                     CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-                    composed = compose(loaded.Nodes!, result.GetRequiredValue<string>("--fragments"));
+                    composed = SurveyReaderPolicy.ComposeBundledClaims(
+                        loaded.Nodes!,
+                        result.GetRequiredValue<string>("--fragments"),
+                        compose
+                    );
                 }
                 finally
                 {
