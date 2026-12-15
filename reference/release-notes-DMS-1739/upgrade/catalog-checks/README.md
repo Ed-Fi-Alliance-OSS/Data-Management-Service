@@ -74,14 +74,18 @@ The harness writes only to the databases it creates. Its output for each guard i
 - **Separate files.** Each invocation uses a new random token that no environment variable
   controls. Its files live in `/tmp/catalog-checks-<token>` in each container and in
   `run-<token>` under the work directory, both created with `mkdir`, which fails if the directory
-  exists. Results are staged there and published only after a complete, passing run.
+  exists. Each run leaves its results in `run-<token>/results` and prints that path at the end.
+  The harness never writes to this folder's `results/`, so a rerun cannot replace or delete the
+  committed evidence. A PostgreSQL run on 2026-12-15 (`20261215213303_1360fe`, 42 checks passed)
+  confirmed this: the SHA-256 of the `results/` tree, which held an extra untracked file for the
+  test, was the same before and after, and the run reported its own results directory.
 
 | Guard | Test | Result |
 | --- | --- | --- |
 | Label | `PG_CONTAINER=ed-fi-api`, an existing container without the label | Stopped before any database access |
 | Port | PostgreSQL port given as `55433` instead of `55432` | Stopped before any database access |
-| Existing name | `cat_guardtest_pgsql_reference` created in advance with a marker table, then a run with `CATALOG_RUN_ID=guardtest` | `CREATE DATABASE` failed and the run stopped. The database kept its single marker table and was not dropped. No container directory remained, and nothing was published |
-| Overlapping run | A second run with the same `CATALOG_RUN_ID`, started while the recorded run held `cat_overlap_20261215202015_mssql_reference` | The second run's `CREATE DATABASE` failed and it stopped. The first run's database was still present, only the first run's container directory remained, and the second run published nothing. The first run then passed all its checks |
+| Existing name | `cat_guardtest_pgsql_reference` created in advance with a marker table, then a run with `CATALOG_RUN_ID=guardtest` | `CREATE DATABASE` failed and the run stopped. The database kept its single marker table and was not dropped. No container directory remained, and the run produced no results |
+| Overlapping run | A second run with the same `CATALOG_RUN_ID`, started while the recorded run held `cat_overlap_20261215202015_mssql_reference` | The second run's `CREATE DATABASE` failed and it stopped. The first run's database was still present, only the first run's container directory remained, and the second run produced no results. The first run then passed all its checks |
 
 Run names carry a UTC timestamp and three random bytes unless `CATALOG_RUN_ID` replaces them.
 After the recorded run, neither server held a `cat%` database or login, and neither container held
@@ -92,8 +96,9 @@ a `/tmp/catalog-checks-*` directory.
 [`run-catalog-checks.sh`](run-catalog-checks.sh) extracts both queries and `compare-catalogs.sh`
 from the runbook text, so it tests the runbook as written. It provisions one database at a time,
 applies the case's change, collects the catalog with the runbook's `psql` or `sqlcmd` options, and
-drops the database. It then runs the runbook's comparison script for each case. Each case's output
-is in `results/<dialect>/<case>/`: the script's report (`result.txt`), its exit status and the
+drops the database. It then runs the runbook's comparison script for each case. The `results/`
+folder holds the output of run `overlap_20261215202015`, which the previous revision of the harness
+copied there. Each case's output is in `results/<dialect>/<case>/`: the script's report (`result.txt`), its exit status and the
 files it writes. `results/<dialect>/catalogs.txt` gives the line count and SHA-256 of each sorted
 catalog. The reference catalogs held 3,307 index, 1,450 trigger and 1,452 function lines on
 PostgreSQL, and 3,308 index and 623 trigger lines on SQL Server. Recorded paths are relative to the

@@ -16,7 +16,7 @@
 #   the host port without --create-database and confirms the result through the container.
 # - It drops only databases, and removes only logins, that it created.
 # - Each invocation uses its own directory in each container and under the work directory, and
-#   publishes results only after the whole run, so overlapping runs cannot use each other's files.
+#   leaves its results there, so overlapping runs cannot use or replace each other's files.
 #
 # Usage: run-catalog-checks.sh <work-dir>
 # Environment:
@@ -28,7 +28,9 @@
 #   CATALOG_RUN_ID     optional; replaces the generated run ID in database names
 #                      (lowercase letters, digits, _)
 #   CATALOG_DIALECTS   optional; default "pgsql mssql"
-#   CATALOG_RESULTS    optional; where to publish results (default: results/ next to this script)
+#
+# Results stay in <work-dir>/run-<token>/results, which the script prints at the end. It never
+# writes to the committed results/ folder; copying a run there is a separate, deliberate step.
 set -euo pipefail
 
 : "${SCHEMA_TOOLS_DLL:?}" "${APISCHEMA_ROOT:?}" "${APISCHEMA_VERSION:?}"
@@ -45,7 +47,6 @@ here=$(hostpath "$(cd "$(dirname "$0")" && pwd)")
 repo=$(git -C "$here" rev-parse --show-toplevel)
 runbook="$repo/docs/UPGRADE-8.1.1.md"
 indexes="$repo/src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/Indexes"
-results="${CATALOG_RESULTS:-$here/results}"
 schema_set=ds-5.2-tpdm-sample-homograph
 payload=contentFiles/any/any/ApiSchema/ApiSchema.json
 schemas=(
@@ -431,11 +432,6 @@ done
 
 [ "${#created[@]}" -eq 0 ] || die "databases left behind: ${created[*]}"
 echo "failures: $failures"
-[ "$failures" -eq 0 ] || exit 1
-# Publish only a complete, passing run.
-for dialect in "${dialects[@]}"; do
-  rm -rf "${results:?}/$dialect"
-  mkdir -p "$results"
-  cp -r "$stage/$dialect" "$results/$dialect"
-done
-echo "results published to $results"
+# Each run keeps its results in its own directory. Nothing outside it is replaced or deleted.
+echo "results: $stage"
+[ "$failures" -eq 0 ]
