@@ -6,6 +6,7 @@ the work.
 | Folder | Contents |
 | --- | --- |
 | [client-compatibility/](client-compatibility/) | The DMS-1732 release-examples kit from Jira, unmodified, with its [provenance](client-compatibility/PROVENANCE.md) |
+| [client-compatibility/additions/](client-compatibility/additions/) | A separate script and transcript for the cases the kit cannot express |
 
 Files under `client-compatibility/kit/` are copies of a Jira attachment and must not be edited. Results are
 added as separate files.
