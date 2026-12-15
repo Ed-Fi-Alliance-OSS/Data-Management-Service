@@ -3431,6 +3431,7 @@ Add-Content -LiteralPath '$script:restoreLog' -Value "configure dataStore=[`$Dat
             @{ Case = "scratch failure"; ThrowAt = @("Invoke-RestoreScratchValidation") }
         ) {
             $downloadDirectory = Join-Path $script:repo.DockerComposeRoot ".bootstrap-restore/download-0123456789abcdef0123456789abcdef"
+            New-Item -ItemType Directory -Path $downloadDirectory -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $downloadDirectory "Test.Pkg.1.0.nupkg") -Value "package bytes"
             Install-RestoreSequencingStub -LogPath $script:restoreLog -FixtureRoot $script:repo.RepoRoot -DockerComposeRoot $script:repo.DockerComposeRoot -ThrowAt $ThrowAt -DownloadDirectory $downloadDirectory
 
