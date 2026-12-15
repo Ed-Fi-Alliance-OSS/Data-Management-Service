@@ -103,6 +103,15 @@ The minimum grant set for DMS reads on PostgreSQL is:
   `GRANT SELECT ON ALL TABLES` does not cover a sequence.
 - `EXECUTE` on `dms."GetMaxChangeVersion"()`, which `PUBLIC` holds by default.
 
+**DMS 8.1.0 only.** DMS 8.1.0 GET-many creates temporary tables, so a reader of a snapshot restored with this recipe also needs this grant on 8.1.0:
+
+```sql
+GRANT TEMPORARY ON DATABASE <snapshot_db> TO <reader>;
+```
+
+`PUBLIC` holds `TEMPORARY` by default, and the recipe's `REVOKE ALL ... FROM PUBLIC` removes it.
+Without the grant, an 8.1.0 GET-many on the snapshot can answer `500`, and the DMS log carries SQLSTATE `42501`, denied temporary-table creation: `42501: permission denied to create temporary tables in database "<snapshot_db>"`.
+
 If a grant is missing, the affected read answers `500` and the DMS log carries an error like this one.
 
 | Missing grant | Surface that fails | Error in the DMS log |
