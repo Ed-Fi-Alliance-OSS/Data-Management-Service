@@ -93,19 +93,20 @@ runs this project without a category filter.
 
 ## Mutation checks and replay
 
-The four mutations below refer to revision `15aa04c20` and CsCheck 5.0.1. Use that revision to
-replay them, since the captured provider fix removed the `allowLaterAssignment` parameter.
-Start from a clean analyzer directory.
-Apply one edit below and rerun the category with the build enabled. Check the failing assertion,
-project and printed source. Replay the selected case with the edit in place, restore the file even
-if the experiment fails, then repeat the same seed and filter. Verify `git diff HEAD -- src/shared`
-is empty before the next experiment.
+The original runs used revision `15aa04c20` and CsCheck 5.0.1. To replay the four mutations
+from this branch's history, start at `e7693426f`. It has identical analyzer and test sources,
+including the `allowLaterAssignment` parameter removed by the later captured provider fix.
+
+Start from a clean analyzer directory. Apply one edit below and rerun the category with the
+build enabled. Check the failing assertion, project and printed source. Replay the selected case
+with the edit in place, restore the file even if the experiment fails, then repeat the same seed
+and filter. Verify `git diff HEAD -- src/shared` is empty before the next experiment.
 
 | Temporary edit | Failed cases out of 63 | Selected failure |
 | --- | ---: | --- |
 | In `TimerProviderAnalysis.Resolve`, remove the implicit conversion check for an `IObjectCreationOperation` operand. | 2 | The unsealed timestamp-only provider lost both EDFI1001 warnings for `targetClock = new()`. Explicit construction still warned. Two of four diagnostics remained. |
 | In `TimingAnalyzer.IsInfinite`, set `allowLaterAssignment` to `false`. | 8 | An extra EDFI1002 on `Task.Delay(late, token)` raised the count from eight to nine. The sole assignment sets `late` to infinity after the declaration of `Wait` and before its call. |
-| Replace only `CancellationSourceAnalysis.cs` with its version from `573afcb17^`. | 2 | The clock-free case lost its only EDFI1001. The first iteration assigns `retained ??= new()` and the second reaches `retained?.CancelAfter(TimeSpan.FromMilliseconds(26))`. |
+| Replace only `CancellationSourceAnalysis.cs` with its version from `9bd02f4f6`, identical to the original replay file from `573afcb17^`. | 2 | The clock-free case lost its only EDFI1001. The first iteration assigns `retained ??= new()` and the second reaches `retained?.CancelAfter(TimeSpan.FromMilliseconds(26))`. |
 | In `TimingAnalyzer.GetRule`, return `_isUnitProject ? _realTime : _bypassedClock` in the accessible-clock branch. | 29 | With a clock in scope in the DMS backend unit project, `Task.Delay(32, token)` received EDFI1001 instead of EDFI1002. |
 
 Each command below selected one NUnit case. Each failed with the intended mismatch on its

@@ -148,7 +148,7 @@ Remove the temporary edits even if a check fails. Confirm that `git diff -- src/
   links the caller's token to one injected-clock deadline shared across all candidates. On timeout
   the API returns the relational result and records the timeout separately from caller cancellation.
 
-Three DMS fixtures each suppress EDFI1001 for a single independent timer. Expiry fails the test.
+The following DMS fixtures each suppress EDFI1001 for a single independent timer. Expiry fails the test.
 
 - [Cache coherence](../../dms/backend/EdFi.DataManagementService.Backend.Tests.Common/DocumentCacheOwnerCoherenceScenario.cs)
   interrupts stalled database work. Arrival and release signals determine the reread order.
@@ -156,6 +156,12 @@ Three DMS fixtures each suppress EDFI1001 for a single independent timer. Expiry
   stops a hung PowerShell bridge even with the test clock frozen.
 - [Log redaction](../../dms/frontend/EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit/Infrastructure/EducationOrganizationProjectionLogRedactionTests.cs)
   bounds the entire wait for request completion so unrelated log events cannot extend it.
+
+On Linux, [CDC process-tree tests](../../dms/backend/EdFi.DataManagementService.Backend.Cdc.Tests.Unit/CdcWorkerProcessTreeTests.cs)
+suppress EDFI1001 to bound synchronous reparenting.
+[ReparentingProcessTree](../../dms/backend/EdFi.DataManagementService.Backend.Cdc.Tests.Unit/ReparentingProcessTree.cs)
+uses two more suppressions to bound process and pipe I/O and to poll `/proc` until the kernel
+confirms the grandchild has exited.
 
 Integration tests also use explicit system time for SQL Server Agent polling, Extended Events
 delivery and PostgreSQL statistics flushing. Advancing the API clock cannot drive those systems.
