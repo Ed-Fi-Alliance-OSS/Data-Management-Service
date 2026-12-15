@@ -130,14 +130,55 @@ internal static class CancellationSourceAnalysis
             return value;
         }
 
-        // An earlier conditional reset is a no-op in the same body. A callback declared
-        // before the assignment can run afterward and reset the only non-null source.
+        // A callback declared before the assignment can run afterward.
         var callback = receiver
             .Syntax.Ancestors()
             .FirstOrDefault(node =>
                 node is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax
             );
-        return callback is not null && !callback.Span.Contains(value.Syntax.Span) ? value : null;
+        if (callback is not null && !callback.Span.Contains(value.Syntax.Span))
+        {
+            return value;
+        }
+
+        return ReachesNextIteration(syntax, receiver, value) ? value : null;
+    }
+
+    private static bool ReachesNextIteration(
+        VariableDeclaratorSyntax declaration,
+        IOperation receiver,
+        IOperation value
+    )
+    {
+        // Follow a standalone assignment in the loop body only when the local survives the pass.
+        if (
+            value.Parent?.Parent
+                is not IExpressionStatementOperation
+                {
+                    Syntax: ExpressionStatementSyntax assignment,
+                    Parent: IBlockOperation { Syntax: BlockSyntax body, Parent: ILoopOperation loop },
+                }
+            || receiver.Syntax.FirstAncestorOrSelf<StatementSyntax>() is not { } reset
+            || !body.Span.Contains(reset.Span)
+            || body.Span.Contains(declaration.Span)
+            || loop is IWhileLoopOperation { Condition.ConstantValue: { HasValue: true, Value: false } }
+            || receiver.SemanticModel is not { } model
+        )
+        {
+            return false;
+        }
+
+        // A continue before the assignment or on an unreachable path cannot carry the value.
+        var flow = model.AnalyzeControlFlow(assignment, body.Statements.Last());
+        if (flow is not { Succeeded: true, StartPointIsReachable: true } || !IsReachable(reset))
+        {
+            return false;
+        }
+
+        return flow.EndPointIsReachable || flow.ExitPoints.OfType<ContinueStatementSyntax>().Any(IsReachable);
+
+        bool IsReachable(StatementSyntax statement) =>
+            model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)

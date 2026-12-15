@@ -277,6 +277,111 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_the_source_retained_from_the_previous_iteration(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    CancellationTokenSource? source = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        source?.CancelAfter(1);
+                        source ??= new();
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "source?.CancelAfter(1)"));
+    }
+
+    [Test]
+    public async Task It_follows_a_continue_only_when_it_can_carry_the_assignment_to_the_reset()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start(bool repeat)
+                {
+                    Source? retained = null;
+                    Source? skipped = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        retained?.CancelAfter(TimeSpan.Zero);
+                        skipped?.CancelAfter(TimeSpan.Zero);
+                        retained = new();
+                        if (repeat) continue;
+                        skipped = new();
+                        if (false) continue;
+                        break;
+                    }
+
+                    Source? singlePass = null;
+                    do
+                    {
+                        singlePass?.CancelAfter(1);
+                        singlePass ??= new();
+                        continue;
+                    } while (false);
+                }
+            }
+            """;
+
+        await VerifyAsync(Code, ("EDFI1001", Reset, "retained?.CancelAfter(TimeSpan.Zero)"));
+    }
+
+    [TestCase("")]
+    [TestCase("TimeProvider clock")]
+    public async Task It_skips_loop_resets_without_a_known_finite_system_timer(string parameter)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? once = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        once?.CancelAfter(1);
+                        once ??= new();
+                        break;
+                    }
+                    once?.Dispose();
+
+                    Source? controlled = null;
+                    Source? infinite = null;
+                    Source? unreachable = null;
+                    Source? changed = null;
+                    Source? escaped = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        Source? fresh = null;
+                        fresh?.CancelAfter(2);
+                        fresh ??= new();
+                        controlled?.CancelAfter(3);
+                        controlled ??= new(Timeout.InfiniteTimeSpan, new FakeTimeProvider());
+                        infinite?.CancelAfter(Timeout.Infinite);
+                        infinite ??= new();
+                        if (false) unreachable?.CancelAfter(4);
+                        unreachable ??= new();
+                        changed?.CancelAfter(5);
+                        changed ??= new();
+                        escaped?.CancelAfter(6);
+                        escaped ??= new();
+                    }
+                    changed = new();
+                    ref var alias = ref escaped;
+                }
+            }
+            """;
+
+        await VerifyAsync(code);
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_checks_the_result_of_a_single_assignment_at_the_reset(string parameter, string id)
     {
         var code = $$"""
