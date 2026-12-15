@@ -3845,9 +3845,10 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             INSERT INTO [sample].[ContactExtensionAddress] (
                 [BaseCollectionItemId],
                 [Contact_DocumentId],
-                [Complex]
+                [Complex],
+                [OnBusRoute]
             )
-            VALUES (@baseCollectionItemId, @contactDocumentId, @complex);
+            VALUES (@baseCollectionItemId, @contactDocumentId, @complex, 0);
             """,
             new SqlParameter("@baseCollectionItemId", baseCollectionItemId),
             new SqlParameter("@contactDocumentId", contactDocumentId),
@@ -4038,12 +4039,14 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             INSERT INTO [sample].[StudentEducationOrganizationAssociationExtensionAddress] (
                 [BaseCollectionItemId],
                 [StudentEducationOrganizationAssociation_DocumentId],
-                [Complex]
+                [Complex],
+                [OnBusRoute]
             )
             VALUES (
                 @baseCollectionItemId,
                 @studentEducationOrganizationAssociationDocumentId,
-                @complex
+                @complex,
+                0
             );
             """,
             new SqlParameter("@baseCollectionItemId", baseCollectionItemId),

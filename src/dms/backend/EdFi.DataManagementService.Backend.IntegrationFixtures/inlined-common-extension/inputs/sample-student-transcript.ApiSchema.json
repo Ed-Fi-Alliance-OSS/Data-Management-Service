@@ -1,0 +1,828 @@
+{
+  "apiSchemaVersion": "1.0.0",
+  "projectSchema": {
+    "abstractResources": {},
+    "caseInsensitiveEndpointNameMapping": {
+      "institutioncontroldescriptors": "institutionControlDescriptors",
+      "institutionleveldescriptors": "institutionLevelDescriptors",
+      "postsecondaryorganizations": "postSecondaryOrganizations",
+      "specialeducationgraduationstatusdescriptors": "specialEducationGraduationStatusDescriptors",
+      "submissioncertificationdescriptors": "submissionCertificationDescriptors"
+    },
+    "compatibleDsRange": "5.2.0",
+    "description": "SampleStudentTranscript extension from the Ed-Fi \"How To: Extend the Ed-Fi API - Student Transcript Example\" guide, built with MetaEd 4.9.0 against Data Standard 5.2",
+    "domains": [],
+    "educationOrganizationHierarchy": {},
+    "educationOrganizationTypes": [],
+    "isExtensionProject": true,
+    "projectEndpointName": "sample-student-transcript",
+    "projectName": "SampleStudentTranscript",
+    "projectVersion": "1.0.0",
+    "resourceNameMapping": {
+      "InstitutionControlDescriptor": "institutionControlDescriptors",
+      "InstitutionLevelDescriptor": "institutionLevelDescriptors",
+      "PostSecondaryOrganization": "postSecondaryOrganizations",
+      "SpecialEducationGraduationStatusDescriptor": "specialEducationGraduationStatusDescriptors",
+      "SubmissionCertificationDescriptor": "submissionCertificationDescriptors"
+    },
+    "resourceSchemas": {
+      "institutionControlDescriptors": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [],
+        "commonExtensionOverrides": [],
+        "dateJsonPaths": [],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {},
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [],
+        "isDescriptor": true,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "An Ed-Fi Descriptor",
+          "properties": {
+            "codeValue": {
+              "description": "The descriptor code value",
+              "maxLength": 50,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "description": {
+              "description": "The descriptor description",
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "effectiveBeginDate": {
+              "description": "The descriptor effective begin date",
+              "format": "date",
+              "type": "string"
+            },
+            "effectiveEndDate": {
+              "description": "The descriptor effective end date",
+              "format": "date",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "The descriptor namespace as a URI",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "shortDescription": {
+              "description": "The descriptor short description",
+              "maxLength": 75,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "namespace",
+            "codeValue",
+            "shortDescription"
+          ],
+          "title": "EdFi.Descriptor",
+          "type": "object"
+        },
+        "numericJsonPaths": [],
+        "queryFieldMapping": {
+          "codeValue": [
+            {
+              "path": "$.codeValue",
+              "type": "string"
+            }
+          ],
+          "description": [
+            {
+              "path": "$.description",
+              "type": "string"
+            }
+          ],
+          "effectiveBeginDate": [
+            {
+              "path": "$.effectiveBeginDate",
+              "type": "date"
+            }
+          ],
+          "effectiveEndDate": [
+            {
+              "path": "$.effectiveEndDate",
+              "type": "date"
+            }
+          ],
+          "id": [
+            {
+              "path": "$.id",
+              "type": "string"
+            }
+          ],
+          "namespace": [
+            {
+              "path": "$.namespace",
+              "type": "string"
+            }
+          ],
+          "shortDescription": [
+            {
+              "path": "$.shortDescription",
+              "type": "string"
+            }
+          ]
+        },
+        "resourceName": "InstitutionControlDescriptor",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [
+            "$.namespace"
+          ],
+          "Staff": [],
+          "Student": []
+        }
+      },
+      "institutionLevelDescriptors": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [],
+        "commonExtensionOverrides": [],
+        "dateJsonPaths": [],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {},
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [],
+        "isDescriptor": true,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "An Ed-Fi Descriptor",
+          "properties": {
+            "codeValue": {
+              "description": "The descriptor code value",
+              "maxLength": 50,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "description": {
+              "description": "The descriptor description",
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "effectiveBeginDate": {
+              "description": "The descriptor effective begin date",
+              "format": "date",
+              "type": "string"
+            },
+            "effectiveEndDate": {
+              "description": "The descriptor effective end date",
+              "format": "date",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "The descriptor namespace as a URI",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "shortDescription": {
+              "description": "The descriptor short description",
+              "maxLength": 75,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "namespace",
+            "codeValue",
+            "shortDescription"
+          ],
+          "title": "EdFi.Descriptor",
+          "type": "object"
+        },
+        "numericJsonPaths": [],
+        "queryFieldMapping": {
+          "codeValue": [
+            {
+              "path": "$.codeValue",
+              "type": "string"
+            }
+          ],
+          "description": [
+            {
+              "path": "$.description",
+              "type": "string"
+            }
+          ],
+          "effectiveBeginDate": [
+            {
+              "path": "$.effectiveBeginDate",
+              "type": "date"
+            }
+          ],
+          "effectiveEndDate": [
+            {
+              "path": "$.effectiveEndDate",
+              "type": "date"
+            }
+          ],
+          "id": [
+            {
+              "path": "$.id",
+              "type": "string"
+            }
+          ],
+          "namespace": [
+            {
+              "path": "$.namespace",
+              "type": "string"
+            }
+          ],
+          "shortDescription": [
+            {
+              "path": "$.shortDescription",
+              "type": "string"
+            }
+          ]
+        },
+        "resourceName": "InstitutionLevelDescriptor",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [
+            "$.namespace"
+          ],
+          "Staff": [],
+          "Student": []
+        }
+      },
+      "postSecondaryOrganizations": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [
+          "$.acceptanceIndicator"
+        ],
+        "commonExtensionOverrides": [],
+        "dateJsonPaths": [],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {
+          "AcceptanceIndicator": {
+            "isPartOfIdentity": false,
+            "isReference": false,
+            "isRequired": true,
+            "path": "$.acceptanceIndicator",
+            "type": "boolean"
+          },
+          "InstitutionControlDescriptor": {
+            "isDescriptor": true,
+            "isPartOfIdentity": false,
+            "isReference": true,
+            "isRequired": true,
+            "path": "$.institutionControlDescriptor",
+            "projectName": "SampleStudentTranscript",
+            "resourceName": "InstitutionControlDescriptor",
+            "type": "string"
+          },
+          "InstitutionLevelDescriptor": {
+            "isDescriptor": true,
+            "isPartOfIdentity": false,
+            "isReference": true,
+            "isRequired": true,
+            "path": "$.institutionLevelDescriptor",
+            "projectName": "SampleStudentTranscript",
+            "resourceName": "InstitutionLevelDescriptor",
+            "type": "string"
+          },
+          "NameOfInstitution": {
+            "isPartOfIdentity": true,
+            "isReference": false,
+            "isRequired": true,
+            "path": "$.nameOfInstitution",
+            "type": "string"
+          }
+        },
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [
+          "$.nameOfInstitution"
+        ],
+        "isDescriptor": false,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "PostSecondaryOrganization",
+          "properties": {
+            "acceptanceIndicator": {
+              "description": "An indication of acceptance.",
+              "type": "boolean"
+            },
+            "institutionControlDescriptor": {
+              "description": "The type of control of the institution (i.e., public or private).",
+              "maxLength": 306,
+              "type": "string"
+            },
+            "institutionLevelDescriptor": {
+              "description": "The level of the institution.",
+              "maxLength": 306,
+              "type": "string"
+            },
+            "nameOfInstitution": {
+              "description": "The name of the institution.",
+              "maxLength": 75,
+              "pattern": "^(?!\\s)(.*\\S)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "nameOfInstitution",
+            "institutionLevelDescriptor",
+            "institutionControlDescriptor",
+            "acceptanceIndicator"
+          ],
+          "title": "SampleStudentTranscript.PostSecondaryOrganization",
+          "type": "object"
+        },
+        "numericJsonPaths": [],
+        "queryFieldMapping": {
+          "acceptanceIndicator": [
+            {
+              "path": "$.acceptanceIndicator",
+              "type": "boolean"
+            }
+          ],
+          "id": [
+            {
+              "path": "$.id",
+              "type": "string"
+            }
+          ],
+          "institutionControlDescriptor": [
+            {
+              "path": "$.institutionControlDescriptor",
+              "type": "string"
+            }
+          ],
+          "institutionLevelDescriptor": [
+            {
+              "path": "$.institutionLevelDescriptor",
+              "type": "string"
+            }
+          ],
+          "nameOfInstitution": [
+            {
+              "path": "$.nameOfInstitution",
+              "type": "string"
+            }
+          ]
+        },
+        "resourceName": "PostSecondaryOrganization",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [],
+          "Staff": [],
+          "Student": []
+        }
+      },
+      "specialEducationGraduationStatusDescriptors": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [],
+        "commonExtensionOverrides": [],
+        "dateJsonPaths": [],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {},
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [],
+        "isDescriptor": true,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "An Ed-Fi Descriptor",
+          "properties": {
+            "codeValue": {
+              "description": "The descriptor code value",
+              "maxLength": 50,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "description": {
+              "description": "The descriptor description",
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "effectiveBeginDate": {
+              "description": "The descriptor effective begin date",
+              "format": "date",
+              "type": "string"
+            },
+            "effectiveEndDate": {
+              "description": "The descriptor effective end date",
+              "format": "date",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "The descriptor namespace as a URI",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "shortDescription": {
+              "description": "The descriptor short description",
+              "maxLength": 75,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "namespace",
+            "codeValue",
+            "shortDescription"
+          ],
+          "title": "EdFi.Descriptor",
+          "type": "object"
+        },
+        "numericJsonPaths": [],
+        "queryFieldMapping": {
+          "codeValue": [
+            {
+              "path": "$.codeValue",
+              "type": "string"
+            }
+          ],
+          "description": [
+            {
+              "path": "$.description",
+              "type": "string"
+            }
+          ],
+          "effectiveBeginDate": [
+            {
+              "path": "$.effectiveBeginDate",
+              "type": "date"
+            }
+          ],
+          "effectiveEndDate": [
+            {
+              "path": "$.effectiveEndDate",
+              "type": "date"
+            }
+          ],
+          "id": [
+            {
+              "path": "$.id",
+              "type": "string"
+            }
+          ],
+          "namespace": [
+            {
+              "path": "$.namespace",
+              "type": "string"
+            }
+          ],
+          "shortDescription": [
+            {
+              "path": "$.shortDescription",
+              "type": "string"
+            }
+          ]
+        },
+        "resourceName": "SpecialEducationGraduationStatusDescriptor",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [
+            "$.namespace"
+          ],
+          "Staff": [],
+          "Student": []
+        }
+      },
+      "studentAcademicRecords": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [],
+        "commonExtensionOverrides": [
+          {
+            "insertionLocations": [
+              "$.properties.classRanking"
+            ],
+            "projectEndpointName": "sample-student-transcript",
+            "schemaFragment": {
+              "additionalProperties": false,
+              "description": "Extension properties",
+              "properties": {
+                "samplestudenttranscript": {
+                  "additionalProperties": false,
+                  "description": "samplestudenttranscript extension properties",
+                  "properties": {
+                    "specialEducationGraduationStatusDescriptor": {
+                      "description": "The graduation status for special education.",
+                      "maxLength": 306,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "specialEducationGraduationStatusDescriptor"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "dateJsonPaths": [
+          "$.classRanking.classRankingDate"
+        ],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {
+          "ClassRanking.SpecialEducationGraduationStatusDescriptor": {
+            "isDescriptor": true,
+            "isPartOfIdentity": false,
+            "isReference": true,
+            "isRequired": true,
+            "path": "$.classRanking._ext.samplestudenttranscript.specialEducationGraduationStatusDescriptor",
+            "projectName": "SampleStudentTranscript",
+            "resourceName": "SpecialEducationGraduationStatusDescriptor",
+            "type": "string"
+          },
+          "PostSecondaryOrganization": {
+            "isDescriptor": false,
+            "isPartOfIdentity": false,
+            "isReference": true,
+            "isRequired": false,
+            "projectName": "SampleStudentTranscript",
+            "referenceJsonPaths": [
+              {
+                "identityJsonPath": "$.nameOfInstitution",
+                "referenceJsonPath": "$._ext.samplestudenttranscript.postSecondaryOrganizationReference.nameOfInstitution",
+                "type": "string"
+              }
+            ],
+            "resourceName": "PostSecondaryOrganization"
+          },
+          "SubmissionCertificationDescriptor": {
+            "isDescriptor": true,
+            "isPartOfIdentity": false,
+            "isReference": true,
+            "isRequired": false,
+            "path": "$._ext.samplestudenttranscript.submissionCertificationDescriptor",
+            "projectName": "SampleStudentTranscript",
+            "resourceName": "SubmissionCertificationDescriptor",
+            "type": "string"
+          }
+        },
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [],
+        "isDescriptor": false,
+        "isResourceExtension": true,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "_ext": {
+              "additionalProperties": true,
+              "description": "optional extension collection",
+              "properties": {
+                "samplestudenttranscript": {
+                  "additionalProperties": true,
+                  "description": "samplestudenttranscript extension properties collection",
+                  "properties": {
+                    "postSecondaryOrganizationReference": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "nameOfInstitution": {
+                          "description": "The name of the institution.",
+                          "maxLength": 75,
+                          "pattern": "^(?!\\s)(.*\\S)$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "nameOfInstitution"
+                      ],
+                      "type": "object"
+                    },
+                    "submissionCertificationDescriptor": {
+                      "description": "The type of submission certification.",
+                      "maxLength": 306,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "classRanking": {
+              "additionalProperties": false,
+              "properties": {
+                "_ext": {
+                  "additionalProperties": false,
+                  "description": "Extension properties",
+                  "properties": {
+                    "samplestudenttranscript": {
+                      "additionalProperties": false,
+                      "description": "samplestudenttranscript extension properties",
+                      "properties": {
+                        "specialEducationGraduationStatusDescriptor": {
+                          "description": "The graduation status for special education.",
+                          "maxLength": 306,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "specialEducationGraduationStatusDescriptor"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "title": "SampleStudentTranscript.StudentAcademicRecord",
+          "type": "object"
+        },
+        "numericJsonPaths": [
+          "$.classRanking.classRank",
+          "$.classRanking.percentageRanking",
+          "$.classRanking.totalNumberInClass"
+        ],
+        "relational": {
+          "rootTableNameOverride": "StudentAcademicRecordExtension"
+        },
+        "resourceName": "StudentAcademicRecord",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [],
+          "Staff": [],
+          "Student": []
+        }
+      },
+      "submissionCertificationDescriptors": {
+        "allowIdentityUpdates": false,
+        "arrayUniquenessConstraints": [],
+        "authorizationPathways": [],
+        "booleanJsonPaths": [],
+        "commonExtensionOverrides": [],
+        "dateJsonPaths": [],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "documentPathsMapping": {},
+        "domains": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": [],
+        "isDescriptor": true,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "jsonSchemaForInsert": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "description": "An Ed-Fi Descriptor",
+          "properties": {
+            "codeValue": {
+              "description": "The descriptor code value",
+              "maxLength": 50,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "description": {
+              "description": "The descriptor description",
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "effectiveBeginDate": {
+              "description": "The descriptor effective begin date",
+              "format": "date",
+              "type": "string"
+            },
+            "effectiveEndDate": {
+              "description": "The descriptor effective end date",
+              "format": "date",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "The descriptor namespace as a URI",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            },
+            "shortDescription": {
+              "description": "The descriptor short description",
+              "maxLength": 75,
+              "minLength": 1,
+              "pattern": "^(?!\\s).*(?<!\\s)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "namespace",
+            "codeValue",
+            "shortDescription"
+          ],
+          "title": "EdFi.Descriptor",
+          "type": "object"
+        },
+        "numericJsonPaths": [],
+        "queryFieldMapping": {
+          "codeValue": [
+            {
+              "path": "$.codeValue",
+              "type": "string"
+            }
+          ],
+          "description": [
+            {
+              "path": "$.description",
+              "type": "string"
+            }
+          ],
+          "effectiveBeginDate": [
+            {
+              "path": "$.effectiveBeginDate",
+              "type": "date"
+            }
+          ],
+          "effectiveEndDate": [
+            {
+              "path": "$.effectiveEndDate",
+              "type": "date"
+            }
+          ],
+          "id": [
+            {
+              "path": "$.id",
+              "type": "string"
+            }
+          ],
+          "namespace": [
+            {
+              "path": "$.namespace",
+              "type": "string"
+            }
+          ],
+          "shortDescription": [
+            {
+              "path": "$.shortDescription",
+              "type": "string"
+            }
+          ]
+        },
+        "resourceName": "SubmissionCertificationDescriptor",
+        "securableElements": {
+          "Contact": [],
+          "EducationOrganization": [],
+          "Namespace": [
+            "$.namespace"
+          ],
+          "Staff": [],
+          "Student": []
+        }
+      }
+    }
+  }
+}

@@ -2132,7 +2132,7 @@ CREATE TABLE IF NOT EXISTS "sample"."ContactExtensionAddress"
     "BaseCollectionItemId" bigint NOT NULL,
     "Contact_DocumentId" bigint NOT NULL,
     "Complex" varchar(255) NULL,
-    "OnBusRoute" boolean NULL,
+    "OnBusRoute" boolean NOT NULL,
     CONSTRAINT "PK_ContactExtensionAddress" PRIMARY KEY ("BaseCollectionItemId"),
     CONSTRAINT "UX_ContactExtensionAddress_BaseCollectionItemId_Cont_3f60679c7b" UNIQUE ("BaseCollectionItemId", "Contact_DocumentId")
 );
@@ -7436,7 +7436,7 @@ CREATE TABLE IF NOT EXISTS "sample"."StudentEducationOrganizationAssociationExte
     "BaseCollectionItemId" bigint NOT NULL,
     "StudentEducationOrganizationAssociation_DocumentId" bigint NOT NULL,
     "Complex" varchar(255) NULL,
-    "OnBusRoute" boolean NULL,
+    "OnBusRoute" boolean NOT NULL,
     CONSTRAINT "PK_StudentEducationOrganizationAssociationExtensionAddress" PRIMARY KEY ("BaseCollectionItemId"),
     CONSTRAINT "UX_StudentEducationOrganizationAssociationExtensionA_27f1b8e591" UNIQUE ("BaseCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId")
 );
