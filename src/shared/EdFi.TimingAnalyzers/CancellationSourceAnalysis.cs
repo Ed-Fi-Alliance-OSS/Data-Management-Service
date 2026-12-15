@@ -150,14 +150,31 @@ internal static class CancellationSourceAnalysis
         IOperation value
     )
     {
-        // Follow a standalone assignment in the loop body only when the local survives the pass.
+        if (value.Parent?.Parent is not IExpressionStatementOperation assignment)
+        {
+            return false;
+        }
+
+        // A sole assignment guarded by "if (source is null)" carries the same value as ??=.
+        var statement = EnclosingStatement(assignment);
         if (
-            value.Parent?.Parent
-                is not IExpressionStatementOperation
-                {
-                    Syntax: ExpressionStatementSyntax assignment,
-                    Parent: IBlockOperation { Syntax: BlockSyntax body, Parent: ILoopOperation loop },
-                }
+            statement.Parent
+                is IConditionalOperation { WhenFalse: null, Condition: IIsPatternOperation test } guard
+            && test.Pattern
+                is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } }
+            && test.Value is ILocalReferenceOperation tested
+            && receiver is ILocalReferenceOperation source
+            && SymbolEqualityComparer.Default.Equals(tested.Local, source.Local)
+        )
+        {
+            statement = EnclosingStatement(guard);
+        }
+
+        // Analyze a range of sibling statements in the loop body only when the local survives the pass.
+        if (
+            statement.Syntax is not StatementSyntax start
+            || statement.Parent
+                is not IBlockOperation { Syntax: BlockSyntax body, Parent: ILoopOperation loop }
             || receiver.Syntax.FirstAncestorOrSelf<StatementSyntax>() is not { } reset
             || !body.Span.Contains(reset.Span)
             || body.Span.Contains(declaration.Span)
@@ -169,7 +186,7 @@ internal static class CancellationSourceAnalysis
         }
 
         // A continue before the assignment or on an unreachable path cannot carry the value.
-        var flow = model.AnalyzeControlFlow(assignment, body.Statements.Last());
+        var flow = model.AnalyzeControlFlow(start, body.Statements.Last());
         if (flow is not { Succeeded: true, StartPointIsReachable: true } || !IsReachable(reset))
         {
             return false;
@@ -179,6 +196,15 @@ internal static class CancellationSourceAnalysis
 
         bool IsReachable(StatementSyntax statement) =>
             model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };
+
+        static IOperation EnclosingStatement(IOperation statement)
+        {
+            while (statement.Parent is IBlockOperation { Operations.Length: 1 } block)
+            {
+                statement = block;
+            }
+            return statement;
+        }
     }
 
     private static bool EscapesByReference(ILocalReferenceOperation use)

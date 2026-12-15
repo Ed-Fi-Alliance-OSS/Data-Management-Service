@@ -162,40 +162,69 @@ public class Given_CancellationSource_properties
         {
             var source = Start(hasClock);
             string finite = $"CancelAfter({duration.Argument()})";
+            string alternate = $"CancelAfter({duration.OtherOverload().Argument()})";
             string infinite = $"CancelAfter({duration.OtherOverload().Argument(infinite: true)})";
             source.Append(
                 """
 
-                        Source? retained = null, fake = null, disabled = null;
+                        Source? retained = null, guarded = null, inline = null, nested = null;
+                        Source? fake = null, disabled = null, changed = null, escaped = null;
                         for (int i = 0; i < 2; i++)
                         {
                             Source? fresh = null;
                 """
             );
-            source.Append("\n            ");
-            var reset = source.Append($"retained?.{finite}");
+            var reset = Statement(source, $"retained?.{finite}", "    ");
+            var guarded = Statement(source, $"guarded?.{finite}", "    ");
+            var inline = Statement(source, $"inline?.{alternate}", "    ");
+            var nested = Statement(source, $"nested?.{alternate}", "    ");
             source.Append(
                 $$"""
-                ;
+
                             retained ??= new();
+                            if (guarded is null) { guarded = new(); }
+                            if (inline is null) inline = new();
+                            { { nested ??= new(); } }
                             fresh?.{{finite}};
-                            fresh ??= new();
+                            if (fresh is null) fresh = new();
                             fake?.{{finite}};
-                            fake ??= new(TimeSpan.FromSeconds(1), new FakeTimeProvider());
+                            if (fake is null) { fake = new(TimeSpan.FromSeconds(1), new FakeTimeProvider()); }
                             disabled?.{{infinite}};
-                            disabled ??= new();
+                            if (disabled is null) disabled = new();
+                            changed?.{{alternate}};
+                            if (changed is null) changed = new();
+                            escaped?.{{alternate}};
+                            if (escaped is null) escaped = new();
                         }
-                        Source? once = null;
+                        changed = new();
+                        ref var alias = ref escaped;
+                        Source? resumed = null, once = null;
                         for (int i = 0; i < 2; i++)
                         {
+                """
+            );
+            var resumed = Statement(source, $"resumed?.{finite}", "    ");
+            source.Append(
+                $$"""
+
+                            if (resumed is null) { resumed = new(); }
+                            if (choose) continue;
                             once?.{{finite}};
-                            once ??= new();
+                            if (once is null) { once = new(); }
                             break;
                         }
                 """
             );
 
-            return VerifyAsync(source, (hasClock ? "EDFI1002" : "EDFI1001", Reset, reset));
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(
+                source,
+                (id, Reset, reset),
+                (id, Reset, guarded),
+                (id, Reset, inline),
+                (id, Reset, nested),
+                (id, Reset, resumed)
+            );
         });
 
     [Test]

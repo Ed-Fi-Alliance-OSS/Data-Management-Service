@@ -28,6 +28,11 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 The five suites contribute 60 cases and 1,500 samples. The category includes the harness for a total
 of **63 cases and 1,550 samples**. One sample can exercise multiple operations and projects.
 
+The two-pass `CancelAfter` property checks the same reset with `source ??= new()`, a braced or
+unbraced `if (source is null)` assignment, and nested blocks. It also checks that a reachable
+`continue` can carry the source into the next pass, while an unconditional `break` prevents it.
+Each sample exercises both reset overloads and verifies the exact warning spans.
+
 Each evaluation and shrink attempt builds fresh source. The tests derive expectations from the
 scenario and record each operation's exact span as [TimingSource](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingSource.cs)
 appends it. The harness rejects compiler errors and analyzer crashes and checks the diagnostic count,

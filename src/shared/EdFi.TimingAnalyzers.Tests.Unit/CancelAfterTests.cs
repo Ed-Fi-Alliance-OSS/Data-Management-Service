@@ -285,16 +285,55 @@ public class Given_a_cancellation_timer_reset
                 void Start({{parameter}})
                 {
                     CancellationTokenSource? source = null;
+                    Source? guarded = null, inline = null, nested = null;
                     for (int i = 0; i < 2; i++)
                     {
                         source?.CancelAfter(1);
                         source ??= new();
+                        guarded?.CancelAfter(1);
+                        if (guarded is null) { guarded = new(); }
+                        inline?.CancelAfter(1);
+                        if (inline is null) inline = new();
+                        nested?.CancelAfter(1);
+                        { nested ??= new(); }
                     }
                 }
             }
             """;
 
-        await VerifyAsync(code, (id, Reset, "source?.CancelAfter(1)"));
+        await VerifyAsync(
+            code,
+            (id, Reset, "source?.CancelAfter(1)"),
+            (id, Reset, "guarded?.CancelAfter(1)"),
+            (id, Reset, "inline?.CancelAfter(1)"),
+            (id, Reset, "nested?.CancelAfter(1)")
+        );
+    }
+
+    [Test]
+    public async Task It_skips_loop_assignments_that_cannot_initialize_the_source()
+    {
+        const string Code = """
+            class Worker
+            {
+                void Start()
+                {
+                    Source? inverted = null, unrelated = null, deferred = null;
+                    using var other = new Source();
+                    for (int i = 0; i < 2; i++)
+                    {
+                        inverted?.CancelAfter(1);
+                        if (inverted is not null) inverted = new();
+                        unrelated?.CancelAfter(1);
+                        if (other is null) unrelated = new();
+                        deferred?.CancelAfter(1);
+                        void Initialize() { if (deferred is null) deferred = new(); }
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(Code);
     }
 
     [Test]
