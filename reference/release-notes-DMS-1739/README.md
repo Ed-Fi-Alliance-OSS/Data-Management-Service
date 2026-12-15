@@ -12,6 +12,7 @@ the work.
 | [upgrade/qualification-order.md](upgrade/qualification-order.md) | Draft order for freezing the runbook, building and qualifying the package, and linking the tested procedure |
 | [upgrade/catalog-checks/](upgrade/catalog-checks/) | A test of the runbook's catalog checks on disposable databases |
 | [performance/postgresql-tuning-coverage.md](performance/postgresql-tuning-coverage.md) | PostgreSQL tuning that shipped by 8.1, the engines it affects, the settings that apply at `v8.1.0`, and what the 8.1 documents covered |
+| [performance/postgresql-tuning-changelog-trace.md](performance/postgresql-tuning-changelog-trace.md) | The source of each statement in the 8.1.1 changelog's PostgreSQL section (step 3.2) |
 
 Files under `client-compatibility/kit/` are copies of a Jira attachment and must not be edited. Results are
 added as separate files.
