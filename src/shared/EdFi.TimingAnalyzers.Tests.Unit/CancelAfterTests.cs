@@ -310,6 +310,35 @@ public class Given_a_cancellation_timer_reset
         );
     }
 
+    [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_a_retained_source_read_after_its_guarded_assignment(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? source = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        source?.CancelAfter(1);
+                        if (source is null)
+                        {
+                            source = new();
+                            _ = source.Token;
+                        }
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "source?.CancelAfter(1)"));
+    }
+
     [Test]
     public async Task It_skips_loop_assignments_that_cannot_initialize_the_source()
     {
@@ -318,7 +347,7 @@ public class Given_a_cancellation_timer_reset
             {
                 void Start()
                 {
-                    Source? inverted = null, unrelated = null, deferred = null;
+                    Source? inverted = null, unrelated = null, deferred = null, guarded = null;
                     using var other = new Source();
                     for (int i = 0; i < 2; i++)
                     {
@@ -328,6 +357,11 @@ public class Given_a_cancellation_timer_reset
                         if (other is null) unrelated = new();
                         deferred?.CancelAfter(1);
                         void Initialize() { if (deferred is null) deferred = new(); }
+                        if (guarded is null)
+                        {
+                            guarded?.CancelAfter(1);
+                            guarded = new();
+                        }
                     }
                 }
             }

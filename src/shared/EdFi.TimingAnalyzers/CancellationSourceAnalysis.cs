@@ -150,13 +150,37 @@ internal static class CancellationSourceAnalysis
         IOperation value
     )
     {
-        if (value.Parent?.Parent is not IExpressionStatementOperation assignment)
+        if (
+            value.Parent?.Parent is not IExpressionStatementOperation assignment
+            || receiver.SemanticModel is not { } model
+        )
         {
             return false;
         }
 
-        // A sole assignment guarded by "if (source is null)" carries the same value as ??=.
         var statement = EnclosingStatement(assignment);
+        if (
+            statement.Parent is IBlockOperation
+            {
+                Parent: IConditionalOperation,
+                Syntax: BlockSyntax arm
+            } block
+        )
+        {
+            // The guard's false path can fall through even when the assignment always exits the loop.
+            // A reset inside the null guard cannot see a source retained from the previous pass.
+            if (
+                arm.Span.Contains(receiver.Syntax.Span)
+                || statement.Syntax is not StatementSyntax write
+                || !CanReachEndOrContinue(write, arm)
+            )
+            {
+                return false;
+            }
+            statement = block;
+        }
+
+        // A sole assignment guarded by "if (source is null)" carries the same value as ??=.
         if (
             statement.Parent
                 is IConditionalOperation { WhenFalse: null, Condition: IIsPatternOperation test } guard
@@ -179,20 +203,24 @@ internal static class CancellationSourceAnalysis
             || !body.Span.Contains(reset.Span)
             || body.Span.Contains(declaration.Span)
             || loop is IWhileLoopOperation { Condition.ConstantValue: { HasValue: true, Value: false } }
-            || receiver.SemanticModel is not { } model
         )
         {
             return false;
         }
 
-        // A continue before the assignment or on an unreachable path cannot carry the value.
-        var flow = model.AnalyzeControlFlow(start, body.Statements.Last());
-        if (flow is not { Succeeded: true, StartPointIsReachable: true } || !IsReachable(reset))
-        {
-            return false;
-        }
+        return IsReachable(reset) && CanReachEndOrContinue(start, body);
 
-        return flow.EndPointIsReachable || flow.ExitPoints.OfType<ContinueStatementSyntax>().Any(IsReachable);
+        bool CanReachEndOrContinue(StatementSyntax first, BlockSyntax scope)
+        {
+            var flow = model.AnalyzeControlFlow(first, scope.Statements.Last());
+            // The outer range includes the entire guard, including any continue before the write.
+            return flow is { Succeeded: true, StartPointIsReachable: true }
+                && (
+                    flow.EndPointIsReachable
+                    || flow.ExitPoints.OfType<ContinueStatementSyntax>()
+                        .Any(exit => exit.SpanStart >= value.Syntax.Span.End && IsReachable(exit))
+                );
+        }
 
         bool IsReachable(StatementSyntax statement) =>
             model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };

@@ -18,15 +18,15 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
-| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, ambiguous origins and ref escapes |
+| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 20 | 500 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments, ambiguous origins and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 14 | 350 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable system fallbacks |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 24 | 600 | Finite and infinite values across all four APIs, grouped declarations, `for` initializers, writes and assignment on either side of a local function declaration |
 | [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 13 | 325 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 69 cases and 1,725 samples. The category includes the harness for a total
-of **72 cases and 1,775 samples**. One sample can exercise multiple operations and projects.
+The five suites contribute 73 cases and 1,825 samples. The category includes the harness for a total
+of **76 cases and 1,875 samples**. One sample can exercise multiple operations and projects.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -37,6 +37,11 @@ The two-pass `CancelAfter` property checks the same reset with `source ??= new()
 unbraced `if (source is null)` assignment, and nested blocks. It also checks that a reachable
 `continue` can carry the source into the next pass, while an unconditional `break` prevents it.
 Each sample exercises both reset overloads and verifies the exact warning spans.
+
+Two more properties check multi-statement null guards. Adding harmless reads before or after
+the sole assignment preserves the warning. A `break` or `return` that always exits after the
+assignment prevents a second pass. When the loop ends with `break`, moving a conditional
+`continue` from before the assignment to after it makes the reset reachable with a live source.
 
 The captured provider property moves a single assignment across a local function declaration.
 Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
@@ -156,6 +161,23 @@ CsCheck_Seed=apTxl7TjlnF2 dotnet test "$tests" -c Release --no-restore \
 All eight property cases failed when the analyzer trusted the initializer unconditionally or
 checked only the body. Removing the condition, body or incrementor check individually also
 failed all eight cases.
+
+## Guarded `CancelAfter` on a later iteration
+
+With the analyzer from `f323d1fb0`, seed `001zmQr6vJv2` produced only one of two expected
+EDFI1002 warnings. Adding two reads of the loop counter before the assignment hid the second
+warning. Seed `001zoCZdzLA2` reproduced all four missing EDFI1001 warnings for a named 5 ms
+`TimeSpan` reset. Both seeds passed after the fix.
+
+```bash
+CsCheck_Seed=001zmQr6vJv2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_preserves_reset_detection&Name~True'
+CsCheck_Seed=001zoCZdzLA2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_reports_a_guarded_reset&Name~False'
+```
+
+Skipping the control-flow check inside the guard produced three extra warnings for unconditional
+exits. Counting a `continue` before the assignment produced one extra warning.
 
 ## Service builds
 

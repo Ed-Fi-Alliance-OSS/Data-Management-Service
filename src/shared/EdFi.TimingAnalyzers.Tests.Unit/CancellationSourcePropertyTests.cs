@@ -228,6 +228,101 @@ public class Given_CancellationSource_properties
         });
 
     [Test]
+    public Task It_preserves_reset_detection_when_the_null_guard_contains_unrelated_statements(
+        [Values] bool hasClock
+    )
+    {
+        var scenarios =
+            from duration in _durations
+            from targetTyped in Gen.Bool
+            from before in Gen.Int[0, 3]
+            from after in Gen.Int[before == 0 ? 1 : 0, 3]
+            select new
+            {
+                Duration = duration,
+                TargetTyped = targetTyped,
+                Before = before,
+                After = after,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, scenario =>
+        {
+            var source = Start(hasClock);
+            string assignment = scenario.TargetTyped
+                ? "source = new();"
+                : "source = new CancellationTokenSource();";
+            string before = string.Concat(Enumerable.Repeat("_ = i; ", scenario.Before));
+            string after = string.Concat(Enumerable.Repeat(" _ = source.Token;", scenario.After));
+            var original = GuardedReset(source, scenario.Duration, assignment);
+            var expanded = GuardedReset(source, scenario.Duration, before + assignment + after);
+
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(source, (id, Reset, original), (id, Reset, expanded));
+        });
+    }
+
+    [Test]
+    public Task It_reports_a_guarded_reset_only_when_the_assignment_can_reach_the_next_iteration(
+        [Values] bool hasClock
+    ) => TimingAnalyzerTest.CheckPropertyAsync(_durations, duration =>
+        {
+            var source = Start(hasClock);
+            var alternate = duration.OtherOverload();
+            var read = GuardedReset(source, duration, "source = new(); _ = source.Token;");
+            var resumed = GuardedReset(source, alternate, "source = new(); _ = source.Token; continue;");
+            var optionalBreak = GuardedReset(source, duration, "source = new(); if (choose) break;");
+            var stopped = GuardedReset(source, alternate, "source = new(); break;");
+            var readThenStopped = GuardedReset(source, duration, "source = new(); _ = source.Token; break;");
+
+            // With a break after the guard, only a continue after construction can carry the source.
+            var early = GuardedReset(source, alternate, "if (choose) continue; source = new();", "break;");
+            var late = GuardedReset(source, alternate, "source = new(); if (choose) continue;", "break;");
+            var returned = GuardedReset(source, duration, "source = new(); return;");
+
+            string id = hasClock ? "EDFI1002" : "EDFI1001";
+            return VerifyAsync(
+                source,
+                (id, Reset, read),
+                (id, Reset, resumed),
+                (id, Reset, optionalBreak),
+                (null, Reset, stopped),
+                (null, Reset, readThenStopped),
+                (null, Reset, early),
+                (id, Reset, late),
+                (null, Reset, returned)
+            );
+        });
+
+    private static TextSpan GuardedReset(
+        TimingSource source,
+        Duration duration,
+        string guardBody,
+        string loopTail = ""
+    )
+    {
+        source.Append(
+            """
+
+                    {
+                        Source? source = null;
+                        for (int i = 0; i < 2; i++)
+                        {
+            """
+        );
+        var reset = Statement(source, $"source?.CancelAfter({duration.Argument()})", "        ");
+        source.Append(
+            $$"""
+
+                            if (source is null) { {{guardBody}} }
+                            {{loopTail}}
+                        }
+                    }
+            """
+        );
+        return reset;
+    }
+
+    [Test]
     public Task It_checks_construction_but_skips_resets_with_ambiguous_origins([Values] bool hasClock) =>
         TimingAnalyzerTest.CheckPropertyAsync(_scenarios, scenario =>
         {
