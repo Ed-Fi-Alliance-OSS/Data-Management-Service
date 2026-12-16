@@ -20,7 +20,8 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 /// <c>CREATE</c> on <c>dms</c>: the D-16 block grants the login <c>SET</c>-only membership when it may, and the
 /// artifact grants the role <c>CREATE</c> only around the transfer. A login that already holds the membership,
 /// one that creates the role on first use, and one with neither the membership nor the authority to grant it
-/// are each covered; the last is refused at the role block before any replay.
+/// are each covered; the last is refused at the role block before any replay. An artifact that fails while the
+/// temporary grant is in effect leaves nothing behind, and a retry with a good artifact creates the target.
 /// </summary>
 [Category(Category)]
 public class PostgresqlNonSuperuserCreateTests
@@ -170,6 +171,143 @@ public class PostgresqlNonSuperuserCreateTests
         [Test]
         public void It_grants_nothing_to_a_login_that_can_already_SET_ROLE() =>
             _membershipsAfter.Should().Be(_membershipsBefore);
+    }
+
+    /// <summary>
+    /// The pre-granted login's create replays an artifact that fails after the ownership transfer and before the
+    /// revoke. The replay rolls back as one transaction, so staging holds nothing when the restore returns; the
+    /// service then removes staging and creates no target. A retry after the allowlist moved to the good artifact
+    /// creates the target with the expected owner and no <c>CREATE</c> left on <c>dms</c>.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_create_whose_artifact_fails_before_the_revoke
+    {
+        private string? _role;
+        private Lane? _lane;
+        private DmsDataStoreCreateResult _failed = null!;
+        private long? _stagingObjectsAfterFailedRestore;
+        private (bool Exists, uint Oid, bool AllowsConnections) _targetAfterFailure;
+        private long _stagingLeftAfterFailure;
+        private DmsDataStoreCreateResult _retried = null!;
+        private (bool Exists, uint Oid, bool AllowsConnections) _targetAfterRetry;
+        private long _stagingLeftAfterRetry;
+        private string? _functionOwner;
+        private bool? _ownerCanCreate;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _role = await CreateAdministratorAsync("rollback");
+            await ExecuteOnServerAsync(
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_role)} WITH INHERIT FALSE, SET TRUE;"
+            );
+
+            // The orchestrator passes this point once the engine's restore call has returned and before cleanup
+            // drops staging. The switched deployment shares these hooks, so only the failed create's read is kept.
+            LaneHooks hooks = new()
+            {
+                Probe = async (point, operation) =>
+                {
+                    if (
+                        point != DmsProvisioningHookPoint.AfterRestoreStarted
+                        || _stagingObjectsAfterFailedRestore is not null
+                    )
+                    {
+                        return;
+                    }
+
+                    await using NpgsqlConnection staging = await AdminConnection()
+                        .OpenAsync(
+                            DmsOperationId.StagingDatabaseNamePrefix + operation.Value,
+                            "dms1438-test",
+                            default
+                        );
+                    await using NpgsqlCommand command = new(TargetEvidence.ObjectCountQuery, staging);
+                    _stagingObjectsAfterFailedRestore = (long)(await command.ExecuteScalarAsync())!;
+                },
+            };
+            _lane = await Lane.BuildAsync(Lane.FinalizedShapedSql(beforeRevoke: "SELECT 1 / 0;\n"), hooks);
+            _failed = await _lane.WithEngine(EngineAs(_role)).Service.CreateAsync(_lane.Request, default);
+            _targetAfterFailure = await _lane.TargetCatalogAsync();
+            _stagingLeftAfterFailure = await StagingLeftAsync(_lane);
+
+            Lane.Deployment switched = await _lane.SwitchAllowlistAsync(
+                Lane.FinalizedShapedSql(),
+                "1.0.124",
+                EngineAs(_role)
+            );
+            _retried = await switched.Service.CreateAsync(
+                _lane.Request with
+                {
+                    PinnedArtifact = switched.Pin,
+                },
+                default
+            );
+            _targetAfterRetry = await _lane.TargetCatalogAsync();
+            _stagingLeftAfterRetry = await StagingLeftAsync(_lane);
+            if (_targetAfterRetry.Exists)
+            {
+                (_functionOwner, _ownerCanCreate) = await EnqueueOwnerStateAsync(_lane);
+            }
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            if (_lane is not null)
+            {
+                await _lane.DisposeAsync();
+            }
+
+            if (_role is not null)
+            {
+                await DropRoleAsync(_role);
+            }
+        }
+
+        [Test]
+        public void It_reports_the_replay_rejection() =>
+            _failed
+                .Should()
+                .BeOfType<DmsDataStoreCreateResult.Failure>()
+                .Which.Detail.Should()
+                .Match<DmsProvisioningFailure>(detail =>
+                    detail.Code == DmsProvisioningFailureCode.RestoreFailed
+                    && detail.Diagnostic.Operation == PsqlRestoreRunner.RestoreStep
+                    && detail.Diagnostic.ProviderErrorCode == "22012"
+                );
+
+        [Test]
+        public void It_rolled_the_replay_back_before_cleanup() =>
+            _stagingObjectsAfterFailedRestore.Should().Be(0);
+
+        [Test]
+        public void It_leaves_no_target_and_no_staging_database_after_the_failure() =>
+            (_targetAfterFailure.Exists, _stagingLeftAfterFailure).Should().Be((false, 0L));
+
+        [Test]
+        public void It_creates_the_target_on_retry_with_the_good_artifact() =>
+            (_retried, _targetAfterRetry.Exists, _targetAfterRetry.AllowsConnections, _stagingLeftAfterRetry)
+                .Should()
+                .Match<(DmsDataStoreCreateResult, bool, bool, long)>(state =>
+                    state.Item1 is DmsDataStoreCreateResult.Created
+                    && state.Item2
+                    && state.Item3
+                    && state.Item4 == 0
+                );
+
+        [Test]
+        public void It_leaves_the_enqueue_function_owned_by_the_enqueue_owner_after_the_retry() =>
+            _functionOwner.Should().Be(DmsTargetValidator.EnqueueOwnerRoleName);
+
+        [Test]
+        public void It_leaves_the_enqueue_owner_without_CREATE_on_dms_after_the_retry() =>
+            _ownerCanCreate.Should().BeFalse();
     }
 
     /// <summary>
