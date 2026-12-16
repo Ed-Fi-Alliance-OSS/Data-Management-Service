@@ -363,6 +363,7 @@ Describe "DMS pull request change classifier" {
             @{ Path = "src/plugins/EdFi.Api.Plugins.Hosting/EdFi.Api.Plugins.Hosting.csproj" }
             @{ Path = "src/shared/EdFi.TimingAnalyzers/TimingAnalyzer.cs" }
             @{ Path = "src/shared/EdFi.TimingAnalyzers/TimingAnalyzers.targets" }
+            @{ Path = "src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs" }
             @{ Path = "src/Directory.Packages.props" }
             @{ Path = "src/nuget.config" }
             @{ Path = "src/.editorconfig" }

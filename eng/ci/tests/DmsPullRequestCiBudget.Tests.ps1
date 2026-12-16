@@ -11,7 +11,7 @@
 # What is left here is the wiring itself - which trigger types fire, which jobs consume which
 # output, and whether the aggregate gate still reports - and that wiring has no runtime seam: it is
 # declarative YAML evaluated by GitHub, so a mistake shows up as a lane that silently never runs
-# behind a green required check. For the timing analyzer and aggregate gate we also run the steps'
+# behind a green required check. For build staging and the aggregate gate we also run the steps'
 # PowerShell against controlled inputs.
 #
 # No YAML parser is available in this lane, so (following DmsPullRequestMssqlWorkflow.Tests.ps1)
@@ -302,6 +302,7 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
             $step | Should -HaveCount 1
             $body = [regex]::Match($step[0], '(?ms)^        run: \|\n(?<body>.+)').Groups['body'].Value
             $body | Should -Not -BeNullOrEmpty
+            $body = $body.Replace('${{ env.CONFIGURATION }}', 'Release')
             [scriptblock]::Create(($body -replace '(?m)^          ', ''))
         }
     }
@@ -571,16 +572,20 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
             Get-JobBlock 'dms-ci-gate' | Should -Match "\`$result -ne 'success' -and \`$result -ne 'skipped'"
         }
 
-        It "fails when the solution build or the timing analyzer tests fail before staging" {
+        It "fails when <FailedJob> fails" -ForEach @(
+            @{ FailedJob = 'build-dms-solution'; Build = 'failure'; Unit = 'skipped' }
+            @{ FailedJob = 'run-unit-tests'; Build = 'success'; Unit = 'failure' }
+        ) {
+            Get-GateDependency | Should -Contain $FailedJob
             (Get-JobBlock 'dms-ci-gate') -split "`n" | Should -Contain '          NEEDS_JSON: ${{ toJSON(needs) }}'
             $gate = Get-StepScript 'dms-ci-gate' 'Verify all required jobs succeeded'
             $oldNeeds = $env:NEEDS_JSON
             try {
                 $env:NEEDS_JSON = @{
-                    'build-dms-solution' = @{ result = 'failure' }
-                    'run-unit-tests' = @{ result = 'skipped' }
+                    'build-dms-solution' = @{ result = $Build }
+                    'run-unit-tests' = @{ result = $Unit }
                 } | ConvertTo-Json
-                { & $gate } | Should -Throw '*build-dms-solution (failure)*'
+                { & $gate } | Should -Throw "*$FailedJob (failure)*"
             }
             finally { $env:NEEDS_JSON = $oldNeeds }
         }
@@ -653,61 +658,101 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
             $block | Should -Match 'compression-level: 0'
         }
 
-        It "build-dms-solution runs on relevant PRs and every merge group" {
+        It "<Job> runs on relevant PRs, merge groups and manual runs" -ForEach @(
+            @{ Job = 'build-dms-solution' }
+            @{ Job = 'run-unit-tests' }
+        ) {
             Get-TriggerBlock | Should -Match '(?m)^  merge_group:\s+types:\s+- checks_requested$'
-            Get-JobIfCondition -JobName 'build-dms-solution' |
+            Get-TriggerBlock | Should -Match '(?m)^  workflow_dispatch:$'
+            Get-JobNeed $Job | Should -Contain 'detect-fresh-build-changes'
+            Get-JobIfCondition $Job |
                 Should -Be "github.event_name != 'pull_request' || needs.detect-fresh-build-changes.outputs.dms_relevant == 'true'"
         }
 
-        It "runs the shared timing tests once after Build and before staging, with both steps required" {
-            $command = 'dotnet test src/shared/EdFi\.TimingAnalyzers\.Tests\.Unit\b'
-            @($script:lines -match $command) | Should -HaveCount 1
+        It "builds before staging and leaves timing analyzer tests to UnitTest" {
+            @($script:lines -match 'dotnet\s+test\b.*EdFi\.TimingAnalyzers\.Tests\.Unit') | Should -BeNullOrEmpty
+            @($script:lines -match 'build-dms\.ps1 UnitTest\b') | Should -HaveCount 1
             $steps = [string[]](Get-StepChunk 'build-dms-solution')
             $build = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'run: \./build-dms\.ps1 Build\b' })
-            $test = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match $command })
             $stage = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'name: Stage DMS Build Output' })
             $build | Should -BeGreaterThan -1
-            $test | Should -BeGreaterThan $build
-            $stage | Should -BeGreaterThan $test
+            $stage | Should -BeGreaterThan $build
             $steps[$build] -split "`n" | Should -Contain '        run: ./build-dms.ps1 Build -Configuration ${{ env.CONFIGURATION }}'
-            $steps[$test] | Should -Match '--configuration \$env:CONFIGURATION --no-build --no-restore'
-            $steps[$test] | Should -Match '--logger "trx;LogFileName=timing-analyzers\.trx"'
-            $steps[$test] | Should -Match '--results-directory \$env:RUNNER_TEMP'
-            $steps[$build,$test] | Should -Not -Match '(?m)^        if:'
+            $steps[$build,$stage] | Should -Not -Match '(?m)^        if:'
             Get-JobBlock 'build-dms-solution' | Should -Not -Match 'continue-on-error:'
         }
 
-        It "checks the timing test exit code and fresh TRX for <Outcome>" -ForEach @(
-            @{ Outcome = 'all passed'; ExitCode = 0; Total = 2; Passed = 2; Failure = $null }
-            @{ Outcome = 'nonzero exit'; ExitCode = 7; Total = 2; Passed = 2; Failure = '*exited with 7*' }
-            @{ Outcome = 'missing results'; ExitCode = 0; Total = $null; Passed = $null; Failure = '*timing-analyzers.trx*' }
-            @{ Outcome = 'empty TRX'; ExitCode = 0; Total = $null; Passed = $null; Failure = '*reported no tests*' }
-            @{ Outcome = 'zero tests'; ExitCode = 0; Total = 0; Passed = 0; Failure = '*reported no tests*' }
-            @{ Outcome = 'skipped test'; ExitCode = 0; Total = 2; Passed = 1; Failure = '*passed 1 of 2*' }
-        ) {
-            $runTests = Get-StepScript 'build-dms-solution' 'Run Timing Analyzer Tests'
-            $oldTemp = $env:RUNNER_TEMP
-            $oldExit = $global:LASTEXITCODE
-            try {
-                $env:RUNNER_TEMP = $TestDrive
-                $report = Join-Path $TestDrive 'timing-analyzers.trx'
-                # A previous success must never count when the runner writes no new report.
-                Set-Content $report '<TestRun><ResultSummary><Counters total="1" passed="1"/></ResultSummary></TestRun>'
-                function dotnet {
-                    $global:LASTEXITCODE = $ExitCode
-                    if ($Outcome -eq 'empty TRX') {
-                        Set-Content $report '' -NoNewline
-                    }
-                    elseif ($null -ne $Total) {
-                        Set-Content $report "<TestRun><ResultSummary><Counters total='$Total' passed='$Passed'/></ResultSummary></TestRun>"
-                    }
-                }
-                if ($Failure) { { & $runTests } | Should -Throw $Failure }
-                else { { & $runTests } | Should -Not -Throw }
+        It "restores locked packages before extraction, runs UnitTest and reports all TRX files" {
+            $steps = [string[]](Get-StepChunk 'run-unit-tests')
+            $restore = [array]::FindIndex($steps, [Predicate[string]] {
+                $args[0] -match 'run: dotnet restore \./src/dms/EdFi\.DataManagementService\.sln --locked-mode'
+            })
+            $extract = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'tar -xzpf' })
+            $unitIndex = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'run: \./build-dms\.ps1 UnitTest\b' })
+            $report = [array]::FindIndex($steps, [Predicate[string]] { $args[0] -match 'uses: dorny/test-reporter' })
+            $restore | Should -BeGreaterThan -1
+            $extract | Should -BeGreaterThan $restore
+            $unitIndex | Should -BeGreaterThan $extract
+            $report | Should -BeGreaterThan $unitIndex
+            $steps[$unitIndex] -split "`n" | Should -Contain '        run: ./build-dms.ps1 UnitTest -Configuration ${{ env.CONFIGURATION }}'
+            $steps[$unitIndex] | Should -Not -Match '(?m)^        if:'
+            $steps[$report] | Should -Match 'name: Unit Tests'
+            $steps[$report] | Should -Match 'path: "\*\*/\*\.trx"'
+            $steps[$report] | Should -Match 'reporter: dotnet-trx'
+            $steps[$report] | Should -Match 'if: \(success\(\) \|\| failure\(\)\)'
+            Get-JobBlock 'run-unit-tests' | Should -Not -Match 'continue-on-error:'
+        }
+
+        Context "Stage DMS Build Output" {
+            BeforeAll {
+                $script:stageOutput = Get-StepScript 'build-dms-solution' 'Stage DMS Build Output'
             }
-            finally {
-                $env:RUNNER_TEMP = $oldTemp
-                $global:LASTEXITCODE = $oldExit
+
+            BeforeEach {
+                $service = 'src/dms/tests/Service.Tests.Unit'
+                $shared = 'src/shared/EdFi.TimingAnalyzers.Tests.Unit'
+                $serviceDll = "$service/bin/Release/net10.0/Service.Tests.Unit.dll"
+                $testDll = "$shared/bin/Release/net10.0/EdFi.TimingAnalyzers.Tests.Unit.dll"
+                $expected = @(
+                    $serviceDll
+                    "$service/obj/project.assets.json"
+                    $testDll
+                    "$shared/bin/Release/net10.0/EdFi.TimingAnalyzers.dll"
+                    "$shared/bin/Release/net10.0/fr/Microsoft.CodeAnalysis.resources.dll"
+                    "$shared/obj/project.assets.json"
+                    "$shared/obj/project.nuget.cache"
+                    "$shared/obj/EdFi.TimingAnalyzers.Tests.Unit.csproj.nuget.g.props"
+                    "$shared/obj/EdFi.TimingAnalyzers.Tests.Unit.csproj.nuget.g.targets"
+                )
+                $excluded = @(
+                    "$shared/obj/Release/project.assets.json"
+                    "$shared/obj/extra.txt"
+                    $testDll.Replace('Release', 'Debug')
+                    'src/shared/Other/bin/Release/net10.0/Other.dll'
+                )
+                Push-Location $TestDrive
+                foreach ($path in $expected + $excluded) {
+                    New-Item -ItemType File -Path $path -Force | Out-Null
+                }
+            }
+            AfterEach { Pop-Location }
+
+            It "stages both output trees and only top-level restore markers at repository-relative paths" {
+                & $script:stageOutput
+                $root = (Resolve-Path 'TestArtifacts/dms-build-output').Path
+                Get-ChildItem -LiteralPath $root -Recurse -File -Force |
+                    ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') } |
+                    Sort-Object | Should -Be ($expected | Sort-Object)
+            }
+
+            It "rejects a missing analyzer test assembly even when its dependencies exist" {
+                Remove-Item -LiteralPath $testDll
+                { & $script:stageOutput } | Should -Throw '*EdFi.TimingAnalyzers.Tests.Unit.dll*'
+            }
+
+            It "rejects missing service binaries even with restore markers and shared output" {
+                Remove-Item -LiteralPath $serviceDll
+                { & $script:stageOutput } | Should -Throw '*No build output*src/dms*'
             }
         }
 

@@ -2,7 +2,19 @@
 
 The [shared NUnit project](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit) checks
 [EDFI1001 and EDFI1002](../../src/shared/EdFi.TimingAnalyzers/README.md) by compiling generated C#
-with Roslyn. The snippets never execute a wait or start a timer. Run from the repository root in Bash.
+with Roslyn. The snippets never execute a wait or start a timer.
+
+The standard DMS unit run includes all analyzer properties and examples. Run these commands
+from the repository root.
+
+```bash
+dotnet tool restore
+pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-dms.ps1 UnitTest -Configuration Release
+```
+
+To run only the property tests, use the category filter in Bash. The seed replay commands
+below reuse `tests`.
 
 ```bash
 tests=src/shared/EdFi.TimingAnalyzers.Tests.Unit
@@ -108,9 +120,14 @@ seed in a row is a further reduction of the same scenario.
 
 ## Verify discovery and service builds
 
-The [DMS workflow](../../.github/workflows/on-dms-pullrequest.yml) runs the project unfiltered.
-To check discovery, compare fixture and parameterized test names in the two TRX reports.
-Each focused case should appear exactly once in the full run, with no skips.
+The [DMS PR workflow](../../.github/workflows/on-dms-pullrequest.yml) runs the suite in
+`run-unit-tests`. Each [weekend job](../../.github/workflows/dms-weekend-build.yml) that calls
+`UnitTest` also runs it. CMS compiles the analyzer and leaves test execution to DMS.
+
+To verify discovery, find the TRX in `TestResults/unit-coverage` whose test definitions name
+`EdFi.TimingAnalyzers.Tests.Unit.dll`. Compare fixture and parameterized test names with the
+standalone runs below. The unit run and unfiltered run should match. Every focused case
+should pass exactly once in each.
 
 ```bash
 dotnet test "$tests" -c Release --no-restore --logger 'trx;LogFileName=unfiltered.trx'

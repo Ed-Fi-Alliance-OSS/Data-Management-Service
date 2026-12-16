@@ -113,19 +113,24 @@ a regression test.
 
 ## Run locally
 
-Run these commands from the repository root.
+Run these commands from the repository root. DMS `UnitTest` runs the shared analyzer examples
+and [property tests](../../../docs/property-based-testing/TIMING-ANALYZER-PROPERTY-TESTING.md)
+alongside the service tests.
 
 ```sh
-dotnet test src/shared/EdFi.TimingAnalyzers.Tests.Unit -c Release
+dotnet tool restore
 pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-dms.ps1 UnitTest -Configuration Release
 pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
 ```
 
-The [DMS workflow](../../../.github/workflows/on-dms-pullrequest.yml) runs the shared suite once in
-`build-dms-solution` after compilation and before staging. It requires a successful exit and a fresh
-TRX report with at least one test and every test passing. The
-[CMS workflow](../../../.github/workflows/on-config-pullrequest.yml) compiles the analyzer in
-`run-unit-tests`. An analyzer compilation error blocks both builds.
+In the [DMS PR workflow](../../../.github/workflows/on-dms-pullrequest.yml), `build-dms-solution`
+stages the shared test output and `run-unit-tests` runs it once. Each identity provider in the
+[weekend build](../../../.github/workflows/dms-weekend-build.yml) uses the same `UnitTest` command.
+It requires one fresh analyzer TRX report with at least one test and every test passing. Raw
+analyzer coverage stays in `TestResults/unit-coverage` and is excluded from the DMS thresholds.
+The [CMS workflow](../../../.github/workflows/on-config-pullrequest.yml) also compiles and
+enforces the analyzer. Only DMS runs its tests.
 
 ## Verify DMS enforcement
 
@@ -213,7 +218,6 @@ the CDC journal's directory scans small.
   set -e
   dotnet tool restore
   pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
-  dotnet test src/shared/EdFi.TimingAnalyzers.Tests.Unit -c Release --no-build --no-restore
   pwsh -File ./build-dms.ps1 UnitTest -Configuration Release
   (
     props=src/dms/Directory.Build.props
@@ -230,12 +234,12 @@ the CDC journal's directory scans small.
 )
 ```
 
-Require successful exits, passing tests in both runs and six fresh NuGet packages. Check `EdFi.Api`
+Require successful exits, passing DMS and analyzer tests and six fresh NuGet packages. Check `EdFi.Api`
 and its `SchemaTools`, `DocumentCacheAdmin`, `CustomValidation`, `Plugins` and `Identity` packages.
 Inspect the frontend and API schema downloader `publish` directories and the tool packages'
 `bin/Release/<framework>/publish` directories. Check archive entries, `.nuspec` dependencies and
 the image's `/app` tree. None should ship or depend on `EdFi.TimingAnalyzers`.
-Record both test counts, package filenames and the loaded image ID with the probe results.
+Record the service and analyzer test counts, package filenames and the loaded image ID with the probe results.
 
 ## Verify CMS enforcement
 
