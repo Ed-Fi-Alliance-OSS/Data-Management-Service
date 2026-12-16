@@ -637,7 +637,7 @@ public class TemplatePackageStagerTests
     /// or when the artifact is decompressed.
     /// </summary>
     [TestFixture]
-    public class Given_an_authenticated_package_whose_container_is_malformed_past_the_archive_open
+    public class Given_a_package_whose_container_is_malformed_past_the_archive_open
     {
         private StagerWorkspace _workspace = null!;
         private Exception? _centralDirectoryFailure;
