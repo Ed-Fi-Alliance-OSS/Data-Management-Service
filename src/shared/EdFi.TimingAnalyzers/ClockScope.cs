@@ -116,7 +116,7 @@ internal sealed class ClockScope(
                 parameter,
                 timerOperation,
                 cancellationToken,
-                allowExpressionBody: true
+                forClockAvailability: true
             )
             && (
                 parameter.RefKind != RefKind.Out

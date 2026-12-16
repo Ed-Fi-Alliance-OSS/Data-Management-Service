@@ -21,7 +21,8 @@ internal static class LocalValue
     public static IOperation? Unchanged(
         ILocalSymbol local,
         IOperation use,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool allowNullAssignmentInCallback = false
     )
     {
         // Only follow an earlier declarator so aliases always lead backwards, even within a statement.
@@ -49,9 +50,38 @@ internal static class LocalValue
 
             // A read of an uninitialized local requires definite assignment, even when
             // its only assignment appears after a local function that reads it.
+            var assigned = SingleAssignment(block);
+            if (assigned is not null || !allowNullAssignmentInCallback)
+            {
+                return assigned;
+            }
+
+            // For clock availability, also check earlier statements in the timer's own callback.
+            var scope = use;
+            while (scope is not IBlockOperation && scope.Parent is { } parent)
+            {
+                scope = parent;
+            }
+            if (
+                scope is IBlockOperation callback
+                && callback.Parent is IAnonymousFunctionOperation or ILocalFunctionOperation
+            )
+            {
+                var earlier = SingleAssignment(callback, use.Syntax.SpanStart);
+                return earlier?.ConstantValue is { HasValue: true, Value: null } ? earlier : null;
+            }
+            return null;
+        }
+
+        IOperation? SingleAssignment(IBlockOperation block, int before = int.MaxValue)
+        {
             foreach (var candidate in block.Operations.OfType<IExpressionStatementOperation>())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (candidate.Syntax.Span.End > before)
+                {
+                    break;
+                }
                 if (
                     candidate.Operation is ISimpleAssignmentOperation { IsRef: false } assignment
                     && assignment.Target is ILocalReferenceOperation target

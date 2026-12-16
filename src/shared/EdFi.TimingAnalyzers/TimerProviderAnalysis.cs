@@ -128,7 +128,8 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
 
     internal static bool IsKnownNull(ILocalSymbol local, IOperation use, CancellationToken cancellationToken)
     {
-        while (LocalValue.Unchanged(local, use, cancellationToken) is { } value)
+        var value = LocalValue.Unchanged(local, use, cancellationToken, allowNullAssignmentInCallback: true);
+        while (value is not null)
         {
             value = UnwrapConversions(value);
             if (IsNullConstant(value))
@@ -142,8 +143,8 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                 return false;
             }
 
-            local = alias.Local;
             use = alias;
+            value = LocalValue.Unchanged(alias, cancellationToken);
         }
 
         return false;

@@ -17,7 +17,7 @@ internal static class ParameterNullGuard
         IParameterSymbol parameter,
         IOperation use,
         CancellationToken cancellationToken,
-        bool allowExpressionBody = false
+        bool forClockAvailability = false
     )
     {
         if (parameter.RefKind != RefKind.None || use.SemanticModel is not { } model)
@@ -55,22 +55,38 @@ internal static class ParameterNullGuard
                 continue;
             }
 
-            // Reject writes anywhere in the function, including through aliases and callbacks.
+            // Reject writes anywhere in the body, including through aliases and callbacks.
             var function = parameter
                 .ContainingSymbol.DeclaringSyntaxReferences.FirstOrDefault()
                 ?.GetSyntax(cancellationToken);
             SyntaxNode? body = function?.ChildNodes().OfType<BlockSyntax>().FirstOrDefault();
             // Only clock availability uses expression bodies. Keep explicit provider resolution block-only.
-            if (body is null && allowExpressionBody && function is MethodDeclarationSyntax method)
+            if (body is null && forClockAvailability)
             {
-                body = method.ExpressionBody?.Expression;
+                body = function switch
+                {
+                    MethodDeclarationSyntax method => method.ExpressionBody?.Expression,
+                    LocalFunctionStatementSyntax local => local.ExpressionBody?.Expression,
+                    LambdaExpressionSyntax lambda => lambda.ExpressionBody,
+                    _ => null,
+                };
             }
 
-            return body is not null
-                && body.SyntaxTree == model.SyntaxTree
-                && model.AnalyzeDataFlow(body) is { Succeeded: true } flow
-                && !flow.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
+            if (body is null || body.SyntaxTree != model.SyntaxTree || !NoWritesInside(body))
+            {
+                return false;
+            }
+
+            // An initializer callback can change the parameter before the fallback is evaluated.
+            // Check this only for explicit providers to avoid introducing EDFI1002 at implicit timers.
+            return forClockAvailability
+                || function is not ConstructorDeclarationSyntax { Initializer: { } initializer }
+                || NoWritesInside(initializer);
         }
         return false;
+
+        bool NoWritesInside(SyntaxNode region) =>
+            model.AnalyzeDataFlow(region) is { Succeeded: true } flow
+            && !flow.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
     }
 }

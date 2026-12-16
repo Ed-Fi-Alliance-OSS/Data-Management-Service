@@ -344,9 +344,16 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
-    public async Task It_skips_the_system_fallback_when_the_interval_getter_installs_a_fake_clock()
+    public async Task It_reports_a_guarded_constructor_fallback_only_for_an_unchanged_parameter_in_a_block(
+        [Values] bool blockBody,
+        [Values] bool installsFake
+    )
     {
-        const string Source = """
+        const string Delay = "Task.Delay(Interval, clock ?? TimeProvider.System)";
+        const string Statement = $"_ = clock is null ? {Delay} : Task.CompletedTask;";
+        var callback = installsFake ? "() => clock = controlled" : "() => { }";
+        var body = blockBody ? $"{{ {Statement} }}" : $"=> {Statement}";
+        var source = $$"""
             class SchedulerBase(Action setClock)
             {
                 protected TimeSpan Interval
@@ -362,12 +369,11 @@ public class Given_an_explicit_timer_provider
             class Scheduler : SchedulerBase
             {
                 public Scheduler(TimeProvider? clock, FakeTimeProvider controlled)
-                    : base(() => clock = controlled) =>
-                    _ = clock is null ? Task.Delay(Interval, clock ?? TimeProvider.System) : Task.CompletedTask;
+                    : base({{callback}}) {{body}}
             }
             """;
 
-        await VerifyAsync(Source);
+        await VerifyAsync(source, blockBody && !installsFake ? [("Task.Delay", Delay)] : []);
     }
 
     [Test]

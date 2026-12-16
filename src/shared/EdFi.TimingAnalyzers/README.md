@@ -52,6 +52,9 @@ and its effects. Test caller cancellation separately with time frozen.
   and calls inside helpers. Zero, parameters, fields and computed durations are checked. Recognizable
   infinite waits such as `Timeout.Infinite`, constant `-1` milliseconds and `Timeout.InfiniteTimeSpan`
   are skipped. For example, `Task.Delay(Timeout.Infinite, token)` can wait for cancellation.
+  Prefer `Timeout.InfiniteTimeSpan` for an infinite `TimeSpan`. Equivalent values such as
+  `TimeSpan.FromTicks(-TimeSpan.TicksPerMillisecond)` and `new TimeSpan(0, 0, 0, 0, -1)` can
+  trigger false positives because the analyzer does not evaluate every duration expression.
   The analyzer can follow one unchanged local, either the duration itself or the milliseconds
   in `TimeSpan.FromMilliseconds(ms)`. Widening a signed millisecond value preserves `-1`, even
   with an explicit cast. Identity casts preserve the result for durations and `CancelAfter` receivers.
@@ -63,6 +66,10 @@ and its effects. Test caller cancellation separately with time frozen.
   it overrides timestamp reads. The analyzer skips providers known only by their base type and
   providers that override `CreateTimer`, including fake timers.
   In `clock ?? TimeProvider.System` it reports the fallback only when it can prove `clock` is null.
+  In the null branch of `clock is null ? … : …`, EDFI1001 recognizes this fallback on an
+  unchanged parameter in a block body. It misses the fallback in expression-bodied methods,
+  local functions and lambdas. For implicit timers, EDFI1002 excludes the null parameter in
+  both body forms.
 - `CancelAfter` checks the new duration independently of construction. A timed source retains its
   provider. An ordinary or linked source uses system time. The analyzer follows direct creation,
   an unchanged initializer (including an initialized capture) or one unambiguous assignment.
@@ -91,11 +98,18 @@ for (int i = 0; i < 2; i++)
 Moving initialization before the loop makes the reset visible to both rules. In a unit test
 without an accessible clock this produces EDFI1001. With a usable clock, EDFI1002 takes precedence.
 
+If `source` was initialized to `null`, both rules miss `source.CancelAfter(1)` in the body
+when the assignment occurs in `using (source = new())` or the initializer of a `for` loop.
+The analyzer follows a local declared and initialized in either header. For an existing local,
+put `source = new();` on its own before the `using` or `for` statement.
+
 A local function can run before its declaration. To check captured clocks the analyzer uses
 definite assignment at the timer, at lambda creation or on entry to the local function's enclosing
 block. It also accepts a clock initialized by the block's first declaration if that declaration
 cannot call or reference a local function. It skips other captures that would require checking
-individual calls or delegate conversions. A different usable clock still triggers EDFI1002.
+individual calls or delegate conversions. A captured clock declared without an initializer is
+still unusable if its only assignment is a standalone `clock = null;` or `clock = default;`
+earlier in the same callback body. A different usable clock still triggers EDFI1002.
 If no clock qualifies, a real timer still triggers EDFI1001 in unit scope.
 
 The same unchanged-local check supports durations and explicit providers. Reassignment or

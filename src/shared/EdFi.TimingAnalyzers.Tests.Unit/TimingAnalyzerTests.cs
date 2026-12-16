@@ -180,6 +180,37 @@ public class Given_direct_waits_and_deadlines
         await TimingAnalyzerTest.VerifyAsync("Future.Tests.Unit", Source);
     }
 
+    [TestCase("Future.Tests.Unit", "", "EDFI1001")]
+    [TestCase("Future.Tests.Unit", "TimeProvider clock", "EDFI1002")]
+    [TestCase("Future", "TimeProvider clock", "EDFI1002")]
+    public async Task It_reports_an_infinite_delay_expressed_in_ticks(
+        string project,
+        string parameter,
+        string id
+    )
+    {
+        var source = $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            class Listener
+            {
+                void Run({{parameter}})
+                {
+                    _ = Task.Delay(TimeSpan.FromTicks(-TimeSpan.TicksPerMillisecond));
+                    _ = Task.Delay(Timeout.InfiniteTimeSpan);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            project,
+            source,
+            (id, "Task.Delay", "Task.Delay(TimeSpan.FromTicks(-TimeSpan.TicksPerMillisecond))")
+        );
+    }
+
     [Test]
     public async Task It_recognizes_one_unchanged_millisecond_local_in_a_time_span_factory()
     {

@@ -335,6 +335,45 @@ public class Given_a_cancellation_timer_reset
     }
 
     [TestCase("", "EDFI1001")]
+    [TestCase("TimeProvider clock", "EDFI1002")]
+    public async Task It_follows_standalone_assignments_but_skips_using_and_for_header_assignments(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start({{parameter}})
+                {
+                    Source? inUsing = null;
+                    using (inUsing = new())
+                        inUsing.CancelAfter(1);
+                    Source? beforeUsing = null;
+                    beforeUsing = new();
+                    using (beforeUsing)
+                        beforeUsing.CancelAfter(1);
+
+                    Source? inFor = null;
+                    int i = 0;
+                    for (inFor = new(); i < 2; i++)
+                        inFor.CancelAfter(1);
+                    Source? beforeFor = null;
+                    beforeFor = new();
+                    for (int j = 0; j < 2; j++)
+                        beforeFor.CancelAfter(1);
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            code,
+            (id, Reset, "beforeUsing.CancelAfter(1)"),
+            (id, Reset, "beforeFor.CancelAfter(1)")
+        );
+    }
+
+    [TestCase("", "EDFI1001")]
     [TestCase(", TimeProvider clock", "EDFI1002")]
     public async Task It_skips_branch_dependent_resets_but_still_checks_construction(
         string parameter,
