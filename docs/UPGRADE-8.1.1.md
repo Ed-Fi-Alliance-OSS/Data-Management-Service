@@ -259,10 +259,18 @@ extension tables, which the utility does not inspect
 **Pending qualification:** the expected differences below are confirmed against
 the final package for both schema sets.
 
-1. **Confirm the connection.** Connect to the selected primary and check that
-   `SELECT current_database();` (PostgreSQL) or `SELECT DB_NAME(), USER_NAME();`
-   (SQL Server) names it. On SQL Server, use the effective `dbo` connection that
-   `dry-run` and `apply` already require
+1. **Confirm the connection.** Connect with the same primary connection string
+   that `dry-run` uses from the settings. Check that the server or instance and
+   the database both match that primary: a database name alone can match on
+   another server.
+
+   ```sql
+   SELECT inet_server_addr(), inet_server_port(), current_database();  -- PostgreSQL
+   SELECT @@SERVERNAME, DB_NAME(), USER_NAME();  -- SQL Server
+   ```
+
+   On SQL Server, use the effective `dbo` connection that `dry-run` and `apply`
+   already require
    ([Ed-Fi school years (2038–2050)](#ed-fi-school-years-20382050)). Another
    user can be denied sight of a table, which then looks absent.
 2. **Find the expected differences.** Run `ddl emit` for the primary's engine and
@@ -288,9 +296,11 @@ the final package for both schema sets.
    ```
 
 4. **Decide.**
-   - **Known nullability differences: continue, and record them.** In the
-     bundled Sample extension, `OnBusRoute` becomes `NOT NULL` in two address
-     extension tables:
+   - **No difference: the check passes.** The primary's extension tables match
+     the 8.1.1 layout.
+   - **Known nullability differences: record them, and continue only when the
+     qualified procedure covers the observed NULL counts.** In the bundled Sample
+     extension, `OnBusRoute` becomes `NOT NULL` in two address extension tables:
      - `ds-5.2-tpdm-sample-homograph`: `sample.ContactExtensionAddress` and
        `sample.StudentEducationOrganizationAssociationExtensionAddress`;
      - `ds-6.1-sample-homograph`: the Contact and Student Directory address
@@ -299,7 +309,7 @@ the final package for both schema sets.
      Record each column with its NULL count. 8.1.1 reads and writes these
      columns, but the database does not enforce `NOT NULL` until it is
      reprovisioned. **Pending qualification:** whether the final package applies
-     the constraints.
+     the constraints, and how the qualified procedure handles existing NULLs.
    - **Any other difference: stop.** This covers a removed presence flag or any
      other removed column, a new table or column, and a changed type or
      expression. The deployment is not eligible for the in-place path. Follow
@@ -307,7 +317,8 @@ the final package for both schema sets.
      and the DMS-1726 guidance.
    - **Compatibility not established: stop.** Do not run `apply` if any of these
      is true:
-     - the connection does not name the selected primary;
+     - the server or instance, or the database, does not match the selected
+       primary;
      - on SQL Server, the connection is not `dbo`;
      - a table or column from the `ddl emit` comparison cannot be read;
      - a difference fits neither case above.
