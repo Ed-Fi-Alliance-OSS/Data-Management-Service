@@ -1776,6 +1776,7 @@ server message, or `psql` output. The category tells the caller whether to retry
 | `ArtifactMissing` | `OperatorInspectionRequired`; `Transient` when an accepted managed create meets it, so a temporarily missing package retries within the job's attempts. Each retry repeats the hash, manifest and pin checks; a file that stays missing exhausts the job. See [Managed data stores](./CMS-MANAGED-DATA-STORES.md) |
 | `ArtifactTampered`, `ManifestInvalid`, `ManifestMismatch`, `BackupInvalid`, `PackageIdentityInvalid`, `ArtifactChangedSinceCreate` | `OperatorInspectionRequired` |
 | `ContentProfileViolation`, `TargetIncompatible`, `SecurityStateViolation`, `StagingIntegrityViolation`, `IdentityAssignmentFailed`, `TargetUnowned`, `TargetUnverifiable`, `TargetFenced`, `InstanceChanged`, `OutcomeUnknown`, `CompensationFailed` | `OperatorInspectionRequired` |
+| `ArtifactUntrusted`, `TrustPolicyUnavailable` | Retired: no current build raises them. A failure a prerelease build stored still loads with its recorded category: `OperatorInspectionRequired`, or `Transient` for a `TrustPolicyUnavailable` failure, whose queued retry still runs. |
 
 For SQL Server `TargetIncompatible` at `MssqlPhysicalSchemaVersion`, `DocumentJsonColumnType`, or
 `MssqlDocumentCacheObjectCheck`, verify the pinned physical-v2 package and matching restore tools.
