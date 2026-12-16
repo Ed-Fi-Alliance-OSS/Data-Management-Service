@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Contact profile that keeps addresses and their Sample extension visible and filters each address
+    extension's terms to Fall and Winter, so a stored term of another value is hidden.
+-->
+<Profile name="Contact-Address-Extension-Terms-Filter-Fall-Winter">
+    <Resource name="Contact">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Extension name="sample" memberSelection="IncludeAll">
+                    <Collection name="terms" memberSelection="IncludeAll">
+                        <Filter propertyName="termDescriptor" filterMode="IncludeOnly">
+                            <Value>uri://ed-fi.org/TermDescriptor#Fall</Value>
+                            <Value>uri://ed-fi.org/TermDescriptor#Winter</Value>
+                        </Filter>
+                    </Collection>
+                </Extension>
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Extension name="sample" memberSelection="IncludeAll">
+                    <Collection name="terms" memberSelection="IncludeAll">
+                        <Filter propertyName="termDescriptor" filterMode="IncludeOnly">
+                            <Value>uri://ed-fi.org/TermDescriptor#Fall</Value>
+                            <Value>uri://ed-fi.org/TermDescriptor#Winter</Value>
+                        </Filter>
+                    </Collection>
+                </Extension>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

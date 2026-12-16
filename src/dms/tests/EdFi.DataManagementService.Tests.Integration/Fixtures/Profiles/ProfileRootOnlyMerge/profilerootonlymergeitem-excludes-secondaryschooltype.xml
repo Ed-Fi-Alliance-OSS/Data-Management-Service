@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A profile that hides secondarySchoolTypeDescriptor, which an equality constraint unifies with the
+    visible primarySchoolTypeDescriptor, so both members share one canonical column and a write that
+    can see only one of them must not overwrite the other's value with a different one.
+-->
+<Profile name="ProfileRootOnlyMergeItem-Excludes-SecondarySchoolType">
+    <Resource name="ProfileRootOnlyMergeItem">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Property name="secondarySchoolTypeDescriptor" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="secondarySchoolTypeDescriptor" />
+        </WriteContentType>
+    </Resource>
+</Profile>

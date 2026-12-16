@@ -874,6 +874,156 @@ public static partial class ParityScenarioCatalog
             "The provisioned ClassRanking common extension table stores its required descriptor in a NOT NULL column, although ClassRanking, _ext and the project object are optional.",
             "It_stores_the_required_class_ranking_extension_descriptor_in_a_not_null_column"
         ),
+        ListedMembers(
+            "NewItemRefusedWithoutChange",
+            "A PUT and a POST that updates, through an internationalAddresses rule that excludes the required countryDescriptor, are refused with data-policy-enforced when they add an item without it, and change neither the matched item nor nameOfInstitution.",
+            "It_refuses_a_new_item_without_the_excluded_required_descriptor_and_changes_nothing"
+        ),
+        ListedMembers(
+            "OmittedObjectKeptByHiddenRequiredMember",
+            "A PUT and a POST that updates, omitting the performanceLevel of a matched requiredAssessments item whose required assessmentReportingMethodDescriptor the profile hides, keep the object with its required and hidden descriptors, clear its minimumScore and keep the hidden scores.",
+            "It_keeps_the_required_members_of_a_performance_level_an_update_omits_when_the_profile_hides_its_reporting_method"
+        ),
+        ProfiledInlinedCommonExtension(
+            "HiddenExtensionKept",
+            "A PUT and a POST that updates, through a classRanking rule that excludes its common extension, change classRanking and keep the extension.",
+            "It_keeps_the_hidden_class_ranking_extension_when_an_update_changes_the_class_ranking"
+        ),
+        ProfiledInlinedCommonExtension(
+            "OmittedObjectKeptByHiddenExtension",
+            "A PUT and a POST that updates, omitting a classRanking whose common extension the profile hides, keep classRanking with its required classRank and totalNumberInClass and the extension, and clear its optional members.",
+            "It_keeps_the_required_class_ranking_members_when_an_update_omits_a_class_ranking_whose_extension_is_hidden"
+        ),
+        ProfiledInlinedCommonExtension(
+            "HiddenObjectKeptWithExtension",
+            "A PUT and a POST that updates, through a profile that excludes classRanking, change the resource extension and keep classRanking with its common extension.",
+            "It_keeps_a_hidden_class_ranking_with_its_extension"
+        ),
+        ProfiledInlinedCommonExtension(
+            "NewObjectRefusedWithHiddenRequiredMember",
+            "A PUT and a POST that updates, adding classRanking through a profile that hides its required totalNumberInClass, are refused with data-policy-enforced and change nothing.",
+            "It_refuses_a_class_ranking_an_update_adds_when_the_profile_hides_its_required_total"
+        ),
+        ProfiledInlinedCommonExtension(
+            "HiddenRequiredMemberKept",
+            "A PUT and a POST that updates a stored classRanking without the totalNumberInClass the profile hides change its visible members and common extension and keep the total.",
+            "It_keeps_the_hidden_required_total_when_an_update_changes_the_class_ranking"
+        ),
+        ProfiledInlinedCommonExtension(
+            "OmittedObjectKeptByHiddenMember",
+            "A PUT and a POST that updates, omitting a classRanking whose totalNumberInClass the profile hides, keep classRanking with classRank and the total, clear its optional members and delete its visible common extension row.",
+            "It_keeps_the_required_rank_beside_the_hidden_total_and_deletes_the_visible_extension_when_an_update_omits_the_class_ranking"
+        ),
+        PartiallyHiddenExtension(
+            "RootExtensionHiddenScalarKept",
+            "A PUT and a POST that updates the Contact's Sample extension without the luckyNumber the profile hides change its visible scalars, object and collections and keep luckyNumber.",
+            "It_updates_the_contact_extension_and_keeps_its_hidden_lucky_number"
+        ),
+        PartiallyHiddenExtension(
+            "RootExtensionOmittedKeptByHiddenScalar",
+            "A PUT and a POST that updates, omitting the Contact's Sample extension whose luckyNumber the profile hides, keep the row with luckyNumber, clear the visible gpa and delete the visible authors.",
+            "It_keeps_only_the_hidden_lucky_number_when_an_update_omits_the_contact_extension"
+        ),
+        PartiallyHiddenExtension(
+            "AddressExtensionHiddenScalarKept",
+            "A PUT and a POST that updates a Contact address's Sample extension without the complex the profile hides change onBusRoute, schoolDistricts and terms and keep complex.",
+            "It_updates_the_address_extension_and_keeps_its_hidden_complex"
+        ),
+        PartiallyHiddenExtension(
+            "AddressExtensionOmittedKeepsRequiredMembers",
+            "A PUT and a POST that updates, omitting a matched address's Sample extension whose complex the profile hides, keep the row with complex, the required onBusRoute and the required schoolDistricts rows, and delete the optional terms.",
+            "It_keeps_the_required_address_extension_members_beside_its_hidden_complex_when_an_update_omits_the_extension"
+        ),
+        PartiallyHiddenExtension(
+            "AddressExtensionHiddenRequiredCollectionKept",
+            "A PUT and a POST that updates a Contact address's Sample extension without the required schoolDistricts the profile excludes change onBusRoute and complex and keep schoolDistricts.",
+            "It_updates_an_address_extension_sent_without_its_hidden_required_school_districts"
+        ),
+        PartiallyHiddenExtension(
+            "ExtensionCollectionFilterKeepsHiddenItem",
+            "A PUT and a POST that updates, through a filter that shows only Fall and Winter terms of an address extension, add Winter beside the resent Fall and keep the stored Spring.",
+            "It_keeps_a_term_the_filter_hides_while_an_update_adds_a_term_it_shows"
+        ),
+        PartiallyHiddenExtension(
+            "ExtensionCollectionFilterRefusesItem",
+            "A PUT and a POST that updates, sending an address extension term the filter excludes, are refused with data-validation-failed and change nothing.",
+            "It_refuses_a_term_the_filter_excludes"
+        ),
+        PartiallyHiddenExtension(
+            "NewExtensionRefusedWithHiddenRequiredMember",
+            "A PUT and a POST that updates, adding an address Sample extension through a profile that hides its required onBusRoute, to a stored address or with a new address, are refused with data-policy-enforced and change nothing.",
+            "It_refuses_an_address_extension_an_update_adds_when_the_profile_hides_its_required_on_bus_route"
+        ),
+        PartiallyHiddenExtension(
+            "ExtensionHiddenRequiredMemberKept",
+            "A PUT and a POST that updates a stored address Sample extension without the onBusRoute the profile hides change complex and keep onBusRoute.",
+            "It_keeps_the_hidden_required_on_bus_route_when_an_update_changes_the_address_extension"
+        ),
+        PartiallyHiddenExtension(
+            "UnprofiledControlClearsHiddenMembers",
+            "A PUT and a POST that updates without a profile, omitting luckyNumber from the Contact's Sample extension and complex from its address extension, clear both.",
+            "It_clears_the_members_the_profiles_hide_through_an_unprofiled_update_that_omits_them"
+        ),
+        PartiallyHiddenExtension(
+            "KeyOnlyExtensionRowReused",
+            "A PUT and a POST that updates, supplying the Student's Sample extension with no favoriteBooks, keep its row with only its key and read back without the extension; supplying the extension again reuses that row.",
+            "It_reuses_the_key_only_student_extension_row_when_an_update_supplies_the_extension_again"
+        ),
+        KeyUnifiedHiddenMember(
+            "DisagreementRefused",
+            "A PUT and a POST that updates, whose visible primarySchoolTypeDescriptor differs from the stored hidden secondarySchoolTypeDescriptor it is unified with, are refused with data-validation-failed and change nothing.",
+            "It_refuses_an_update_whose_visible_school_type_disagrees_with_the_hidden_one"
+        ),
+        KeyUnifiedHiddenMember(
+            "AgreementAccepted",
+            "A PUT and a POST that updates, whose visible primarySchoolTypeDescriptor equals the stored hidden secondarySchoolTypeDescriptor, succeed and keep both.",
+            "It_accepts_an_update_whose_visible_school_type_agrees_with_the_hidden_one"
+        ),
+        KeyUnifiedHiddenMember(
+            "VisibleMemberOmitted",
+            "A PUT and a POST that updates, omitting the visible primarySchoolTypeDescriptor, remove it and keep the hidden secondarySchoolTypeDescriptor.",
+            "It_keeps_the_hidden_school_type_when_an_update_omits_the_visible_one"
+        ),
+        KeyUnifiedHiddenMember(
+            "HiddenMemberAbsent",
+            "A PUT and a POST that updates change the visible primarySchoolTypeDescriptor when no hidden secondarySchoolTypeDescriptor is stored, and the secondary stays absent.",
+            "It_changes_the_visible_school_type_when_the_hidden_one_is_absent"
+        ),
+        KeyUnifiedHiddenMember(
+            "UnprofiledControlRemovesSecondary",
+            "A PUT and a POST that updates without a profile, sending primarySchoolTypeDescriptor and omitting secondarySchoolTypeDescriptor, remove the secondary.",
+            "It_removes_the_secondary_school_type_through_an_unprofiled_update_that_omits_it"
+        ),
+        NestedHiddenRequiredMember(
+            "MatchedNestedItemKeepsHiddenMember",
+            "A PUT and a POST that updates a matched nested score result without the resultDatatypeTypeDescriptor the profile hides change its result and keep the datatype.",
+            "It_keeps_the_hidden_required_datatype_of_a_matched_nested_score_result"
+        ),
+        NestedHiddenRequiredMember(
+            "NewNestedItemRefused",
+            "A PUT and a POST that updates, adding a nested score result under a stored objective assessment through a profile that hides its required datatype, are refused with data-policy-enforced and change nothing.",
+            "It_refuses_a_nested_score_result_an_update_adds_under_a_stored_objective_assessment"
+        ),
+        NestedHiddenRequiredMember(
+            "NewNestedItemUnderNewParentRefused",
+            "A PUT and a POST that updates, adding an objective assessment that carries a score result through a profile that hides its required datatype, are refused with data-policy-enforced and change nothing.",
+            "It_refuses_a_nested_score_result_under_an_objective_assessment_an_update_adds"
+        ),
+        NestedCollection(
+            "MatchedItemKeepsListedCollection",
+            "A PUT that resends a favorite book keeps its art media, which an ExcludeOnly rule lists.",
+            "It_keeps_the_excluded_art_media_of_a_matched_favorite_book"
+        ),
+        NestedCollection(
+            "OmittedExtensionDeletesListedCollection",
+            "A PUT that omits the Student's Sample extension deletes its favorite books with their listed art media.",
+            "It_deletes_the_excluded_art_media_with_the_favorite_books_of_an_omitted_extension"
+        ),
+        NestedCollection(
+            "EmptyCollectionDeletesListedCollection",
+            "A PUT that sends no favorite books deletes them with their listed art media and keeps the visible petPreference.",
+            "It_deletes_the_excluded_art_media_with_the_favorite_books_of_an_empty_collection"
+        ),
         Api(
             "Api/RejectedProfile/NamedRejectedProfileRefused",
             "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",
@@ -947,6 +1097,80 @@ public static partial class ParityScenarioCatalog
             $"InlinedCommonExtensionScenario.{method}",
             method,
             fixtureSuffix: "InlinedCommonExtension"
+        );
+
+    /// <summary>
+    /// A row for a profiled update of a StudentAcademicRecord whose inlined classRanking carries a common
+    /// extension, covered by mirrored fixtures declared in the
+    /// <c>Given_{Engine}_ProfiledInlinedCommonExtension.cs</c> wrapper files.
+    /// </summary>
+    private static ParityScenario ProfiledInlinedCommonExtension(
+        string name,
+        string contract,
+        string method
+    ) =>
+        Api(
+            $"Api/ProfiledInlinedCommonExtension/{name}",
+            contract,
+            $"ProfiledInlinedCommonExtensionScenario.{method}",
+            method,
+            fixtureSuffix: "ProfiledInlinedCommonExtension"
+        );
+
+    /// <summary>
+    /// A row for a profiled update that sends a Sample extension whose profile hides part of it, covered
+    /// by mirrored fixtures declared in the <c>Given_{Engine}_PartiallyHiddenExtensionProfile.cs</c>
+    /// wrapper files.
+    /// </summary>
+    private static ParityScenario PartiallyHiddenExtension(string name, string contract, string method) =>
+        Api(
+            $"Api/PartiallyHiddenExtensionProfile/{name}",
+            contract,
+            $"PartiallyHiddenExtensionProfileScenario.{method}",
+            method,
+            fixtureSuffix: "PartiallyHiddenExtensionProfile"
+        );
+
+    /// <summary>
+    /// A row for a profiled update of two key-unified members of which the profile shows one, covered by
+    /// mirrored fixtures declared in the <c>Given_{Engine}_KeyUnifiedHiddenMemberProfile.cs</c> wrapper
+    /// files.
+    /// </summary>
+    private static ParityScenario KeyUnifiedHiddenMember(string name, string contract, string method) =>
+        Api(
+            $"Api/KeyUnifiedHiddenMemberProfile/{name}",
+            contract,
+            $"KeyUnifiedHiddenMemberProfileScenario.{method}",
+            method,
+            fixtureSuffix: "KeyUnifiedHiddenMemberProfile"
+        );
+
+    /// <summary>
+    /// A row for a profiled update that hides a required member of a nested collection item, covered by
+    /// mirrored fixtures declared in the <c>Given_{Engine}_NestedHiddenRequiredMemberProfile.cs</c>
+    /// wrapper files.
+    /// </summary>
+    private static ParityScenario NestedHiddenRequiredMember(string name, string contract, string method) =>
+        Api(
+            $"Api/NestedHiddenRequiredMemberProfile/{name}",
+            contract,
+            $"NestedHiddenRequiredMemberProfileScenario.{method}",
+            method,
+            fixtureSuffix: "NestedHiddenRequiredMemberProfile"
+        );
+
+    /// <summary>
+    /// A row for a collection that an ExcludeOnly rule lists inside a visible collection item, covered by
+    /// mirrored fixtures declared in the <c>Given_{Engine}_ExcludeOnlyNestedCollectionProfile.cs</c>
+    /// wrapper files.
+    /// </summary>
+    private static ParityScenario NestedCollection(string name, string contract, string method) =>
+        Api(
+            $"Api/ExcludeOnlyNestedCollectionProfile/{name}",
+            contract,
+            $"ExcludeOnlyNestedCollectionProfileScenario.{method}",
+            method,
+            fixtureSuffix: "ExcludeOnlyNestedCollectionProfile"
         );
 
     private static ParityScenario Api(

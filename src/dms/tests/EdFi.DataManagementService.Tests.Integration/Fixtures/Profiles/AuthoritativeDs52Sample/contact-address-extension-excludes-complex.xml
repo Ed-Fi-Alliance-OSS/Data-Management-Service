@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Contact profile that keeps addresses visible and whose rule for each address's Sample extension is
+    ExcludeOnly and lists the optional complex, so onBusRoute, schoolDistricts and terms stay visible.
+-->
+<Profile name="Contact-Address-Extension-Excludes-Complex">
+    <Resource name="Contact">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Extension name="sample" memberSelection="ExcludeOnly">
+                    <Property name="complex" />
+                </Extension>
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Extension name="sample" memberSelection="ExcludeOnly">
+                    <Property name="complex" />
+                </Extension>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

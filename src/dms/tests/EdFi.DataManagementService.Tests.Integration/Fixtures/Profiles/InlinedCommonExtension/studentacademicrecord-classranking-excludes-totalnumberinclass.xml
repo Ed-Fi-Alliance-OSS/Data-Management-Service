@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A classRanking rule that is ExcludeOnly and lists the required totalNumberInClass. The common
+    extension of classRanking stays visible.
+-->
+<Profile name="StudentAcademicRecord-ClassRanking-Excludes-TotalNumberInClass">
+    <Resource name="StudentAcademicRecord">
+        <ReadContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="ExcludeOnly">
+                <Property name="totalNumberInClass" />
+            </Object>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="ExcludeOnly">
+                <Property name="totalNumberInClass" />
+            </Object>
+        </WriteContentType>
+    </Resource>
+</Profile>

@@ -57,4 +57,40 @@ hidden data loss or a visible value mismatch.
   rejects the generated shared-reference siblings before merge. Use distinct targets for API
   coverage. [DMS-1753](https://edfi.atlassian.net/browse/DMS-1753) needs a backend regression.
 - The corpus omits key unification, required non-key members, extensions inside inlined
-  objects and partially hidden extensions. Historical fixes have not been replayed.
+  objects and partially hidden extensions. [Hand-written scenarios](#hand-written-coverage)
+  cover them. Historical fixes have not been replayed.
+
+## Hand-written coverage
+
+The API integration suite covers the four areas the corpus omits with hand-written scenarios.
+Each update runs as a PUT and as a POST that updates. Each test compares the whole stored
+document, read without a profile, with one expected document that both engines share. A
+refused update also carries a visible change, and the document must stay unchanged.
+
+| Scenario | Fixture | Tests | Covers |
+| --- | --- | ---: | --- |
+| `ProfiledInlinedCommonExtensionScenario` | `InlinedCommonExtension` | 8 | The extension of `classRanking` when it is hidden, visible or keeps an omitted `classRanking`, and a hidden required `totalNumberInClass` |
+| `PartiallyHiddenExtensionProfileScenario` | `AuthoritativeDs52Sample` | 11 | A hidden scalar or collection in a root or address extension, a filter on an extension collection, a hidden required `onBusRoute` and a reused key-only extension row |
+| `KeyUnifiedHiddenMemberProfileScenario` | `ProfileRootOnlyMerge` | 5 | A hidden member that shares a key-unified column with a visible one on the root |
+| `NestedHiddenRequiredMemberProfileScenario` | `AuthoritativeDs52Tpdm` | 3 | A hidden required member of a nested collection item |
+| `ExcludeOnlyListedMembersProfileScenario` | `AuthoritativeDs52Tpdm` | 2 added | An omitted object kept by a hidden required member in a collection item, and a refused new item |
+
+Both engines pass every test except two that are skipped against
+[DMS-1775](https://edfi.atlassian.net/browse/DMS-1775). A profiled write fails with HTTP 500
+when it sends the extension of an inlined object that no profile rule names, and leaving the
+extension out keeps its row instead of deleting it. `ExcludeOnlyNestedCollectionProfileScenario`
+now runs on SQL Server too.
+
+These remain open:
+
+- Key unification outside the root. No bundled schema has a unified pair that a profile can
+  split there, so it needs a synthetic schema.
+- A key-only extension row that the profile makes non-creatable when a request supplies it
+  again. This also needs a synthetic schema.
+- A hidden member that the request still sends. The profile design documents disagree, and
+  the E2E scenarios are skipped under DMS-1229.
+- The ODS/API response to a visible value that conflicts with a hidden key-unified one. DMS
+  answers 400 data-validation-failed, as the design requires.
+- The Sample Contact extension lists `isSportsFan`, `favoriteBookTitles` and
+  `teacherConference` as required at the root of its schema fragment. DMS does not require
+  them, and the ODS/API behavior has not been checked.

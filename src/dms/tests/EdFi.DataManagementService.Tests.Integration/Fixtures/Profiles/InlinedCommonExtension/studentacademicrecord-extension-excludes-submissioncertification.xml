@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A rule for the resource's SampleStudentTranscript extension that is ExcludeOnly and lists
+    submissionCertificationDescriptor. No rule names classRanking, so it and its common extension
+    stay fully visible.
+-->
+<Profile name="StudentAcademicRecord-Extension-Excludes-SubmissionCertification">
+    <Resource name="StudentAcademicRecord">
+        <ReadContentType memberSelection="IncludeAll">
+            <Extension name="samplestudenttranscript" memberSelection="ExcludeOnly">
+                <Property name="submissionCertificationDescriptor" />
+            </Extension>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Extension name="samplestudenttranscript" memberSelection="ExcludeOnly">
+                <Property name="submissionCertificationDescriptor" />
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>
