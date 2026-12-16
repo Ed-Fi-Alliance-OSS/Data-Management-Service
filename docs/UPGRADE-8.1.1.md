@@ -188,15 +188,27 @@ third mean that the package does not cover a deployment. A recoverable
 preflight error does not.
 
 **1. Eligibility failures that the utility reports.** For a DMS primary,
-`dry-run` prints `<label> [Blocked]` followed by one of these messages:
+`dry-run` prints `<label> [Blocked]` followed by one of the messages below.
+
+Before treating a schema-identity message (the first five rows) as out of
+scope, check the selection:
+- confirm that the primary's connection string selects the intended database;
+- confirm that its `schemaSet` names the set that database was provisioned with
+  ([Match the release and prepare the selection](#match-the-release-and-prepare-the-selection)).
+
+A valid inventory key can still name the wrong set. The fingerprint check
+compares the stored schema hash, schema format, resource-key count and seed
+hash with the named set. If the database or the `schemaSet` was wrong, correct
+the settings and run `dry-run` again. A message that remains with the right
+selection means the package does not cover the primary.
 
 | Message | Meaning | What to do |
 | --- | --- | --- |
-| `The configured DMS schema set is absent from the release inventory.` | The settings name a schema set that is not in the packaged `ReleaseData/Dms/inventory.json`. | If the primary holds one of the listed schema sets, correct its `schemaSet` setting ([Match the release and prepare the selection](#match-the-release-and-prepare-the-selection)) and run `dry-run` again. Otherwise the package does not cover it. |
-| `The dms.EffectiveSchema fingerprint differs from the approved schema set.` | The primary was provisioned from another core or extension set, for example one with a custom extension. | The package does not cover it. |
-| `The dms.SchemaComponent rows differ from the approved schema set.` | The primary's recorded projects differ from the listed set. | The package does not cover it. |
-| `No migration is qualified for this source schema hash.` | The primary's schema hash has no qualified migration in this package. | The package does not cover it. |
-| `dms.EffectiveSchema must contain exactly the singleton with ID 1.` | The schema fingerprint is missing or malformed, so the package cannot identify the database. | The package does not cover it. |
+| `The configured DMS schema set is absent from the release inventory.` | The settings name a schema set that is not in the packaged `ReleaseData/Dms/inventory.json`. | Check the selection. If the primary holds a listed set, name it and run `dry-run` again. Otherwise the package does not cover it. |
+| `The dms.EffectiveSchema fingerprint differs from the approved schema set.` | The stored hash, schema format, resource-key count or seed hash differs from the named set. | Check the selection. If it was right, the package does not cover the primary, for example one provisioned with a custom extension. |
+| `The dms.SchemaComponent rows differ from the approved schema set.` | The primary's recorded projects differ from the named set. | Check the selection. If it was right, the package does not cover the primary. |
+| `No migration is qualified for this source schema hash.` | The primary's schema hash has no qualified migration in this package. | Check the selection. If it was right, the package does not cover the primary. |
+| `dms.EffectiveSchema must contain exactly the singleton with ID 1.` | The schema fingerprint is missing or malformed, so the package cannot identify the database. | Check the selection. If it was right, the package does not cover the primary. |
 | `A DMS primary requires PostgreSQL 18 or later.` or `A PostgreSQL DMS primary requires UTF8 database encoding.` | The server or database is below the DMS floor, which 8.1.0 already required. | Follow [Database versions](OPERATIONS.md#database-versions), then run `dry-run` again. |
 | `The native DocumentCache release requires SQL Server 2025 (major version 17) or later.` | The SQL Server engine is older than SQL Server 2025. | **Pending:** no supported path to move an 8.1.0 database to SQL Server 2025 is documented here. Until one is, the deployment stays on 8.1.0. |
 
@@ -215,70 +227,13 @@ Resolve the cause while the deployment stays offline, as
 `dry-run`. An `apply` that stops part way follows
 [Interrupted apply or unknown commit outcome](#interrupted-apply-or-unknown-commit-outcome).
 
-**3. Extension-table layouts confirmed in the catalog.** The utility cannot
-report these, because the effective schema hash and the utility's checks do not
-cover extension tables. Release 8.1.1 changes two extension mappings
+**3. Extension-table layouts that the [extension-table check](#extension-table-check)
+finds.** The utility cannot report these. The effective schema hash and the
+utility's checks do not cover extension tables, so `dry-run` can report
+`[Pending]` or `[Target]` for a primary whose extension tables 8.1.1 cannot
+use. Release 8.1.1 changes two extension mappings
 ([DMS-1726](https://edfi.atlassian.net/browse/DMS-1726);
 [extension tables](RELATIONAL-BACKEND.md#extension-tables-for-inlined-objects-and-required-extension-members-811)).
-
-1. Run `ddl emit` for the primary's engine with its exact core and extension
-   `ApiSchema.json` files. Run it once with the SchemaTools build that
-   provisioned the database and once with the 8.1.1 build, into separate
-   directories:
-
-   ```sh
-   api-schema-tools ddl emit -s core/ApiSchema.json -s extensions/<extension>/ApiSchema.json \
-     -o ./ddl-8.1.1 -d pgsql
-   ```
-
-2. Compare the `CREATE TABLE` statements of the extension tables in the two
-   outputs. The comparison shows what to check; it does not show what the
-   database holds.
-3. Confirm each difference on the primary with read-only catalog queries.
-
-   ```sql
-   -- PostgreSQL: presence-flag columns. Each one the 8.1.1 output lacks is a removed flag.
-   SELECT table_schema, table_name, column_name
-   FROM information_schema.columns
-   WHERE column_name LIKE '%\_Present' ESCAPE '\'
-   ORDER BY table_schema, table_name, column_name;
-
-   -- PostgreSQL: one column's nullability and its NULL count, and whether a table exists.
-   SELECT is_nullable FROM information_schema.columns
-   WHERE table_schema = '<schema>' AND table_name = '<table>' AND column_name = '<column>';
-   SELECT count(*) FROM "<schema>"."<table>" WHERE "<column>" IS NULL;
-   SELECT to_regclass('"<schema>"."<table>"');
-
-   -- SQL Server: the same checks.
-   SELECT s.name AS table_schema, t.name AS table_name, c.name AS column_name
-   FROM sys.columns AS c
-   JOIN sys.tables AS t ON t.object_id = c.object_id
-   JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-   WHERE c.name LIKE N'%[_]Present'
-   ORDER BY s.name, t.name, c.name;
-
-   SELECT c.is_nullable FROM sys.columns AS c
-   WHERE c.object_id = OBJECT_ID(N'[<schema>].[<table>]') AND c.name = N'<column>';
-   SELECT COUNT(*) FROM [<schema>].[<table>] WHERE [<column>] IS NULL;
-   SELECT OBJECT_ID(N'[<schema>].[<table>]', N'U');
-   ```
-
-Classify each confirmed difference:
-
-- **Nullability only.** The column is `NULL` in the older output and `NOT NULL`
-  in the 8.1.1 output, and otherwise unchanged. On its own, this does not make
-  the deployment ineligible. Record the column and its NULL count. 8.1.1 reads
-  and writes the column, but the database does not enforce the constraint until
-  it is reprovisioned. The bundled Sample extension has this kind of difference
-  in its `OnBusRoute` columns. **Pending qualification:** whether the final
-  package applies these constraints or leaves the columns nullable.
-- **A removed presence flag.** The primary has a `<Member>_Present` column that
-  the 8.1.1 output lacks. Its name can also carry a `_U<hash>` suffix before
-  `_Present`. The deployment is not eligible for the in-place path. Do not run
-  8.1.1 against the database.
-- **An incompatible table layout.** The 8.1.1 output has an extension table that
-  the primary lacks, or a difference beyond nullability that the package does
-  not apply. The deployment is not eligible for the in-place path.
 
 **When the package does not cover a deployment.** The documented alternative
 to an in-place upgrade is a fresh database:
@@ -292,6 +247,140 @@ The carry-forward route documented there is for PostgreSQL legacy dumps.
 **Pending:** whether that route applies to an 8.1.0 database that this package
 does not cover, and a carry-forward route for SQL Server. Until a route is
 confirmed for a deployment, it stays on 8.1.0.
+
+#### Extension-table check
+
+Run this check on every selected primary during
+[Production outage](#production-outage) step 4, and in the rehearsal, before
+`apply`. It is read-only.
+
+**Pending qualification:** these queries have not yet been run against an
+8.1.0 database on either engine.
+
+1. **Emit both layouts.** Run `ddl emit` for the primary's engine with its
+   exact core and extension `ApiSchema.json` files, core first and one `-s` per
+   file. Run it once with the SchemaTools build that provisioned the database
+   and once with the 8.1.1 build, into separate directories:
+
+   ```sh
+   # With the SchemaTools build that provisioned the database (8.1.0):
+   api-schema-tools ddl emit -s "<core>/ApiSchema.json" -s "<extension>/ApiSchema.json" \
+     -o "./ddl-before" -d pgsql
+
+   # With the 8.1.1 SchemaTools build:
+   api-schema-tools ddl emit -s "<core>/ApiSchema.json" -s "<extension>/ApiSchema.json" \
+     -o "./ddl-8.1.1" -d pgsql
+   ```
+
+   Use `-d mssql` for SQL Server.
+
+2. **Compare the extension tables in the two outputs.** Take every schema,
+   table and column name exactly as written in the DDL. Do not search for name
+   patterns: dialect identifier shortening (63 characters on PostgreSQL, 128 on
+   SQL Server) can replace the end of a name, including a `_Present` suffix.
+   Record:
+   - tables in one output and not the other;
+   - for each table in both, columns in one output and not the other;
+   - columns whose type, nullability or generated expression differs.
+
+   A presence flag in the older output is a column that gates a computed alias
+   (`CASE WHEN <flag> IS NULL THEN NULL ELSE … END`) and has a check constraint
+   `CHECK (<flag> IS NULL OR <flag> = true)` (`= 1` on SQL Server). The
+   constraint's name can be shortened too, so identify it by its expression.
+
+3. **Verify the connection and metadata visibility.** Run these on the primary
+   with the account used for the check:
+
+   ```sql
+   -- PostgreSQL: must name the selected database, and can_see_all must be true.
+   SELECT current_database() AS database_name, current_user AS role_name,
+          (pg_catalog.pg_get_userbyid(d.datdba) = current_user
+           OR (SELECT r.rolsuper FROM pg_catalog.pg_roles AS r
+               WHERE r.rolname = current_user)) AS can_see_all
+   FROM pg_catalog.pg_database AS d
+   WHERE d.datname = current_database();
+
+   -- PostgreSQL positive control: must return 1.
+   SELECT count(*) FROM pg_catalog.pg_class AS c
+   JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'dms' AND c.relname = 'Document';
+
+   -- SQL Server: must name the selected server and database. database_user
+   -- must be dbo, or can_view_definition must be 1.
+   SELECT @@SERVERNAME AS server_name, DB_NAME() AS database_name,
+          USER_NAME() AS database_user,
+          HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'VIEW DEFINITION')
+            AS can_view_definition;
+
+   -- SQL Server positive control: must return 1.
+   SELECT COUNT(*) FROM sys.tables AS t
+   JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+   WHERE s.name = N'dms' AND t.name = N'Document';
+   ```
+
+4. **Read each extension table from the catalog by its exact names.** For
+   every extension table named in either output:
+
+   ```sql
+   -- PostgreSQL: every column, in order. No rows means the table is absent.
+   SELECT a.attname AS column_name, a.attnotnull AS not_null,
+          pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+          a.attgenerated AS generated
+   FROM pg_catalog.pg_attribute AS a
+   JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+   JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+   WHERE n.nspname = '<schema>' AND c.relname = '<table>'
+     AND a.attnum > 0 AND NOT a.attisdropped
+   ORDER BY a.attnum;
+
+   -- PostgreSQL: NULL count of a column whose nullability changes.
+   SELECT count(*) FROM "<schema>"."<table>" WHERE "<column>" IS NULL;
+
+   -- SQL Server: every column, in order. No rows means the table is absent.
+   SELECT c.name AS column_name, c.is_nullable, c.is_computed,
+          TYPE_NAME(c.user_type_id) AS data_type
+   FROM sys.columns AS c
+   JOIN sys.tables AS t ON t.object_id = c.object_id
+   JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+   WHERE s.name = N'<schema>' AND t.name = N'<table>'
+   ORDER BY c.column_id;
+
+   -- SQL Server: NULL count of a column whose nullability changes.
+   SELECT COUNT_BIG(*) FROM [<schema>].[<table>] WHERE [<column>] IS NULL;
+   ```
+
+   "No rows" means a table is absent only after step 3 passed. Do not use
+   `OBJECT_ID` for this: it returns `NULL` both for a missing object and for one
+   that the account cannot see.
+
+**The check is incomplete, and `apply` does not run, if:**
+- any query fails;
+- step 3 names another database, the account fails the visibility test, or the
+  positive control does not return 1;
+- a table's catalog columns match neither output.
+
+Resolve the cause and run the check again.
+
+**Classify each difference that the catalog confirms:**
+
+- **Nullability only.** The column is `NULL` in the older output and `NOT NULL`
+  in the 8.1.1 output, and otherwise unchanged. On its own, this does not make
+  the deployment ineligible. Record the column and its NULL count. 8.1.1 reads
+  and writes the column, but the database does not enforce the constraint until
+  it is reprovisioned. The bundled Sample extension has this kind of difference
+  in its `OnBusRoute` columns. **Pending qualification:** whether the final
+  package applies these constraints or leaves the columns nullable.
+- **A removed presence flag, or any other removed column.** The primary has a
+  column from the older output that the 8.1.1 output lacks. The deployment is
+  not eligible for the in-place path. Do not run 8.1.1 against the database.
+- **An incompatible table layout.** The 8.1.1 output has an extension table or
+  column that the primary lacks, or a type or expression differs, and the
+  package does not apply the change. The deployment is not eligible for the
+  in-place path.
+
+The check passes when it is complete, it confirms neither of the last two kinds,
+and every nullability-only difference is recorded with its NULL count. Save the
+results with the preflight output.
 
 ### Ed-Fi school years (2038–2050)
 
@@ -466,7 +555,12 @@ them only after the same package and builds passed the
    ```
 
    Require exit zero and a `[Pending]` or `[Target]` line for each database.
-   When preflight passes, save its output and record the pre-upgrade
+   Then run the [extension-table check](#extension-table-check) on every
+   selected primary, and require it to be complete and to pass for each one
+   before `apply`. `dry-run` can report `[Pending]` or `[Target]` for a primary
+   whose extension-table layout 8.1.1 cannot use, because the utility does not
+   inspect extension tables.
+   When preflight and the check pass, save their output and record the pre-upgrade
    observations listed in rehearsal step 2 for the CMS and every selected
    primary. Keep them private. The restore path compares against both.
    A nonzero exit or a `[Blocked]` line requires attention. For example,
