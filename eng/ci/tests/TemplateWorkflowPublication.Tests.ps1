@@ -72,8 +72,8 @@ BeforeAll {
 }
 
 Describe "template build workflows publish without signing (<WorkflowFile>)" -ForEach @(
-    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure" }
-    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure" }
+    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; ChecksFeed = $false }
+    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; ChecksFeed = $true }
 ) {
     BeforeAll {
         $script:workflowPath = [System.IO.Path]::GetFullPath(
@@ -173,12 +173,29 @@ Describe "template build workflows publish without signing (<WorkflowFile>)" -Fo
         $script:content | Should -Not -Match 'ARTIFACTS_PACKAGES_URL' -Because "only the release promotion reads the packages URL"
     }
 
-    It "pushes only the template: no companion, coupling check, or feed probe" {
+    It "pushes only the template, with no companion, coupling check, or --skip-duplicate" {
         $pushStep = Get-WorkflowStepBlock -Content $script:content -StepName $PushStepName
         $pushStep | Should -Not -Match 'companion|[Aa]ttestation'
-        $pushStep | Should -Not -Match 'Invoke-WebRequest|Invoke-RestMethod|feed-copy'
+        $pushStep | Should -Not -Match '(?m)^[^#\r\n]*--skip-duplicate' -Because "a duplicate version never passes silently"
         $pushStep.Contains("Package push failed for") | Should -BeTrue
         $script:publishJob | Should -Not -Match 'Attestation Artifact'
+    }
+
+    It "checks the feed for the version before pushing: <ChecksFeed>" {
+        $pushStep = Get-WorkflowStepBlock -Content $script:content -StepName $PushStepName
+        if ($ChecksFeed) {
+            $pushStep | Should -Match 'PackageBaseAddress/3\.0\.0'
+            $pushStep | Should -Match 'Invoke-WebRequest'
+        }
+        else {
+            $pushStep | Should -Not -Match 'Invoke-WebRequest|Invoke-RestMethod|feed-copy'
+        }
+    }
+
+    It "attaches the SBOM and provenance only after the package is published" {
+        $attachJob = Get-WorkflowJobBlock -Content $script:content -JobName "attach-sbom-and-provenance-to-release"
+        $attachJob.Contains("`n      - publish-template-package`n") | Should -BeTrue
+        Get-WorkflowJobCondition $attachJob | Should -Not -Match 'always\(\)|!cancelled\(\)|failure\(\)' -Because "the implicit success() check makes a failed or skipped publication skip the attachment"
     }
 }
 
@@ -256,15 +273,17 @@ Describe "populated template notify-results waits only for jobs that exist" {
     }
 }
 
-Describe "template publication keeps each workflow's duplicate handling (<WorkflowFile>)" -ForEach @(
-    # Minimal pushed through build-dms.ps1 Push, which never passed --skip-duplicate, so a
-    # duplicate fails; Populated always passed --skip-duplicate.
-    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; PushArguments = ""; DuplicateFails = $true }
-    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; PushArguments = " --skip-duplicate"; DuplicateFails = $false }
+Describe "template publication never lets a duplicate version pass silently (<WorkflowFile>)" -ForEach @(
+    # Minimal pushed through build-dms.ps1 Push, which never passed --skip-duplicate, so any
+    # duplicate fails the push. Populated checks the feed first: a version already there must be
+    # this run's exact bytes.
+    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; ChecksFeed = $false }
+    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; ChecksFeed = $true }
 ) {
     # Runs the push step's own script. Its run block is cut from the workflow text and its
-    # expressions are bound to test values; dotnet is replaced by a model
-    # feed keyed by package file name, where a duplicate push without --skip-duplicate fails.
+    # expressions are bound to test values. dotnet, Invoke-RestMethod, and Invoke-WebRequest are
+    # replaced by a model feed keyed by package file name, where a duplicate push without
+    # --skip-duplicate fails.
     BeforeAll {
         $workflowLines = @(Get-Content -LiteralPath ([System.IO.Path]::GetFullPath(
                     (Join-Path $PSScriptRoot "../../../.github/workflows/$WorkflowFile"))))
@@ -288,6 +307,17 @@ Describe "template publication keeps each workflow's duplicate handling (<Workfl
         $script:pushScript | Should -Not -Match '\$\{\{'
 
         $script:templateFile = "$script:packageId.1.2.3-alpha.4.nupkg"
+        $script:lowerId = $script:packageId.ToLowerInvariant()
+        $script:feedChecks = if ($ChecksFeed) {
+            @(
+                "index $script:feedUrl"
+                "probe https://feed.test/flat/$script:lowerId/1.2.3-alpha.4/$script:lowerId.1.2.3-alpha.4.nupkg"
+            )
+        }
+        else {
+            @()
+        }
+        $script:push = "dotnet nuget push $script:templateFile --api-key test-key --source $script:feedUrl"
     }
 
     BeforeEach {
@@ -297,13 +327,33 @@ Describe "template publication keeps each workflow's duplicate handling (<Workfl
 
         $global:TemplatePublishFeed = @{}
         $global:TemplatePublishCalls = [System.Collections.Generic.List[string]]::new()
+        $global:TemplatePublishProbeStatus = 0
         $script:savedEnvironment = @{}
-        foreach ($name in @("ARTIFACTS_FEED_URL", "ARTIFACTS_API_KEY")) {
+        foreach ($name in @("ARTIFACTS_FEED_URL", "ARTIFACTS_API_KEY", "RUNNER_TEMP")) {
             $script:savedEnvironment[$name] = [System.Environment]::GetEnvironmentVariable($name)
         }
         $env:ARTIFACTS_FEED_URL = $script:feedUrl
         $env:ARTIFACTS_API_KEY = "test-key"
+        $env:RUNNER_TEMP = (New-Item -ItemType Directory -Path (Join-Path $TestDrive "runner-temp-$([Guid]::NewGuid().ToString('n'))")).FullName
 
+        Set-Item function:global:Invoke-RestMethod {
+            param($Uri, $Headers)
+            $global:TemplatePublishCalls.Add("index $Uri")
+            [pscustomobject]@{ resources = @([pscustomobject]@{ '@id' = "https://feed.test/flat/"; '@type' = "PackageBaseAddress/3.0.0" }) }
+        }
+        Set-Item function:global:Invoke-WebRequest {
+            param($Uri, $Headers, $OutFile, [switch]$SkipHttpErrorCheck, [switch]$PassThru)
+            $global:TemplatePublishCalls.Add("probe $Uri")
+            if ($global:TemplatePublishProbeStatus -ne 0) {
+                return [pscustomobject]@{ StatusCode = $global:TemplatePublishProbeStatus }
+            }
+            $fileName = ([string]$Uri).Split("/")[-1]
+            if (-not $global:TemplatePublishFeed.ContainsKey($fileName)) {
+                return [pscustomobject]@{ StatusCode = 404 }
+            }
+            [System.IO.File]::WriteAllBytes($OutFile, $global:TemplatePublishFeed[$fileName])
+            [pscustomobject]@{ StatusCode = 200 }
+        }
         Set-Item function:global:dotnet {
             $global:TemplatePublishCalls.Add("dotnet $($args -join ' ')")
             $fileName = ([string]$args[2]).ToLowerInvariant()
@@ -329,9 +379,11 @@ Describe "template publication keeps each workflow's duplicate handling (<Workfl
     }
 
     AfterEach {
-        # A scope qualifier in a Function: provider path is read as part of the name, so
-        # "function:global:dotnet" matches nothing and the stub would leak into later files.
-        Remove-Item -LiteralPath "Function:\dotnet" -ErrorAction SilentlyContinue
+        foreach ($name in @("Invoke-RestMethod", "Invoke-WebRequest", "dotnet")) {
+            # A scope qualifier in a Function: provider path is read as part of the name, so
+            # "function:global:$name" matches nothing and the stubs would leak into later files.
+            Remove-Item -LiteralPath "Function:\$name" -ErrorAction SilentlyContinue
+        }
         foreach ($name in $script:savedEnvironment.Keys) {
             if ($null -eq $script:savedEnvironment[$name]) {
                 Remove-Item "Env:\$name" -ErrorAction SilentlyContinue
@@ -340,28 +392,56 @@ Describe "template publication keeps each workflow's duplicate handling (<Workfl
                 [System.Environment]::SetEnvironmentVariable($name, $script:savedEnvironment[$name])
             }
         }
-        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls, TemplatePublishProbeStatus -Scope Global -ErrorAction SilentlyContinue
     }
 
-    It "publishes the template with no feed check and the workflow's historical duplicate handling" {
+    It "pushes a version the feed lacks without --skip-duplicate" {
         Invoke-PushStep
 
-        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$PushArguments")
+        @($global:TemplatePublishCalls) | Should -Be @($script:feedChecks + $script:push)
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](1, 1, 1))
     }
 
-    It "on a duplicate, <WorkflowFile> fails the push: <DuplicateFails>" {
+    It "fails on a version the feed holds with different bytes and leaves the feed's package" {
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](9, 9, 9)
 
-        if ($DuplicateFails) {
+        if ($ChecksFeed) {
+            { Invoke-PushStep } | Should -Throw "*already holds $script:packageId 1.2.3-alpha.4 with different bytes*"
+            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "the step refuses before any push"
+        }
+        else {
             { Invoke-PushStep } | Should -Throw "Package push failed for '$script:templateFile' with exit code 1."
+            @($global:TemplatePublishCalls) | Should -Be @($script:push)
+        }
+        $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](9, 9, 9))
+    }
+
+    It "on a version the feed holds with identical bytes, <WorkflowFile> skips the push: <ChecksFeed>" {
+        $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](1, 1, 1)
+
+        if ($ChecksFeed) {
+            Invoke-PushStep
+            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "a rerun of the same build has nothing to push"
+        }
+        else {
+            { Invoke-PushStep } | Should -Throw "Package push failed for '$script:templateFile' with exit code 1."
+            @($global:TemplatePublishCalls) | Should -Be @($script:push)
+        }
+        $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](1, 1, 1))
+    }
+
+    It "when the feed check would answer HTTP 500, <WorkflowFile> pushes nothing: <ChecksFeed>" {
+        $global:TemplatePublishProbeStatus = 500
+
+        if ($ChecksFeed) {
+            { Invoke-PushStep } | Should -Throw "*failed with HTTP 500*"
+            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks
+            $global:TemplatePublishFeed.Count | Should -Be 0
         }
         else {
             Invoke-PushStep
+            @($global:TemplatePublishCalls) | Should -Be @($script:push) -Because "Minimal never queries the feed"
         }
-
-        @($global:TemplatePublishCalls) | Should -Be @("dotnet nuget push $script:templateFile --api-key test-key --source $($script:feedUrl)$PushArguments")
-        $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](9, 9, 9))
     }
 }
 

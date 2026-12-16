@@ -561,9 +561,12 @@ jobs:
   attach-sbom-and-provenance-to-release:
     name: Attach Minimal Template SBOM and Provenance to GitHub Release
     runs-on: ubuntu-latest
+    # The SBOM and provenance describe this run's package, so they attach only once that package
+    # is on the feed.
     needs:
       - generate-package-sbom
       - generate-package-provenance
+      - publish-template-package
     if: ${{ inputs.attest_and_attach_release_assets && startsWith(github.ref, 'refs/tags/') }}
     # The tag was validated by the build job this one follows through its needs.
     env:
