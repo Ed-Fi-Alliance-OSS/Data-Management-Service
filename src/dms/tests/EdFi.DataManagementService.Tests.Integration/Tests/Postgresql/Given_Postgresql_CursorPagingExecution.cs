@@ -39,6 +39,18 @@ public sealed class Given_Postgresql_CursorPagingExecution : PostgresqlApiIntegr
         CursorPagingExecutionScenario.It_walks_a_descriptor_collection_by_cursor(Harness);
 
     [Test]
+    public Task It_continues_a_descriptor_offset_page_after_its_last_returned_row() =>
+        CursorPagingExecutionScenario.It_continues_a_descriptor_offset_page_after_its_last_returned_row(
+            Harness
+        );
+
+    [Test]
+    public Task It_offers_no_continuation_for_a_descriptor_offset_page_past_the_end() =>
+        CursorPagingExecutionScenario.It_offers_no_continuation_for_a_descriptor_offset_page_past_the_end(
+            Harness
+        );
+
+    [Test]
     public Task It_enters_a_cursor_walk_from_a_traditional_page() =>
         CursorPagingExecutionScenario.It_enters_a_cursor_walk_from_a_traditional_page(Harness);
 

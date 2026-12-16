@@ -134,9 +134,10 @@ Describe "Get-InteropPostgresReadOnlySql" {
         $script:postgresSql | Should -Match "CREATE ROLE dms_snapshot_reader_1 LOGIN PASSWORD '$($script:password)' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;"
     }
 
-    It "revokes PUBLIC and grants CONNECT and TEMPORARY back (DMS creates temp tables on GET-many)" {
+    It "revokes PUBLIC and grants back CONNECT only, not TEMPORARY" {
         $script:postgresSql | Should -Match "REVOKE ALL ON DATABASE snap_db FROM PUBLIC;"
-        $script:postgresSql | Should -Match "GRANT CONNECT, TEMPORARY ON DATABASE snap_db TO dms_snapshot_reader_1;"
+        $script:postgresSql | Should -Match "GRANT CONNECT ON DATABASE snap_db TO dms_snapshot_reader_1;"
+        $script:postgresSql | Should -Not -Match "TEMPORARY"
     }
 
     It "grants USAGE and SELECT on every schema of the data store database" {

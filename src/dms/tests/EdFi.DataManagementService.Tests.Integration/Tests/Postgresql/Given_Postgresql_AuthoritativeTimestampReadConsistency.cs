@@ -28,6 +28,14 @@ public sealed class Given_Postgresql_AuthoritativeTimestampReadConsistency : Pos
             ordering
         );
 
+    [TestCase(PageOrderingMode.DocumentId)]
+    [TestCase(PageOrderingMode.ContentVersion)]
+    public Task It_selects_no_descriptor_inserted_after_page_selection(PageOrderingMode ordering) =>
+        AuthoritativeTimestampReadConsistencyScenario.RunDescriptorPageSelectionInsertionAsync(
+            Harness,
+            ordering
+        );
+
     protected override void CustomizeServices(
         IServiceCollection services,
         FixtureContext fixture,

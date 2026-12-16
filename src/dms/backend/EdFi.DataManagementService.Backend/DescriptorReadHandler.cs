@@ -46,7 +46,7 @@ internal sealed class DescriptorReadHandler(
     private const string ResourceKeyIdParameterName = "@resourceKeyId";
     private const string SelectedDocumentIdParameterPrefix = "@selectedDocumentId";
 
-    private enum DescriptorRowProjection
+    internal enum DescriptorRowProjection
     {
         DocumentVersions,
         CandidateMetadata,
@@ -1895,8 +1895,9 @@ internal sealed class DescriptorReadHandler(
     /// continues from.
     /// </summary>
     /// <remarks>
-    /// Both page-selection paths read the boundary from the materialized keyset before the version
-    /// fences. The selected-page fallback reuses that boundary because its retrieval statement ranges
+    /// Both engines derive the boundary from the selected page before the version fences: PostgreSQL
+    /// computes the MAX while setting the carrier, and SQL Server computes it from the populated
+    /// carrier. The selected-page fallback reuses that boundary because its retrieval statement ranges
     /// over selected document ids, not the original page-selection relation. A canonical delete can
     /// remove selected documents before acquisition, so surviving rows cannot define the boundary.
     /// </remarks>
@@ -2038,7 +2039,7 @@ internal sealed class DescriptorReadHandler(
             request.ResponseContentCoding
         );
 
-    private static RelationalCommand BuildQueryCommand(
+    internal static RelationalCommand BuildQueryCommand(
         SqlDialect dialect,
         PageKeysetSpec.Query plannedQuery,
         DescriptorRowProjection projection
@@ -2047,44 +2048,91 @@ internal sealed class DescriptorReadHandler(
         ArgumentNullException.ThrowIfNull(plannedQuery);
 
         bool anchor = plannedQuery.OrderingMode is PageOrderingMode.ContentVersion;
-        string table = dialect == SqlDialect.Pgsql ? "descriptor_page" : "#descriptor_page";
-        string quotedTable = QuoteIdentifier(dialect, table);
-        string columns =
-            QuoteIdentifier(dialect, "DocumentId")
-            + " bigint PRIMARY KEY"
-            + (anchor ? ", " + QuoteIdentifier(dialect, "ContentVersion") + " bigint NOT NULL" : "");
-        string create = dialect == SqlDialect.Pgsql ? "CREATE TEMP TABLE" : "CREATE TABLE";
-        string lifetime = dialect == SqlDialect.Pgsql ? " ON COMMIT DROP" : "";
-        string prelude = $"""
-            DROP TABLE IF EXISTS {quotedTable};
-            {create} {quotedTable} ({columns}){lifetime};
-
-            """;
-        // SQL Server rejects FETCH NEXT 0 rows, so a zero limit skips page selection, as the resource
-        // path does for a zero-size page. Only the limit is checked: cursor pages use TOP (@pageSize),
-        // which accepts 0.
-        if (!HasZeroLimit(plannedQuery))
-        {
-            prelude += $"""
-                INSERT INTO {quotedTable}
-                {PlanSqlStatementText.AsTerminatedStatement(plannedQuery.Plan.PageDocumentIdSql)}
-
-                """;
-        }
-        string pageSql = $"SELECT * FROM {quotedTable}";
-        string versionSql = BuildPageRowsSql(dialect, pageSql, DescriptorRowProjection.DocumentVersions);
-        string pageRowsSql = BuildPageRowsSql(dialect, pageSql, projection);
+        string id = QuoteIdentifier(dialect, KeysetTableConventions.DocumentIdColumnNameValue);
+        string anchorColumn = QuoteIdentifier(dialect, HydrationSqlConventions.SelectedAnchorColumnName);
+        string boundaryColumn = anchor ? anchorColumn : id;
+        string highest = QuoteIdentifier(dialect, "HighestSelectedAnchor");
+        string selectionSql = BuildPageSelectionSql(plannedQuery, id, anchor ? anchorColumn : null);
         string countSql = plannedQuery.Plan.TotalCountSql is null
             ? ""
             : PlanSqlStatementText.AsTerminatedStatement(plannedQuery.Plan.TotalCountSql)
                 + Environment.NewLine;
-        string boundaryColumn = QuoteIdentifier(dialect, anchor ? "ContentVersion" : "DocumentId");
-        string boundarySql =
-            $"-- Descriptor page selection boundary\nSELECT MAX({boundaryColumn}) AS {QuoteIdentifier(dialect, "HighestSelectedAnchor")} FROM {quotedTable};\n";
+        const string BoundaryMarker = "-- Descriptor page selection boundary\n";
+
+        string selectionAndBoundarySql;
+        string pageSql;
+        switch (dialect)
+        {
+            case SqlDialect.Pgsql:
+                // One statement selects the page, stores its ids in the transaction-local carrier and
+                // returns the boundary. The aggregate has no GROUP BY, so it yields one row for any
+                // selection, empty included: set_config always runs, and an empty page clears the carrier.
+                const string Setting = KeysetTableConventions.PgsqlCarrierSettingName;
+                selectionAndBoundarySql =
+                    countSql
+                    + BoundaryMarker
+                    + selectionSql
+                    + $"SELECT c.{highest} FROM (SELECT MAX({boundaryColumn}) AS {highest}, "
+                    + $"set_config('{Setting}', COALESCE(string_agg(CAST({id} AS text), ',' ORDER BY {id}), ''), true) AS keyset "
+                    + "FROM page_ids) c WHERE c.keyset IS NOT NULL;\n";
+                pageSql =
+                    $"SELECT u.{id} FROM unnest(CAST(string_to_array(current_setting('{Setting}', true), ',') AS bigint[])) AS u({id})";
+                break;
+            case SqlDialect.Mssql:
+                // The page is selected once into a JSON batch variable. FOR JSON PATH over an empty
+                // selection yields NULL, which OPENJSON reads as no rows.
+                string carrier = "@" + KeysetTableConventions.MssqlCarrierVariableName;
+                string selectedColumns = anchor ? $"{id}, {anchorColumn}" : id;
+                string idJsonColumn = $"{id} bigint '$.{KeysetTableConventions.DocumentIdColumnNameValue}'";
+                string boundaryJsonColumns = anchor
+                    ? $"{idJsonColumn}, {anchorColumn} bigint '$.{HydrationSqlConventions.SelectedAnchorColumnName}'"
+                    : idJsonColumn;
+                selectionAndBoundarySql =
+                    $"DECLARE {carrier} nvarchar(max);\n"
+                    + selectionSql
+                    + $"SELECT {carrier} = (SELECT {selectedColumns} FROM page_ids FOR JSON PATH);\n"
+                    + countSql
+                    + BoundaryMarker
+                    + $"SELECT MAX({boundaryColumn}) AS {highest} FROM OPENJSON({carrier}) WITH ({boundaryJsonColumns}) kj;\n";
+                pageSql = $"SELECT kj.{id} FROM OPENJSON({carrier}) WITH ({idJsonColumn}) kj";
+                break;
+            default:
+                throw new NotSupportedException(
+                    $"Relational descriptor GET-many retrieval does not support SQL dialect '{dialect}'."
+                );
+        }
+
+        string versionSql = BuildPageRowsSql(dialect, pageSql, DescriptorRowProjection.DocumentVersions);
+        string pageRowsSql = BuildPageRowsSql(dialect, pageSql, projection);
         return new RelationalCommand(
-            prelude + countSql + boundarySql + BuildAcquisitionSql(versionSql, pageRowsSql),
+            selectionAndBoundarySql + BuildAcquisitionSql(versionSql, pageRowsSql),
             BuildQueryParameters(plannedQuery)
         );
+    }
+
+    /// <summary>
+    /// The <c>page_ids</c> common table expression that opens the selecting statement. A zero limit
+    /// selects from an empty relation of the same columns instead of running page selection: SQL Server
+    /// rejects <c>FETCH NEXT 0</c> rows, and the statement must still run so the carrier is set. Only the
+    /// limit is checked, because cursor pages use <c>TOP (@pageSize)</c>, which accepts 0.
+    /// </summary>
+    private static string BuildPageSelectionSql(
+        PageKeysetSpec.Query plannedQuery,
+        string id,
+        string? anchorColumn
+    )
+    {
+        string body;
+        if (HasZeroLimit(plannedQuery))
+        {
+            string anchorSql = anchorColumn is null ? "" : $", CAST(NULL AS bigint) AS {anchorColumn}";
+            body = $"SELECT CAST(NULL AS bigint) AS {id}{anchorSql} WHERE 1 = 0";
+        }
+        else
+        {
+            body = PlanSqlStatementText.AsEmbeddableBody(plannedQuery.Plan.PageDocumentIdSql);
+        }
+        return $"WITH page_ids AS (\n{body}\n)\n";
     }
 
     private static bool HasZeroLimit(PageKeysetSpec.Query plannedQuery)

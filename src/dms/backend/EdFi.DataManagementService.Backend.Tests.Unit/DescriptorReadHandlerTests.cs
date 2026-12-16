@@ -2530,7 +2530,10 @@ public partial class Given_DescriptorReadHandler
         A.CallTo(() =>
                 commandExecutor.ExecuteReaderAsync(
                     A<RelationalCommand>.That.Matches(command =>
-                        command.CommandText.Contains("INSERT INTO", StringComparison.Ordinal)
+                        command.CommandText.Contains(
+                            "-- Descriptor page selection boundary",
+                            StringComparison.Ordinal
+                        )
                     ),
                     A<
                         Func<

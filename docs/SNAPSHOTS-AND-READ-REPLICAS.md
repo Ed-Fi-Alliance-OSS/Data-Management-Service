@@ -82,7 +82,7 @@ The role is cluster wide, so on PostgreSQL it can be created after the restore.
 ```sql
 CREATE ROLE <reader> LOGIN PASSWORD '<RO_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 REVOKE ALL ON DATABASE <snapshot_db> FROM PUBLIC;
-GRANT CONNECT, TEMPORARY ON DATABASE <snapshot_db> TO <reader>;
+GRANT CONNECT ON DATABASE <snapshot_db> TO <reader>;
 GRANT USAGE ON SCHEMA dms, edfi, tpdm, auth, tracked_changes_edfi, tracked_changes_tpdm TO <reader>;
 GRANT SELECT ON ALL TABLES IN SCHEMA dms, edfi, tpdm, auth, tracked_changes_edfi, tracked_changes_tpdm TO <reader>;
 GRANT SELECT ON SEQUENCE dms."ChangeVersionSequence" TO <reader>;
@@ -98,18 +98,24 @@ SELECT nspname FROM pg_namespace WHERE nspname IN ('dms','edfi','tpdm','auth') O
 The minimum grant set for DMS reads on PostgreSQL is:
 
 - `CONNECT` on the database.
-- `TEMPORARY` on the database.
-  `PUBLIC` holds it by default, so it only becomes a required grant after `REVOKE ALL ... FROM PUBLIC`, as in the recipe.
 - `USAGE` on each schema and `SELECT` on its tables.
 - `SELECT` on the sequence `dms."ChangeVersionSequence"`.
   `GRANT SELECT ON ALL TABLES` does not cover a sequence.
 - `EXECUTE` on `dms."GetMaxChangeVersion"()`, which `PUBLIC` holds by default.
 
-If a grant is missing, the affected read answers `500` and the DMS log carries one of these errors.
+**DMS 8.1.0 only.** DMS 8.1.0 GET-many creates temporary tables, so a reader of a snapshot restored with this recipe also needs this grant on 8.1.0:
+
+```sql
+GRANT TEMPORARY ON DATABASE <snapshot_db> TO <reader>;
+```
+
+`PUBLIC` holds `TEMPORARY` by default, and the recipe's `REVOKE ALL ... FROM PUBLIC` removes it.
+Without the grant, an 8.1.0 GET-many on the snapshot can answer `500`, and the DMS log carries SQLSTATE `42501`, denied temporary-table creation: `42501: permission denied to create temporary tables in database "<snapshot_db>"`.
+
+If a grant is missing, the affected read answers `500` and the DMS log carries an error like this one.
 
 | Missing grant | Surface that fails | Error in the DMS log |
 | --- | --- | --- |
-| `TEMPORARY` on the database | GET-many | `42501: permission denied to create temporary tables in database "<snapshot_db>"` |
 | `SELECT` on `dms."ChangeVersionSequence"` | `/changeQueries/v1/availableChangeVersions` | `42501: permission denied for sequence ChangeVersionSequence` |
 
 `availableChangeVersions` is the surface that exposes a missing sequence grant, and the other reads pass without it.
@@ -202,6 +208,11 @@ DMS passes a client's education organization ids as the table type `dms.BigIntTa
 
 A read replica is whatever your platform provides for streaming or managed replication.
 Its credentials must be read-only, and it serves the same reads as a snapshot, so the grants above apply to it as well.
+
+**DMS 8.1.0 only.** On DMS 8.1.0, a resource or descriptor GET-many on a read-only PostgreSQL replica, including an Aurora reader, answers `500`, and PostgreSQL rejects the batch with SQLSTATE `25006`: `cannot execute DROP TABLE in a read-only transaction`.
+The batch runs temporary-table DDL, and a read-only transaction refuses that DDL whatever the role's privileges, so granting `TEMPORARY` cannot resolve this failure.
+DMS 8.1.1 contains the fix: GET-many on PostgreSQL no longer creates temporary tables.
+
 The SQL Server step that revokes `CONNECT` in the primary is for snapshots only: it relies on a snapshot keeping the permissions it captured, and a replica's permissions can follow the primary's.
 Register it with the type `ReadReplica`, as described next.
 

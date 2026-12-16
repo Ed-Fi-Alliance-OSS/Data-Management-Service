@@ -717,17 +717,20 @@ completes; a body-derived anchor would then stall the walk on the last surviving
 stop it entirely when the body came back empty. That reasoning is why widening the selected keyset
 is the only place the anchor can come from, and it holds under either anchor.
 
-Descriptor page selection retrieves its rows in the same statement that selects them, so it needs no
-keyset temp table — but it does need the same discipline about *which* column the anchor is. Under a
-`ContentVersion` anchor the descriptor page-rows statement projects the anchor out of the embedded
-page-selection relation, aliased away from the `ContentVersion` it also projects from `dms.Document`,
-and the handler takes its maximum from that alias. The two columns hold the same value for a
+Descriptor page selection runs once per attempt into the batch's keyset carrier on both engines —
+the transaction-local `dms.page_keyset` setting on PostgreSQL, the `@page_keyset` JSON batch variable
+on SQL Server — so it needs no keyset temp table. The leading fence, the owner rows and the trailing
+fence all read that one selection, and the boundary statement takes `MAX` of the anchor from it, so a
+row deleted after selection still bounds the page and a row inserted after selection never reaches
+it. The path needs the same discipline as the regular-resource path about *which* column the anchor
+is. Under a `ContentVersion` anchor the boundary reads the `ContentVersion` page selection ordered
+by, not the copy the owner rows project from `dms.Document`. The two hold the same value for a
 committed row — the stamping triggers keep the root mirror in lock-step with the canonical
-`dms.Document` value — but they are read through different joins in one statement, so under a
-provider that admits intra-statement read skew a concurrent update can make the document copy the
-larger of the pair. A continuation anchored on that copy would start the next page past rows the
-current one never returned. The anchor is therefore always the value page selection ordered,
-bounded, and indexed on, on this path exactly as on the regular-resource path.
+`dms.Document` value — but they are read at different points of the batch, so under a provider that
+admits read skew a concurrent update can make the document copy the larger of the pair. A
+continuation anchored on that copy would start the next page past rows the current one never
+returned. The anchor is therefore always the value page selection ordered, bounded, and indexed on,
+on this path exactly as on the regular-resource path.
 
 `HighestSelectedAnchor` is null when page selection is skipped or the selected keyset is empty
 — including authorization, preprocessing, and planner early-empty paths, and zero-size pages. An
