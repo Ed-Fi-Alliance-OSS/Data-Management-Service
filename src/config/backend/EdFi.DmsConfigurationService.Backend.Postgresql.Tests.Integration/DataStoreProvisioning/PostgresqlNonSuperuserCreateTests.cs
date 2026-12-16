@@ -176,17 +176,15 @@ public class PostgresqlNonSuperuserCreateTests
     /// First use: no enqueue owner exists, so the login creates it, which gives the login PostgreSQL's admin-only
     /// membership, and the D-16 block uses that authority to grant the login <c>SET</c>-only membership. A second
     /// create finds the membership and changes nothing. The lane's existing role is renamed aside for the fixture
-    /// and restored afterwards; teardown drops a role under the enqueue owner's name only once the original was
-    /// renamed aside or found absent, so a skipped or failed setup leaves the original untouched.
+    /// and restored afterwards. Teardown drops a role under the enqueue owner's name only when it carries the
+    /// fixture login's creator membership, so a skipped or failed setup, or a role another session created
+    /// meanwhile, is left in place; a role it did not create that blocks the rename back is reported.
     /// </summary>
     [TestFixture]
     public class Given_a_non_superuser_administrator_creating_the_enqueue_owner_on_first_use
     {
         /// <summary>The name the pre-existing enqueue owner was renamed to; set only once the rename succeeded.</summary>
         private string? _parked;
-
-        /// <summary>Whether no role held the enqueue owner's name when setup went on, so any role under it now is the fixture's.</summary>
-        private bool _ownerNameFreed;
         private string? _role;
         private Lane? _first;
         private Lane? _second;
@@ -219,7 +217,6 @@ public class PostgresqlNonSuperuserCreateTests
                 _parked = parked;
             }
 
-            _ownerNameFreed = true;
             _role = await CreateAdministratorAsync("firstuse");
 
             _first = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
@@ -273,13 +270,25 @@ public class PostgresqlNonSuperuserCreateTests
         {
             try
             {
-                if (_ownerNameFreed)
+                if (_role is not null)
                 {
-                    await ExecuteOnServerAsync($"DROP ROLE IF EXISTS {_ownerRole};");
+                    await ExecuteOnServerAsync(DropOwnerCreatedBySql(_role));
                 }
 
                 if (_parked is not null)
                 {
+                    if (
+                        await ScalarOnServerAsync<bool>(
+                            "SELECT pg_catalog.to_regrole(@role) IS NOT NULL;",
+                            ("role", DmsTargetValidator.EnqueueOwnerRoleName)
+                        )
+                    )
+                    {
+                        throw new InvalidOperationException(
+                            $"A role the fixture did not create holds the name {DmsTargetValidator.EnqueueOwnerRoleName}; the original enqueue owner stays renamed to {_parked}."
+                        );
+                    }
+
                     await ExecuteOnServerAsync(
                         $"ALTER ROLE {PostgresqlIdentifiers.Quote(_parked)} RENAME TO {_ownerRole};"
                     );
@@ -292,6 +301,31 @@ public class PostgresqlNonSuperuserCreateTests
                     await DropRoleAsync(_role);
                 }
             }
+        }
+
+        /// <summary>
+        /// Drops the enqueue owner only when <paramref name="login"/> holds the membership PostgreSQL records for
+        /// the creator of a role a non-superuser creates: <c>ADMIN OPTION</c> granted by the bootstrap superuser
+        /// (oid 10). Checked and dropped in one statement; any other role under the name is kept.
+        /// </summary>
+        private static string DropOwnerCreatedBySql(string login)
+        {
+            string owner = PostgresqlIdentifiers.Literal(DmsTargetValidator.EnqueueOwnerRoleName);
+            string member = PostgresqlIdentifiers.Literal(login);
+            return $"""
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_auth_members m
+                        WHERE m.roleid = pg_catalog.to_regrole({owner})
+                            AND m.member = pg_catalog.to_regrole({member})
+                            AND m.admin_option
+                            AND m.grantor = 10
+                    ) THEN
+                        DROP ROLE {_ownerRole};
+                    END IF;
+                END $$;
+                """;
         }
 
         [Test]
