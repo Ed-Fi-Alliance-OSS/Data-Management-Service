@@ -72,8 +72,8 @@ BeforeAll {
 }
 
 Describe "template build workflows publish without signing (<WorkflowFile>)" -ForEach @(
-    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; ChecksFeed = $false }
-    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; ChecksFeed = $true }
+    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure" }
+    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure" }
 ) {
     BeforeAll {
         $script:workflowPath = [System.IO.Path]::GetFullPath(
@@ -181,15 +181,10 @@ Describe "template build workflows publish without signing (<WorkflowFile>)" -Fo
         $script:publishJob | Should -Not -Match 'Attestation Artifact'
     }
 
-    It "checks the feed for the version before pushing: <ChecksFeed>" {
+    It "checks the feed for the version before pushing" {
         $pushStep = Get-WorkflowStepBlock -Content $script:content -StepName $PushStepName
-        if ($ChecksFeed) {
-            $pushStep | Should -Match 'PackageBaseAddress/3\.0\.0'
-            $pushStep | Should -Match 'Invoke-WebRequest'
-        }
-        else {
-            $pushStep | Should -Not -Match 'Invoke-WebRequest|Invoke-RestMethod|feed-copy'
-        }
+        $pushStep | Should -Match 'PackageBaseAddress/3\.0\.0'
+        $pushStep | Should -Match 'Invoke-WebRequest'
     }
 
     It "attaches the SBOM and provenance only after the package is published" {
@@ -274,11 +269,10 @@ Describe "populated template notify-results waits only for jobs that exist" {
 }
 
 Describe "template publication never lets a duplicate version pass silently (<WorkflowFile>)" -ForEach @(
-    # Minimal pushed through build-dms.ps1 Push, which never passed --skip-duplicate, so any
-    # duplicate fails the push. Populated checks the feed first: a version already there must be
-    # this run's exact bytes.
-    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure"; ChecksFeed = $false }
-    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure"; ChecksFeed = $true }
+    # Both check the feed first: a version already there must be this run's exact bytes, so a
+    # rerun after a push whose response was lost succeeds and a rebuild of that version fails.
+    @{ WorkflowFile = "build-minimal-template.yml"; PushStepName = "Push Minimal Template Package to Azure" }
+    @{ WorkflowFile = "build-populated-template.yml"; PushStepName = "Push Populated Template Package to Azure" }
 ) {
     # Runs the push step's own script. Its run block is cut from the workflow text and its
     # expressions are bound to test values. dotnet, Invoke-RestMethod, and Invoke-WebRequest are
@@ -308,15 +302,10 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
 
         $script:templateFile = "$script:packageId.1.2.3-alpha.4.nupkg"
         $script:lowerId = $script:packageId.ToLowerInvariant()
-        $script:feedChecks = if ($ChecksFeed) {
-            @(
-                "index $script:feedUrl"
-                "probe https://feed.test/flat/$script:lowerId/1.2.3-alpha.4/$script:lowerId.1.2.3-alpha.4.nupkg"
-            )
-        }
-        else {
-            @()
-        }
+        $script:feedChecks = @(
+            "index $script:feedUrl"
+            "probe https://feed.test/flat/$script:lowerId/1.2.3-alpha.4/$script:lowerId.1.2.3-alpha.4.nupkg"
+        )
         $script:push = "dotnet nuget push $script:templateFile --api-key test-key --source $script:feedUrl"
     }
 
@@ -405,43 +394,25 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
     It "fails on a version the feed holds with different bytes and leaves the feed's package" {
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](9, 9, 9)
 
-        if ($ChecksFeed) {
-            { Invoke-PushStep } | Should -Throw "*already holds $script:packageId 1.2.3-alpha.4 with different bytes*"
-            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "the step refuses before any push"
-        }
-        else {
-            { Invoke-PushStep } | Should -Throw "Package push failed for '$script:templateFile' with exit code 1."
-            @($global:TemplatePublishCalls) | Should -Be @($script:push)
-        }
+        { Invoke-PushStep } | Should -Throw "*already holds $script:packageId 1.2.3-alpha.4 with different bytes*"
+        @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "the step refuses before any push"
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](9, 9, 9))
     }
 
-    It "on a version the feed holds with identical bytes, <WorkflowFile> skips the push: <ChecksFeed>" {
+    It "skips the push on a version the feed holds with identical bytes" {
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](1, 1, 1)
 
-        if ($ChecksFeed) {
-            Invoke-PushStep
-            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "a rerun of the same build has nothing to push"
-        }
-        else {
-            { Invoke-PushStep } | Should -Throw "Package push failed for '$script:templateFile' with exit code 1."
-            @($global:TemplatePublishCalls) | Should -Be @($script:push)
-        }
+        Invoke-PushStep
+        @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "a rerun of the same build has nothing to push"
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](1, 1, 1))
     }
 
-    It "when the feed check would answer HTTP 500, <WorkflowFile> pushes nothing: <ChecksFeed>" {
+    It "pushes nothing when the feed check answers HTTP 500" {
         $global:TemplatePublishProbeStatus = 500
 
-        if ($ChecksFeed) {
-            { Invoke-PushStep } | Should -Throw "*failed with HTTP 500*"
-            @($global:TemplatePublishCalls) | Should -Be $script:feedChecks
-            $global:TemplatePublishFeed.Count | Should -Be 0
-        }
-        else {
-            Invoke-PushStep
-            @($global:TemplatePublishCalls) | Should -Be @($script:push) -Because "Minimal never queries the feed"
-        }
+        { Invoke-PushStep } | Should -Throw "*failed with HTTP 500*"
+        @($global:TemplatePublishCalls) | Should -Be $script:feedChecks
+        $global:TemplatePublishFeed.Count | Should -Be 0
     }
 }
 
