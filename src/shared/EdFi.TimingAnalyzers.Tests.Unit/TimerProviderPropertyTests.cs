@@ -147,6 +147,58 @@ public class Given_TimerProvider_properties
     }
 
     [Test]
+    public Task It_preserves_the_guarded_provider_across_source_declarations_and_resets()
+    {
+        var scenarios =
+            from milliseconds in Gen.Int[1, 1000]
+            from inverted in Gen.Bool
+            from finiteDeadline in Gen.Bool
+            from finiteReset in Gen.Bool
+            select new
+            {
+                Milliseconds = milliseconds,
+                Inverted = inverted,
+                FiniteDeadline = finiteDeadline,
+                FiniteReset = finiteReset,
+            };
+
+        return TimingAnalyzerTest.CheckPropertyAsync(scenarios, async scenario =>
+        {
+            var source = Start();
+            List<(string? Id, string Operation, TextSpan Span)> expected = [];
+            string guard = scenario.Inverted ? "if (clock is not null) return; else" : "if (clock is null)";
+            source.Append("class Worker {");
+            Check("Local", "var s = ");
+            Check("Declared", "using var s = ");
+            Check("Scoped", "using (CancellationTokenSource s = ", scoped: true);
+            Check("Controlled", "using var s = ", fake: true);
+            source.Append("\n}");
+            await source.VerifyAsync("Worker.Tests.Unit", expected.ToArray());
+            await source.VerifyAsync("Worker");
+
+            void Check(string name, string declaration, bool scoped = false, bool fake = false)
+            {
+                string deadline = scenario.FiniteDeadline
+                    ? $"TimeSpan.FromMilliseconds({scenario.Milliseconds})"
+                    : "Timeout.InfiniteTimeSpan";
+                string reset = scenario.FiniteReset ? scenario.Milliseconds.ToString() : "Timeout.Infinite";
+                string? id = fake ? null : "EDFI1001";
+                string fallback = fake ? "new FakeTimeProvider()" : "TimeProvider.System";
+                string constructor = scoped ? "new" : "new CancellationTokenSource";
+                source.Append($"\n    void {name}(TimeProvider? clock) {{ {guard} {{\n        {declaration}");
+                var creation = source.Append($"{constructor}({deadline}, clock ?? {fallback})");
+                source.Append(scoped ? ") " : "; ");
+                var renewal = source.Append($"s.CancelAfter({reset})");
+                source.Append(";\n    } }");
+                expected.Add((scenario.FiniteDeadline ? id : null, "CancellationTokenSource", creation));
+                expected.Add(
+                    (scenario.FiniteReset ? id : null, "CancellationTokenSource.CancelAfter", renewal)
+                );
+            }
+        });
+    }
+
+    [Test]
     public async Task It_preserves_other_clocks_and_requires_an_unmodified_parameter(
         [Values] bool explicitProvider
     )

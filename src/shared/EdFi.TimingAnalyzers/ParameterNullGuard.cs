@@ -24,13 +24,28 @@ internal static class ParameterNullGuard
             return false;
         }
 
-        // Only an immediate call or return in the guarded arm can use this fact.
+        // Only a direct use in the first guarded statement can use this fact.
         var arm = call.Parent;
         if (arm is IAwaitOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
         {
             arm = arm.Parent;
         }
-        if (arm is not (IReturnOperation or IExpressionStatementOperation))
+        // Roslyn wraps a target-typed new() in an implicit conversion.
+        if (
+            call is IObjectCreationOperation
+            && arm is IConversionOperation { IsImplicit: true, OperatorMethod: null }
+        )
+        {
+            arm = arm.Parent;
+        }
+        if (
+            arm is IVariableInitializerOperation
+            && arm.Parent?.Parent?.Parent is IVariableDeclarationGroupOperation group
+        )
+        {
+            arm = group.Parent is IUsingOperation or IUsingDeclarationOperation ? group.Parent : group;
+        }
+        else if (arm is not (IReturnOperation or IExpressionStatementOperation or IUsingOperation))
         {
             return false;
         }

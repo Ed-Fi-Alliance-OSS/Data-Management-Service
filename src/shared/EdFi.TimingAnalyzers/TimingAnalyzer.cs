@@ -214,7 +214,6 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
             if (
                 value is IConversionOperation
                 {
-                    IsImplicit: true,
                     Conversion.IsNumeric: true,
                     Type.SpecialType: SpecialType.System_Int32,
                     Operand.Type.SpecialType: SpecialType.System_SByte or SpecialType.System_Int16

@@ -185,9 +185,14 @@ internal static class CancellationSourceAnalysis
             }
 
             // The common tail can be reachable even when the arm containing the allocation exits.
+            // Only plain blocks are transparent. A break, for example, can reach a reset after a loop.
+            var block = guard.Syntax.Parent as BlockSyntax;
+            while (block?.Parent is BlockSyntax outer)
+            {
+                block = outer;
+            }
             if (
-                guard.Syntax.Parent is BlockSyntax block
-                && block.Span.Contains(receiver.Syntax.Span)
+                block?.Span.Contains(receiver.Syntax.Span) == true
                 && receiver.SemanticModel?.AnalyzeControlFlow(arm.Syntax)
                     is { Succeeded: true, EndPointIsReachable: false } flow
                 && !flow.ExitPoints.OfType<GotoStatementSyntax>().Any()
@@ -229,8 +234,7 @@ internal static class CancellationSourceAnalysis
             || IsSinglePass(loop, model)
             || EnclosingArms(receiver, body.Syntax)
                 .Any(path => MatchesReceiverNullArm(path.Guard, path.Arm, receiver) == true)
-            || EnclosingArms(assignment, body.Syntax)
-                .Any(path => !CanInitialize(path.Guard, path.Arm, receiver, loop))
+            || EnclosingArms(assignment, body.Syntax).Any(path => !CanInitialize(path.Guard, path.Arm))
             || !IsReachable(write)
             || !IsReachable(reset)
         )
@@ -269,28 +273,32 @@ internal static class CancellationSourceAnalysis
 
         bool IsReachable(StatementSyntax statement) =>
             model.AnalyzeControlFlow(statement) is { Succeeded: true, StartPointIsReachable: true };
-    }
 
-    private static bool CanInitialize(
-        IConditionalOperation guard,
-        IOperation arm,
-        IOperation receiver,
-        ILoopOperation loop
-    )
-    {
-        if (MatchesReceiverNullArm(guard, arm, receiver) is { } matches)
+        bool CanInitialize(IConditionalOperation guard, IOperation arm)
         {
-            return matches && !arm.Syntax.Span.Contains(receiver.Syntax.Span);
-        }
+            if (MatchesReceiverNullArm(guard, arm, receiver) is { } matches)
+            {
+                return matches && !arm.Syntax.Span.Contains(receiver.Syntax.Span);
+            }
 
-        // An unguarded reset before the assignment can run again even if the condition is invariant.
-        if (receiver.Syntax.Span.End <= guard.Syntax.SpanStart)
-        {
-            return receiver.Syntax.FirstAncestorOrSelf<StatementSyntax>()?.Parent == guard.Syntax.Parent;
-        }
+            // An unguarded reset before the assignment can run again even if the condition is invariant.
+            if (receiver.Syntax.Span.End <= guard.Syntax.SpanStart)
+            {
+                return reset.Parent == guard.Syntax.Parent;
+            }
 
-        // To reach an opposite arm (or a common tail skipped by continue), the guard must be able to change.
-        return !arm.Syntax.Span.Contains(receiver.Syntax.Span) && CanChangeInLoop(guard.Condition, loop);
+            // An invariant guard can run the same reset and write again on the next pass.
+            if (arm.Syntax.Span.Contains(receiver.Syntax.Span))
+            {
+                return reset.Parent == arm.Syntax
+                    && write.Parent == arm.Syntax
+                    && reset.Span.End <= write.SpanStart
+                    && !CanChangeInLoop(guard.Condition, loop);
+            }
+
+            // To reach an opposite arm (or a common tail skipped by continue), the guard must be able to change.
+            return CanChangeInLoop(guard.Condition, loop);
+        }
     }
 
     // A null result denotes a different kind of condition. A null check on some other

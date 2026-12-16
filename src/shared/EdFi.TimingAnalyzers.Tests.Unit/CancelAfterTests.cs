@@ -342,6 +342,65 @@ public class Given_a_cancellation_timer_reset
     }
 
     [TestCase("", "EDFI1001")]
+    [TestCase(", TimeProvider clock", "EDFI1002")]
+    public async Task It_checks_a_retained_source_inside_a_repeating_guard(string parameter, string id)
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start(bool enabled{{parameter}})
+                {
+                    Source? retained = null, once = null;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        if (enabled)
+                        {
+                            retained?.CancelAfter(1);
+                            retained ??= new();
+                        }
+                        if (i == 0)
+                        {
+                            once?.CancelAfter(2);
+                            once ??= new();
+                        }
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "retained?.CancelAfter(1)"));
+    }
+
+    [TestCase("", "EDFI1001")]
+    [TestCase(", TimeProvider clock", "EDFI1002")]
+    public async Task It_respects_exits_from_nested_blocks_up_to_the_loop_boundary(
+        string parameter,
+        string id
+    )
+    {
+        var code = $$"""
+            class Worker
+            {
+                void Start(bool create{{parameter}})
+                {
+                    Source? exited = null, retained = null;
+                    { if (create) { exited = new(); return; } }
+                    exited?.CancelAfter(1);
+
+                    while (true)
+                    {
+                        if (!create) { retained = new(); break; }
+                        break;
+                    }
+                    retained?.CancelAfter(2);
+                }
+            }
+            """;
+
+        await VerifyAsync(code, (id, Reset, "retained?.CancelAfter(2)"));
+    }
+
+    [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
     public async Task It_checks_a_source_initialized_in_the_else_arm_on_the_previous_pass(
         string parameter,

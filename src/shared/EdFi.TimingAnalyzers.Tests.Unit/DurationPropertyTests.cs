@@ -33,9 +33,20 @@ public class Given_Duration_properties
             from local in Gen.OneOf(
                 new { Code = declaration, Infinite = value == -1 },
                 new { Code = $"{declaration} if (count > 0) ms = 0;", Infinite = false },
+                new
+                {
+                    Code = $"{declaration} static void Pass(ref {type} x) {{ }} Pass(ref ms);",
+                    Infinite = false,
+                },
                 new { Code = $"{type} original = {value}; {type} ms = original;", Infinite = false }
             )
-            select local;
+            from narrow in Gen.OneOf("short", "sbyte")
+            select new
+            {
+                local.Code,
+                local.Infinite,
+                Narrow = narrow,
+            };
 
         return TimingAnalyzerTest.CheckPropertyAsync(scenarios, local =>
         {
@@ -44,8 +55,12 @@ public class Given_Duration_properties
             {
                 snippet.Append("        using var source = new CancellationTokenSource();");
             }
+            snippet.Append($"        {local.Narrow} forever = Timeout.Infinite;");
+            snippet.Check("forever", infinite: true, resetReceiver: "source");
+            snippet.Check("(int)forever", infinite: true, resetReceiver: "source");
             snippet.Append($"        {local.Code}");
             snippet.Check("ms", infinite: local.Infinite, resetReceiver: "source");
+            snippet.Check("(int)ms", infinite: local.Infinite, resetReceiver: "source");
             return snippet.VerifyAsync();
         });
     }

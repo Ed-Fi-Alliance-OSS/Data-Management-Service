@@ -321,6 +321,58 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
+    public async Task It_retains_the_guarded_system_fallback_for_a_declared_source_and_its_reset()
+    {
+        const string Source = """
+            class Scheduler
+            {
+                void Run(TimeProvider? clock)
+                {
+                    if (clock is null)
+                    {
+                        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(1), clock ?? TimeProvider.System);
+                        source.CancelAfter(1);
+                    }
+                    if (clock is null)
+                    {
+                        using var source = new CancellationTokenSource(1);
+                    }
+                    if (clock is null)
+                        using (new CancellationTokenSource(2)) { }
+                    if (clock is null)
+                    {
+                        Func<Task> wait = () => Task.Delay(TimeSpan.Zero, clock ?? TimeProvider.System);
+                    }
+                }
+
+                void Changed(TimeProvider? clock)
+                {
+                    if (clock is null)
+                    {
+                        using var source = new CancellationTokenSource(Replace(ref clock), clock ?? TimeProvider.System);
+                    }
+                }
+                TimeSpan Replace(ref TimeProvider? clock)
+                {
+                    clock = new FakeTimeProvider();
+                    return TimeSpan.Zero;
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Source,
+            (
+                "CancellationTokenSource",
+                "new CancellationTokenSource(TimeSpan.FromSeconds(1), clock ?? TimeProvider.System)"
+            ),
+            ("CancellationTokenSource.CancelAfter", "source.CancelAfter(1)"),
+            ("CancellationTokenSource", "new CancellationTokenSource(1)"),
+            ("CancellationTokenSource", "new CancellationTokenSource(2)")
+        );
+    }
+
+    [Test]
     public async Task It_reports_the_system_fallback_when_null_is_assigned_after_the_local_function()
     {
         const string Source = """

@@ -162,6 +162,25 @@ public class Given_clock_scope_at_an_implicit_timer
     }
 
     [Test]
+    public async Task It_excludes_a_clock_property_when_the_receiver_is_known_to_be_null()
+    {
+        const string Source = """
+            #nullable enable
+            record Scope(TimeProvider Clock);
+            class Worker
+            {
+                static Task Run(Scope? scope)
+                {
+                    if (scope is null) return Task.Delay(1);
+                    return Task.CompletedTask;
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(Source, ("EDFI1001", "Task.Delay(1)"));
+    }
+
+    [Test]
     public async Task It_allows_static_functions_to_use_their_own_parameters_but_blocks_outer_captures()
     {
         const string Source = """

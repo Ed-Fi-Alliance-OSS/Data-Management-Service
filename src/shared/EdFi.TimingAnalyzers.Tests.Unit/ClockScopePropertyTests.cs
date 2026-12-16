@@ -84,6 +84,32 @@ public class Given_ClockScope_properties
     }
 
     [Test]
+    public Task It_requires_a_usable_clock_in_each_arm_of_a_null_guard() =>
+        TimingAnalyzerTest.CheckPropertyAsync(_scenarios, scenario =>
+        {
+            var (type, name, delay) = scenario;
+            var snippet = new Snippet(delay);
+            snippet.Append($"record Scope({type} Clock);");
+            snippet.Append($"class Hidden {{ public {type} Clock {{ private get; set; }} }}");
+            snippet.Append("class Worker {");
+            Check("Direct", type, readable: true);
+            Check("Wrapped", "Scope", readable: true);
+            Check("Hidden", "Hidden", readable: false);
+            Check("WithSpare", "Scope", readable: true, spare: true);
+            snippet.Append("}");
+            return snippet.VerifyAsync();
+
+            void Check(string method, string parameterType, bool readable, bool spare = false)
+            {
+                string other = spare ? ", TimeProvider spare" : "";
+                snippet.Append($"    static Task {method}({parameterType}? {name}{other}) {{");
+                snippet.Delay($"        if ({name} is null) return ", hasClock: spare);
+                snippet.Delay("        else return ", hasClock: readable || spare);
+                snippet.Append("    }");
+            }
+        });
+
+    [Test]
     public Task It_checks_instance_members_from_the_declaring_and_derived_types(
         [Values] bool property,
         [Values] bool privateAccess

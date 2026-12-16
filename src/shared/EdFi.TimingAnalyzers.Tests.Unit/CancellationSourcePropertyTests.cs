@@ -257,33 +257,111 @@ public class Given_CancellationSource_properties
     public Task It_requires_a_single_pass_allocation_to_reach_the_reset([Values] bool hasClock)
     {
         var branches =
-            from exit in Gen.OneOf("return;", "throw new Exception();", "")
-            from opposite in Gen.Bool
+            from exit in Gen.OneOf("return;", "throw new Exception();")
+            from depth in Gen.Int[1, 3]
             from inverted in Gen.Bool
             select new
             {
                 Exit = exit,
-                Opposite = opposite,
+                Depth = depth,
                 Inverted = inverted,
             };
 
         return TimingAnalyzerTest.CheckPropertyAsync(branches, branch =>
         {
-            var source = Start(hasClock);
-            source.Append("\n        Source? s = null;");
-            string write = $"{{ s = new(); {branch.Exit} }}";
-            var (before, after) = (branch.Opposite, branch.Inverted) switch
+            var source = Start(hasClock, ", bool nested, bool separate");
+            List<(string? Id, string Operation, TextSpan Span)> expected = [];
+            void Check(string condition, int depth, string exit, bool opposite = false)
             {
-                (true, true) => ("if (!choose) ", $" else {write}"),
-                (true, false) => ($"if (choose) {write} else ", ""),
-                (false, true) => ($"if (!choose) {{ }} else {write} ", ""),
-                (false, false) => ($"if (choose) {write} ", ""),
+                source.Append("\n        { Source? s = null;" + new string('{', depth));
+                string write = $"{{ s = new(); {exit} }}";
+                var (before, after) = (opposite, branch.Inverted) switch
+                {
+                    (true, true) => ($"if (!{condition}) ", $" else {write}"),
+                    (true, false) => ($"if ({condition}) {write} else ", ""),
+                    (false, true) => ($"if (!{condition}) {{ }} else {write} ", ""),
+                    (false, false) => ($"if ({condition}) {write} ", ""),
+                };
+                var reset = Statement(source, "s?.CancelAfter(1)", before + new string('}', depth));
+                source.Append(after + " }");
+                string? id = !opposite && exit.Length == 0 ? (hasClock ? "EDFI1002" : "EDFI1001") : null;
+                expected.Add((id, Reset, reset));
+            }
+
+            Check("choose", 0, "");
+            Check("nested", branch.Depth, "");
+            Check("separate", 0, "", opposite: true);
+            // Independent guards keep every terminating assignment reachable.
+            Check("separate", 0, branch.Exit, opposite: true);
+            Check("choose", 0, branch.Exit);
+            Check("nested", branch.Depth, branch.Exit);
+            return VerifyAsync(source, expected.ToArray());
+        });
+    }
+
+    [Test]
+    public Task It_preserves_a_retained_reset_when_a_stable_guard_moves_inside_the_loop(
+        [Values] bool hasClock
+    )
+    {
+        var guards =
+            from duration in _durations
+            from condition in Gen.OneOf("choose", "!choose", "choose == true")
+            from assignment in Gen.OneOf("s ??= new();", "s = new();")
+            select new
+            {
+                Duration = duration,
+                Condition = condition,
+                Assignment = assignment,
             };
-            var reset = Statement(source, "s?.CancelAfter(1)", before);
-            source.Append(after);
-            string? id =
-                !branch.Opposite && branch.Exit.Length == 0 ? (hasClock ? "EDFI1002" : "EDFI1001") : null;
-            return VerifyAsync(source, (id, Reset, reset));
+
+        return TimingAnalyzerTest.CheckPropertyAsync(guards, guard =>
+        {
+            var source = Start(hasClock);
+            List<(string? Id, string Operation, TextSpan Span)> expected = [];
+            void Pair(int passes, bool fresh = false, bool stop = false)
+            {
+                // With the guard enabled, track the receiver at the start of each pass.
+                bool live = false;
+                bool resets = false;
+                for (int i = 0; i < passes; i++)
+                {
+                    resets |= live;
+                    if (stop)
+                    {
+                        break;
+                    }
+                    live = !fresh;
+                }
+
+                string? id = resets ? (hasClock ? "EDFI1002" : "EDFI1001") : null;
+                const string Declaration = "Source? s = null;";
+                string condition = $"if ({guard.Condition})";
+                string loop = $"for (int i = 0; i < {passes}; i++)";
+                foreach (bool inside in new[] { false, true })
+                {
+                    source.Append("\n        { " + (fresh ? "" : Declaration));
+                    source.Append(inside ? $" {loop} {{ {condition} {{" : $" {condition} {{ {loop} {{");
+                    if (fresh)
+                    {
+                        source.Append(Declaration);
+                    }
+                    var reset = Statement(source, $"s?.CancelAfter({guard.Duration.Argument()})");
+                    var other = Statement(
+                        source,
+                        $"s?.CancelAfter({guard.Duration.OtherOverload().Argument()})"
+                    );
+                    source.Append(guard.Assignment + (stop ? " break;" : "") + " } } }");
+                    expected.Add((id, Reset, reset));
+                    expected.Add((id, Reset, other));
+                }
+            }
+
+            Pair(2);
+            Pair(1);
+            Pair(2, fresh: true);
+            Pair(2, stop: true);
+            return VerifyAsync(source, expected.ToArray());
         });
     }
 

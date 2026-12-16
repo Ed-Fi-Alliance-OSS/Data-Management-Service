@@ -246,6 +246,34 @@ public class Given_direct_waits_and_deadlines
     }
 
     [Test]
+    public async Task It_preserves_infinite_durations_when_widening_signed_locals_to_int()
+    {
+        const string Source = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            class Listener
+            {
+                void Run(CancellationToken token)
+                {
+                    short ms = Timeout.Infinite;
+                    sbyte delay = -1;
+                    _ = Task.Delay((int)ms, token);
+                    Thread.Sleep((int)delay);
+                    using var source = new CancellationTokenSource((int)ms);
+                    source.CancelAfter((int)delay);
+                    _ = Task.Delay(unchecked((int)(byte)ms), token);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1001", "Task.Delay", "Task.Delay(unchecked((int)(byte)ms), token)")
+        );
+    }
+
+    [Test]
     public async Task It_skips_infinite_duration_locals_only_when_unchanged()
     {
         const string Source = """

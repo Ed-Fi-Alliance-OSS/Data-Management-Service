@@ -18,26 +18,33 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 
 | Suite | NUnit cases | Samples per passing run | What each suite checks |
 | --- | ---: | ---: | --- |
-| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 26 | 650 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments in either branch, ambiguous origins and ref escapes |
-| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 15 | 375 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across assignment orders |
-| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 32 | 800 | Finite and infinite values across all four APIs, millisecond locals, identity casts, grouped declarations, `for` initializers, writes and captured assignments |
-| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 14 | 350 | Parameter and member accessibility, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
+| [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 48 | 1,200 | Both `CancelAfter` overloads, independent construction and reset durations, callback captures, loop lifetimes, guarded assignments, exits, ambiguous origins and ref escapes |
+| [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 20 | 450 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across guards and assignment orders |
+| [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 40 | 1,000 | Finite and infinite values across all four APIs, signed widening, millisecond locals, identity casts, grouped declarations, `for` initializers, writes and captured assignments |
+| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 17 | 425 | Parameter and member accessibility, null receivers, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The five suites contribute 89 cases and 2,225 samples. The category includes the harness for a total
-of **92 cases and 2,275 samples**. One sample can exercise multiple operations and projects.
+The category includes **130 cases and 3,175 samples**. Two timer provider cases and one harness
+case are deterministic. The other 127 cases generate 25 samples each. One sample can exercise
+multiple operations and projects.
 
 The millisecond property moves a constant into an unchanged local passed to `TimeSpan.FromMilliseconds`.
 The infinite exemption must survive named arguments and implicit numeric widening. A finite value,
 a nonzero microsecond component, a reassignment or a `ref` escape must still produce a warning
 where the rule applies. The duration and cancellation properties also compare plain and cast
 expressions. Identity casts on a duration, source creation or reset receiver preserve the diagnostic
-at the corresponding operation.
+at the corresponding operation. The signed-local property pairs `ms` with `(int)ms` for every
+integer overload. Widening an unchanged `short` or `sbyte` preserves the infinite exemption.
 
 The provider construction property compares `using var` with a parenthesized `using` statement.
 Both forms must preserve the timer chosen by the constructed type, including when an unsealed
 provider hides or overrides `CreateTimer`.
+
+The null-guard properties check both the timer provider and the available clocks. In the null
+arm, a declaration that uses `clock ?? TimeProvider.System` selects system time for the source
+and its resets. The properties vary the two durations independently and include a fake fallback.
+A clock property on a null parameter cannot supply a clock. Another usable parameter still can.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -48,6 +55,11 @@ The two-pass `CancelAfter` property checks the same reset with `source ??= new()
 unbraced `if (source is null)` assignment, and nested blocks. It also checks that a reachable
 `continue` can carry the source into the next pass, while an unconditional `break` prevents it.
 Each sample exercises both reset overloads and verifies the exact warning spans.
+
+Moving a stable Boolean guard inside the loop must preserve the result. The test tracks whether
+the source is live at the start of each pass. A fresh local, a single pass or a `break` after
+assignment prevents a reset. In straight-line code, extra braces around the guard must preserve
+the effect of a `return` or `throw` that prevents the assignment from reaching a later reset.
 
 Two more properties check multi-statement null guards. Adding harmless reads before or after
 the sole assignment preserves the warning. A `break` or `return` that always exits after the
@@ -275,6 +287,30 @@ CsCheck_Seed=dRJZw23vxTo3 dotnet test "$tests" -c Release --no-restore \
 CsCheck_Seed=edf0en4TBQm2 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_preserves_the_timer_for_direct_assigned_and_captured_resets&Name~Ordinary&Name~True'
 ```
+
+## Guarded timers, reachable resets and signed widening
+
+With the updated tests and the analyzer from `dd9667883`, all 21 targeted cases failed on a
+diagnostic count or ID. All 21 passed after the fixes. Each seed below reproduced a failure
+on that analyzer and passed on the corrected one. CsCheck can shrink further on replay.
+
+| Seed | NUnit filter for `--filter` | Failure before the fix |
+| --- | --- | --- |
+| `dQWQSkfTCAq5` | `Name=It_preserves_the_guarded_provider_across_source_declarations_and_resets` | A declaration in the null arm hid the system fallback from construction and reset checks. |
+| `c_hCZ75Qs5g1` | `Name~It_preserves_a_retained_reset_when_a_stable_guard_moves_inside_the_loop&Name~False` | Moving `if (!choose)` inside the loop lost both 7 ms reset warnings. |
+| `3n7L7EDpN2v3` | `Name=It_requires_a_usable_clock_in_each_arm_of_a_null_guard` | A null receiver selected EDFI1002 instead of EDFI1001. |
+| `b1PXNiu-Bxl4` | `Name~It_requires_a_single_pass_allocation_to_reach_the_reset&Name~True` | One extra block caused a third EDFI1002 even though the assignment path returned. |
+| `2guoXW1lcpp1` | `Name~It_recognizes_one_unchanged_signed_local_in_integer_duration_overloads&Name~Delay&Name~True` | Two explicit casts of infinite `short` locals produced two extra EDFI1002 warnings. |
+
+Set `seed` and `caseFilter` from the same row and run the following command with the updated tests.
+
+```bash
+CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore --filter "$caseFilter"
+```
+
+The unfiltered Release run grew from 216 cases at `dd9667883` to 227 with these changes.
+The two local runs took 46.188 s and 47.866 s wall time. All 130 focused cases passed
+in 46.796 s and appeared in the unfiltered TRX with no skips.
 
 ## Service builds
 

@@ -112,10 +112,8 @@ internal sealed class ClockScope(
             return false;
         }
 
-        bool available = IsClock(parameter.Type)
-            ? !ParameterNullGuard.ProvesNull(parameter, timerOperation, cancellationToken)
-            : HasClockMember(parameter.Type, includeFields: false);
-        return available
+        return (IsClock(parameter.Type) || HasClockMember(parameter.Type, includeFields: false))
+            && !ParameterNullGuard.ProvesNull(parameter, timerOperation, cancellationToken)
             && (
                 parameter.RefKind != RefKind.Out
                 || model
