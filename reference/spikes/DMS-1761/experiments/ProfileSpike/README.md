@@ -17,7 +17,7 @@ result checks against known outcomes.
 
 ```sh
 project=reference/spikes/DMS-1761/experiments/ProfileSpike
-dotnet test "$project" --filter 'FullyQualifiedName~Given_The_Generated_Corpus|FullyQualifiedName~Given_The_Oracles'
+dotnet test "$project" --filter 'FullyQualifiedName~Given_The_Generated_Corpus|FullyQualifiedName~Given_The_Oracles' --logger 'console;verbosity=normal'
 ```
 
 ## Reproduce the omission failures
@@ -67,15 +67,37 @@ exact inputs. Set `DMS1761_CORPUS` to its absolute path and repeat a database co
 The runner verifies the manifest hashes before replay. Match `caseId` in `results.jsonl`
 to `cases.jsonl` in the corpus for the stored document, update and expectations.
 
-A frozen corpus includes its expectations. Version 1 predates the hidden row count,
-absent hidden field and matched item presence checks. Regenerate to use those checks.
-To repeat the [historical replay](../../README.md#historical-replay), generate the original
-corpus with the project at `87af2fd82` using the database-free checks. Under the latest
-`dms-1761-validity` run in the system temporary directory, use the `first` directory as
-`DMS1761_CORPUS` and verify its hash against the report. Copy the current project sources
-to the same path in a separate checkout of each revision.
-Run the PostgreSQL fixture there without a filter, sample or limit. Use a separate
-results directory for each revision.
+A frozen corpus includes its expectations. Choose the version that matches the question.
+
+| Version | Cases | Use |
+| --- | ---: | --- |
+| 1 | 5,902 | Repeat the [historical replay](../../README.md#historical-replay) with the original requests and checks. |
+| 2 | 5,902 | Replay the same inputs with checks for hidden row counts, absent hidden fields and matched items. |
+| 3 (default) | 6,466 | Also submit hidden values on new items and in previously absent objects and extensions. |
+
+The [database-free checks](#check-the-generator-without-a-database) regenerate versions
+1 and 2 from the current sources and verify their hashes against the original measurements.
+For historical replay, set `DMS1761_CORPUS` to the absolute path printed after
+`Verified corpus v1:`. Keep that directory for every revision. Copy the current project
+sources to the same path in a separate checkout of each revision. From each checkout's
+root, with the PostgreSQL connection configured, run the following commands.
+
+```sh
+project=reference/spikes/DMS-1761/experiments/ProfileSpike
+: "${DMS1761_CORPUS:?Set DMS1761_CORPUS to the verified v1 directory}"
+export DMS1761_CORPUS
+unset DMS1761_CASE_FILTER DMS1761_SAMPLE DMS1761_CASE_LIMIT
+export DMS1761_RESULTS="$PWD/reference/spikes/DMS-1761/artifacts/$(git rev-parse --short HEAD)"
+dotnet test "$project" --filter 'FullyQualifiedName~Given_Postgresql_Generated_Profile_Cases' --logger 'console;verbosity=normal'
+```
+
+Verify the corpus hash and case count in `summary.json`. Exclude the three `control-`
+records when comparing results by case ID. For DMS-1702, compare the `HiddenLost` and
+`Rejected` cases at `043116aa7` with the same IDs at `420441f66`.
+
+For a focused run of the 564 new requests, unset `DMS1761_CORPUS`, run
+`export DMS1761_CASE_FILTER='[.](add-item-hidden|send-absent)$'` and repeat either
+database command with a fresh results directory.
 
 | Optional environment variable | Effect |
 | --- | --- |

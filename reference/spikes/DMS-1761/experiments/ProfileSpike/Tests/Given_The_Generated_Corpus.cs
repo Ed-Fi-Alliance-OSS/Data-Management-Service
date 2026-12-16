@@ -44,6 +44,18 @@ public class Given_The_Generated_Corpus
     [Test]
     public void It_generates_the_same_corpus_twice() => _secondHash.Should().Be(_firstHash);
 
+    [TestCase(CorpusVersion.Original, "41fa96e7468db11d378a1b8dc6891d8c4e5085a4812c336b67839e59a8b7cf71")]
+    [TestCase(
+        CorpusVersion.ExtendedChecks,
+        "66a1b93203efabeb26dbeef463834efe45142e8e80081841d823eeb683f74a21"
+    )]
+    public void It_reproduces_the_historical_corpus(CorpusVersion version, string expectedHash)
+    {
+        string directory = Path.Combine(Path.GetDirectoryName(_first)!, $"v{(int)version}");
+        CorpusWriter.Write(directory, version).Should().Be(expectedHash);
+        TestContext.Progress.WriteLine($"Verified corpus v{(int)version}: {directory}");
+    }
+
     [Test]
     public void It_keeps_the_breaker_from_short_circuiting_replay()
     {
@@ -129,6 +141,34 @@ public class Given_The_Generated_Corpus
             .ContainSingle()
             .Which.Should()
             .Match<ExpectationFailure>(failure => failure.Origin == "hidden" && failure.Kind == "absent");
+    }
+
+    [TestCase("Probe01.item-exclude.full.add-item-hidden", "items[itemCode=I-NEW].itemExtra")]
+    [TestCase(
+        "Probe02.nested-partial.full.add-item-hidden",
+        "items[itemCode=I-NEW].subItems[subCode=S-NEW].subNote"
+    )]
+    [TestCase(
+        "Probe04.nested-partial.full.add-item-hidden",
+        "items[itemCode=I-NEW]._ext.spike.extDetails[extDetailCode=E-NEW].extDetailNote"
+    )]
+    [TestCase("Probe01.object-include.sparse.send-absent", "detail.detailExtra")]
+    [TestCase("Probe01.object-hidden.sparse.send-absent", "detail.detailNote")]
+    [TestCase("Probe03.rootext-exclude.sparse.send-absent", "_ext.spike.rootExtExtra")]
+    [TestCase("Probe03.rootext-hidden.sparse.send-absent", "_ext.spike.rootExtNote")]
+    [TestCase("Probe03.nested-partial.sparse.send-absent", "items[itemCode=I-RI0]._ext.spike.extExtra")]
+    [TestCase("Probe03.nested-hidden.sparse.send-absent", "items[itemCode=I-RI0]._ext.spike.extNote")]
+    public void It_submits_a_hidden_value_that_must_stay_absent(string caseId, string address)
+    {
+        CorpusCase input = _corpus.Cases.Single(c => c.CaseId == caseId);
+        IEnumerable<ExpectationFailure> UnexpectedValues(JsonObject document) =>
+            ExpectationChecker
+                .Check(input.Expectations, document)
+                .Where(failure => failure.Origin == "hidden" && failure.Kind == "absent");
+
+        UnexpectedValues(input.Stored).Should().BeEmpty();
+        // Simulate a write that persisted the submitted value verbatim.
+        UnexpectedValues(input.Request).Should().ContainSingle(failure => failure.Address == address);
     }
 
     [TestCase(SqlDialect.Pgsql)]

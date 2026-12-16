@@ -10,6 +10,13 @@ using System.Text.Json.Nodes;
 
 namespace ProfileSpike.Corpus;
 
+public enum CorpusVersion
+{
+    Original = 1,
+    ExtendedChecks = 2,
+    SubmittedHiddenValues = 3,
+}
+
 /// <summary>One step of an identity address: a member name, plus the item key for a collection.</summary>
 public sealed record AddressStep(string Name, IReadOnlyDictionary<string, string>? Key = null);
 
@@ -24,7 +31,8 @@ public sealed record Expectation(
     string Origin,
     IReadOnlyList<AddressStep> Address,
     string? Value,
-    ItemFilter? Filter = null
+    ItemFilter? Filter = null,
+    CorpusVersion Since = CorpusVersion.Original
 );
 
 public sealed record GeneratedCase(
@@ -49,7 +57,7 @@ public static class CaseGenerator
 {
     public static readonly IReadOnlyList<string> StoredVariants = ["full", "sparse"];
 
-    public static readonly IReadOnlyList<string> Operations =
+    private static readonly IReadOnlyList<string> _originalOperations =
     [
         "resend",
         "change",
@@ -64,11 +72,24 @@ public static class CaseGenerator
 
     public static readonly IReadOnlyList<string> TargetCodes = ["T01", "T02", "T03", "T09"];
 
-    public static IEnumerable<GeneratedCase> Cases(ResourceShape shape, ProfileShape profile)
+    public static IEnumerable<GeneratedCase> Cases(
+        ResourceShape shape,
+        ProfileShape profile,
+        CorpusVersion version
+    )
     {
         foreach (string variant in StoredVariants)
         {
-            foreach (string operation in Operations)
+            IEnumerable<string> operations = _originalOperations;
+            if (version >= CorpusVersion.SubmittedHiddenValues)
+            {
+                operations = operations.Append("add-item-hidden");
+                if (variant == "sparse")
+                {
+                    operations = operations.Append("send-absent");
+                }
+            }
+            foreach (string operation in operations)
             {
                 string caseId = $"{shape.ResourceName}.{profile.Family}.{variant}.{operation}";
                 JsonObject stored = BuildStored(shape, variant, caseId);
@@ -90,7 +111,7 @@ public static class CaseGenerator
                     method,
                     stored,
                     request,
-                    expectations
+                    expectations.Where(expectation => expectation.Since <= version).ToArray()
                 );
             }
         }
@@ -146,7 +167,7 @@ public static class CaseGenerator
                 case ReferenceNode:
                     target[member.Name] = new JsonObject
                     {
-                        [ReferenceNode.TargetIdentityName] = TargetFor(shape, itemIndex),
+                        [ReferenceNode.TargetIdentityName] = TargetFor(itemIndex),
                     };
                     break;
                 case ObjectNode objectNode when full:
@@ -238,12 +259,10 @@ public static class CaseGenerator
         };
 
     /// <summary>
-    /// Every item references its own target. Siblings that share a target are not generated: Core
-    /// rejects a reference array that repeats a reference (ReferenceArrayUniquenessValidationMiddleware)
-    /// whatever the item's other key parts, so such a document cannot be stored through the API.
+    /// ReferenceArrayUniquenessValidationMiddleware rejects duplicate targets in one request.
+    /// See "DMS-1753 and shared references" in the spike README for the two-request setup.
     /// </summary>
-    private static string TargetFor(ResourceShape shape, int itemIndex) =>
-        TargetCodes[Math.Min(itemIndex, TargetCodes.Count - 1)];
+    private static string TargetFor(int itemIndex) => TargetCodes[Math.Min(itemIndex, TargetCodes.Count - 1)];
 
     private static string ScalarValue(string memberName, string tag) =>
         memberName switch
@@ -293,19 +312,35 @@ public static class CaseGenerator
                 }
                 return request;
             case "add-item":
+            case "add-item-hidden":
             {
                 if (itemsRule is null)
                 {
                     return null;
                 }
-                JsonObject newItem = NewItem(shape, items, itemsRule, stored);
+                JsonObject full = NewItem(shape, items, itemsRule, stored);
+                JsonObject projected = Project(items.Members, itemsRule, full, isRoot: false);
+                if (operation == "add-item-hidden" && JsonNode.DeepEquals(full, projected))
+                {
+                    return null;
+                }
                 if (requestItems is null)
                 {
                     requestItems = [];
                     request["items"] = requestItems;
                 }
-                requestItems.Add(newItem);
+                requestItems.Add(operation == "add-item" ? projected : full);
                 return request;
+            }
+            case "send-absent":
+            {
+                // Sparse documents omit the root object, root extension and first item's children.
+                bool changed = SubmitHiddenScalars(shape.Members, profile.Root, request);
+                if (itemsRule is not null && requestItems is { Count: > 0 })
+                {
+                    changed |= SubmitHiddenScalars(items.Members, itemsRule, requestItems[0]!.AsObject());
+                }
+                return changed ? request : null;
             }
             case "omit-nested":
             {
@@ -580,10 +615,52 @@ public static class CaseGenerator
         return changed;
     }
 
-    /// <summary>
-    /// A new item that passes the filter, with a key no stored item has, sharing the referenced
-    /// document when the key has another part. Only its visible members are sent.
-    /// </summary>
+    private static bool SubmitHiddenScalars(
+        IReadOnlyList<ShapeNode> members,
+        ScopeRule rule,
+        JsonObject request
+    )
+    {
+        bool changed = false;
+        foreach (ShapeNode member in members)
+        {
+            IReadOnlyList<ShapeNode> children = member switch
+            {
+                ObjectNode obj => obj.Members,
+                ExtensionNode extension => extension.Members,
+                _ => [],
+            };
+            if (children.Count == 0)
+            {
+                continue;
+            }
+            ScopeRule? childRule = Visibility.ChildRule(rule, member.Name);
+            var submitted = new JsonObject();
+            foreach (ScalarNode scalar in children.OfType<ScalarNode>())
+            {
+                if (childRule is null || !Visibility.IsLeafVisible(childRule, scalar.Name))
+                {
+                    submitted[scalar.Name] = ScalarValue(scalar.Name, "new");
+                }
+            }
+            if (submitted.Count == 0)
+            {
+                continue;
+            }
+            if (member is ExtensionNode)
+            {
+                request["_ext"] = new JsonObject { [ExtensionNode.ProjectKey] = submitted };
+            }
+            else
+            {
+                request[member.Name] = submitted;
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>A complete item that passes the filter and has a key no stored item has.</summary>
     private static JsonObject NewItem(
         ResourceShape shape,
         CollectionNode items,
@@ -672,7 +749,7 @@ public static class CaseGenerator
                 $"Generated new item fails the filter for {shape.ResourceName}."
             );
         }
-        return Project(items.Members, itemsRule, full, isRoot: false);
+        return full;
     }
 
     // ---------------------------------------------------------------- expectations
@@ -774,7 +851,9 @@ public static class CaseGenerator
         if (rule is null || !Visibility.IsLeafVisible(rule, name))
         {
             expectations.Add(
-                new Expectation(storedValue is null ? "absent" : "value", "hidden", address, storedValue)
+                storedValue is null
+                    ? new Expectation("absent", "hidden", address, null, Since: CorpusVersion.ExtendedChecks)
+                    : new Expectation("value", "hidden", address, storedValue)
             );
             return;
         }
@@ -831,7 +910,9 @@ public static class CaseGenerator
             }
 
             matchedRequestItems.Add(requestItem);
-            expectations.Add(new Expectation("present", "visible", itemAddress, null));
+            expectations.Add(
+                new Expectation("present", "visible", itemAddress, null, Since: CorpusVersion.ExtendedChecks)
+            );
             ExpectScope(
                 collection.Members,
                 collectionRule,
@@ -852,7 +933,8 @@ public static class CaseGenerator
                     "hidden",
                     [.. prefix, new AddressStep(collection.Name)],
                     hiddenCount.ToString(CultureInfo.InvariantCulture),
-                    collectionRule?.Filter
+                    collectionRule?.Filter,
+                    CorpusVersion.ExtendedChecks
                 )
             );
         }

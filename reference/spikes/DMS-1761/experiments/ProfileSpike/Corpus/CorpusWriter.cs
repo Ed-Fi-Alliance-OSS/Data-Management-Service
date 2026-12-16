@@ -24,8 +24,6 @@ namespace ProfileSpike.Corpus;
 /// </summary>
 public static class CorpusWriter
 {
-    public const string GeneratorVersion = "dms-1761-profile-spike/2";
-
     private static readonly JsonSerializerOptions _indented = new()
     {
         WriteIndented = true,
@@ -37,7 +35,7 @@ public static class CorpusWriter
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static string Write(string directory)
+    public static string Write(string directory, CorpusVersion version = CorpusVersion.SubmittedHiddenValues)
     {
         if (Directory.Exists(directory))
         {
@@ -97,7 +95,7 @@ public static class CorpusWriter
                     $"profiles/{profile.Name.ToLowerInvariant()}.xml",
                     ProfileEmitter.Emit(shape, profile)
                 );
-                foreach (GeneratedCase generated in CaseGenerator.Cases(shape, profile))
+                foreach (GeneratedCase generated in CaseGenerator.Cases(shape, profile, version))
                 {
                     caseLines.Append(CaseJson(generated).ToJsonString(_compact)).Append('\n');
                     caseCount++;
@@ -126,7 +124,7 @@ public static class CorpusWriter
             "corpus.json",
             new JsonObject
             {
-                ["generator"] = GeneratorVersion,
+                ["generator"] = $"dms-1761-profile-spike/{(int)version}",
                 ["sha256"] = corpusHash,
                 ["resources"] = shapes.Count,
                 ["profiles"] = profileCount,

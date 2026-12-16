@@ -5,16 +5,18 @@ jira: DMS-1761
 # Testing profiled writes
 
 **Keep [ProfileSpike](experiments/ProfileSpike/README.md) opt-in. Do not schedule it yet.**
-The frozen corpus rediscovered three of the six historical defects. It also reproduced
-DMS-1752 and the limitation in DMS-1754. The original run at `ff4f4e68e` already included
-all six fixes, so its failure count alone says little about the generator's value.
+The frozen corpus rediscovered three of the six selected defects, plus DMS-1702. It also
+reproduced DMS-1752 and the limitation in DMS-1754. The original run at `ff4f4e68e`
+already included the historical fixes.
 
 Use the corpus when changing profile scope discovery or merge behavior. Keep a focused
-API regression with each fix. The current generator repeats the same cases on every run,
-including 142 known failures on PostgreSQL. A nightly job would need a maintained baseline,
-a way to distinguish new failures from those already tracked, and new shapes as the schema
-evolves. Revisit scheduling when the omission defects are fixed and a broader catalog can
-show what a nightly run adds to the permanent suite.
+API regression with each fix. DMS-1702 shows why the unprofiled readback matters. It
+caught 470 successful updates that lost hidden data, the only such losses in the six
+replays. The generator repeats the same cases on every run, including 142 known failures
+on PostgreSQL. A nightly job would need a maintained baseline to distinguish new failures
+from those already tracked, and new shapes as the schema evolves. Revisit scheduling when
+the omission defects are fixed and a broader catalog can show what a nightly run adds to
+the permanent suite.
 
 ## Historical replay
 
@@ -25,10 +27,12 @@ contract mismatches could cause unrelated creates to return 503 before reaching 
 
 Count a defect once when the frozen cases expose its symptom without changes to the
 shapes, requests or checks and the symptom disappears at the fix. The catalog reflects
-known problem areas. The measured rediscovery rate applies only to these six defects.
+known problem areas. The rate of three out of six applies to the selected defects only.
+The DMS-1744 replay also exposed DMS-1702.
 
 | Defect | Parent | Fix | Found unaided | Evidence at the parent |
 | --- | --- | --- | --- | --- |
+| DMS-1702 | `043116aa7` | `420441f66` | Yes | 470 updates returned HTTP 200 or 204 but lost data hidden by ExcludeOnly, and 38 valid updates returned HTTP 400 |
 | DMS-1741 | `bf6a34d93` | `cc179e722` | Yes | 715 HTTP 500s for unmatched request candidates under `detail.lines` and 67 omissions that retained lines |
 | DMS-1742 | `f7c8383fc` | `4bbc657a9` | Yes | 1,562 HTTP 500s resolving extension scopes under collection items |
 | DMS-1744 | `043116aa7` | `420441f66` | No | No hidden reference supplying a non-nullable unified key |
@@ -36,8 +40,16 @@ known problem areas. The measured rediscovery rate applies only to these six def
 | DMS-1748 | `5d6481323` | `967e59eb7` | Yes | 440 HTTP 500s resolving hidden paths when a profile names an inlined object |
 | DMS-1750 | `dbaf5b536` | `e7a126599` | No | No collection under an extension inside an unnamed object |
 
-The table counts cases matching each defect, excluding unrelated failures. DMS-1702
-contained the DMS-1744 fix. The later DMS-1744 commit added tests.
+At `043116aa7`, `Probe01.object-unnamed.full.resend` returned HTTP 200 and deleted both
+items even though the profile excluded the collection. Across the 470 losses, 446 affected
+whole excluded members and 24 lost hidden scalars in omitted extensions. All 38 rejections
+applied an item filter to a collection the profile excluded entirely.
+
+Replaying those 508 cases at `420441f66` cleared both symptoms. Of those cases, 478 passed
+and 30 exposed DMS-1741 under `detail.lines` (nine HTTP 500s and 21 omissions that retained
+lines). All 508 passed at `f7c8383fc`. The DMS-1702 commit also fixed DMS-1744, but the
+corpus lacks the unified key needed to exercise that defect. The later DMS-1744 commit
+added tests.
 
 At `bf6a34d93`, 1,243 cases already exposed DMS-1742. After DMS-1741 was fixed, 319
 more reached that failure. The attribution check used the first 20 case IDs in ordinal
@@ -88,8 +100,9 @@ startup, provisioning and seeding. Status and outcome matched for all 559 shared
 Each run checked stored data against its own expectations. No successful update showed
 hidden data loss or a visible value mismatch.
 
-The [updated generator](experiments/ProfileSpike/README.md#read-and-replay-results) adds
-checks for extra hidden rows and previously absent hidden values. Its corpus SHA-256 is
+Version 2 of the [generator](experiments/ProfileSpike/README.md#read-and-replay-results) added
+checks for extra hidden rows, previously absent hidden values and the presence of matched
+items. Its corpus SHA-256 is
 `66a1b93203efabeb26dbeef463834efe45142e8e80081841d823eeb683f74a21`. Only the expectations
 changed. All 5,902 PostgreSQL cases retained their original status and outcome, and the
 17 focused SQL Server cases matched PostgreSQL.
@@ -136,8 +149,20 @@ All 600 PostgreSQL `send-hidden` cases passed in the original
 run. They change hidden scalars, including those in hidden scopes. The [DMS-1229 compatibility
 design](../../design/backend-redesign/epics/07-relational-write-path/01e-ods-profile-write-compatibility.md)
 takes precedence for ordinary hidden members. DMS ignores them and preserves stored values.
-A submitted item that fails a value filter is rejected. The quarantined E2E scenarios
-remain separate from this coverage.
+A submitted item that fails a visible collection's value filter is rejected. A filter
+inside a wholly excluded collection does not apply. The quarantined E2E scenarios remain
+separate from this coverage.
+
+Version 3 keeps all 5,902 version 2 cases and adds 564 updates. In 336 `add-item-hidden`
+cases the request sends a complete new item, including members the profile hides. In 228
+`send-absent` cases the request supplies hidden scalars in an absent root object, root
+extension or item extension. In 540 cases the unprofiled GET checks that 804 submitted
+hidden values stayed absent. The other 24 check that an excluded child collection gained
+no rows. These cases are separate from the historical replay. The SHA-256 for all 6,466
+cases is `907da3f4d82fed2eea4b51ee9ceb353d29fe71b9345c2b6e69ed2cf05c1483a3`.
+
+All 564 new cases passed on both PostgreSQL and SQL Server with matching HTTP statuses.
+The 508 DMS-1702 cases also passed on PostgreSQL with the version 3 checks.
 
 ## Targeted experiments
 
