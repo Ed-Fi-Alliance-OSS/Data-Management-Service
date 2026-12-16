@@ -29,7 +29,10 @@ internal static class PostgresqlStagingQueries
     /// <summary>The staging name holds a database that is not the operation's instance; nothing was dropped.</summary>
     public const string DropStagingInstanceStep = "DropStaging.InstanceChanged";
 
-    /// <summary>The D-16 role check before a replay; SQLSTATE <c>55000</c> means the role exists but is not locked down.</summary>
+    /// <summary>
+    /// The D-16 role check before a replay; SQLSTATE <c>55000</c> means the role exists but is not locked down, and
+    /// <c>42501</c> that the login may neither create the role nor grant itself <c>SET</c> on it.
+    /// </summary>
     public const string EnsureEnqueueOwnerStep = "EnsureEnqueueOwner";
 
     /// <summary>The SQLSTATE the D-16 block raises for a role that exists but is not in the locked-down state.</summary>
@@ -43,6 +46,13 @@ internal static class PostgresqlStagingQueries
     /// role when missing, refuses a role that exists with any login, inheritance, or elevated attribute, or
     /// with a privilege-bearing outgoing membership. The two refusals carry
     /// <see cref="RoleStateUnsafeSqlState"/> so the orchestrator can name them without reading a message.
+    /// <para>
+    /// After both refusals, a login that cannot yet <c>SET ROLE</c> to the role grants itself <c>SET</c>-only
+    /// membership (no <c>INHERIT</c>, no <c>ADMIN</c>): the artifact's ownership finalization transfers the
+    /// enqueue functions to the role, which PostgreSQL allows a non-superuser only with that membership. A login
+    /// that just created the role holds the admin-only membership that authorizes the grant; a superuser and an
+    /// already-granted login skip it; a login with neither fails with <c>42501</c> before any replay.
+    /// </para>
     /// </summary>
     public const string EnsureEnqueueOwner = """
         DO $$
@@ -65,6 +75,10 @@ internal static class PostgresqlStagingQueries
                   AND (memberships.admin_option OR memberships.inherit_option OR memberships.set_option)
             ) THEN
                 RAISE EXCEPTION 'PostgreSQL role edfi_dms_enqueue_owner must not hold outgoing privilege-bearing memberships before restoring template packages.' USING ERRCODE = '55000';
+            END IF;
+
+            IF NOT pg_catalog.pg_has_role(SESSION_USER, 'edfi_dms_enqueue_owner', 'SET') THEN
+                GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
             END IF;
         END
         $$;
@@ -240,8 +254,9 @@ internal static class PostgresqlStagingQueries
     }
 
     /// <summary>
-    /// D-16 on any session: null when the role is in place, else the classified refusal (<c>55000</c> for an
-    /// unsafe role, <c>42501</c> without <c>CREATEROLE</c>). The role is cluster-wide while target locks are
+    /// D-16 on any session: null when the role is in place and the login may <c>SET ROLE</c> to it, else the
+    /// classified refusal (<c>55000</c> for an unsafe role, <c>42501</c> without <c>CREATEROLE</c> to create it or
+    /// the authority to grant the login <c>SET</c> on it). The role is cluster-wide while target locks are
     /// per name, so creates for two targets can both find it missing on a fresh cluster and both send
     /// <c>CREATE ROLE</c>; the one that loses fails with <c>23505</c> or <c>42710</c> only once the winner's role
     /// is committed. That collision runs the block once more, in a new transaction that sees the committed

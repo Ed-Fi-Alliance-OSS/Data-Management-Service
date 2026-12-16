@@ -389,6 +389,38 @@ internal sealed class Lane : IAsyncDisposable
     public static byte[] ShapedSql(string suffix = "") =>
         Encoding.UTF8.GetBytes(File.ReadAllText(FixturePath("dms-shaped-database.sql")) + suffix);
 
+    private const string ShapedOwnershipTransfer =
+        "ALTER FUNCTION \"dms\".\"TF_Document_EnqueueProjectionInsert\"() OWNER TO \"edfi_dms_enqueue_owner\";\n";
+
+    /// <summary>
+    /// The committed DMS-shaped fixture as the template build now finalizes a dump: the mid-file ownership
+    /// transfer removed and appended at the end inside the temporary <c>CREATE</c> grant on <c>dms</c>, in the
+    /// text <c>ConvertTo-PostgresqlTemplateOwnershipFinalizationSql</c> emits. The final ownership and privileges
+    /// match the fixture's, so its committed inventory still describes the replayed database.
+    /// </summary>
+    public static byte[] FinalizedShapedSql()
+    {
+        string fixture = File.ReadAllText(FixturePath("dms-shaped-database.sql")).ReplaceLineEndings("\n");
+        int transfer = fixture.IndexOf(ShapedOwnershipTransfer, StringComparison.Ordinal);
+        if (
+            transfer < 0
+            || fixture.IndexOf(ShapedOwnershipTransfer, transfer + 1, StringComparison.Ordinal) >= 0
+        )
+        {
+            throw new InvalidOperationException(
+                "The shaped fixture must hold exactly one enqueue-function ownership transfer."
+            );
+        }
+
+        return Encoding.UTF8.GetBytes(
+            fixture.Remove(transfer, ShapedOwnershipTransfer.Length)
+                + "\n-- Ownership the --no-owner dump does not carry (DMS template finalization).\n"
+                + "GRANT CREATE ON SCHEMA dms TO \"edfi_dms_enqueue_owner\";\n"
+                + "ALTER FUNCTION dms.\"TF_Document_EnqueueProjectionInsert\"() OWNER TO \"edfi_dms_enqueue_owner\";\n"
+                + "REVOKE CREATE ON SCHEMA dms FROM \"edfi_dms_enqueue_owner\";\n"
+        );
+    }
+
     private static DmsTargetDatabaseName TargetName(string purpose) =>
         DmsTargetDatabaseName.TryCreate(
             $"dms1438_{purpose}_{DmsOperationId.New().Value}",

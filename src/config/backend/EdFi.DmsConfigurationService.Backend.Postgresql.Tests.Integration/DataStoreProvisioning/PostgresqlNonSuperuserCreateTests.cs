@@ -3,28 +3,79 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Security.Cryptography;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Postgresql.DataStoreProvisioning;
 using FluentAssertions;
+using Npgsql;
 using static EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.DataStoreProvisioning.DmsProvisioningTestServer;
 
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.DataStoreProvisioning;
 
 /// <summary>
-/// Step 3.9 review: why the PostgreSQL administrator must be a superuser. The artifact ends with
-/// <c>ALTER FUNCTION … OWNER TO edfi_dms_enqueue_owner</c>, which PostgreSQL allows a non-superuser only when
-/// it may <c>SET ROLE</c> to the new owner and that owner holds <c>CREATE</c> on the function's schema; the
-/// artifact grants the owner <c>USAGE</c> on <c>dms</c> only, and the security gate refuses any other grant to
-/// it. The most privileged non-superuser the provisioner could be given (<c>CREATEDB</c>, <c>CREATEROLE</c>,
-/// <c>pg_signal_backend</c>, <c>pg_read_all_stats</c>, and membership in the owner with <c>SET</c>) therefore
-/// fails the replay with <c>42501</c>, leaving no target and no staging database; readiness refuses that
-/// role before any create is attempted.
+/// A non-superuser PostgreSQL administrator (<c>CREATEDB</c>, <c>CREATEROLE</c>, <c>pg_signal_backend</c>,
+/// <c>pg_read_all_stats</c>) creating a database through the service from an artifact finalized as the template
+/// build now finalizes it (<see cref="Lane.FinalizedShapedSql"/>). The artifact's ownership transfer to
+/// <c>edfi_dms_enqueue_owner</c> needs the login to be able to <c>SET ROLE</c> to that role and the role to hold
+/// <c>CREATE</c> on <c>dms</c>: the D-16 block grants the login <c>SET</c>-only membership when it may, and the
+/// artifact grants the role <c>CREATE</c> only around the transfer. A login that already holds the membership,
+/// one that creates the role on first use, and one with neither the membership nor the authority to grant it
+/// are each covered; the last is refused at the role block before any replay.
 /// </summary>
 [Category(Category)]
 public class PostgresqlNonSuperuserCreateTests
 {
+    private static readonly string _ownerRole = PostgresqlIdentifiers.Quote(
+        DmsTargetValidator.EnqueueOwnerRoleName
+    );
+
+    /// <summary>A login with the privileges the non-superuser path needs and no membership in the enqueue owner.</summary>
+    private static async Task<string> CreateAdministratorAsync(string purpose)
+    {
+        string role = await CreateLoginRoleAsync(purpose, "pg_signal_backend", "pg_read_all_stats");
+        await ExecuteOnServerAsync($"ALTER ROLE {PostgresqlIdentifiers.Quote(role)} CREATEDB CREATEROLE;");
+        return role;
+    }
+
+    /// <summary>Staging databases the lane's operation left, matched by the claim suffix.</summary>
+    private static Task<long> StagingLeftAsync(Lane lane) =>
+        ScalarOnServerAsync<long>(
+            "SELECT count(*) FROM pg_catalog.pg_database d WHERE d.datname LIKE 'edfi_dms_provision_stage_%' AND pg_catalog.shobj_description(d.oid, 'pg_database') LIKE @suffix;",
+            ("suffix", "%:" + lane.Request.ExpectedSourceIdentity.ToString("D"))
+        );
+
+    /// <summary>The owner of the fixture's enqueue function and whether the enqueue owner may create in <c>dms</c>, read in the target.</summary>
+    private static async Task<(string Owner, bool OwnerCanCreate)> EnqueueOwnerStateAsync(Lane lane)
+    {
+        await using NpgsqlConnection connection = await AdminConnection()
+            .OpenAsync(lane.Target.Value, "dms1438-test", default);
+        await using NpgsqlCommand command = new(
+            "SELECT pg_catalog.pg_get_userbyid(p.proowner), pg_catalog.has_schema_privilege(@role, 'dms', 'CREATE') FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'dms' AND p.proname = 'TF_Document_EnqueueProjectionInsert';",
+            connection
+        );
+        command.Parameters.AddWithValue("role", DmsTargetValidator.EnqueueOwnerRoleName);
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            throw new InvalidOperationException("The target has no enqueue function.");
+        }
+
+        return (reader.GetString(0), reader.GetBoolean(1));
+    }
+
+    /// <summary>
+    /// Every membership in the enqueue owner as <c>member:grantor:admin:inherit:set</c>, ordered, or only those
+    /// <paramref name="grantor"/> recorded when given.
+    /// </summary>
+    private static Task<string> OwnerMembershipsAsync(string? grantor = null) =>
+        ScalarOnServerAsync<string>(
+            "SELECT COALESCE(pg_catalog.string_agg(r.entry, ',' ORDER BY r.entry), '') FROM (SELECT pg_catalog.pg_get_userbyid(m.member) || ':' || pg_catalog.pg_get_userbyid(m.grantor) || ':' || m.admin_option || ':' || m.inherit_option || ':' || m.set_option AS entry FROM pg_catalog.pg_auth_members m WHERE m.roleid = pg_catalog.to_regrole(@owner) AND (@grantor = '' OR pg_catalog.pg_get_userbyid(m.grantor) = @grantor)) r;",
+            ("owner", DmsTargetValidator.EnqueueOwnerRoleName),
+            ("grantor", grantor ?? string.Empty)
+        );
+
     [TestFixture]
-    public class Given_the_most_privileged_non_superuser_administrator
+    public class Given_a_non_superuser_administrator_already_granted_SET_on_the_enqueue_owner
     {
         private string? _role;
         private Lane? _lane;
@@ -32,6 +83,10 @@ public class PostgresqlNonSuperuserCreateTests
         private DmsDataStoreCreateResult _result = null!;
         private (bool Exists, uint Oid, bool AllowsConnections) _target;
         private long _stagingLeft;
+        private string? _functionOwner;
+        private bool? _ownerCanCreate;
+        private string _membershipsBefore = string.Empty;
+        private string _membershipsAfter = string.Empty;
 
         [OneTimeSetUp]
         public async Task Setup()
@@ -41,11 +96,9 @@ public class PostgresqlNonSuperuserCreateTests
             await RequireSuperuserOrSkipAsync();
             await EnsureEnqueueOwnerRoleAsync();
 
-            _role = await CreateLoginRoleAsync("replayer", "pg_signal_backend", "pg_read_all_stats");
-            string role = PostgresqlIdentifiers.Quote(_role);
-            await ExecuteOnServerAsync($"ALTER ROLE {role} CREATEDB CREATEROLE;");
+            _role = await CreateAdministratorAsync("replayer");
             await ExecuteOnServerAsync(
-                $"GRANT \"edfi_dms_enqueue_owner\" TO {role} WITH INHERIT FALSE, SET TRUE;"
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_role)} WITH INHERIT FALSE, SET TRUE;"
             );
 
             _readiness =
@@ -56,13 +109,16 @@ public class PostgresqlNonSuperuserCreateTests
                     : [],
             ];
 
-            _lane = await Lane.BuildAsync(Lane.ShapedSql(), new LaneHooks());
+            _membershipsBefore = await OwnerMembershipsAsync();
+            _lane = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
             _result = await _lane.WithEngine(EngineAs(_role)).Service.CreateAsync(_lane.Request, default);
             _target = await _lane.TargetCatalogAsync();
-            _stagingLeft = await ScalarOnServerAsync<long>(
-                "SELECT count(*) FROM pg_catalog.pg_database d WHERE d.datname LIKE 'edfi_dms_provision_stage_%' AND pg_catalog.shobj_description(d.oid, 'pg_database') LIKE @suffix;",
-                ("suffix", "%:" + _lane.Request.ExpectedSourceIdentity.ToString("D"))
-            );
+            _stagingLeft = await StagingLeftAsync(_lane);
+            _membershipsAfter = await OwnerMembershipsAsync();
+            if (_target.Exists)
+            {
+                (_functionOwner, _ownerCanCreate) = await EnqueueOwnerStateAsync(_lane);
+            }
         }
 
         [OneTimeTearDown]
@@ -94,23 +150,221 @@ public class PostgresqlNonSuperuserCreateTests
                 );
 
         [Test]
-        public void It_fails_the_replay_itself_with_42501() =>
-            _result
+        public void It_creates_the_target() =>
+            (_result, _target.Exists, _target.AllowsConnections, _stagingLeft)
                 .Should()
-                .BeOfType<DmsDataStoreCreateResult.Failure>()
-                .Which.Detail.Diagnostic.Should()
-                .Match<DmsProvisioningDiagnostic>(diagnostic =>
-                    diagnostic.Operation == PsqlRestoreRunner.RestoreStep
-                    && diagnostic.ProviderErrorCode == "42501"
+                .Match<(DmsDataStoreCreateResult, bool, bool, long)>(state =>
+                    state.Item1 is DmsDataStoreCreateResult.Created
+                    && state.Item2
+                    && state.Item3
+                    && state.Item4 == 0
                 );
 
         [Test]
-        public void It_reports_the_missing_privilege() =>
+        public void It_leaves_the_enqueue_function_owned_by_the_enqueue_owner() =>
+            _functionOwner.Should().Be(DmsTargetValidator.EnqueueOwnerRoleName);
+
+        [Test]
+        public void It_leaves_the_enqueue_owner_without_CREATE_on_dms() => _ownerCanCreate.Should().BeFalse();
+
+        [Test]
+        public void It_grants_nothing_to_a_login_that_can_already_SET_ROLE() =>
+            _membershipsAfter.Should().Be(_membershipsBefore);
+    }
+
+    /// <summary>
+    /// First use: no enqueue owner exists, so the login creates it, which gives the login PostgreSQL's admin-only
+    /// membership, and the D-16 block uses that authority to grant the login <c>SET</c>-only membership. A second
+    /// create finds the membership and changes nothing. The lane's existing role is renamed aside for the fixture
+    /// and restored afterwards.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_administrator_creating_the_enqueue_owner_on_first_use
+    {
+        private string? _parked;
+        private string? _role;
+        private Lane? _first;
+        private Lane? _second;
+        private DmsDataStoreCreateResult _firstResult = null!;
+        private DmsDataStoreCreateResult _secondResult = null!;
+        private string _grantByLogin = string.Empty;
+        private string? _functionOwner;
+        private bool? _ownerCanCreate;
+        private string _membershipsBeforeRepeat = string.Empty;
+        private string _membershipsAfterRepeat = string.Empty;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            if (
+                await ScalarOnServerAsync<bool>(
+                    "SELECT pg_catalog.to_regrole(@role) IS NOT NULL;",
+                    ("role", DmsTargetValidator.EnqueueOwnerRoleName)
+                )
+            )
+            {
+                _parked =
+                    "dms1438_parked_owner_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
+                await ExecuteOnServerAsync(
+                    $"ALTER ROLE {_ownerRole} RENAME TO {PostgresqlIdentifiers.Quote(_parked)};"
+                );
+            }
+
+            _role = await CreateAdministratorAsync("firstuse");
+
+            _first = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
+            _firstResult = await _first
+                .WithEngine(EngineAs(_role))
+                .Service.CreateAsync(_first.Request, default);
+            _grantByLogin = await OwnerMembershipsAsync(grantor: _role);
+            if ((await _first.TargetCatalogAsync()).Exists)
+            {
+                (_functionOwner, _ownerCanCreate) = await EnqueueOwnerStateAsync(_first);
+            }
+
+            _membershipsBeforeRepeat = await OwnerMembershipsAsync();
+            _second = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
+            _secondResult = await _second
+                .WithEngine(EngineAs(_role))
+                .Service.CreateAsync(_second.Request, default);
+            _membershipsAfterRepeat = await OwnerMembershipsAsync();
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            // The targets hold functions the role owns, so they go first; dropping the role then removes
+            // every membership in it before the login is dropped.
+            if (_second is not null)
+            {
+                await _second.DisposeAsync();
+            }
+
+            if (_first is not null)
+            {
+                await _first.DisposeAsync();
+            }
+
+            await ExecuteOnServerAsync($"DROP ROLE IF EXISTS {_ownerRole};");
+            if (_parked is not null)
+            {
+                await ExecuteOnServerAsync(
+                    $"ALTER ROLE {PostgresqlIdentifiers.Quote(_parked)} RENAME TO {_ownerRole};"
+                );
+            }
+
+            if (_role is not null)
+            {
+                await DropRoleAsync(_role);
+            }
+        }
+
+        [Test]
+        public void It_creates_the_target() =>
+            _firstResult.Should().BeOfType<DmsDataStoreCreateResult.Created>();
+
+        [Test]
+        public void It_records_the_login_as_grantor_of_a_SET_only_membership() =>
+            _grantByLogin.Should().Be($"{_role}:{_role}:false:false:true");
+
+        [Test]
+        public void It_leaves_the_enqueue_function_owned_by_the_enqueue_owner() =>
+            _functionOwner.Should().Be(DmsTargetValidator.EnqueueOwnerRoleName);
+
+        [Test]
+        public void It_leaves_the_enqueue_owner_without_CREATE_on_dms() => _ownerCanCreate.Should().BeFalse();
+
+        [Test]
+        public void It_creates_again_without_changing_any_membership() =>
+            (_secondResult, _membershipsAfterRepeat)
+                .Should()
+                .Match<(DmsDataStoreCreateResult, string)>(state =>
+                    state.Item1 is DmsDataStoreCreateResult.Created && state.Item2 == _membershipsBeforeRepeat
+                );
+    }
+
+    /// <summary>
+    /// A login with neither <c>SET</c> on the existing enqueue owner nor the authority to grant it: the D-16 block
+    /// fails with <c>42501</c> after staging was created, the replay never starts, and cleanup removes staging.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_administrator_without_SET_or_grant_authority_on_the_enqueue_owner
+    {
+        private string? _role;
+        private Lane? _lane;
+        private DmsDataStoreCreateResult _result = null!;
+        private (bool Exists, uint Oid, bool AllowsConnections) _target;
+        private long _stagingLeft;
+        private long? _stagingObjectsAfterRestore;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _role = await CreateAdministratorAsync("nogrant");
+
+            // The orchestrator passes this point once the engine's restore call has returned, whatever its outcome,
+            // and before cleanup drops staging: the staging database is read there for anything a replay created.
+            LaneHooks hooks = new()
+            {
+                Probe = async (point, operation) =>
+                {
+                    if (point != DmsProvisioningHookPoint.AfterRestoreStarted)
+                    {
+                        return;
+                    }
+
+                    await using NpgsqlConnection staging = await AdminConnection()
+                        .OpenAsync(
+                            DmsOperationId.StagingDatabaseNamePrefix + operation.Value,
+                            "dms1438-test",
+                            default
+                        );
+                    await using NpgsqlCommand command = new(TargetEvidence.ObjectCountQuery, staging);
+                    _stagingObjectsAfterRestore = (long)(await command.ExecuteScalarAsync())!;
+                },
+            };
+            _lane = await Lane.BuildAsync(Lane.FinalizedShapedSql(), hooks);
+            _result = await _lane.WithEngine(EngineAs(_role)).Service.CreateAsync(_lane.Request, default);
+            _target = await _lane.TargetCatalogAsync();
+            _stagingLeft = await StagingLeftAsync(_lane);
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            if (_lane is not null)
+            {
+                await _lane.DisposeAsync();
+            }
+
+            if (_role is not null)
+            {
+                await DropRoleAsync(_role);
+            }
+        }
+
+        [Test]
+        public void It_reports_the_missing_privilege_at_the_role_block() =>
             _result
                 .Should()
                 .BeOfType<DmsDataStoreCreateResult.Failure>()
-                .Which.Detail.Code.Should()
-                .Be(DmsProvisioningFailureCode.AdminPrivilegeMissing);
+                .Which.Detail.Should()
+                .Match<DmsProvisioningFailure>(detail =>
+                    detail.Code == DmsProvisioningFailureCode.AdminPrivilegeMissing
+                    && detail.Diagnostic.Operation == PostgresqlStagingQueries.EnsureEnqueueOwnerStep
+                    && detail.Diagnostic.ProviderErrorCode == "42501"
+                );
+
+        [Test]
+        public void It_replays_nothing_into_staging() => _stagingObjectsAfterRestore.Should().Be(0);
 
         [Test]
         public void It_leaves_no_target_and_no_staging_database() =>
