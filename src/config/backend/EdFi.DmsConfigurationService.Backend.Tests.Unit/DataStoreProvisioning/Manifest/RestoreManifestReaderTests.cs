@@ -502,6 +502,22 @@ public class RestoreManifestReaderTests
                     StringComparison.Ordinal
                 )
             );
+            _verdicts["unpaired surrogate character"] = RejectionOf(
+                valid.Replace("\"1.0.123\"", "\"1.0.123\uD800\"", StringComparison.Ordinal)
+            );
+            _verdicts["invalid UTF-8 in a value"] = RejectionOf(WithInvalidUtf8(valid, "1.0.123"));
+            _verdicts["invalid UTF-8 in a member name"] = RejectionOf(
+                WithInvalidUtf8(valid, "packageVersion")
+            );
+            _verdicts["unpaired surrogate escape in a member name, as bytes"] = RejectionOf(
+                Encoding.UTF8.GetBytes(
+                    valid.Replace(
+                        "\"packageVersion\":",
+                        "\"package" + Backslash + "uDC00Version\":",
+                        StringComparison.Ordinal
+                    )
+                )
+            );
             _verdicts["trailing comma"] = RejectionOf(
                 valid.Replace("\"version\":1,", "\"version\":1,,", StringComparison.Ordinal)
             );
@@ -547,6 +563,36 @@ public class RestoreManifestReaderTests
             _verdicts["unpaired surrogate escape in a member name"]
                 .Should()
                 .Be("The restore manifest contains text that is not well-formed Unicode.");
+            _verdicts["unpaired surrogate character"]
+                .Should()
+                .Be("The restore manifest contains text that is not well-formed Unicode.");
+        }
+
+        [Test]
+        public void It_reports_malformed_unicode_in_manifest_bytes()
+        {
+            _verdicts["invalid UTF-8 in a value"]
+                .Should()
+                .Be("The restore manifest contains text that is not well-formed Unicode.");
+            _verdicts["invalid UTF-8 in a member name"]
+                .Should()
+                .Be("The restore manifest contains text that is not well-formed Unicode.");
+            _verdicts["unpaired surrogate escape in a member name, as bytes"]
+                .Should()
+                .Be("The restore manifest contains text that is not well-formed Unicode.");
+        }
+
+        /// <summary>The UTF-8 bytes of <paramref name="json"/> with the first byte of <paramref name="text"/> set to 0xFF, a byte no UTF-8 sequence contains.</summary>
+        private static byte[] WithInvalidUtf8(string json, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            int index = bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text));
+            if (index < 0)
+            {
+                throw new InvalidOperationException($"The sample manifest does not contain '{text}'.");
+            }
+            bytes[index] = 0xFF;
+            return bytes;
         }
     }
 
