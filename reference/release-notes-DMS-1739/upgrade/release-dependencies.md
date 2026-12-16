@@ -134,6 +134,12 @@ The 8.1.1 release notes link the procedure only when all of these exist:
      recorded.
    - The package is built from a commit that contains it, and the package inventory pins that
      digest.
+
+     > **Superseded (2026-12-15, spec step 2.4 clarification).** Qualification compares the SHA-256
+     > of the packaged `UPGRADE-8.1.1.md` with the frozen digest. Recording that digest in the
+     > package inventory remains a DMS-1766 proposal
+     > ([qualification order](qualification-order.md#why-this-order)), not a requirement. The rest of
+     > this record is kept as written at `194ab081c`.
 2. **The published package.** The archive name, its SHA-256 and checksum file, and the release
    inventory.
 3. **The qualification record.** It is run on those published bytes, with the results of the
@@ -219,18 +225,22 @@ and candidate tools (step 5.4) or the catalog comparison (step 2.5 item 8).
 | **Removed presence flag:** a `<Member>_Present` column in the 8.1.0 DDL is gone in 8.1.1 | None expected: neither Sample fixture has one, and DMS-1726 states that the bundled Sample extension has only nullability differences | Possible where a required member shares storage with another member through an equality constraint | GET responses omit the required value of every extension row 8.1.1 inserts, without an error. DMS-1726: do not run 8.1.1 against such a database; provision a fresh database from the 8.1.1 DDL and carry the data forward |
 | **Table split:** extension sites of one project inside inlined objects that share a base table | None: no shipped package has an inlined-object site | Possible, as in the Student Transcript example | The DMS-1726 changelog entry (`docs/changelog/8.1.1.md`, bug fixes) says that in 8.1.0 both Student Transcript sites derived the same table name, so provisioning failed. A working 8.1.0 database is therefore not expected to have this layout where the 8.1.0 names collided. `ddl emit` confirms it for each deployment |
 
-**Custom extensions are outside the in-place package.** The utility accepts only the schema sets in
-its release inventory (`ds-5.2-tpdm-sample-homograph` and `ds-6.1-sample-homograph`). A primary
-with a custom extension, or with any other set, fails its schema-identity check (`DmsSchemaIdentity.cs`
-lines 77, 211 and 236 at `194ab081c`, unchanged since). The extension-table cases above therefore
-reach an operator through step 2.7's alternate path, not through the package.
+**Custom extensions are outside the current in-place path.** In the current utility source and
+release inventory, the utility accepts only the inventoried schema sets (`ds-5.2-tpdm-sample-homograph`
+and `ds-6.1-sample-homograph`). A primary with a custom extension, or with any other set, fails its
+schema-identity check (`DmsSchemaIdentity.cs` lines 77, 211 and 236 at `194ab081c`, unchanged on the
+merged source). The extension-table cases above therefore reach an operator through step 2.7's
+alternate path, not through the package. This describes the current source only. Which schema sets
+the final package accepts still needs qualification against the published package (step 2.5).
 
 ### What DMS-1766 must reconcile against the final package
 
-1. **The `OnBusRoute` columns on upgraded databases.** The utility contains no extension-column DDL.
-   Its only `ALTER TABLE` statements convert the SQL Server `dms.DocumentCache`. After `apply`, the
-   two `OnBusRoute` columns of each shipped set therefore stay nullable on both engines, and differ
-   from a fresh final target. DMS-1766 decides and records one of two outcomes:
+1. **The `OnBusRoute` columns on upgraded databases.** The current utility source contains no
+   extension-column DDL; its only `ALTER TABLE` statements convert the SQL Server `dms.DocumentCache`.
+   With that source, `apply` leaves the existing nullability of extension columns as it is, so the
+   two `OnBusRoute` columns of each shipped set would stay nullable on both engines and differ from a
+   fresh final target. The final package's behavior still needs qualification. DMS-1766 decides and
+   records one of two outcomes:
    - the package applies the constraint after checking for NULLs, which is a utility change;
    - the runbook states that these columns remain nullable after an in-place upgrade, how to count
      NULLs, and that enforcing the constraint requires reprovisioning, as the DMS-1726 guidance says.
@@ -244,12 +254,19 @@ reach an operator through step 2.7's alternate path, not through the package.
    and now DMS-1726 change the target DDL of both shipped sets, so these values must be regenerated
    from the final target builds. Nothing in the repository reads them (`git grep`), so they record
    provenance, not a check.
-4. **The exact columns for the shipped bytes.** `ddl emit` with the 8.1.0 and final SchemaTools, for
-   both shipped sets on both engines, must:
-   - confirm the two nullability changes per set and their table names, including the Data Standard
-     6.1 Student Directory table;
+4. **The exact columns for the shipped bytes.** `ddl emit` with the 8.1.0 and final SchemaTools, on
+   the exact package inputs of each shipped set and on both engines, must:
+   - establish the final table names of the two nullability changes per set. The expected tables
+     differ by set:
+     - `ds-5.2-tpdm-sample-homograph`: the Contact and Student Education Organization Association
+       address extension tables;
+     - `ds-6.1-sample-homograph`: the Contact and Student Directory address extension tables;
    - show that no presence flag is removed and no table is split.
-5. **Custom-extension deployments.** These are outside the in-place package, and their path is step
-   2.7. DMS-1766 confirms that path (decision D11).
+
+   The live catalogs of the upgraded databases on both engines are then checked against those names
+   (step 2.5 item 8).
+5. **Custom-extension deployments.** In the current source and inventory these are outside the
+   in-place path, and their path is step 2.7. The final package's eligibility still needs
+   qualification. DMS-1766 confirms the path (decision D11).
 
 Ownership of DMS-1766 and the final package's behavior remain **Pending**.
