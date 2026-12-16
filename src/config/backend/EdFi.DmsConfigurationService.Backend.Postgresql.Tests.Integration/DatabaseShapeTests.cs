@@ -558,7 +558,12 @@ public class Given_CMS_PostgreSQL_database_shape
 
         foreach (string scriptName in scriptNames)
         {
-            string script = await ReadDeployScriptAsync(scriptName);
+            string script = scriptName.EndsWith(
+                SurveyReaderMigrationPreparation.ScriptFileName,
+                StringComparison.Ordinal
+            )
+                ? new Deploy.SurveyReaderMigration().ProvideScript(() => connection.CreateCommand())
+                : await ReadDeployScriptAsync(scriptName);
             await connection.ExecuteAsync(script);
         }
 
