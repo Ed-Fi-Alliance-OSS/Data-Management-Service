@@ -126,11 +126,26 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
         }
     }
 
-    internal static bool IsKnownNull(
-        ILocalSymbol local,
-        IOperation use,
-        CancellationToken cancellationToken
-    ) =>
-        LocalValue.Unchanged(local, use, cancellationToken) is { } value
-        && IsNullConstant(UnwrapConversions(value));
+    internal static bool IsKnownNull(ILocalSymbol local, IOperation use, CancellationToken cancellationToken)
+    {
+        while (LocalValue.Unchanged(local, use, cancellationToken) is { } value)
+        {
+            value = UnwrapConversions(value);
+            if (IsNullConstant(value))
+            {
+                return true;
+            }
+
+            // A single assignment can follow a local function that reads it. Only follow aliases backwards.
+            if (value is not ILocalReferenceOperation alias || alias.Syntax.SpanStart >= use.Syntax.SpanStart)
+            {
+                return false;
+            }
+
+            local = alias.Local;
+            use = alias;
+        }
+
+        return false;
+    }
 }

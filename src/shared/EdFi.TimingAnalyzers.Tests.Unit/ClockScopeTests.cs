@@ -364,10 +364,58 @@ public class Given_clock_scope_at_an_implicit_timer
                     clock = default;
                     return Run();
                 }
+
+                static Func<Task> Alias()
+                {
+                    TimeProvider? none = null;
+                    TimeProvider? clock = none;
+                    return () => { _ = clock?.GetTimestamp(); return Task.Delay(3); };
+                }
+
+                static Func<Task> AliasChain()
+                {
+                    FakeTimeProvider? none = default;
+                    TimeProvider? alias = none;
+                    TimeProvider? clock;
+                    clock = alias;
+                    return () => { _ = clock?.GetTimestamp(); return Task.Delay(4); };
+                }
             }
             """;
 
-        await VerifyDelaysAsync(Source, ("EDFI1001", "Task.Delay(1)"), ("EDFI1001", "Task.Delay(2)"));
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1001", "Task.Delay(1)"),
+            ("EDFI1001", "Task.Delay(2)"),
+            ("EDFI1001", "Task.Delay(3)"),
+            ("EDFI1001", "Task.Delay(4)")
+        );
+    }
+
+    [TestCase("var other = new FakeTimeProvider();")]
+    [TestCase("clock = new FakeTimeProvider();")]
+    [TestCase("Replace(ref clock);")]
+    public async Task It_reports_a_bypassed_clock_when_an_alias_can_change_or_another_clock_is_available(
+        string setup
+    )
+    {
+        var source = $$"""
+            #nullable enable
+            class Worker
+            {
+                static void Replace(ref TimeProvider? clock) => clock = new FakeTimeProvider();
+
+                static Func<Task> Callback()
+                {
+                    TimeProvider? none = null;
+                    TimeProvider? clock = none;
+                    {{setup}}
+                    return () => { _ = clock?.GetTimestamp(); return Task.Delay(1); };
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(source, ("EDFI1002", "Task.Delay(1)"));
     }
 
     [Test]
