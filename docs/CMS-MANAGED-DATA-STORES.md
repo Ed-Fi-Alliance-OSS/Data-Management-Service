@@ -189,7 +189,7 @@ failures intentionally use fixed safe messages. The accepted POST/DELETE respons
 permanent and operator-inspection failures; do not infer the root cause from `HandlerFailed` alone.
 
 Fix configuration/readiness issues before restarting; allow transient work to retry; investigate
-ownership, trust, pin or endpoint conflicts before further action. Do not reset counters, rewrite
+ownership, manifest, artifact integrity, pin or endpoint failures before further action. Do not reset counters, rewrite
 identities/pins, remove reservations, delete journal records or drop targets by name to force success.
 Use the [provisioner recovery guidance](OPERATIONS.md#recovery) for verified staging/physical leftovers.
 Never copy passwords, connection strings, credential-bearing artifact URLs or source identities into
