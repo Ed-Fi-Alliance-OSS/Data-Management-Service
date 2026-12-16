@@ -1,0 +1,6 @@
+missing-or-different: 0
+obsolete-present: 1
+  index|edfi.CommunityOrganizationAddressPeriod|IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId|
+extra-triggers-functions: 0
+operator-indexes (left out of the comparison): 0
+The primary's form of each listed object is in <work>/results/mssql/old-index/primary-form.txt

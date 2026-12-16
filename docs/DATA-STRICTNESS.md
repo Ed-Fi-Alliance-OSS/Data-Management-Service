@@ -1,17 +1,20 @@
 # Data strictness
 
 Ed-Fi recommends treating property names as case-sensitive in `POST` and `PUT`
-request bodies and requires schema spelling in `GET` responses. DMS makes an
-exception to the write recommendation by accepting mixed-case property names
-on resource and descriptor `POST` and `PUT` requests. Clients targeting multiple
+request bodies and requires schema spelling in `GET` responses. Starting in
+8.1.1, DMS makes an exception to the write recommendation by accepting
+mixed-case property names on resource and descriptor `POST` and `PUT` requests.
+DMS 8.0 and 8.1.0 match these names case-sensitively; see
+[Before 8.1.1](#before-811). Clients targeting multiple
 Ed-Fi API implementations should send property names exactly as spelled in the
 published schema. [Ed-Fi Data Strictness guideline](https://docs.ed-fi.org/reference/data-exchange/api-guidelines/design-and-implementation-guidelines/api-design-guidelines/rest-api-conventions/data-strictness/#case-sensitivity)
 
 ## Property names on resource and descriptor writes
 
-On every deployment, resource and descriptor `POST` and `PUT` requests accept
-schema property names in any letter case. This applies to required and optional
-properties, including members of references and collection items. A subsequent
+Starting in 8.1.1, on every deployment, resource and descriptor `POST` and `PUT`
+requests accept schema property names in any letter case. This applies to
+required and optional properties, including members of references and collection
+items. A subsequent
 `GET` uses the spelling from the schema. Each property's value follows its own
 validation and storage rules.
 
@@ -79,6 +82,30 @@ at `$.SchoolId`. The path identifies the first repeat, using the submitted
 spelling of the second occurrence and its parents, including any array index.
 Separate objects, including separate collection items, can each use the same key.
 
+### Before 8.1.1
+
+DMS 8.0 and 8.1.0 match property names case-sensitively. A name whose letter
+case differs from the schema, such as `GRADELEVELS` for `gradeLevels`, is an
+unknown property, and the API drops it as described in
+[Unexpected properties are dropped](#unexpected-properties-are-dropped). The
+outcome depends on whether the schema property is required:
+
+- **Required property.** Once the misspelled name is dropped, the required
+  property is missing, and the write returns **400 Bad Request**. For example,
+  a school `POST` that sends its grade levels as `GRADELEVELS` returns a
+  `validationErrors` entry `"$.gradeLevels": ["gradeLevels is required."]`.
+- **Optional property.** The write can succeed, but the value is not stored. A
+  school `POST` with correctly spelled required properties and
+  `"SHORTNAMEOFINSTITUTION": "North High"` returns **201 Created**, and the next
+  `GET` has no `shortNameOfInstitution`.
+
+Extension names follow the same rule. In 8.1.0, a contact `POST` whose address
+carries `_EXT` instead of `_ext` returns **201 Created**, and the next `GET`
+returns the address without its extension data. A case variant of a known name
+also counts as unknown, so it is dropped rather than rejected as a duplicate. In
+8.1.0, a school `POST` with `"schoolId": 1732034` followed by `"SchoolId": 999`
+returns **201 Created** and stores `schoolId` 1732034.
+
 ## Related request-body behaviors
 
 The rules below also apply when validating `POST` and `PUT` bodies. They are
@@ -101,7 +128,9 @@ omit the unknown property.
 > Sending `"Id": "bad"` returns **HTTP 400** with a validation error at `$.id`.
 > The same error applies to an empty string, any other malformed GUID string,
 > or a JSON number, boolean, object, or array. The API checks the ID before
-> type coercion.
+> type coercion. In 8.1.0, only the schema spelling `id` was checked: a case
+> variant such as `"Id": "bad"` was dropped as an unknown property, and the
+> `PUT` succeeded.
 
 ### Null values are dropped
 
@@ -191,7 +220,7 @@ bare `2021-09-28` is stored as `2021-09-28T00:00:00Z`.
 
 | Element | Case-sensitive? |
 | --- | --- |
-| Resource and descriptor `POST` and `PUT` body property names, including nested and extension names | No |
+| Resource and descriptor `POST` and `PUT` body property names, including nested and extension names | No, starting in 8.1.1; yes in 8.0 and 8.1.0 (see [Before 8.1.1](#before-811)) |
 | Identity JSON body property names when checking for duplicates | Yes |
 | Resource endpoint names in the URL path | No |
 | Query parameter names | No |
@@ -206,6 +235,32 @@ casing.
 > [!NOTE]
 > Case-insensitive matching of query **values** (the data being filtered on) is
 > not part of this contract and should not be assumed.
+
+### Repeated query parameters
+
+When a resource query repeats a parameter, in the same or another letter case,
+only the last occurrence is applied and validated, and an earlier value,
+valid or not, is ignored. This covers resource filters and every reserved
+parameter listed in the table: `limit`, `offset`, `totalCount`, `pageToken`,
+`pageSize`, `minChangeVersion`, `maxChangeVersion`, and `number` on
+`/partitions`:
+
+- `?limit=1&LIMIT=5` returns up to five items and `?LIMIT=5&limit=1` returns at
+  most one: the last value counts, not the largest. 8.1.0 also used the last
+  `limit`.
+- `?schoolId=bad&schooLID=42` filters on `42`.
+- If the last value of a resource filter is invalid, the error names the filter
+  as spelled there. For `?BEginDate=2024-05-15&BeginDate=2024-05-16&beginDATE=bad`,
+  the message is `The value 'bad' is not valid for beginDATE.` under
+  `$.beginDate`. An error for a reserved parameter can use its canonical name.
+- Starting in 8.1.1, each ignored name listed in the `X-EdFi-Warning` header
+  appears once, in its first spelling: `?Foo=1&bar=2&FOO=3` lists `Foo, bar`.
+  8.1.0 listed `FOO, bar` for the same query.
+
+The education-organization projection has its own rule: it refuses any of its
+four parameters when supplied more than once, and ignores unknown names without
+a warning. See
+[the projection's request rules](EDUCATION-ORGANIZATION-PROJECTION.md#request).
 
 ## Query filter values longer than the field's maxLength
 

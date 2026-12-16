@@ -1,0 +1,6 @@
+missing-or-different: 1
+  trigger|edfi.StudentEducationOrganizationAssociationAddress|TR_StudentEducationOrganizationAssociationAddress_Stamp|AFTER DELETE,INSERT,UPDATE sha256=6924C764685F80787E8A0ED382656B11A0CCCFA9FD95849A942D7804D9FC919D|enabled
+obsolete-present: 0
+extra-triggers-functions: 0
+operator-indexes (left out of the comparison): 0
+The primary's form of each listed object is in <work>/results/mssql/stale/primary-form.txt

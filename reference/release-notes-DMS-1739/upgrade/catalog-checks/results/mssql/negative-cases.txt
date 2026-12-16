@@ -1,0 +1,21 @@
+query error: client exit 1
+query error: comparison exit 2: CHECK NOT RUN: <work>/failing.raw has 4 lines that are not catalog lines, such as an error message
+query error without -b: client exit 0
+query error without -b: comparison exit 2: CHECK NOT RUN: <work>/failing-no-b.raw has 4 lines that are not catalog lines, such as an error message
+login without VIEW DEFINITION: client exit 0, rows with definition unreadable: 623
+login without VIEW DEFINITION: comparison exit 2: CHECK NOT RUN: <work>/unreadable.raw has 623 trigger definitions the login could not read: grant VIEW DEFINITION and collect again
+missing database: client exit 1
+missing database: comparison exit 2: CHECK NOT RUN: <work>/absent.raw has 2 lines that are not catalog lines, such as an error message
+missing inventory: comparison exit 2: CHECK NOT RUN: inventory <repo>/src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/Indexes/ds-5.2-tpdm-sample-homograph.missing.json not found
+inventory that is not JSON: comparison exit 2: CHECK NOT RUN: <work>/invalid.json is not a valid index inventory: jq: parse error: Unfinished JSON term at EOF at line 1, column 16
+inventory without index lists: comparison exit 2: CHECK NOT RUN: <work>/no-lists.json is not a valid index inventory: jq: error (at <work>/no-lists.json:1): sourceOnly and targetOnly must be nonempty lists of schema, table and name entries
+inventory entry without a name: comparison exit 2: CHECK NOT RUN: <work>/missing-name.json is not a valid index inventory: jq: error (at <work>/missing-name.json:642): sourceOnly and targetOnly must be nonempty lists of schema, table and name entries
+inventory for the other engine: comparison exit 2: CHECK NOT RUN: 43 target indexes in <repo>/src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/Indexes/ds-5.2-tpdm-sample-homograph.pgsql.json are not in the reference: select the inventory for its engine and schema set
+inventory for another schema set: comparison exit 2: CHECK NOT RUN: 33 target indexes in <repo>/src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/Indexes/ds-6.1-sample-homograph.mssql.json are not in the reference: select the inventory for its engine and schema set
+empty primary catalog: comparison exit 2: CHECK NOT RUN: <work>/empty.raw is missing or empty
+empty reference catalog: comparison exit 2: CHECK NOT RUN: <work>/empty.raw is missing or empty
+reference with an obsolete index: comparison exit 2: CHECK NOT RUN: the reference has 1 obsolete indexes: provision it with the release's SchemaTools
+reference with a disabled trigger: comparison exit 2: CHECK NOT RUN: the reference has 1 unusable indexes or triggers that are not enabled
+matching catalogs with every trigger unreadable: comparison exit 2: CHECK NOT RUN: <work>/ref-unreadable.raw has 623 trigger definitions the login could not read: grant VIEW DEFINITION and collect again
+one unreadable trigger in the primary catalog: comparison exit 2: CHECK NOT RUN: <work>/match-one-unreadable.raw has 1 trigger definitions the login could not read: grant VIEW DEFINITION and collect again
+one unreadable trigger in the reference catalog: comparison exit 2: CHECK NOT RUN: <work>/match-one-unreadable.raw has 1 trigger definitions the login could not read: grant VIEW DEFINITION and collect again
