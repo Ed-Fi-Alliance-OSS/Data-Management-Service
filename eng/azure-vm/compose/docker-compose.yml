@@ -326,7 +326,7 @@ services:
   # =========================================================================
   swagger-ui:
     <<: *app-defaults
-    image: nginx:1.30-alpine
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     hostname: swagger-ui
     container_name: dms-sec-swagger-ui
     environment:
@@ -345,7 +345,7 @@ services:
   # NGINX gateway — TLS termination + path routing (single public hostname).
   # =========================================================================
   gateway:
-    image: nginx:1.30-alpine
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     hostname: gateway
     container_name: dms-sec-gateway
     environment:

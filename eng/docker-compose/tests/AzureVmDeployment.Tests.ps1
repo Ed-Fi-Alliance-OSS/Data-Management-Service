@@ -17,7 +17,7 @@ Describe "Azure VM lifecycle safety" {
         $script:composeFilesSource = Join-Path $script:azureVmRoot "compose/compose-files.sh"
         # Matches the pin in compose/keycloak.compose.yml, as `docker compose config --images` and
         # `docker inspect --format {{.Config.Image}}` both report a tag@digest reference.
-        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
+        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43"
     }
 
     BeforeEach {
@@ -55,8 +55,8 @@ Describe "Azure VM lifecycle safety" {
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 
 state="${DOCKER_STATE_DIR:?}"
-configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
-deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
+configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
+deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
 
 if [ "${1:-}" = "compose" ] && [[ "$*" == *" config --images"* ]]; then
   printf '%s\n' "$configured" "${DOCKER_CONFIGURED_POSTGRES-postgres:18.6-alpine}"
@@ -505,7 +505,7 @@ services:
         & bash (Join-Path $script:composeRoot "up.sh") 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
 
-        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-3@sha256:$('0' * 64)"
+        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-4@sha256:$('0' * 64)"
         $env:SKIP_GIT = "1"
         Set-Content -LiteralPath $script:dockerLog -Value "" -NoNewline
 
@@ -1215,11 +1215,23 @@ Describe "Azure VM Swagger UI" {
         }
     }
 
+    It "pins the same stable Alpine nginx image for the gateway and both Swagger UIs" {
+        $local = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../swagger-ui.compose.yml") -Raw
+        $image = [regex]::Match($local, '(?m)^    image: (\S+)\s*$').Groups[1].Value
+        $image | Should -MatchExactly '^nginx:stable-alpine@sha256:[0-9a-f]{64}$'
+
+        $compose = Get-Content -LiteralPath (Join-Path $script:azureVmRoot "compose/docker-compose.yml") -Raw
+        foreach ($name in "gateway", "swagger-ui") {
+            $service = [regex]::Match($compose, "(?ms)^  ${name}:\s*\n(.*?)(?=^  \S|^\S)").Groups[1].Value
+            [regex]::Match($service, '(?m)^    image: (\S+)\s*$').Groups[1].Value |
+                Should -BeExactly $image -Because "$name must use the same nginx pin as local Swagger UI"
+        }
+    }
+
     It "serves Swagger UI behind the gateway at /swagger/" {
         $compose = Get-Content -LiteralPath (Join-Path $script:azureVmRoot "compose/docker-compose.yml") -Raw
         $service = [regex]::Match($compose, "(?ms)^  swagger-ui:\s*\n(.*?)(?=^  \S|^\S)").Groups[1].Value
         $service | Should -Match '<<: \*app-defaults' -Because "the service needs the shared logging cap and network"
-        $service | Should -Match 'image: nginx:1\.30-alpine'
         $service | Should -Match '\.\./\.\./docker-compose/custom-swagger-ui:[^\s]*:ro'
         $service | Should -Match '\./swagger-ui:[^\s]*:ro'
 

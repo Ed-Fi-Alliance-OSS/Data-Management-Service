@@ -4,8 +4,9 @@ This record traces each statement in "PostgreSQL performance work in 8.0 and 8.1
 `docs/changelog/8.1.1.md` to its source. A source is one of:
 
 - a row of [postgresql-tuning-coverage.md](postgresql-tuning-coverage.md), the step 3.1 record;
-- a file and line at the candidate base `194ab081c`, the commit this branch starts from. The branch
-  changes no file under `src/` or `eng/` (`git diff --stat 194ab081c HEAD -- src eng` is empty);
+- a file and line at the candidate base `194ab081c`, the commit this branch starts from. The DMS-1739
+  changes touch no file under `src/` or `eng/`, and the merge of `main` that brought in DMS-1726
+  changed only one cited file, `docs/RELATIONAL-BACKEND.md` (see the provisioning lock row);
 - an external reference, named in the row.
 
 Setting values were read at `194ab081c` with `git grep`. They must be read again at the release
@@ -45,7 +46,7 @@ candidate commit before the "verified" pass.
 | The values DMS sets are listed in CACHING-STRATEGY | 3.1, settings table. At `194ab081c` they are at `docs/CACHING-STRATEGY.md:344-347`, still under the earlier file location (line 328) |
 | Connection capacity: one pool per distinct connection string per DMS process; a derivative adds a pool when its string is distinct from those in use by that API process | 3.1, DMS connection pools row, which states that a snapshot or read replica adds a pool when its connection string is distinct from the strings already in use by that API process |
 | Raise `max_connections` or lower `Max Pool Size` | 3.1, `max_connections` and DMS connection pools rows (Considerations for API Hosts) |
-| `ddl provision` runs in one transaction; error `53200` with the default lock budget; Compose raises it for this reason | 3.1, `max_locks_per_transaction` row; `docs/RELATIONAL-BACKEND.md:804` and the Compose comment at `postgresql.compose.yml:10-12`, at `194ab081c` |
+| `ddl provision` runs in one transaction; error `53200` with the default lock budget; Compose raises it for this reason | 3.1, `max_locks_per_transaction` row; `docs/RELATIONAL-BACKEND.md:804` and the Compose comment at `postgresql.compose.yml:10-12`, at `194ab081c`. After the merge of `main`, the DMS-1726 section above it moves that text to line 862 |
 
 ## PostgreSQL changes in 8.1.1
 

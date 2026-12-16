@@ -1,0 +1,119 @@
+{
+  "apiSchemaVersion": "1.0.0",
+  "projectSchema": {
+    "projectName": "Ed-Fi",
+    "projectEndpointName": "ed-fi",
+    "projectVersion": "5.2.0",
+    "isExtensionProject": false,
+    "description": "StudentAcademicRecord reduced to a scalar identity and the Data Standard 5.2 ClassRanking common",
+    "openApiBaseDocuments": {
+      "resources": { "paths": {}, "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } } },
+      "descriptors": { "paths": {}, "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } } }
+    },
+    "abstractResources": {},
+    "caseInsensitiveEndpointNameMapping": {
+      "studentacademicrecords": "studentAcademicRecords"
+    },
+    "resourceNameMapping": {
+      "StudentAcademicRecord": "studentAcademicRecords"
+    },
+    "resourceSchemas": {
+      "studentAcademicRecords": {
+        "resourceName": "StudentAcademicRecord",
+        "isDescriptor": false,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "allowIdentityUpdates": false,
+        "documentPathsMapping": {
+          "AcademicRecordIdentifier": {
+            "isPartOfIdentity": true,
+            "isReference": false,
+            "isRequired": true,
+            "path": "$.academicRecordIdentifier",
+            "type": "string"
+          },
+          "ClassRanking.ClassRank": {
+            "isPartOfIdentity": false,
+            "isReference": false,
+            "isRequired": true,
+            "path": "$.classRanking.classRank",
+            "type": "number"
+          },
+          "ClassRanking.ClassRankingDate": {
+            "isPartOfIdentity": false,
+            "isReference": false,
+            "isRequired": false,
+            "path": "$.classRanking.classRankingDate",
+            "type": "date"
+          },
+          "ClassRanking.PercentageRanking": {
+            "isPartOfIdentity": false,
+            "isReference": false,
+            "isRequired": false,
+            "path": "$.classRanking.percentageRanking",
+            "type": "number"
+          },
+          "ClassRanking.TotalNumberInClass": {
+            "isPartOfIdentity": false,
+            "isReference": false,
+            "isRequired": true,
+            "path": "$.classRanking.totalNumberInClass",
+            "type": "number"
+          }
+        },
+        "arrayUniquenessConstraints": [],
+        "booleanJsonPaths": [],
+        "dateJsonPaths": ["$.classRanking.classRankingDate"],
+        "dateTimeJsonPaths": [],
+        "decimalPropertyValidationInfos": [],
+        "equalityConstraints": [],
+        "identityJsonPaths": ["$.academicRecordIdentifier"],
+        "numericJsonPaths": [
+          "$.classRanking.classRank",
+          "$.classRanking.percentageRanking",
+          "$.classRanking.totalNumberInClass"
+        ],
+        "queryFieldMapping": {
+          "academicRecordIdentifier": [{ "path": "$.academicRecordIdentifier", "type": "string" }],
+          "id": [{ "path": "$.id", "type": "string" }]
+        },
+        "jsonSchemaForInsert": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "academicRecordIdentifier": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "classRanking": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "classRank": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "classRankingDate": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "percentageRanking": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "totalNumberInClass": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              },
+              "required": ["classRank", "totalNumberInClass"]
+            }
+          },
+          "required": ["academicRecordIdentifier"]
+        }
+      }
+    }
+  }
+}

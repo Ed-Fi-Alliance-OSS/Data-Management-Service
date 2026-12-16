@@ -123,6 +123,18 @@ Describe 'Weekend mutation workflow' {
         $script:workflow = Get-Content (Join-Path $script:repoRoot '.github/workflows/weekend-mutation-tests.yml') -Raw
     }
 
+    It 'pins the repository root Stryker.NET version in <Manifest>' -ForEach @(
+        @{ Manifest = 'src/dms/.config/dotnet-tools.json' }
+        @{ Manifest = 'src/config/.config/dotnet-tools.json' }
+    ) {
+        $root = Get-Content -LiteralPath (Join-Path $script:repoRoot '.config/dotnet-tools.json') -Raw | ConvertFrom-Json
+        $service = Get-Content -LiteralPath (Join-Path $script:repoRoot $Manifest) -Raw | ConvertFrom-Json
+        $rootVersion = $root.tools.'dotnet-stryker'.version
+        $rootVersion | Should -Not -BeNullOrEmpty
+        $service.tools.'dotnet-stryker'.version |
+            Should -BeExactly $rootVersion -Because "the weekend jobs resolve dotnet-stryker from $Manifest"
+    }
+
     It 'covers every named mutation configuration once and leaves exploratory configurations out' {
         $entries = [regex]::Matches($script:workflow,
             '(?m)^          - target: (.+)\r?\n            directory: (.+)\r?\n            config: (.+)\r?$')

@@ -47742,7 +47742,7 @@
       "column_name": "OnBusRoute",
       "ordinal_position": 4,
       "data_type": "boolean",
-      "is_nullable": true,
+      "is_nullable": false,
       "default_expression": null,
       "is_computed": false
     },
@@ -49542,7 +49542,7 @@
       "column_name": "OnBusRoute",
       "ordinal_position": 4,
       "data_type": "boolean",
-      "is_nullable": true,
+      "is_nullable": false,
       "default_expression": null,
       "is_computed": false
     },

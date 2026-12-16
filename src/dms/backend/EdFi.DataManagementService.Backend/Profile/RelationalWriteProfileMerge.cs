@@ -1373,7 +1373,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="RootBindingDisposition.HiddenPreserved"/> has no source to preserve from
     /// and <see cref="RootBindingDisposition.ClearOnVisibleAbsent"/> is meaningless (there
     /// is nothing to clear). The flattener already honors the profile's visible request
-    /// view, so the buffer values are exactly what should be inserted.
+    /// view, so the buffer values are exactly what should be inserted. The profiled flattener
+    /// leaves the non-nullable key-unification check of an extension row to the merge, so the
+    /// inserted row is checked here.
     /// </summary>
     private static RelationalWriteMergedTableState BuildInsertState(
         TableWritePlan tablePlan,
@@ -1388,6 +1390,14 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 parentPhysicalIdentityValues
             )
             .ToArray();
+        foreach (var keyUnificationPlan in tablePlan.KeyUnificationPlans)
+        {
+            ProfileKeyUnificationGuardrails.ValidateNonNullableCanonical(
+                tablePlan,
+                keyUnificationPlan,
+                ((FlattenedWriteValue.Literal)mergedValues[keyUnificationPlan.CanonicalBindingIndex]).Value
+            );
+        }
         var comparableValues = RelationalWriteMergeSupport.ProjectComparableValues(tablePlan, mergedValues);
         var mergedRow = new RelationalWriteMergedTableRow(mergedValues, comparableValues);
         return new RelationalWriteMergedTableState(tablePlan, currentRows: [], mergedRows: [mergedRow]);

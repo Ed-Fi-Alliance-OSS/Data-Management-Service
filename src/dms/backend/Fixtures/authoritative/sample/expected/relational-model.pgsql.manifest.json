@@ -92479,7 +92479,7 @@
               "type": {
                 "kind": "Boolean"
               },
-              "is_nullable": true,
+              "is_nullable": false,
               "source_path": "$.addresses[*]._ext.sample.onBusRoute",
               "storage": {
                 "kind": "Stored"
@@ -203785,7 +203785,7 @@
               "type": {
                 "kind": "Boolean"
               },
-              "is_nullable": true,
+              "is_nullable": false,
               "source_path": "$.addresses[*]._ext.sample.onBusRoute",
               "storage": {
                 "kind": "Stored"

@@ -30,6 +30,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         string BaseRootBaseName,
         string ExtensionRootBaseName,
         IReadOnlyDictionary<string, DbTableModel> BaseTablesByScope,
+        IReadOnlySet<string> SharedBaseTableScopes,
         Dictionary<string, ExtensionTableBuilder> ExtensionTablesByScope,
         HashSet<string> IdentityPaths,
         IReadOnlySet<string> ReferenceIdentityPaths,
@@ -102,7 +103,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 overrideProvider,
                 $"{resource.ProjectName}:{resource.ResourceName}",
                 baseModel.RelationalModel,
-                resourceContext.Project.ProjectSchema
+                resourceContext.Project.ProjectSchema,
+                context.DialectRules
             );
 
             if (extensionResult.Tables.Count == 0 && extensionResult.DescriptorEdgeSources.Count == 0)
@@ -173,7 +175,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         INameOverrideProvider overrideProvider,
         string resourceLabel,
         RelationalResourceModel baseModel,
-        ProjectSchemaInfo extensionProject
+        ProjectSchemaInfo extensionProject,
+        ISqlDialectRules dialectRules
     )
     {
         var jsonSchemaForInsert = extensionContext.JsonSchemaForInsert
@@ -195,6 +198,12 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             StringComparer.Ordinal
         );
         var extensionTablesByScope = new Dictionary<string, ExtensionTableBuilder>(StringComparer.Ordinal);
+        var referenceObjectPaths = BuildReferenceObjectPathSet(extensionContext.DocumentReferenceMappings);
+        var sharedBaseTableScopes = FindSharedBaseTableScopes(
+            rootSchema,
+            extensionProject,
+            referenceObjectPaths
+        );
 
         var identityPaths = new HashSet<string>(
             extensionContext.IdentityJsonPaths.Select(path => path.Canonical),
@@ -203,7 +212,6 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         var referenceIdentityPaths = RelationalModelSetSchemaHelpers.BuildReferenceIdentityPathSet(
             extensionContext.DocumentReferenceMappings
         );
-        var referenceObjectPaths = BuildReferenceObjectPathSet(extensionContext.DocumentReferenceMappings);
         var usedDescriptorPaths = new HashSet<string>(StringComparer.Ordinal);
         List<DescriptorEdgeSource> descriptorEdgeSources = [];
 
@@ -215,6 +223,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             baseRootBaseName,
             extensionRootBaseName,
             baseTablesByScope,
+            sharedBaseTableScopes,
             extensionTablesByScope,
             identityPaths,
             referenceIdentityPaths,
@@ -233,8 +242,195 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             .ThenBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
             .ToArray();
 
+        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel, dialectRules);
+
         return new ExtensionDerivationResult(orderedTables, descriptorEdgeSources.ToArray());
     }
+
+    /// <summary>
+    /// Fails when two extension scopes of one resource extension derive the same physical table name, before
+    /// later passes index the resource's tables by name. All of them are in the extension project's schema.
+    /// Names are compared after identifier shortening, as the dialect creates them. SQL Server's default
+    /// collations compare names without case, so names that differ only in case also collide there;
+    /// PostgreSQL's quoted names stay distinct. Shortening hashes the whole derived name, so over-limit names
+    /// that differ only in case get different hash suffixes and do not collide on either engine. A collision
+    /// is reported under the first derived name in table order, with each scope whose derived name differs
+    /// from it.
+    /// </summary>
+    private static void ThrowIfDuplicateExtensionTableNames(
+        IReadOnlyList<DbTableModel> tables,
+        string resourceLabel,
+        ISqlDialectRules dialectRules
+    )
+    {
+        var nameComparer =
+            dialectRules.Dialect == SqlDialect.Mssql
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+        var duplicates = tables
+            .GroupBy(table => dialectRules.ShortenIdentifier(table.Table.Name), nameComparer)
+            .Where(group => group.Count() > 1)
+            .Select(group => (Name: group.First().Table.Name, Tables: group))
+            .OrderBy(duplicate => duplicate.Name, StringComparer.Ordinal)
+            .Select(duplicate =>
+                $"table '{duplicate.Tables.First().Table.Schema.Value}.{duplicate.Name}' for scopes "
+                + string.Join(
+                    ", ",
+                    duplicate
+                        .Tables.OrderBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
+                        .Select(table =>
+                            string.Equals(table.Table.Name, duplicate.Name, StringComparison.Ordinal)
+                                ? $"'{table.JsonScope.Canonical}'"
+                                : $"'{table.JsonScope.Canonical}' (as '{table.Table.Name}')"
+                        )
+                )
+            )
+            .ToArray();
+
+        if (duplicates.Length == 0)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Resource extension '{resourceLabel}' derives duplicate extension table names: "
+                + string.Join("; ", duplicates)
+                + "."
+        );
+    }
+
+    /// <summary>
+    /// Finds the base table scopes that more than one extension site of the project maps to, such as
+    /// <c>$</c> for <c>$._ext.{project}</c> and <c>$.classRanking._ext.{project}</c>. Site names must be known
+    /// before the walk creates their tables, so this scan only locates sites, reading node kinds and project
+    /// keys as the walk does: it skips nodes the walk would reject and leaves their diagnostics to the walk.
+    /// </summary>
+    private static HashSet<string> FindSharedBaseTableScopes(
+        JsonObject rootSchema,
+        ProjectSchemaInfo extensionProject,
+        IReadOnlySet<string> referenceObjectPaths
+    )
+    {
+        Dictionary<string, int> siteCountsByBaseTableScope = new(StringComparer.Ordinal);
+
+        CountExtensionSites(
+            rootSchema,
+            [],
+            extensionProject,
+            referenceObjectPaths,
+            siteCountsByBaseTableScope
+        );
+
+        return siteCountsByBaseTableScope
+            .Where(entry => entry.Value > 1)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Counts the project's extension sites under a schema node by the base table scope each maps to,
+    /// following the same object properties, object array items and project subtrees as the walk, with
+    /// node kinds resolved by the same convention, and skipping the reference links the walk skips.
+    /// </summary>
+    private static void CountExtensionSites(
+        JsonObject schema,
+        List<JsonPathSegment> pathSegments,
+        ProjectSchemaInfo extensionProject,
+        IReadOnlySet<string> referenceObjectPaths,
+        Dictionary<string, int> siteCountsByBaseTableScope
+    )
+    {
+        var schemaKind = JsonSchemaTraversalConventions.DetermineSchemaKind(schema);
+
+        if (schemaKind == SchemaKind.Array)
+        {
+            if (
+                schema["items"] is JsonObject itemsSchema
+                && JsonSchemaTraversalConventions.DetermineSchemaKind(itemsSchema) == SchemaKind.Object
+            )
+            {
+                CountExtensionSites(
+                    itemsSchema,
+                    [.. pathSegments, new JsonPathSegment.AnyArrayElement()],
+                    extensionProject,
+                    referenceObjectPaths,
+                    siteCountsByBaseTableScope
+                );
+            }
+
+            return;
+        }
+
+        if (schemaKind != SchemaKind.Object || schema["properties"] is not JsonObject propertiesObject)
+        {
+            return;
+        }
+
+        var scopePath = JsonPathExpressionCompiler.FromSegments(pathSegments).Canonical;
+
+        foreach (var property in propertiesObject)
+        {
+            if (property.Value is not JsonObject propertySchema)
+            {
+                continue;
+            }
+
+            if (!string.Equals(property.Key, ExtensionPropertyName, StringComparison.Ordinal))
+            {
+                if (IsReferenceLink(referenceObjectPaths, scopePath, property.Key))
+                {
+                    continue;
+                }
+
+                CountExtensionSites(
+                    propertySchema,
+                    BuildPropertySegments(pathSegments, property.Key),
+                    extensionProject,
+                    referenceObjectPaths,
+                    siteCountsByBaseTableScope
+                );
+                continue;
+            }
+
+            if (propertySchema["properties"] is not JsonObject projectKeysObject)
+            {
+                continue;
+            }
+
+            var projectKey = FindExtensionProjectKey(projectKeysObject, extensionProject);
+
+            if (projectKey is null || projectKeysObject[projectKey] is not JsonObject projectSchema)
+            {
+                continue;
+            }
+
+            var baseTableScope = JsonPathExpressionCompiler
+                .FromSegments(TrimToTableScope(StripExtensionRootPrefix(pathSegments, projectKey)))
+                .Canonical;
+
+            siteCountsByBaseTableScope[baseTableScope] =
+                siteCountsByBaseTableScope.GetValueOrDefault(baseTableScope) + 1;
+
+            CountExtensionSites(
+                projectSchema,
+                BuildPropertySegments(BuildPropertySegments(pathSegments, ExtensionPropertyName), projectKey),
+                extensionProject,
+                referenceObjectPaths,
+                siteCountsByBaseTableScope
+            );
+        }
+    }
+
+    /// <summary>
+    /// Whether a property is the <c>link</c> of a reference object, which extension derivation skips.
+    /// </summary>
+    private static bool IsReferenceLink(
+        IReadOnlySet<string> referenceObjectPaths,
+        string scopePath,
+        string propertyKey
+    ) =>
+        string.Equals(propertyKey, "link", StringComparison.Ordinal)
+        && referenceObjectPaths.Contains(scopePath);
 
     /// <summary>
     /// Merges derived extension tables and descriptor edge sources into the base resource model.
@@ -325,7 +521,6 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             schema,
             pathSegments
         );
-        var isReferenceScope = ctx.ReferenceObjectPaths.Contains(scopePath);
 
         foreach (var property in propertiesObject.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
@@ -340,18 +535,11 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
             if (string.Equals(property.Key, ExtensionPropertyName, StringComparison.Ordinal))
             {
-                HandleExtensionProperty(
-                    propertySchema,
-                    pathSegments,
-                    schemaPath,
-                    requiredProperties,
-                    hasOptionalAncestor,
-                    ctx
-                );
+                HandleExtensionProperty(propertySchema, pathSegments, schemaPath, ctx);
                 continue;
             }
 
-            if (isReferenceScope && string.Equals(property.Key, "link", StringComparison.Ordinal))
+            if (IsReferenceLink(ctx.ReferenceObjectPaths, scopePath, property.Key))
             {
                 continue;
             }
@@ -414,14 +602,15 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
     /// <summary>
     /// Handles an <c>_ext</c> property by selecting the matching extension project subtree and walking it into
-    /// an extension table aligned to the owning base scope.
+    /// an extension table aligned to the owning base scope. The project object is a materialized row, so its
+    /// columns take requiredness from inside it, as references and child collection rows do: whether
+    /// <c>_ext</c>, the project object or the enclosing objects are optional decides only whether the row
+    /// exists.
     /// </summary>
     private static void HandleExtensionProperty(
         JsonObject extensionSchema,
         List<JsonPathSegment> owningScopeSegments,
         string schemaPath,
-        HashSet<string> requiredProperties,
-        bool hasOptionalAncestor,
         ExtensionWalkContext ctx
     )
     {
@@ -467,28 +656,14 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
         var extensionPathSegments = BuildPropertySegments(owningScopeSegments, ExtensionPropertyName);
         var extensionPath = JsonPathExpressionCompiler.FromSegments(extensionPathSegments);
-        var isExtensionRequired = requiredProperties.Contains(ExtensionPropertyName);
-        var isExtensionXNullable = JsonSchemaRequirednessConventions.IsXNullable(
-            extensionSchema,
-            extensionPath.Canonical
-        );
-        var extensionHasOptionalAncestor =
-            hasOptionalAncestor || !isExtensionRequired || isExtensionXNullable;
-
-        var extensionRequiredProperties = JsonSchemaRequirednessConventions.GetRequiredProperties(
-            extensionSchema,
-            extensionPathSegments
-        );
         var projectPathSegments = BuildPropertySegments(extensionPathSegments, projectKey);
         var projectPath = JsonPathExpressionCompiler.FromSegments(projectPathSegments);
         var projectSchemaPath = $"{schemaPath}.properties.{ExtensionPropertyName}.properties.{projectKey}";
-        var isProjectRequired = extensionRequiredProperties.Contains(projectKey);
-        var isProjectXNullable = JsonSchemaRequirednessConventions.IsXNullable(
-            projectSchema,
-            projectPath.Canonical
-        );
-        var projectHasOptionalAncestor =
-            extensionHasOptionalAncestor || !isProjectRequired || isProjectXNullable;
+
+        // These keywords govern only whether the row exists; they are still validated.
+        _ = JsonSchemaRequirednessConventions.IsXNullable(extensionSchema, extensionPath.Canonical);
+        _ = JsonSchemaRequirednessConventions.GetRequiredProperties(extensionSchema, extensionPathSegments);
+        _ = JsonSchemaRequirednessConventions.IsXNullable(projectSchema, projectPath.Canonical);
 
         JsonSchemaUnsupportedKeywordValidator.Validate(projectSchema, projectSchemaPath);
 
@@ -499,6 +674,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             ctx.BaseRootBaseName,
             ctx.ExtensionRootBaseName,
             ctx.BaseTablesByScope,
+            ctx.SharedBaseTableScopes,
             ctx.ExtensionTablesByScope,
             ctx.ExtensionProject,
             ctx.OverrideProvider,
@@ -515,7 +691,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             projectPathSegments,
             [],
             projectSchemaPath,
-            projectHasOptionalAncestor,
+            hasOptionalAncestor: false,
             ctx
         );
     }
@@ -686,6 +862,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         string baseRootBaseName,
         string extensionRootBaseName,
         IReadOnlyDictionary<string, DbTableModel> baseTablesByScope,
+        IReadOnlySet<string> sharedBaseTableScopes,
         Dictionary<string, ExtensionTableBuilder> extensionTablesByScope,
         ProjectSchemaInfo extensionProject,
         INameOverrideProvider overrideProvider,
@@ -711,7 +888,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             );
         }
 
-        var (collectionBaseNames, defaultCollectionBaseNames) = BuildCollectionBaseNames(
+        var (scopeCollectionBaseNames, scopeDefaultCollectionBaseNames) = BuildCollectionBaseNames(
             baseTableScopeSegments,
             overrideProvider,
             resourceLabel,
@@ -719,11 +896,19 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             extensionRootBaseName,
             superclassBaseName
         );
+        // Sites that share a table scope's key, such as $._ext.p and $.classRanking._ext.p, each add the
+        // names of the objects they are inlined in. A lone site keeps the scope's name, as before such
+        // sites could share a scope, so existing databases keep their tables.
+        string[] inlinedObjectBaseNames = sharedBaseTableScopes.Contains(baseTableScope)
+            ? BuildInlinedObjectBaseNames(baseScopeSegments, baseTableScopeSegments.Count)
+            : [];
+        string[] collectionBaseNames = [.. scopeCollectionBaseNames, .. inlinedObjectBaseNames];
+        string[] defaultCollectionBaseNames = [.. scopeDefaultCollectionBaseNames, .. inlinedObjectBaseNames];
         var tableName = new DbTableName(
             extensionProject.PhysicalSchema,
             extensionRootBaseName + string.Concat(collectionBaseNames)
         );
-        var isRootExtensionScope = collectionBaseNames.Count == 0;
+        var isRootExtensionScope = baseTableScopeSegments.Count == 0;
         var tableKey = isRootExtensionScope
             ? BuildRootTableKey(tableName)
             : BuildCollectionAlignedScopeTableKey(tableName);
@@ -973,6 +1158,23 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
     }
 
     /// <summary>
+    /// Builds PascalCase name segments for the object properties between an owning table scope and an
+    /// <c>_ext</c> site inlined into it, such as <c>ClassRanking</c> for <c>$.classRanking._ext.{project}</c>,
+    /// that distinguish sites sharing that scope.
+    /// </summary>
+    private static string[] BuildInlinedObjectBaseNames(
+        IReadOnlyList<JsonPathSegment> baseScopeSegments,
+        int tableScopeSegmentCount
+    )
+    {
+        return baseScopeSegments
+            .Skip(tableScopeSegmentCount)
+            .OfType<JsonPathSegment.Property>()
+            .Select(property => RelationalNameConventions.ToPascalCase(property.Name))
+            .ToArray();
+    }
+
+    /// <summary>
     /// Trims a segment list down to the nearest owning table scope (through the last array wildcard segment).
     /// </summary>
     private static IReadOnlyList<JsonPathSegment> TrimToTableScope(IReadOnlyList<JsonPathSegment> segments)
@@ -1004,27 +1206,23 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         JsonObject projectKeysObject,
         ProjectSchemaInfo extensionProject,
         string schemaPath
-    )
-    {
-        var endpointKey = FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectEndpointName);
-
-        if (endpointKey is not null)
-        {
-            return endpointKey;
-        }
-
-        var nameKey = FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectName);
-
-        if (nameKey is not null)
-        {
-            return nameKey;
-        }
-
-        throw new InvalidOperationException(
+    ) =>
+        FindExtensionProjectKey(projectKeysObject, extensionProject)
+        ?? throw new InvalidOperationException(
             $"Extension project key '{extensionProject.ProjectEndpointName}' not found at "
                 + $"{schemaPath}.properties.{ExtensionPropertyName}."
         );
-    }
+
+    /// <summary>
+    /// Finds the extension project's key under an <c>_ext</c> object, matching the endpoint name before the
+    /// project name. Returns null when neither is present.
+    /// </summary>
+    private static string? FindExtensionProjectKey(
+        JsonObject projectKeysObject,
+        ProjectSchemaInfo extensionProject
+    ) =>
+        FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectEndpointName)
+        ?? FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectName);
 
     /// <summary>
     /// Finds a matching project key in a <c>_ext</c> object using case-insensitive comparison.
@@ -1601,12 +1799,13 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         public DbTableModel Definition => _accumulator.Definition;
 
         /// <summary>
-        /// The collection base name chain used when constructing nested extension table names.
+        /// The name chain (collection base names, then any inlined object names) used when constructing nested
+        /// extension table names.
         /// </summary>
         public IReadOnlyList<string> CollectionBaseNames { get; }
 
         /// <summary>
-        /// The default collection base name chain used for pre-override collision detection.
+        /// The default name chain used for pre-override collision detection.
         /// </summary>
         public IReadOnlyList<string> DefaultCollectionBaseNames { get; }
 

@@ -60,9 +60,10 @@ configuration, and two-worker setting, then narrow the scope as described below.
 ## Prerequisites and commands
 
 - .NET 10 SDK and access to the repository's configured NuGet feeds.
-- Restore local tools with `dotnet tool restore`. All three tool manifests pin
-  `dotnet-stryker` 5.0.0. Verify with `dotnet tool list --local` in the directory used
-  for the run; `--version` is a dashboard option, not a tool-version query.
+- The root, DMS and CMS tool manifests pin the same version of `dotnet-stryker`.
+  From the owning unit-test directory, run `dotnet tool restore` and then
+  `dotnet tool list --local` to check the version and manifest path.
+  Stryker uses `--version` to set the project version for dashboard reports and baselines.
 - Run the owning test project normally in Release before interpreting mutation results.
 - Leave `UPDATE_GOLDENS` unset during mutation runs; expected fixtures are read-only inputs.
 - Run one Stryker process at a time in this checkout. `--concurrency 2` limits the

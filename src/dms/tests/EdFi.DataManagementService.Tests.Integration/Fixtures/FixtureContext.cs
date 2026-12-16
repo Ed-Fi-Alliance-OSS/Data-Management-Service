@@ -19,10 +19,15 @@ public sealed record FixtureContext(
 
 /// <summary>
 /// A project-qualified resource name used to build resource-claim URIs for the fake
-/// claim-set provider. Project and resource names are matched against ApiSchema
-/// values case-insensitively when forming the claim URI.
+/// claim-set provider. As in Core, the claim URI uses the project endpoint name, which can
+/// differ from the lowercased project name (for example <c>sample-student-transcript</c> for
+/// <c>SampleStudentTranscript</c>), and the resource name is matched case-insensitively.
 /// </summary>
-public readonly record struct QualifiedResourceName(string ProjectName, string ResourceName);
+public readonly record struct QualifiedResourceName(
+    string ProjectName,
+    string ResourceName,
+    string ProjectEndpointName
+);
 
 /// <summary>
 /// Identifies a known integration-test fixture. Each value maps to an on-disk
@@ -38,6 +43,7 @@ public enum FixtureKey
     ProfileNestedAndRootExtensionChildren,
     ProfileCollectionAlignedExtension,
     ProfileCollectionAlignedExtensionHiddenDescendant,
+    InlinedCommonExtension,
     AuthorizationQuery,
     AuthoritativeDs52,
     AuthoritativeDs52Tpdm,

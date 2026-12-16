@@ -2074,7 +2074,7 @@ CREATE TABLE [sample].[ContactExtensionAddress]
     [BaseCollectionItemId] bigint NOT NULL,
     [Contact_DocumentId] bigint NOT NULL,
     [Complex] nvarchar(255) NULL,
-    [OnBusRoute] bit NULL,
+    [OnBusRoute] bit NOT NULL,
     CONSTRAINT [PK_ContactExtensionAddress] PRIMARY KEY ([BaseCollectionItemId]),
     CONSTRAINT [UX_ContactExtensionAddress_BaseCollectionItemId_Contact_DocumentId] UNIQUE ([BaseCollectionItemId], [Contact_DocumentId])
 );
@@ -7706,7 +7706,7 @@ CREATE TABLE [sample].[StudentEducationOrganizationAssociationExtensionAddress]
     [BaseCollectionItemId] bigint NOT NULL,
     [StudentEducationOrganizationAssociation_DocumentId] bigint NOT NULL,
     [Complex] nvarchar(255) NULL,
-    [OnBusRoute] bit NULL,
+    [OnBusRoute] bit NOT NULL,
     CONSTRAINT [PK_StudentEducationOrganizationAssociationExtensionAddress] PRIMARY KEY ([BaseCollectionItemId]),
     CONSTRAINT [UX_StudentEducationOrganizationAssociationExtensionAddress_BaseCollectionItemId_StudentEducationOrganizationAssociati_27f1b8e591] UNIQUE ([BaseCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId])
 );
