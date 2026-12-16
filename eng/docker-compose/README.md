@@ -629,6 +629,11 @@ is skipped in restore mode: the restored artifact already carries the schema and
 ./bootstrap-local-dms.ps1 -RestoreTemplate Minimal -LoadSeedData -SeedTemplate Minimal
 ```
 
+`-PackageDirectory` reads every `.nupkg` in the directory and requires exactly one: the template package.
+A directory prepared for an earlier DMS release can still hold the companion package that releases used to keep next to the template.
+Restore counts it as a second package and stops with `Expected exactly one template .nupkg in '<directory>', found 2`.
+Keep the template `.nupkg` in a directory of its own, or delete the other `.nupkg` files from it.
+
 Older packages that lack the restore manifest are not eligible for `-RestoreTemplate`.
 The database engine could still read their `.sql` or `.bak` artifact, but engine-level
 backup compatibility does not make a package eligible for the guarded bootstrap restore.
