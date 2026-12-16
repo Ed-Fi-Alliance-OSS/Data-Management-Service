@@ -565,7 +565,15 @@ public sealed class CdcConnectorRegistration
     {
         // These values come from the validated worker preflight before creation and live config afterward.
         var producer = new EffectiveProducer(effective, worker);
-        var evidence = await CdcKafkaProvisioning.InspectAsync(_kafka, producer, request, false, true, token);
+        var evidence = await CdcKafkaProvisioning.InspectAsync(
+            _kafka,
+            producer,
+            request,
+            false,
+            true,
+            token,
+            clock: _time
+        );
         var now = _time.GetUtcNow();
         var operation = Guid.NewGuid().ToString("D");
         var offsets = CdcDeploymentKafkaPolicy.ObserveOffsetStore(request, operation, now, evidence);

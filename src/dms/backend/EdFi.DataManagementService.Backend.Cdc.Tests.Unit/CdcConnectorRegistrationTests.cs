@@ -280,6 +280,66 @@ internal class Given_CdcConnectorRegistration(Ddl.CdcProvider provider) : CdcReg
         _offsetReads.Should().Be(0);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_distinguishes_the_kafka_acl_deadline_from_caller_cancellation_before_post(
+        bool cancelCaller
+    )
+    {
+        var clock = await UseRegistrationClockAsync();
+        using var caller = new CancellationTokenSource();
+        var entered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var pending = new TaskCompletionSource<CdcTransportResult<CdcKafkaAclEvidence>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        A.CallTo(() => _kafka.InspectAclsAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
+            .Invokes((CdcDeploymentRequest _, CancellationToken token) => entered.SetResult(token))
+            .Returns(pending.Task);
+
+        // Only guard against a missing entry signal or a hung registration. The deadline uses fake time.
+        var hangGuard = TimeSpan.FromSeconds(30);
+        try
+        {
+            var registration = RunAsync(caller.Token);
+            var aclToken = await entered.Task.WaitAsync(hangGuard);
+            aclToken.IsCancellationRequested.Should().BeFalse();
+            _posts.Should().Be(0);
+            if (cancelCaller)
+            {
+                await caller.CancelAsync().WaitAsync(hangGuard);
+                aclToken.IsCancellationRequested.Should().BeTrue();
+                Func<Task> run = () => registration.WaitAsync(hangGuard);
+                await run.Should().ThrowAsync<OperationCanceledException>();
+                clock.Elapsed.Should().Be(TimeSpan.Zero);
+            }
+            else
+            {
+                var timing = _request.Timing;
+                clock.AdvanceDeadline(timing.CallTimeout - TimeSpan.FromTicks(1));
+                registration.IsCompleted.Should().BeFalse();
+                aclToken.IsCancellationRequested.Should().BeFalse();
+                _posts.Should().Be(0);
+                clock.AdvanceDeadline(TimeSpan.FromTicks(1));
+                aclToken.IsCancellationRequested.Should().BeTrue();
+
+                var result = await registration.WaitAsync(hangGuard);
+                caller.IsCancellationRequested.Should().BeFalse();
+                clock.Elapsed.Should().Be(timing.CallTimeout).And.BeLessThan(timing.WaitTimeout);
+                result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
+                var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+                diagnostic.Component.Should().Be(CdcDeploymentComponent.Kafka);
+                diagnostic.Failure.Should().Be(CdcDeploymentFailure.Unavailable);
+            }
+            _posts.Should().Be(0);
+        }
+        finally
+        {
+            pending.TrySetCanceled();
+        }
+    }
+
     [TestCase("acls", 1)]
     [TestCase("worker", 2)]
     public async Task It_returns_timeout_for_expired_pre_registration_evidence_before_post(

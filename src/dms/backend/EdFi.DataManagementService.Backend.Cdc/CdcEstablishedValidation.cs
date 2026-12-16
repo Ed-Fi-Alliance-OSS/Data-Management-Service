@@ -593,7 +593,8 @@ public sealed partial class CdcEstablishedValidation
                         request,
                         false,
                         true,
-                        ct
+                        ct,
+                        clock: _time
                     ),
                 token
             );

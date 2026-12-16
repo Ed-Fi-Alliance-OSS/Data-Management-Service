@@ -366,7 +366,8 @@ public sealed class CdcInitialReadiness
                                     request,
                                     false,
                                     true,
-                                    ct
+                                    ct,
+                                    clock: _time
                                 ),
                             token
                         );
