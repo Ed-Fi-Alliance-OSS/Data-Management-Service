@@ -64,12 +64,32 @@ and its effects. Test caller cancellation separately with time frozen.
   providers that override `CreateTimer`, including fake timers.
   In `clock ?? TimeProvider.System` it reports the fallback only when it can prove `clock` is null.
 - `CancelAfter` checks the new duration independently of construction. A timed source retains its
-  provider. An ordinary or linked source uses system time. The analyzer follows direct creation or one
-  unambiguous local definition, including an unchanged capture in a callback. It skips conflicting
-  writes, ref escapes and unknown origins.
+  provider. An ordinary or linked source uses system time. The analyzer follows direct creation,
+  an unchanged initializer (including an initialized capture) or one unambiguous assignment.
+  It skips a reset when conflicting writes, a ref escape or an unknown origin obscures the provider.
+  A finite construction can still trigger a warning.
 - Analysis is local. It does not trace arbitrary calls across methods or detect general races.
   Timestamp reads, assignments, `WaitAsync`, unrelated APIs and calls that only configure a duration
   are outside the rules. An indirect deadline can therefore go undetected.
+
+### When the analyzer accepts a missed warning
+
+Both rules block builds. For a source initialized to `null`, the analyzer follows a single
+straight-line assignment before the reset. This includes initialization before a loop or earlier
+in the same iteration. It skips resets that require reasoning about which branch ran, what happened
+in a previous iteration or when a callback ran relative to the assignment.
+
+```csharp
+CancellationTokenSource? source = null;
+for (int i = 0; i < 2; i++)
+{
+    source?.CancelAfter(1); // No diagnostic. Only the second iteration has a source.
+    source ??= new();
+}
+```
+
+Moving initialization before the loop makes the reset visible to both rules. In a unit test
+without an accessible clock this produces EDFI1001. With a usable clock, EDFI1002 takes precedence.
 
 ## Exceptions
 

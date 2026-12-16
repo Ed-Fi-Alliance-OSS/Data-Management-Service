@@ -243,7 +243,7 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_nullable_sources_captured_before_their_only_assignment(
+    public async Task It_checks_initialized_captures_without_inferring_callback_order(
         string parameter,
         string id
     )
@@ -253,37 +253,29 @@ public class Given_a_cancellation_timer_reset
             {
                 void Start({{parameter}})
                 {
-                    Source? source = null;
-                    void Reset() => source?.CancelAfter(1);
-                    source = new();
-                    Reset();
+                    Source initialized = new();
+                    Action known = () => initialized.CancelAfter(1);
+                    known();
 
                     Source? pending = null;
-                    Action reset = () => pending?.CancelAfter(2);
+                    Action deferred = () => pending?.CancelAfter(2);
                     pending ??= new();
-                    reset();
-
-                    Source? controlled = null;
-                    Action renew = () => controlled?.CancelAfter(3);
-                    controlled = new(Timeout.InfiniteTimeSpan, new FakeTimeProvider());
-                    renew();
+                    deferred();
 
                     Source? early = null;
-                    void Initialize()
-                    {
-                        early?.CancelAfter(4);
-                        early = new();
-                    }
-                    Initialize();
+                    Reset();
+                    early = new();
+                    void Reset() => early?.CancelAfter(3);
+
+                    Source? late = null;
+                    void Renew() => late?.CancelAfter(4);
+                    late = new();
+                    Renew();
                 }
             }
             """;
 
-        await VerifyAsync(
-            code,
-            (id, Reset, "source?.CancelAfter(1)"),
-            (id, Reset, "pending?.CancelAfter(2)")
-        );
+        await VerifyAsync(code, (id, Reset, "initialized.CancelAfter(1)"));
     }
 
     [TestCase("", "EDFI1001")]
@@ -308,25 +300,28 @@ public class Given_a_cancellation_timer_reset
 
     [TestCase("", "EDFI1001")]
     [TestCase("TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_the_source_retained_from_the_previous_iteration(string parameter, string id)
+    public async Task It_checks_sources_established_before_the_loop_or_earlier_in_the_same_iteration(
+        string parameter,
+        string id
+    )
     {
         var code = $$"""
             class Worker
             {
                 void Start({{parameter}})
                 {
+                    using var initialized = new Source();
                     CancellationTokenSource? source = null;
-                    Source? guarded = null, inline = null, nested = null;
                     for (int i = 0; i < 2; i++)
                     {
+                        initialized.CancelAfter(1);
+                        Source? current = null;
+                        current ??= new();
+                        current.CancelAfter(2);
+
+                        // Only a previous iteration can supply this source.
                         source?.CancelAfter(1);
                         source ??= new();
-                        guarded?.CancelAfter(1);
-                        if (guarded is null) { guarded = new(); }
-                        inline?.CancelAfter(1);
-                        if (inline is null) inline = new();
-                        nested?.CancelAfter(1);
-                        { nested ??= new(); }
                     }
                 }
             }
@@ -334,355 +329,40 @@ public class Given_a_cancellation_timer_reset
 
         await VerifyAsync(
             code,
-            (id, Reset, "source?.CancelAfter(1)"),
-            (id, Reset, "guarded?.CancelAfter(1)"),
-            (id, Reset, "inline?.CancelAfter(1)"),
-            (id, Reset, "nested?.CancelAfter(1)")
+            (id, Reset, "initialized.CancelAfter(1)"),
+            (id, Reset, "current.CancelAfter(2)")
         );
     }
 
     [TestCase("", "EDFI1001")]
     [TestCase(", TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_a_retained_source_inside_a_repeating_guard(string parameter, string id)
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start(bool enabled{{parameter}})
-                {
-                    Source? retained = null, once = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        if (enabled)
-                        {
-                            retained?.CancelAfter(1);
-                            retained ??= new();
-                        }
-                        if (i == 0)
-                        {
-                            once?.CancelAfter(2);
-                            once ??= new();
-                        }
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(code, (id, Reset, "retained?.CancelAfter(1)"));
-    }
-
-    [TestCase("", "EDFI1001")]
-    [TestCase(", TimeProvider clock", "EDFI1002")]
-    public async Task It_respects_exits_from_nested_blocks_up_to_the_loop_boundary(
+    public async Task It_skips_branch_dependent_resets_but_still_checks_construction(
         string parameter,
         string id
     )
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start(bool create{{parameter}})
-                {
-                    Source? exited = null, retained = null;
-                    { if (create) { exited = new(); return; } }
-                    exited?.CancelAfter(1);
-
-                    while (true)
-                    {
-                        if (!create) { retained = new(); break; }
-                        break;
-                    }
-                    retained?.CancelAfter(2);
-                }
-            }
-            """;
-
-        await VerifyAsync(code, (id, Reset, "retained?.CancelAfter(2)"));
-    }
-
-    [TestCase("", "EDFI1001")]
-    [TestCase("TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_a_source_initialized_in_the_else_arm_on_the_previous_pass(
-        string parameter,
-        string id
-    )
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start({{parameter}})
-                {
-                    CancellationTokenSource? source = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        if (source is not null)
-                            source.CancelAfter(1);
-                        else
-                            source = new();
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(code, (id, Reset, "source.CancelAfter(1)"));
-    }
-
-    [TestCase("", "EDFI1001")]
-    [TestCase("TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_resets_before_either_orientation_of_a_two_arm_guard(
-        string parameter,
-        string id
-    )
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start({{parameter}})
-                {
-                    Source? source = null, inverted = null;
-                    while (true)
-                    {
-                        source?.CancelAfter(1);
-                        if (source is null) source = new();
-                        else break;
-                    }
-                    while (true)
-                    {
-                        inverted?.CancelAfter(2);
-                        if (inverted is not null) { break; }
-                        else { inverted = new(); }
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(
-            code,
-            (id, Reset, "source?.CancelAfter(1)"),
-            (id, Reset, "inverted?.CancelAfter(2)")
-        );
-    }
-
-    [TestCase("", "EDFI1001")]
-    [TestCase(", TimeProvider clock", "EDFI1002")]
-    public async Task It_requires_another_pass_to_reach_the_opposite_arm(string parameter, string id)
     {
         var code = $$"""
             class Worker
             {
                 void Start(bool choose{{parameter}})
                 {
-                    Source? once = null, guarded = null, retained = null, pattern = null, bare = null;
-                    if (choose) once = new();
-                    else once?.CancelAfter(1);
-                    if (guarded is null) { guarded = new(); }
-                    else { guarded.CancelAfter(2); }
-
-                    for (int i = 0; i < 2; i++)
+                    Source? pending = null;
+                    if (choose)
                     {
-                        if (i == 0) retained = new();
-                        else retained?.CancelAfter(3);
-                        if (i is 0) pattern = new();
-                        else pattern?.CancelAfter(3);
-                        Source? fresh = null;
-                        if (fresh is null) fresh = new();
-                        else fresh.CancelAfter(4);
+                        pending = new Source(1);
+                        pending.CancelAfter(2);
                     }
-                    for (int i = 0; i < 2; i++)
-                        if (bare is not null) bare.CancelAfter(5);
-                        else bare = new();
+                    else pending?.CancelAfter(3);
+                    pending?.CancelAfter(4);
                 }
             }
             """;
 
         await VerifyAsync(
             code,
-            (id, Reset, "retained?.CancelAfter(3)"),
-            (id, Reset, "pattern?.CancelAfter(3)"),
-            (id, Reset, "bare.CancelAfter(5)")
+            (id, "CancellationTokenSource", "new Source(1)"),
+            (id, Reset, "pending.CancelAfter(2)")
         );
-    }
-
-    [TestCase("")]
-    [TestCase("TimeProvider clock")]
-    public async Task It_skips_resets_when_only_the_other_arm_can_repeat(string parameter)
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start({{parameter}})
-                {
-                    Source? stopped = null, skipped = null, returned = null;
-                    while (true)
-                    {
-                        if (stopped is null) { stopped = new(); break; }
-                        else stopped.CancelAfter(1);
-                    }
-                    while (true)
-                    {
-                        skipped?.CancelAfter(2);
-                        if (skipped is null) skipped = new();
-                        else { skipped.CancelAfter(3); continue; }
-                        break;
-                    }
-                    while (true)
-                    {
-                        if (returned is not null) returned.CancelAfter(4);
-                        else { returned = new(); return; }
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(code);
-    }
-
-    [TestCase("", "EDFI1001")]
-    [TestCase("TimeProvider clock", "EDFI1002")]
-    public async Task It_checks_a_retained_source_read_after_its_guarded_assignment(
-        string parameter,
-        string id
-    )
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start({{parameter}})
-                {
-                    Source? source = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        source?.CancelAfter(1);
-                        if (source is null)
-                        {
-                            source = new();
-                            _ = source.Token;
-                        }
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(code, (id, Reset, "source?.CancelAfter(1)"));
-    }
-
-    [Test]
-    public async Task It_skips_loop_assignments_that_cannot_initialize_the_source()
-    {
-        const string Code = """
-            class Worker
-            {
-                void Start()
-                {
-                    Source? inverted = null, unrelated = null, deferred = null, guarded = null;
-                    Source? wrongArm = null, wrongGuard = null;
-                    using var other = new Source();
-                    for (int i = 0; i < 2; i++)
-                    {
-                        inverted?.CancelAfter(1);
-                        if (inverted is not null) inverted = new();
-                        unrelated?.CancelAfter(1);
-                        if (other is null) unrelated = new();
-                        deferred?.CancelAfter(1);
-                        void Initialize() { if (deferred is null) deferred = new(); }
-                        if (guarded is null)
-                        {
-                            guarded?.CancelAfter(1);
-                            guarded = new();
-                        }
-                        if (wrongArm is null) wrongArm?.CancelAfter(1);
-                        else wrongArm = new();
-                        if (other is not null) wrongGuard?.CancelAfter(1);
-                        else wrongGuard = new();
-                    }
-                }
-            }
-            """;
-
-        await VerifyAsync(Code);
-    }
-
-    [Test]
-    public async Task It_follows_a_continue_only_when_it_can_carry_the_assignment_to_the_reset()
-    {
-        const string Code = """
-            class Worker
-            {
-                void Start(bool repeat)
-                {
-                    Source? retained = null;
-                    Source? skipped = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        retained?.CancelAfter(TimeSpan.Zero);
-                        skipped?.CancelAfter(TimeSpan.Zero);
-                        retained = new();
-                        if (repeat) continue;
-                        skipped = new();
-                        if (false) continue;
-                        break;
-                    }
-
-                    Source? singlePass = null;
-                    do
-                    {
-                        singlePass?.CancelAfter(1);
-                        singlePass ??= new();
-                        continue;
-                    } while (false);
-                }
-            }
-            """;
-
-        await VerifyAsync(Code, ("EDFI1001", Reset, "retained?.CancelAfter(TimeSpan.Zero)"));
-    }
-
-    [TestCase("")]
-    [TestCase("TimeProvider clock")]
-    public async Task It_skips_loop_resets_without_a_known_finite_system_timer(string parameter)
-    {
-        var code = $$"""
-            class Worker
-            {
-                void Start({{parameter}})
-                {
-                    Source? once = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        once?.CancelAfter(1);
-                        once ??= new();
-                        break;
-                    }
-                    once?.Dispose();
-
-                    Source? controlled = null;
-                    Source? infinite = null;
-                    Source? unreachable = null;
-                    Source? changed = null;
-                    Source? escaped = null;
-                    for (int i = 0; i < 2; i++)
-                    {
-                        Source? fresh = null;
-                        fresh?.CancelAfter(2);
-                        fresh ??= new();
-                        controlled?.CancelAfter(3);
-                        controlled ??= new(Timeout.InfiniteTimeSpan, new FakeTimeProvider());
-                        infinite?.CancelAfter(Timeout.Infinite);
-                        infinite ??= new();
-                        if (false) unreachable?.CancelAfter(4);
-                        unreachable ??= new();
-                        changed?.CancelAfter(5);
-                        changed ??= new();
-                        escaped?.CancelAfter(6);
-                        escaped ??= new();
-                    }
-                    changed = new();
-                    ref var alias = ref escaped;
-                }
-            }
-            """;
-
-        await VerifyAsync(code);
     }
 
     [TestCase("", "EDFI1001")]
