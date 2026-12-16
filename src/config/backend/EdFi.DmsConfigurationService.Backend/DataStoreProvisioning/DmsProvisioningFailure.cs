@@ -309,6 +309,15 @@ public sealed record DmsProvisioningFailure
                 [Transient, Inspection],
                 "The target database could not be dropped."
             ),
+            // Retired, never raised: kept so a failure a prerelease build stored still loads.
+            [DmsProvisioningFailureCode.ArtifactUntrusted] = new(
+                [Inspection],
+                "A prerelease build could not verify the package producer; that check is retired."
+            ),
+            [DmsProvisioningFailureCode.TrustPolicyUnavailable] = new(
+                [Inspection, Transient],
+                "A prerelease build could not read its package verification settings; that check is retired."
+            ),
         };
 
         return entries.ToFrozenDictionary();

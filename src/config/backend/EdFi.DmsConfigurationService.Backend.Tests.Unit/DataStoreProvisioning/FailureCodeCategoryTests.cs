@@ -65,6 +65,9 @@ public class FailureCodeCategoryTests
         [OutcomeUnknown] = [OperatorInspectionRequired],
         [CompensationFailed] = [OperatorInspectionRequired],
         [DropFailed] = [Transient, OperatorInspectionRequired],
+        // Retired, never raised: kept so a failure a prerelease build stored still loads.
+        [ArtifactUntrusted] = [OperatorInspectionRequired],
+        [TrustPolicyUnavailable] = [OperatorInspectionRequired, Transient],
     };
 
     private static readonly DmsProvisioningDiagnostic _diagnostic = DmsProvisioningDiagnostic.ForOperation(
@@ -130,7 +133,7 @@ public class FailureCodeCategoryTests
         }
 
         [Test]
-        public void It_gives_exactly_seven_codes_a_context_dependent_category() =>
+        public void It_gives_exactly_eight_codes_a_context_dependent_category() =>
             _codes
                 .Where(code => DmsProvisioningFailure.CategoriesOf(code).Count > 1)
                 .Should()
@@ -142,6 +145,7 @@ public class FailureCodeCategoryTests
                     ArtifactMissing,
                     RestoreFailed,
                     DropFailed,
+                    TrustPolicyUnavailable,
                 ]);
     }
 

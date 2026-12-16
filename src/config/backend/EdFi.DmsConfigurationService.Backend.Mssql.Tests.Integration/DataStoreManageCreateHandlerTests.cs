@@ -344,6 +344,56 @@ public partial class Given_data_store_namespace_reservations
         await changedPin.Should().ThrowAsync<JobPermanentException>();
     }
 
+    [Test, Category("DataStoreManageCreateHandler")]
+    public async Task It_resumes_a_queued_retry_whose_failure_a_prerelease_build_stored()
+    {
+        var seed = await SeedPublication(provider: "mssql");
+        var repository = PublicationRepository();
+        var operation = await repository.StartCreateAsync(seed.Command.Id, seed.Execution, default);
+        var failure = ManagedDataStoreFailure.FromProvisioner(
+            DmsProvisioningFailure.Create(
+                DmsProvisioningFailureCode.LockTimeout,
+                DmsProvisioningDiagnostic.ForOperation("Create")
+            )
+        );
+        (
+            await new JobLeaseRepository(PublicationOptions, PublicationTimings).FailManaged(
+                seed.Claim.Id,
+                seed.Claim.LeaseOwner,
+                seed.Claim.FencingToken,
+                failure,
+                1,
+                default
+            )
+        )
+            .Should()
+            .BeOfType<JobWriteResult.Success>();
+        await using var connection = await Open();
+        // A prerelease build stored this retired code for a transient failure; the retry is still queued.
+        (
+            await connection.ExecuteAsync(
+                """
+                UPDATE dmscs."DataStoreManage" SET "LastFailureProvisioningCode" = 'TrustPolicyUnavailable'
+                WHERE "Id" = @Id AND "Status" = 'CreateFailed' AND "LastFailureCategory" = 'Transient';
+                """,
+                new { seed.Command.Id }
+            )
+        )
+            .Should()
+            .Be(1);
+        var execution = await ReclaimCreateHandler(seed);
+
+        var resumed = await repository.StartCreateAsync(seed.Command.Id, execution, default);
+
+        resumed.Should().Be(operation);
+        var row = await DeleteRow(connection, seed.Command.Id);
+        row["Status"].Should().Be("CreateInProgress");
+        row["LastAttempt"].Should().Be(execution.Attempt);
+        row["LastFailureCategory"].Should().BeNull();
+        row["LastFailureProvisioningCode"].Should().BeNull();
+        row["LastFailureJobCode"].Should().BeNull();
+    }
+
     [
         TestCase(DmsProvisioningFailureCode.LockTimeout),
         TestCase(DmsProvisioningFailureCode.TargetUnowned),
