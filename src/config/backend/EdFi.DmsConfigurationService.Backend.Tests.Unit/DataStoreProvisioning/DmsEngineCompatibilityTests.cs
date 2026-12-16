@@ -145,7 +145,7 @@ public class DmsEngineCompatibilityTests
     }
 
     [TestFixture]
-    public class Given_authenticated_templates_and_a_server_major
+    public class Given_manifest_engine_requirements_and_a_server_major
     {
         private static DmsReadinessReason Incompatible(DmsDatabaseTemplate template) =>
             new(
@@ -187,7 +187,7 @@ public class DmsEngineCompatibilityTests
                 .Equal(Incompatible(DmsDatabaseTemplate.Sample));
 
         [Test]
-        public void It_reports_nothing_without_authenticated_templates() =>
+        public void It_reports_nothing_without_engine_requirements() =>
             DmsEngineCompatibility.Evaluate(16, []).Should().BeEmpty();
     }
 }

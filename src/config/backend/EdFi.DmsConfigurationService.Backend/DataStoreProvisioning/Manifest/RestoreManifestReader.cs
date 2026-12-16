@@ -8,12 +8,12 @@ using System.Text.Json;
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
 /// <summary>
-/// Reads one <c>restore-manifest.json</c> document strictly: the text is parsed with the trust
-/// contract's document rules (duplicate member names rejected, every name and string decoded once, no
-/// comments or trailing commas), then validated by <see cref="RestoreManifestShapeValidator"/> against every
-/// rule of the delivered <c>Assert-RestoreManifestShape</c>, with unknown members rejected and numbers required
-/// to be JSON numbers. Any defect throws <see cref="RestoreManifestException"/>; the document text is never
-/// echoed.
+/// Reads one <c>restore-manifest.json</c> document strictly: the text is parsed with the
+/// <see cref="ManifestJsonContract"/> document rules (duplicate member names rejected, every name and
+/// string decoded once, no comments or trailing commas), then validated by
+/// <see cref="RestoreManifestShapeValidator"/> against every rule of the delivered
+/// <c>Assert-RestoreManifestShape</c>, with unknown members rejected and numbers required to be JSON numbers.
+/// Any defect throws <see cref="RestoreManifestException"/>; the document text is never echoed.
 /// </summary>
 public static class RestoreManifestReader
 {
