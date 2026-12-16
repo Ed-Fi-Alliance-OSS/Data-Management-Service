@@ -2458,6 +2458,13 @@ function Get-PostgresqlRestoreGlobalRoleSql {
     Restore-TemplatePackage and the bootstrap restore consumer's scratch/target replays; a
     pre-existing role that is NOT locked down (or holds privilege-bearing memberships) raises
     inside the block rather than being silently reused.
+
+    The dump's ownership finalization transfers functions to the role, which PostgreSQL allows a
+    non-superuser only when the restoring login can SET ROLE to it. After both refusals, a login
+    without that membership grants itself SET-only membership (no INHERIT, no ADMIN). A role the
+    login just created gives it the admin-only membership that authorizes the grant. A superuser
+    or an already-granted login skips it. A login with neither SET nor grant authority fails here
+    with SQLSTATE 42501, before anything is replayed.
     #>
     param ()
 
@@ -2482,6 +2489,10 @@ BEGIN
           AND (memberships.admin_option OR memberships.inherit_option OR memberships.set_option)
     ) THEN
         RAISE EXCEPTION 'PostgreSQL role edfi_dms_enqueue_owner must not hold outgoing privilege-bearing memberships before restoring template packages.';
+    END IF;
+
+    IF NOT pg_catalog.pg_has_role(SESSION_USER, 'edfi_dms_enqueue_owner', 'SET') THEN
+        GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
     END IF;
 END
 $$;

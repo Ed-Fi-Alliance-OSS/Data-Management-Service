@@ -978,6 +978,29 @@ Describe "Get-PostgresqlRestoreGlobalRoleSql" {
         $roleSql.Contains("rolcanlogin OR roles.rolinherit OR roles.rolsuper") | Should -BeTrue
         $roleSql.Contains("admin_option OR memberships.inherit_option OR memberships.set_option") | Should -BeTrue
     }
+
+    It "grants the restoring login SET-only membership after both refusals, unless it can already SET ROLE" {
+        $roleSql = Get-PostgresqlRestoreGlobalRoleSql
+        $guard = "IF NOT pg_catalog.pg_has_role(SESSION_USER, 'edfi_dms_enqueue_owner', 'SET') THEN"
+        $grant = 'GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;'
+
+        ([regex]::Matches($roleSql, [regex]::Escape($guard))).Count | Should -Be 1
+        ([regex]::Matches($roleSql, [regex]::Escape($grant))).Count | Should -Be 1
+
+        # The guarded grant is a block of its own after the existing checks close, so a
+        # compromised pre-existing role raises before any membership is granted.
+        $lines = @($roleSql -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $lastRefusal = [array]::LastIndexOf($lines, @($lines | Where-Object { $_ -like "RAISE EXCEPTION *" })[-1])
+        $lastRefusal | Should -BeGreaterThan -1
+        $lines[($lastRefusal + 1)..($lines.Count - 1)] | Should -Be @(
+            'END IF;',
+            $guard,
+            $grant,
+            'END IF;',
+            'END',
+            '$$;'
+        )
+    }
 }
 
 Describe "PostgreSQL template ownership finalization" {
