@@ -4,10 +4,16 @@ jira: DMS-1761
 
 # Testing profiled writes
 
-Keep [ProfileSpike](experiments/ProfileSpike/README.md) as an opt-in tool for exploring
-profiled writes. It found HTTP 500 responses on both databases by combining collection keys,
-profile filters and updates. The experiment runs outside normal CI. Add dedicated regression
-tests to the API integration suite with each fix.
+**Recommendation: no-go on generated profile testing as a scheduled job.** The generator's
+5,902 cases found only DMS-1752 and DMS-1754, which were already filed, and it cannot reach
+DMS-1753. The [hand-written scenarios](#hand-written-coverage) found DMS-1775. Keep
+[ProfileSpike](experiments/ProfileSpike/README.md) as an opt-in tool and add hand-written
+regression scenarios with each profile fix. The historical replay was not run, because it would
+measure a tool this recommendation does not schedule. The spike does not claim to have
+exhausted profile defects.
+
+ProfileSpike runs outside normal CI. It found HTTP 500 responses on both databases by combining
+collection keys, profile filters and updates.
 
 ## What failed
 
@@ -81,7 +87,7 @@ when it sends the extension of an inlined object that no profile rule names, and
 extension out keeps its row instead of deleting it. `ExcludeOnlyNestedCollectionProfileScenario`
 now runs on SQL Server too.
 
-These remain open:
+These remain open, and no follow-up is planned:
 
 - Key unification outside the root. No bundled schema has a unified pair that a profile can
   split there, so it needs a synthetic schema.
@@ -91,6 +97,10 @@ These remain open:
   the E2E scenarios are skipped under DMS-1229.
 - The ODS/API response to a visible value that conflicts with a hidden key-unified one. DMS
   answers 400 data-validation-failed, as the design requires.
-- The Sample Contact extension lists `isSportsFan`, `favoriteBookTitles` and
-  `teacherConference` as required at the root of its schema fragment. DMS does not require
-  them, and the ODS/API behavior has not been checked.
+
+The Sample fixture predates MetaEd 4.10, which corrects where a resource extension's schema
+lists its required members (METAED-1699, documented for 8.1.1 by
+[DMS-1774](https://edfi.atlassian.net/browse/DMS-1774)). Until the fixture is regenerated, DMS
+does not require `isSportsFan`, `favoriteBookTitles` or `teacherConference` on the Contact
+extension. When it is regenerated, add them to the stored extension in
+`It_keeps_only_the_hidden_lucky_number_when_an_update_omits_the_contact_extension`.
