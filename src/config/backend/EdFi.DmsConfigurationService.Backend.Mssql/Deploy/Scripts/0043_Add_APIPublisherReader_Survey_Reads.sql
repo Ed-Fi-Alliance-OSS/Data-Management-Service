@@ -38,6 +38,8 @@
 -- ignoring trailing spaces. JSON keys, action names and strategy names use binary comparisons
 -- plus DATALENGTH equality, including action grouping, so trailing spaces remain significant.
 -- Already-correct effective policies use DMS's case-insensitive action matching and remain unchanged.
+-- Catalog ambiguity and action matching also use DMS comparisons prepared under the same locks.
+-- Default lookup remains exact; existing action objects and spelling are never normalized.
 --
 -- The catalog is locked shared and then the hierarchy exclusively before anything is read, inside
 -- one script-owned transaction, so a concurrent writer is serialized and its committed change is
@@ -319,9 +321,15 @@ BEGIN TRY
     END;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
-    IF @placement = N'root' AND @readerRows > 1
+    IF @placement = N'root' AND (@readerRows > 1 OR
+        EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE ReaderIdentityCount > 1))
     BEGIN
-        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
+        -- GREATEST() needs SQL Server 2022, so take the larger of the CMS and DMS counts with CASE.
+        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', (
+            SELECT CASE WHEN @readerRows > ISNULL(MAX(ReaderIdentityCount), 0)
+                        THEN @readerRows ELSE ISNULL(MAX(ReaderIdentityCount), 0) END
+            FROM #SurveyReaderPolicy
+        ), N' equivalent claim sets)');
         THROW 50000, @msg, 1;
     END;
     IF @placement = N'root' AND NOT EXISTS (
@@ -708,10 +716,10 @@ BEGIN TRY
             SELECT TOP (1) @detail = a.ActName
             FROM #Actions a
             WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
-              AND NOT (
-                    (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
-                    OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
-                )
+              AND NOT EXISTS (
+                    SELECT 1 FROM #SurveyActionNames m
+                    WHERE m.Name = a.ActName AND DATALENGTH(m.Name) = DATALENGTH(a.ActName)
+              )
             ORDER BY a.ActIdx;
             IF @detail IS NOT NULL
             BEGIN
@@ -732,13 +740,15 @@ BEGIN TRY
             IF EXISTS (
                 SELECT 1 FROM #Actions
                 WHERE NodePath = @dp AND GrantIdx = @readerIndex
-                  AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
+                  AND EXISTS (SELECT 1 FROM #SurveyActionNames m WHERE m.Name = ActName
+                      AND DATALENGTH(m.Name) = DATALENGTH(ActName) AND m.Canonical = N'Read')
             )
                 SET @hasRead = 1;
             IF EXISTS (
                 SELECT 1 FROM #Actions
                 WHERE NodePath = @dp AND GrantIdx = @readerIndex
-                  AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
+                  AND EXISTS (SELECT 1 FROM #SurveyActionNames m WHERE m.Name = ActName
+                      AND DATALENGTH(m.Name) = DATALENGTH(ActName) AND m.Canonical = N'ReadChanges')
             )
                 SET @hasReadChanges = 1;
 
@@ -850,9 +860,9 @@ BEGIN TRY
     SELECT TOP (1) @loc = x.LeafPath, @detail = x.ActName
     FROM (
         SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg
-        WHERE lg.IsSurvey = 1 AND NOT (
-            (lg.ActName = N'Read' AND DATALENGTH(lg.ActName) = DATALENGTH(N'Read'))
-            OR (lg.ActName = N'ReadChanges' AND DATALENGTH(lg.ActName) = DATALENGTH(N'ReadChanges'))
+        WHERE lg.IsSurvey = 1 AND NOT EXISTS (
+            SELECT 1 FROM #SurveyActionNames m
+            WHERE m.Name = lg.ActName AND DATALENGTH(m.Name) = DATALENGTH(lg.ActName)
         )
         UNION ALL
         SELECT lf.LeafPath, r.ActName
@@ -860,8 +870,8 @@ BEGIN TRY
         CROSS JOIN (VALUES (N'Read'), (N'ReadChanges')) r(ActName)
         WHERE NOT EXISTS (
             SELECT 1 FROM #LeafGranted lg
-            WHERE lg.LeafPath = lf.LeafPath AND lg.ActName = r.ActName
-              AND DATALENGTH(lg.ActName) = DATALENGTH(r.ActName)
+            JOIN #SurveyActionNames m ON m.Name = lg.ActName AND DATALENGTH(m.Name) = DATALENGTH(lg.ActName)
+            WHERE lg.LeafPath = lf.LeafPath AND m.Canonical = r.ActName
         )
     ) x
     ORDER BY x.LeafPath, x.ActName;
@@ -895,11 +905,15 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- A non-survey leaf must keep the Reader policy it had: none of its effective actions may come
-    -- from the Read or ReadChanges grant this script added to the domain.
+    -- The runtime resolver compares extension policies before and after completion, including
+    -- strategies and DMS-equivalent action spellings. If it cannot classify malformed policy,
+    -- retain the conservative no-new-grant check.
     SELECT TOP (1) @loc = lg.LeafPath, @detail = lg.ActName
     FROM #LeafGranted lg
-    WHERE lg.IsSurvey = 0 AND lg.Added = 1
+    WHERE lg.IsSurvey = 0 AND lg.Added = 1 AND (
+        EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE ExtensionPolicyChecked = 0)
+        OR EXISTS (SELECT 1 FROM #SurveyExtensionChanges e WHERE e.Path = lg.LeafPath)
+    )
     ORDER BY lg.LeafPath, lg.ActName;
     IF @loc IS NOT NULL
     BEGIN

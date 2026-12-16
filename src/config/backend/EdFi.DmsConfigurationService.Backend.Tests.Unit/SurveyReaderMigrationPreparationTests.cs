@@ -57,3 +57,34 @@ public class Given_SurveyReaderMigrationPreparation_failure
         executions.Should().Be(failsWhileReading ? 1 : 2);
     }
 }
+
+[TestFixture]
+public class Given_SurveyReaderMigrationPreparation_catalog_names
+{
+    [Test]
+    public void It_passes_DMS_identity_ambiguity_to_SQL_after_reading_the_locked_catalog()
+    {
+        IDbCommand command = A.Fake<IDbCommand>();
+        IDataParameterCollection parameters = A.Fake<IDataParameterCollection>();
+        List<IDbDataParameter> captured = [];
+        A.CallTo(() => command.Parameters).Returns(parameters);
+        A.CallTo(() => command.CreateParameter()).ReturnsLazily(() => A.Fake<IDbDataParameter>());
+        A.CallTo(() => parameters.Add(A<object>._))
+            .Invokes(call => captured.Add((IDbDataParameter)call.Arguments[0]!));
+        A.CallTo(() => command.ExecuteScalar())
+            .Returns(
+                """
+                {"hierarchy":"[]","claimSets":[
+                    {"name":"EdFiAPIPublisherReader"},
+                    {"name":"EdFiAPI\u00adPublisherReader"}]}
+                """
+            );
+
+        SurveyReaderMigrationPreparation.Prepare(() => command, "locked catalog read", "classify");
+
+        captured.Single(p => p.ParameterName == "readerIdentityCount").Value.Should().Be(2);
+        A.CallTo(() => command.ExecuteScalar())
+            .MustHaveHappenedOnceExactly()
+            .Then(A.CallTo(() => command.ExecuteNonQuery()).MustHaveHappenedOnceExactly());
+    }
+}

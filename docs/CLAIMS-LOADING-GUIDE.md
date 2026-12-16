@@ -769,8 +769,10 @@ from which the Reader already inherits `Read` and `ReadChanges`, and it exposes 
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
 adds the missing actions to compatible root survey-domain policies in existing catalogs with one
 unambiguous, system-reserved Reader identity. A custom claim set with the same name is left unchanged;
-conflicting equivalent identities still stop a root-domain upgrade. It preserves other grants and
-existing Reader action objects, and leaves already-correct policies unchanged.
+conflicting identities under CMS or DMS name matching still stop a root-domain upgrade. It preserves
+other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+Existing action spelling is retained; required actions are matched as DMS matches them, after
+resolving defaults against each original action name.
 A root edit requires compatible namespace defaults and no non-empty Reader override directly on the
 root survey domain, even one that specifies `NamespaceBased`. These edit prerequisites do not apply
 when every present survey leaf already has the required effective policy, using DMS's case-insensitive
@@ -783,9 +785,11 @@ strategies. A resource a custom catalog intentionally omits is left omitted. A s
 under a custom parent is never changed; it is accepted only when its effective Reader policy already
 passes that check. The upgrade does not move resources or add grants outside the root survey domain.
 Any other leaf under the root survey domain, such as a custom claim, is not checked as a survey
-resource, but the new grant must not newly reach it: if such a leaf would gain `Read` or
-`ReadChanges` by inheritance, deployment stops. Move the claim out of the survey domain, or give it
-its own Reader grant of that action so its access is explicit, then retry.
+resource, but its effective Reader actions and strategies must remain unchanged. Case variants of an
+existing namespace grant are accepted when the resulting policy is equivalent. If such a leaf would
+gain `Read`, `ReadChanges`, or a different effective strategy by inheritance, deployment stops.
+Move the claim out of the survey domain, or give it its own Reader grant of that action so its access
+is explicit, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
 domains, are left unchanged with a diagnostic. A nested domain is validated like a custom placement
@@ -857,8 +861,9 @@ Management Service caches it per process and tenant. A changed Reader policy tak
 cache expires (600 seconds by default), when the process restarts, or after a reload
 on each relevant process and tenant: `POST /management/reload-claimsets` in single-tenant mode, or
 `POST /management/{tenant}/reload-claimsets` in multi-tenant mode (the unscoped route returns 404
-there). The route requires `AppSettings:ManagementEndpoints:Enabled=true`, a valid single-role value
-in `AppSettings:ManagementEndpoints:RequiredRole`, and a nonblank `JwtAuthentication:RoleClaimType`
+there for an authorized caller; missing credentials return 401, and an authenticated caller with the
+wrong role receives 403). The route requires `AppSettings:ManagementEndpoints:Enabled=true`, a valid
+single-role value in `AppSettings:ManagementEndpoints:RequiredRole`, and a nonblank `JwtAuthentication:RoleClaimType`
 for the route to be mapped. The bearer must carry that exact role under the configured role claim type;
 see [Configuration](./CONFIGURATION.md).
 

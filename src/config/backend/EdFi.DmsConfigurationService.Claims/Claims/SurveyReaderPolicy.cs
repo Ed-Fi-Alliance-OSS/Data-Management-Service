@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DmsConfigurationService.Backend.AuthorizationMetadata;
@@ -19,6 +20,7 @@ public static class SurveyReaderPolicy
     public const string ExtensionAccessExpansion = "SurveyExtensionAccessExpansion";
     private const string Reader = "EdFiAPIPublisherReader";
     private const string Domain = "http://ed-fi.org/identity/claims/domains/surveyDomain";
+    private static readonly string[] _requiredActions = ["Read", "ReadChanges"];
     private static readonly string[] _resources =
     [
         "survey",
@@ -37,6 +39,14 @@ public static class SurveyReaderPolicy
         _resources
             .Select(r => $"http://ed-fi.org/identity/claims/ed-fi/{r}")
             .FirstOrDefault(r => string.Equals(r, name, StringComparison.InvariantCultureIgnoreCase));
+
+    public static string? CanonicalActionName(string name) =>
+        Array.Find(_requiredActions, a =>
+            string.Equals(a, name, StringComparison.InvariantCultureIgnoreCase)
+        );
+
+    public static bool IsDmsReaderName(string name) =>
+        string.Equals(name, Reader, StringComparison.InvariantCultureIgnoreCase);
 
     /// <summary>
     /// Compose against the bundled policy before the survey correction so existing fragment
@@ -83,9 +93,11 @@ public static class SurveyReaderPolicy
             assignments = [];
             composedDomain["claimSets"] = assignments;
         }
-        assignments.Insert(Math.Min(readerIndex, assignments.Count), embeddedReader.DeepClone());
-        if (!ExpandsExtensionAccess(nodes.ClaimsHierarchyNode))
+        // A null result means the composed hierarchy could not be read. Like the SQL migrations,
+        // fail closed rather than adding a grant whose effect on extension leaves is unknown.
+        if (ExtensionPolicyChanges(nodes.ClaimsHierarchyNode) is { Count: 0 })
         {
+            assignments.Insert(Math.Min(readerIndex, assignments.Count), embeddedReader.DeepClone());
             return composed;
         }
 
@@ -135,9 +147,9 @@ public static class SurveyReaderPolicy
         return targets.Length == targetCount && Array.TrueForAll(targets, c =>
             {
                 var actions = metadata.Authorizations.Single(a => a.Id == c.AuthorizationId).Actions;
-                return actions.Length == 2
-                    && actions
+                return actions
                         .Select(a => a.Name)
+                        .Distinct(StringComparer.InvariantCultureIgnoreCase)
                         .Order(StringComparer.InvariantCultureIgnoreCase)
                         .SequenceEqual(
                             new[] { "Read", "ReadChanges" },
@@ -151,56 +163,99 @@ public static class SurveyReaderPolicy
     }
 
     /// <summary>
-    /// Checks only the newly reapplied bundled grant. Explicit fragment domain assignments have
-    /// already been preserved by ComposeBundledClaims. Grants in later fragments count too.
-    /// The supplied document is never mutated.
+    /// Locates extension leaves whose resolved Reader policy would change when the root grant
+    /// is completed. Paths identify occurrences, including repeated resource names. Resolving
+    /// defaults precedes DMS action matching; the supplied document is never mutated.
     /// </summary>
-    private static bool ExpandsExtensionAccess(JsonNode hierarchy)
+    public static IReadOnlyList<string[]>? ExtensionPolicyChanges(JsonNode hierarchy)
     {
         List<Claim>? claims = ReadHierarchy(hierarchy);
         if (claims is null)
         {
-            return false; // Existing source validation reports malformed compositions.
+            return null; // SQL retains its conservative guard; source validation reports malformed policy.
         }
-        foreach (Claim domain in claims.Where(c => c.Name.Equals(Domain, StringComparison.OrdinalIgnoreCase)))
+
+        List<string[]> changes = [];
+        for (int index = 0; index < claims.Count; index++)
         {
+            Claim domain = claims[index];
+            if (!domain.Name.Equals(Domain, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             ClaimSet? reader = domain.ClaimSets.Find(c =>
                 c.Name.Equals(Reader, StringComparison.OrdinalIgnoreCase)
             );
             if (reader is null)
             {
-                continue;
+                reader = new ClaimSet { Name = Reader };
+                domain.ClaimSets.Add(reader);
             }
-
-            string[] addedActions = reader
-                .Actions.Where(a => a.Name is "Read" or "ReadChanges")
-                .Select(a => a.Name)
-                .ToArray();
-            domain.ClaimSets.Remove(reader);
-            foreach (
-                Claim leaf in Descendants(domain.Claims)
-                    .Where(c => c.Claims.Count == 0 && CanonicalResourceName(c.Name) is null)
-            )
+            string[] domainPath = [index.ToString(CultureInfo.InvariantCulture)];
+            // A childless domain is itself the leaf that inherits the added grant.
+            IEnumerable<(Claim Claim, string[] Path)> candidates =
+                domain.Claims.Count == 0 ? [(domain, domainPath)] : LeafPaths(domain.Claims, domainPath);
+            var leaves = candidates.Where(l => CanonicalResourceName(l.Claim.Name) is null).ToArray();
+            var before = leaves.Select(l => EffectivePolicy(l.Claim)).ToArray();
+            foreach (string action in _requiredActions)
             {
-                HashSet<string> originalActions = new(StringComparer.Ordinal);
-                for (Claim? current = leaf; current is not null; current = current.Parent)
+                if (!reader.Actions.Exists(a => CanonicalActionName(a.Name) == action))
                 {
-                    ClaimSet? grant = current.ClaimSets.Find(c =>
-                        c.Name.Equals(Reader, StringComparison.OrdinalIgnoreCase)
-                    );
-                    if (grant is not null)
-                    {
-                        originalActions.UnionWith(grant.Actions.Select(a => a.Name));
-                    }
+                    reader.Actions.Add(new ClaimSetAction { Name = action });
                 }
-                if (addedActions.Except(originalActions, StringComparer.Ordinal).Any())
+            }
+            for (int leafIndex = 0; leafIndex < leaves.Length; leafIndex++)
+            {
+                var after = EffectivePolicy(leaves[leafIndex].Claim);
+                var original = before[leafIndex];
+                if (
+                    after.Count != original.Count
+                    || after.Any(a =>
+                        !original.TryGetValue(a.Key, out var strategies) || !strategies.SetEquals(a.Value)
+                    )
+                )
                 {
-                    return true;
+                    changes.Add(leaves[leafIndex].Path);
                 }
             }
         }
+        return changes;
+    }
 
-        return false;
+    private static Dictionary<string, HashSet<string>> EffectivePolicy(Claim leaf)
+    {
+        ClaimSetMetadata metadata = Resolve([leaf]);
+        Dictionary<string, HashSet<string>> policy = new(StringComparer.InvariantCultureIgnoreCase);
+        foreach (var action in metadata.Authorizations.SelectMany(a => a.Actions))
+        {
+            if (!policy.TryGetValue(action.Name, out var strategies))
+            {
+                strategies = new HashSet<string>(StringComparer.Ordinal);
+                policy.Add(action.Name, strategies);
+            }
+            strategies.UnionWith(action.AuthorizationStrategies.Select(s => s.Name));
+        }
+        return policy;
+    }
+
+    private static IEnumerable<(Claim Claim, string[] Path)> LeafPaths(List<Claim> claims, string[] parent)
+    {
+        for (int index = 0; index < claims.Count; index++)
+        {
+            Claim claim = claims[index];
+            string[] path = [.. parent, "claims", index.ToString(CultureInfo.InvariantCulture)];
+            if (claim.Claims.Count == 0)
+            {
+                yield return (claim, path);
+            }
+            else
+            {
+                foreach (var leaf in LeafPaths(claim.Claims, path))
+                {
+                    yield return leaf;
+                }
+            }
+        }
     }
 
     private static List<Claim>? ReadHierarchy(JsonNode hierarchy)

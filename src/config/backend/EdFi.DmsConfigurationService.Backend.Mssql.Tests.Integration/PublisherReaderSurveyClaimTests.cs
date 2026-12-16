@@ -17,6 +17,7 @@ using EdFi.DmsConfigurationService.Backend.Mssql.Repositories;
 using EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.Jobs;
 using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Backend.Services;
+using EdFi.DmsConfigurationService.Claims;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -371,6 +372,10 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
     {
         yield return new TestCaseData(new[] { "Read" }, Reader).SetName("only_Read");
         yield return new TestCaseData(new[] { "ReadChanges" }, Reader).SetName("only_ReadChanges");
+        yield return new TestCaseData(new[] { "read" }, Reader).SetName("partial_lowercase_Read");
+        yield return new TestCaseData(new[] { "readChanges" }, Reader).SetName(
+            "partial_lowercase_ReadChanges"
+        );
         yield return new TestCaseData(Array.Empty<string>(), Reader).SetName("empty_actions");
         yield return new TestCaseData(new[] { "Read" }, "edfiapipublisherreader").SetName(
             "case_variant_spelling"
@@ -385,8 +390,16 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
         {
             await catalog.PrepareAsync("6.1", oldCatalog: true);
             await catalog.MutateAsync(roots =>
-                ClaimSetsOf(Domain(roots)).Add(Assignment(EdFiName, existing))
-            );
+            {
+                JsonObject domain = Domain(roots);
+                ClaimSetsOf(domain).Add(Assignment(EdFiName, existing));
+                foreach (string action in existing.Where(a => a is not ("Read" or "ReadChanges")))
+                {
+                    domain["defaultAuthorization"]!["actions"]!
+                        .AsArray()
+                        .Add(DefaultFor(action, "NamespaceBased")["actions"]![0]!.DeepClone());
+                }
+            });
             JsonArray before = await catalog.RootsAsync();
             var auditBefore = await catalog.AuditAsync();
 
@@ -398,7 +411,10 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
             reader["name"]!.GetValue<string>().Should().Be(EdFiName, "the existing spelling is kept");
 
             string[] names = [.. reader["actions"]!.AsArray().Select(a => a!["name"]!.GetValue<string>())];
-            names.Should().BeEquivalentTo(["Read", "ReadChanges"], o => o.WithoutStrictOrdering());
+            names
+                .Select(SurveyReaderPolicy.CanonicalActionName)
+                .Should()
+                .BeEquivalentTo(["Read", "ReadChanges"]);
             names
                 .Take(existing.Length)
                 .Should()
@@ -407,18 +423,32 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
 
             var auditAfter = await catalog.AuditAsync();
             auditAfter.Token.Should().BeAfter(auditBefore.Token);
+            string expectedPolicy = string.Join(
+                ";",
+                names.Order(StringComparer.Ordinal).Select(a => $"{a}=NamespaceBased")
+            );
             (await catalog.EffectiveAsync(Reader))
                 .Where(kv => Leaves("6.1").Contains(kv.Key))
                 .Should()
-                .OnlyContain(kv => kv.Value == "Read=NamespaceBased;ReadChanges=NamespaceBased")
+                .OnlyContain(kv => kv.Value == expectedPolicy)
                 .And.HaveCount(9);
             JsonNode expectedReader = ClaimSetsOf(Domain(before))
                 .Single(c => string.Equals(NameOf(c), Reader, StringComparison.OrdinalIgnoreCase))!;
-            foreach (string action in new[] { "Read", "ReadChanges" }.Except(existing))
+            foreach (
+                string action in new[] { "Read", "ReadChanges" }.Except(
+                    existing,
+                    StringComparer.InvariantCultureIgnoreCase
+                )
+            )
             {
                 expectedReader["actions"]!.AsArray().Add(new JsonObject { ["name"] = action });
             }
             JsonNode.DeepEquals(after, before).Should().BeTrue("only missing Reader actions are appended");
+            SurveyCatalog.State completed = await catalog.SnapshotAsync();
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync())
+                .Should()
+                .BeEquivalentTo(completed, "replay preserves action objects and audits");
         }
         finally
         {
@@ -485,6 +515,101 @@ public class Given_PublisherReaderSurvey_an_already_correct_catalog
             catalog.DeployOk();
 
             (await catalog.SnapshotAsync()).Hierarchy.Should().Equal(before.Hierarchy);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_DMS_equivalent_catalog_names
+{
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_rejects_Unicode_Reader_collisions_before_editing_or_journaling(bool alreadyCorrect)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: !alreadyCorrect);
+            await catalog.ExecuteAsync(
+                """
+                ALTER TABLE dmscs.ClaimSet DROP CONSTRAINT UX_ClaimSet_ClaimSetName;
+                ALTER TABLE dmscs.ClaimSet ALTER COLUMN ClaimSetName NVARCHAR(256) COLLATE Latin1_General_100_BIN2 NOT NULL;
+                ALTER TABLE dmscs.ClaimSet ADD CONSTRAINT UX_ClaimSet_ClaimSetName UNIQUE (ClaimSetName);
+                """
+            );
+            await catalog.ExecuteAsync(
+                """INSERT INTO dmscs.ClaimSet (ClaimSetName, IsSystemReserved) VALUES (@Name, 0);""",
+                new { Name = "EdFiAPI\u00adPublisherReader" }
+            );
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            ErrorText(catalog.Deploy()).Should().Contain("reader-catalog-duplicate");
+
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_case_variant_extension_access
+{
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_compares_effective_extension_actions_and_strategies(bool changesStrategy)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject leaf = AddCustomDomainLeaf(roots);
+                JsonObject assignment = Assignment(Reader, "read", "readChanges");
+                foreach (JsonObject action in assignment["actions"]!.AsArray().OfType<JsonObject>())
+                {
+                    action["authorizationStrategyOverrides"] = new JsonArray(
+                        new JsonObject { ["name"] = "NamespaceBased" }
+                    );
+                }
+                ClaimSetsOf(leaf).Add(assignment);
+                if (changesStrategy)
+                {
+                    // The new canonical Read would pick a different, closer default.
+                    leaf["defaultAuthorization"] = DefaultFor("Read", "NoFurtherAuthorizationRequired");
+                }
+            });
+            JsonArray before = await catalog.RootsAsync();
+            SurveyCatalog.State stateBefore = await catalog.SnapshotAsync();
+
+            if (changesStrategy)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("reader-nonsurvey-leaf-gains-access");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(stateBefore);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), before).Should().BeTrue();
+            string extension = (await catalog.EffectiveAsync(Reader))[CustomDomainLeaf];
+            string[][] operations = extension.Split(';').Select(a => a.Split('=')).ToArray();
+            operations
+                .Select(a => a[0].ToUpperInvariant())
+                .Distinct()
+                .Should()
+                .BeEquivalentTo(["READ", "READCHANGES"]);
+            operations.Select(a => a[1]).Should().OnlyContain(s => s == "NamespaceBased");
+            SurveyCatalog.State completed = await catalog.SnapshotAsync();
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(completed);
         }
         finally
         {

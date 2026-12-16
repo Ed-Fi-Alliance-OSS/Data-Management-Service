@@ -319,7 +319,7 @@ public static class PublisherReaderSurveyPolicy
             new(
                 "root_lower_case_action",
                 roots => ClaimSetsOf(Domain(roots)).Add(Assignment(Reader, "read")),
-                "reader-action-unsupported"
+                "reader-effective-policy"
             ),
             new(
                 "root_duplicate_action",

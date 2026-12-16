@@ -37,8 +37,9 @@
 -- Claim-set names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names
 -- that is "equal after ASCII upper-casing"; the "C" collation keeps upper() ASCII-only and
 -- independent of the database collation, and a name with any non-ASCII character never matches.
--- Edits require canonical action names and exact strategy names. Already-correct effective
--- policies use DMS's case-insensitive action matching and remain unchanged.
+-- Catalog ambiguity also uses DMS's InvariantCultureIgnoreCase comparison, prepared under the
+-- same locks. Action matching uses the prepared DMS classifications; default lookup and strategy
+-- names remain exact. Existing action objects and spelling are never normalized.
 --
 -- The catalog is locked SHARE and then the hierarchy EXCLUSIVE before anything is read, so a
 -- concurrent writer is serialized and its committed change is what this script classifies. The
@@ -119,6 +120,7 @@ DECLARE
     cur_path text[];
     loc text;
     names text[];
+    canonical_names text[];
     expected_name text;
     added_actions text[] := ARRAY[]::text[];
     gained text;
@@ -263,8 +265,10 @@ BEGIN
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
-    IF placement = 'root' AND reader_rows > 1 THEN
-        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
+    IF placement = 'root' AND (reader_rows > 1 OR
+        (SELECT reader_identity_count > 1 FROM pg_temp."dms1677_policy")) THEN
+        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script,
+            greatest(reader_rows, (SELECT reader_identity_count FROM pg_temp."dms1677_policy"));
     END IF;
     IF placement = 'root' AND NOT EXISTS (
         SELECT 1 FROM "dmscs"."ClaimSet"
@@ -449,7 +453,10 @@ BEGIN
             END IF;
 
             FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
-                IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_temp."dms1677_action_names" a
+                    WHERE a.name COLLATE "C" = (act.value ->> 'name') COLLATE "C"
+                ) THEN
                     RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
                         c_script, hierarchy_id, domain_path::text;
                 END IF;
@@ -464,7 +471,9 @@ BEGIN
             INTO missing
             FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
             WHERE NOT EXISTS (
-                SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
+                SELECT 1 FROM jsonb_array_elements(reader_actions) a(value)
+                JOIN pg_temp."dms1677_action_names" m ON m.name COLLATE "C" = (a.value ->> 'name') COLLATE "C"
+                WHERE m.canonical = r.name
             );
 
             SELECT COALESCE(array_agg(m.value ->> 'name'), ARRAY[]::text[]) INTO added_actions
@@ -557,8 +566,13 @@ BEGIN
         END LOOP;
 
         IF NOT leaf.survey THEN
-            -- A custom leaf under the domain must keep the Reader policy it had before the upgrade.
-            IF gained IS NOT NULL THEN
+            -- The runtime resolver compares extension policies before and after completion,
+            -- including strategies and DMS-equivalent action spellings. If it cannot classify
+            -- malformed policy, retain the conservative no-new-grant check.
+            IF gained IS NOT NULL AND (
+                NOT (SELECT extension_policy_checked FROM pg_temp."dms1677_policy")
+                OR EXISTS (SELECT 1 FROM pg_temp."dms1677_extension_changes" e WHERE e.path = leaf.path)
+            ) THEN
                 RAISE EXCEPTION '%: reader-nonsurvey-leaf-gains-access (hierarchy %, location %, action %)',
                     c_script, hierarchy_id, leaf.path::text, gained;
             END IF;
@@ -573,7 +587,11 @@ BEGIN
         -- Apply the defaults to actions without overrides, then require exactly Read/ReadChanges
         -- with exactly NamespaceBased.
         SELECT array_agg(k ORDER BY k) INTO names FROM jsonb_object_keys(granted) k;
-        IF names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
+        SELECT array_agg(DISTINCT coalesce(m.canonical, k) ORDER BY coalesce(m.canonical, k))
+        INTO canonical_names
+        FROM jsonb_object_keys(granted) k
+        LEFT JOIN pg_temp."dms1677_action_names" m ON m.name COLLATE "C" = k COLLATE "C";
+        IF canonical_names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
             RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %)',
                 c_script, hierarchy_id, leaf.path::text;
         END IF;

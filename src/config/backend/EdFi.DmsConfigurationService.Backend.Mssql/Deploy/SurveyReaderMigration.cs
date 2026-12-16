@@ -27,14 +27,30 @@ internal sealed class SurveyReaderMigration : IScript
                 Canonical NVARCHAR(200) COLLATE Latin1_General_100_BIN2
             );
             DROP TABLE IF EXISTS #SurveyReaderPolicy;
-            CREATE TABLE #SurveyReaderPolicy (AlreadyCorrect BIT);
-            SELECT Hierarchy FROM dmscs.ClaimsHierarchy;
+            CREATE TABLE #SurveyReaderPolicy (AlreadyCorrect BIT, ExtensionPolicyChecked BIT, ReaderIdentityCount INT);
+            DROP TABLE IF EXISTS #SurveyActionNames;
+            CREATE TABLE #SurveyActionNames (
+                Name NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2,
+                Canonical NVARCHAR(20) COLLATE Latin1_General_100_BIN2
+            );
+            DROP TABLE IF EXISTS #SurveyExtensionChanges;
+            CREATE TABLE #SurveyExtensionChanges (Path NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2);
+            SELECT (
+                SELECT (SELECT TOP (1) Hierarchy FROM dmscs.ClaimsHierarchy) AS hierarchy,
+                    JSON_QUERY((SELECT ClaimSetName AS name FROM dmscs.ClaimSet FOR JSON PATH)) AS claimSets
+                FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
+            );
             """,
             """
             INSERT INTO #SurveyResourceNames (Name, Canonical)
             SELECT Name, Canonical FROM OPENJSON(@names)
             WITH (Name NVARCHAR(MAX) '$.name', Canonical NVARCHAR(200) '$.canonical');
-            INSERT INTO #SurveyReaderPolicy VALUES (@alreadyCorrect);
+            INSERT INTO #SurveyActionNames (Name, Canonical)
+            SELECT Name, Canonical FROM OPENJSON(@actionNames)
+            WITH (Name NVARCHAR(MAX) '$.name', Canonical NVARCHAR(20) '$.canonical');
+            INSERT INTO #SurveyExtensionChanges (Path)
+            SELECT Path FROM OPENJSON(@extensionChanges) WITH (Path NVARCHAR(MAX) '$.jsonPath');
+            INSERT INTO #SurveyReaderPolicy VALUES (@alreadyCorrect, @extensionPolicyChecked, @readerIdentityCount);
             """
         );
         using Stream stream = typeof(SurveyReaderMigration).Assembly.GetManifestResourceStream(

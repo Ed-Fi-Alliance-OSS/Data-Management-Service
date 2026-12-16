@@ -174,6 +174,41 @@ public class Given_Hybrid_survey_extension_claims
     }
 
     [Test]
+    public async Task It_preserves_case_variant_namespace_access_during_initialization_and_reload()
+    {
+        WriteFragments("read", "readChanges");
+        ClaimsProvider provider = Provider();
+        ClaimsDocument initialized = provider.GetClaimsDocumentNodes();
+        AssertExtensionPolicy(
+            initialized,
+            "6.1",
+            "Read=NamespaceBased",
+            "ReadChanges=NamespaceBased",
+            "read=NamespaceBased",
+            "readChanges=NamespaceBased"
+        );
+        ReaderOf(Claim(initialized.ClaimsHierarchyNode.AsArray(), CustomDomainLeaf))!["actions"]!
+            .AsArray()
+            .Select(NameOf)
+            .Should()
+            .Equal("read", "readChanges");
+
+        IClaimsDataLoader loader = A.Fake<IClaimsDataLoader>();
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._))
+            .Returns(new ClaimsDataLoadResult.Success(0, true));
+        ClaimsUploadService uploads = new(
+            NullLogger<ClaimsUploadService>.Instance,
+            provider,
+            loader,
+            new ClaimsValidator(NullLogger<ClaimsValidator>.Instance)
+        );
+
+        (await uploads.ReloadClaimsAsync()).Success.Should().BeTrue();
+
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._)).MustHaveHappenedOnceExactly();
+    }
+
+    [Test]
     public void It_keeps_ds52_extension_inheritance()
     {
         WriteFragments();

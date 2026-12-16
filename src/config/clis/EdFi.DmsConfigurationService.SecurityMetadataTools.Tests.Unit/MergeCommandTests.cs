@@ -779,7 +779,12 @@ public class Given_MergeCommand_survey_reader_compatibility : MergeCommandTests
     private const string Domain = "http://ed-fi.org/identity/claims/domains/surveyDomain";
     private const string Extension = "http://example.org/identity/claims/custom/surveyExtension";
 
-    private void WriteFragments(bool partial = false, bool complete = false, bool domainGrant = false)
+    private void WriteFragments(
+        bool partial = false,
+        bool complete = false,
+        bool domainGrant = false,
+        bool lowerCase = false
+    )
     {
         File.WriteAllText(
             Path.Combine(Fragments, "001-extension-claims.json"),
@@ -798,6 +803,10 @@ public class Given_MergeCommand_survey_reader_compatibility : MergeCommandTests
         if (partial || complete || domainGrant)
         {
             string[] actions = complete ? ["Read", "ReadChanges"] : ["Read"];
+            if (lowerCase)
+            {
+                actions = actions.Select(a => a.ToLowerInvariant()).ToArray();
+            }
             File.WriteAllText(
                 Path.Combine(Fragments, "002-reader-claims.json"),
                 new JsonObject
@@ -888,5 +897,27 @@ public class Given_MergeCommand_survey_reader_compatibility : MergeCommandTests
                 .Actions.Should()
                 .Equal(actions);
         }
+    }
+
+    [Test]
+    public async Task It_publishes_case_variant_extension_grants_without_changing_their_strategies()
+    {
+        WriteFragments(complete: true, lowerCase: true);
+
+        await RunHost(["--data-standard-version", "6.1"]);
+
+        ExitCode.Should().Be(0, Error);
+        ClaimsDocument document = ReadDocument(Destination);
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], document.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        var extension = metadata.Claims.Single(c => c.Name == Extension);
+        var actions = metadata.Authorizations.Single(a => a.Id == extension.AuthorizationId).Actions;
+        actions.Select(a => a.Name).Should().BeEquivalentTo("read", "readchanges", "Read", "ReadChanges");
+        actions
+            .Should()
+            .OnlyContain(a =>
+                a.AuthorizationStrategies.Length == 1 && a.AuthorizationStrategies[0].Name == "NamespaceBased"
+            );
     }
 }

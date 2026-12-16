@@ -26,11 +26,23 @@ public static class SurveyReaderMigrationPreparation
             command.CommandText = lockAndReadSql;
             object? stored = command.ExecuteScalar();
             JsonNode? hierarchy = null;
+            JsonArray? catalog = null;
             try
             {
                 if (stored is string json)
                 {
-                    hierarchy = JsonNode.Parse(json);
+                    JsonNode? document = JsonNode.Parse(json);
+                    if (document is JsonObject envelope)
+                    {
+                        catalog = envelope["claimSets"] as JsonArray;
+                        if (
+                            envelope["hierarchy"] is JsonValue value
+                            && value.TryGetValue(out string? storedHierarchy)
+                        )
+                        {
+                            hierarchy = JsonNode.Parse(storedHierarchy);
+                        }
+                    }
                 }
             }
             catch (JsonException)
@@ -40,11 +52,47 @@ public static class SurveyReaderMigrationPreparation
 
             Dictionary<string, string> names = new(StringComparer.Ordinal);
             CollectNames(hierarchy, names);
+            Dictionary<string, string> actions = new(StringComparer.Ordinal)
+            {
+                ["Read"] = "Read",
+                ["ReadChanges"] = "ReadChanges",
+            };
+            CollectActionNames(hierarchy, actions);
+            var extensionChanges = hierarchy is null
+                ? null
+                : SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
             command.CommandText = namesSql;
             AddParameter(
                 command,
                 "names",
                 JsonSerializer.Serialize(names.Select(n => new { name = n.Key, canonical = n.Value }))
+            );
+            AddParameter(
+                command,
+                "actionNames",
+                JsonSerializer.Serialize(actions.Select(a => new { name = a.Key, canonical = a.Value }))
+            );
+            AddParameter(
+                command,
+                "extensionChanges",
+                JsonSerializer.Serialize(
+                    (extensionChanges ?? []).Select(p => new
+                    {
+                        path = p,
+                        jsonPath = "$[" + string.Join("].claims[", p.Where(s => s != "claims")) + "]",
+                    })
+                )
+            );
+            AddParameter(command, "extensionPolicyChecked", extensionChanges is not null);
+            AddParameter(
+                command,
+                "readerIdentityCount",
+                catalog?.Count(c =>
+                    c?["name"] is JsonValue name
+                    && name.TryGetValue(out string? text)
+                    && SurveyReaderPolicy.IsDmsReaderName(text)
+                )
+                    ?? 0
             );
             AddParameter(
                 command,
@@ -102,6 +150,32 @@ public static class SurveyReaderMigrationPreparation
                 names[name] = canonical;
             }
             CollectNames(claim["claims"], names);
+        }
+    }
+
+    private static void CollectActionNames(JsonNode? node, Dictionary<string, string> actions)
+    {
+        if (node is JsonObject obj)
+        {
+            if (
+                obj["name"] is JsonValue value
+                && value.TryGetValue(out string? name)
+                && SurveyReaderPolicy.CanonicalActionName(name) is string canonical
+            )
+            {
+                actions[name] = canonical;
+            }
+            foreach (var property in obj)
+            {
+                CollectActionNames(property.Value, actions);
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (JsonNode? child in array)
+            {
+                CollectActionNames(child, actions);
+            }
         }
     }
 }

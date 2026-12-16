@@ -4,7 +4,9 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Claims;
+using EdFi.DmsConfigurationService.Claims.Composition;
 using FluentAssertions;
 using static EdFi.DmsConfigurationService.Backend.Tests.Unit.Helpers.PublisherReaderSurveyPolicy;
 
@@ -13,6 +15,13 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_SurveyReaderPolicy
 {
+    [TestCase("EdFiAPIPublisherReader", true)]
+    [TestCase("EdFiAPI\u00adPublisherReader", true)]
+    [TestCase("EdFiAPIPublisherReader ", false)]
+    [TestCase("EdFiAPIPublisherReadér", false)]
+    public void It_matches_catalog_ambiguity_as_DMS_does(string name, bool matches) =>
+        SurveyReaderPolicy.IsDmsReaderName(name).Should().Be(matches);
+
     [TestCase("Read", false, true)]
     [TestCase("read", true, true)]
     [TestCase("read", false, false)]
@@ -46,5 +55,117 @@ public class Given_SurveyReaderPolicy
         );
 
         SurveyReaderPolicy.HasRequiredAccess(hierarchy).Should().Be(expected);
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void It_compares_resolved_extension_strategies_without_mutating_the_document(
+        bool changesStrategy,
+        bool partialGrant
+    )
+    {
+        JsonObject grant = partialGrant
+            ? Assignment(Reader, "read")
+            : Assignment(Reader, "read", "readChanges");
+        foreach (JsonObject action in grant["actions"]!.AsArray().OfType<JsonObject>())
+        {
+            action["authorizationStrategyOverrides"] = new JsonArray(
+                new JsonObject { ["name"] = "NamespaceBased" }
+            );
+        }
+        JsonObject leaf = new() { ["name"] = CustomDomainLeaf, ["claimSets"] = new JsonArray(grant) };
+        if (changesStrategy)
+        {
+            leaf["defaultAuthorization"] = DefaultFor("Read", "NoFurtherAuthorizationRequired");
+        }
+        JsonArray hierarchy = new(
+            new JsonObject
+            {
+                ["name"] = SurveyDomain,
+                ["claims"] = new JsonArray(leaf),
+                ["defaultAuthorization"] = new JsonObject
+                {
+                    ["actions"] = new JsonArray(
+                        DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                        DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                    ),
+                },
+            }
+        );
+        string original = hierarchy.ToJsonString();
+
+        var changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+
+        changes.Should().NotBeNull();
+        changes!.Count.Should().Be(changesStrategy || partialGrant ? 1 : 0);
+        hierarchy.ToJsonString().Should().Be(original);
+    }
+
+    [Test]
+    public void It_treats_a_childless_survey_domain_as_the_extension_leaf_that_gains_access()
+    {
+        JsonArray hierarchy = new(
+            new JsonObject
+            {
+                ["name"] = SurveyDomain,
+                ["defaultAuthorization"] = new JsonObject
+                {
+                    ["actions"] = new JsonArray(
+                        DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                        DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                    ),
+                },
+            }
+        );
+
+        var changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+
+        changes.Should().NotBeNull();
+        changes!.Should().ContainSingle().Which.Should().Equal("0");
+    }
+
+    [Test]
+    public void It_fails_closed_when_the_composed_hierarchy_cannot_be_read()
+    {
+        ClaimsDocument bundled = new(
+            new JsonArray(),
+            new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = SurveyDomain,
+                    ["claimSets"] = new JsonArray(Assignment(Reader, "Read", "ReadChanges")),
+                }
+            )
+        );
+        // A null authorizationStrategyOverrides cannot be classified by the runtime resolver.
+        JsonObject unreadableAssignment = Assignment("Custom", "Read");
+        unreadableAssignment["actions"]![0]!["authorizationStrategyOverrides"] = null;
+        JsonArray unreadable = new(
+            new JsonObject
+            {
+                ["name"] = SurveyDomain,
+                ["claims"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["name"] = CustomDomainLeaf,
+                        ["claimSets"] = new JsonArray(unreadableAssignment),
+                    }
+                ),
+            }
+        );
+
+        ClaimsCompositionResult result = SurveyReaderPolicy.ComposeBundledClaims(
+            bundled,
+            "unused",
+            (document, _) => new(new ClaimsLoadResult(new(document.ClaimSetsNode, unreadable), []), [])
+        );
+
+        result.LoadResult.Nodes.Should().BeNull();
+        result
+            .LoadResult.Failures.Should()
+            .ContainSingle()
+            .Which.FailureType.Should()
+            .Be(SurveyReaderPolicy.ExtensionAccessExpansion);
     }
 }
