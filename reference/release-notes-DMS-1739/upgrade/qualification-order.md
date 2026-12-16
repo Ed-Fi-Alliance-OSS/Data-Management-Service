@@ -74,7 +74,7 @@ the public release notes after qualification.
 | Identifier | How to compute it | Recorded in | Value now |
 | --- | --- | --- | --- |
 | Frozen runbook commit | The commit on `main` that freezes `docs/UPGRADE-8.1.1.md` | This record, then the qualification record | Not frozen |
-| Frozen runbook digest | `git show <commit>:docs/UPGRADE-8.1.1.md \| sha256sum` | Same | Not frozen. For reference, the current draft at `f6dcd12bc` is `5b1d07f5f55cd28e32644ef553b101bad2fc8d605d7fbb3315e709714757309e`. It changes with any edit. |
+| Frozen runbook digest | `git show <commit>:docs/UPGRADE-8.1.1.md \| sha256sum` | Same | Not frozen. For reference, the draft this record was written against (git blob `5d61c64823cc1feda9814836af13ab820c03766a`) is `5b1d07f5f55cd28e32644ef553b101bad2fc8d605d7fbb3315e709714757309e`. It changes with any edit. |
 | Release tag and tagged service builds | The `v8.1.1` tag commit; the versions and image index digests the builders produce | Qualification record | Not tagged |
 | Package source commit | The commit DMS-1766 builds from. It must contain the frozen runbook unchanged. | Qualification record | Not built |
 | Archive name and SHA-256 | `sha256sum <archive>` | `<archive>.sha256` next to the archive, the qualification record, and the GitHub release body or public release notes | Not built |

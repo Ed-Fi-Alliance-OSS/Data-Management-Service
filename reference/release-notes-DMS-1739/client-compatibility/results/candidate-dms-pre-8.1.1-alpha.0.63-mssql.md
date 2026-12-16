@@ -25,7 +25,7 @@ Server-specific mismatch to report.
 | Kit | Jira attachment 41529, `DMS-1732-release-examples.zip`, SHA-256 `666902724fc21f75046b8e667d03e490b2cfd5345772bd1fe2bd2257c53aa8b0` ([provenance](../PROVENANCE.md)) |
 | `kit/replay.py` | `193aa0baeb2b3b9c185cceffcaf0986c61159924d523798ab78ccceaaecd3236`, unmodified |
 | `kit/updated.jsonl` | `3b41c6c7c9909a7e9ccf58b7da35174d20aaa33d37eb1296bccf9054e2c6644f`, unmodified, 26 exchanges |
-| `additions/replay_additions.py` | `eb071e93016d79b18077325b263650d9a10d0e2cd9a75e26bfd6a73ed999b101`, as committed in `55202e843` |
+| `additions/replay_additions.py` | `eb071e93016d79b18077325b263650d9a10d0e2cd9a75e26bfd6a73ed999b101`, the file at [`additions/replay_additions.py`](../additions/replay_additions.py) |
 | `additions/rc-additions.jsonl` | `4cab545ad81c8b3d103690602b427e4ba61b80af294eb83de2fc7ee709c5bf71`, 21 exchanges |
 
 ## Images, engine and store

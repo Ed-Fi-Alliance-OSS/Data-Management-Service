@@ -17,7 +17,7 @@ The order follows [Releasing the Ed-Fi API](../../RELEASING.md) and the
 | P1 | `docs/changelog/8.1.1.md` in this repository, with `docs/DATA-STRICTNESS.md` and `docs/UPGRADE-8.1.1.md` | The release-notes text (steps 1.8, 1.9, 3.2, 3.4, 5.6). Its upgrade entry has stable links only: the runbook and the GitHub Release `v8.1.1` (2.6a) | Pull request to `main` | One approving review. Code-owner review is on, but `.github/CODEOWNERS` covers only `.github/**`, so these files need one approval from anyone with write access. The merge queue merges by squash |
 | P2 | GitHub Release `v8.1.1` body | "What's New in 8.1.1", "Upgrading from 8.1.0", links to the changelog and runbook at the tag, and image names (4.2). After qualification: the archive name, its SHA-256 and a link to the qualification record (2.6b) | `gh release create vX.Y.Z --target <sha> --prerelease --notes-file RELEASE_NOTES.md`, then `gh release edit` to add the 2.6b items ([RELEASING.md, Publish the pre-release](../../RELEASING.md#2-publish-the-pre-release)) | Only the release maintainers can create or delete a `v*` tag ([CI Publishing Credentials, Restrict release tags](../../docs/CI-PUBLISHING-CREDENTIALS.md#4-restrict-release-tags)). The promotion jobs of On Release wait for a `publishing` environment reviewer when the environment requires one |
 | P3 | docs.ed-fi.org, from [`Ed-Fi-Alliance-OSS/ed-fi-alliance-oss.github.io`](https://github.com/Ed-Fi-Alliance-OSS/ed-fi-alliance-oss.github.io): `odsApi_versioned_docs/version-8/whats-new/release-notes.md`, `whats-new-in-this-release.md` and `whats-new-in-prev-v8x-releases.md` | A new "Ed-Fi API v8.1.1 - Release Notes" section, "Case-Sensitive Property Names" scoped to 8.0 and 8.1.0, the PostgreSQL coverage from 3.2, and the AC 4 guidance from 5.6 (4.3). It links to the GitHub Release `v8.1.1` for the archive name, its SHA-256 and the qualification record, and does not repeat them | Pull request to that repository's `main`. Merging deploys the site: `.github/workflows/on-merge-main.yml` builds Docusaurus and deploys to GitHub Pages | One approving review, approval of the last push, the `license/cla` check, the two BIDI scan checks, and a squash merge queue. Code-owner review is on, but that repository's `CODEOWNERS` covers only `.github/**` (`@ed-fi-alliance-oss/ed-fi-tech`) |
-| P4 | The 2.5 qualification record, in `docs/UPGRADE-8.1.1-PILOT.md` in this repository | The final-package qualification ("Final release qualification" section) | Pull request to `main` after the tag, because qualification runs on the published archive (2.5). P2, and P3 if chosen, link to it at the commit that adds it | As P1 |
+| P4 | The 2.5 qualification record, in `docs/UPGRADE-8.1.1-PILOT.md` in this repository | The final-package qualification ("Final release qualification" section) | Pull request to `main` after the tag, because qualification runs on the published archive (2.5). P2 links to it at the commit that adds it. P3 links to the GitHub Release | As P1 |
 | P5 | Follow-up: the published DMS-1738 performance report (step 3.5) | The figures and the link to the report | If the report is published after the tag: a pull request to `main` for the changelog (not in the tagged changelog), a P3 follow-up pull request, and a P2 edit that links the report | As P1, P2 and P3 |
 
 DMS-1766 owns the public upgrade guide in the docs site (DMS-1766 AC 6). P3 links to it, and it links
@@ -56,7 +56,8 @@ to P3 (decision D3).
    on 2026-11-06. The `v8.1.0` GitHub Release was published on 2026-11-05.
 8. **Closure checkpoint (4.5c).** This follows promotion. It confirms that the docs-site text is
    published, links the GitHub Release, and agrees with the merged changelog and the release body.
-   DMS-1739 closes here, once 2.5 has passed and the AC 4 evidence is complete.
+   DMS-1739 closes here, and only once three things hold: 2.5 has passed, DMS-1774 is Done in Jira,
+   and the final AC 4 evidence is complete.
 9. **Follow-ups (P5).** The DMS-1738 report, if it is published after the tag.
 
 ## Owners and approvers
@@ -90,19 +91,23 @@ ships without figures, and step 3.5 follows as P5.
 ## Open items
 
 1. **Named approvers and dates.** Every row marked **Pending** above.
-2. **Branch commits cited in evidence: a separate checkpoint before the P1 pull request.** Both
-   repositories merge by squash, so commits on this branch are not on `main` after the merge. Six lines
-   cite branch commits:
-   - `performance/postgresql-tuning-changelog-trace.md:25` and `:46` (`be4914d6d`)
-   - `upgrade/qualification-order.md:77` (`f6dcd12bc`)
-   - `upgrade/catalog-checks/README.md:109` (`bdf13e7b4`)
-   - `client-compatibility/results/candidate-dms-pre-8.1.1-alpha.0.63-additions-pgsql.md:15` and
-     `candidate-dms-pre-8.1.1-alpha.0.63-mssql.md:28` (`55202e843`)
+2. **Branch commits cited in evidence: fixed at the pre-PR provenance checkpoint, awaiting review.**
+   Both repositories merge by squash, so commits on this branch are not on `main` after the merge. Six
+   lines cited branch commits. Each now cites something that survives the merge: a repository path, the
+   base commit `194ab081c` (an ancestor of `main`), or a full digest checked against the artifact. None
+   relies on a branch name.
 
-   Before the P1 pull request, each must cite something that survives the merge: a source reference
-   that still resolves afterwards, or a verified full digest of the exact artifact that was tested. Four
-   of the six lines already give a digest beside the commit. A branch name alone cannot identify what was
-   tested. The fix is its own reviewed checkpoint before the pull request.
+   | Line | Now cites |
+   | --- | --- |
+   | `performance/postgresql-tuning-changelog-trace.md:25` | The DMS-1332 row of `postgresql-tuning-coverage.md`, quoting the corrected wording |
+   | `performance/postgresql-tuning-changelog-trace.md:46` | The DMS connection pools row of the same file, quoting the corrected wording |
+   | `upgrade/qualification-order.md:77` | The draft runbook's git blob ID and its full SHA-256 |
+   | `upgrade/catalog-checks/README.md:109` | `src/dms` at `194ab081c` and the full SHA-256 of `api-schema-tools.dll` |
+   | `client-compatibility/results/candidate-dms-pre-8.1.1-alpha.0.63-additions-pgsql.md:15` | The repository path of `replay_additions.py` and its full SHA-256 |
+   | `client-compatibility/results/candidate-dms-pre-8.1.1-alpha.0.63-mssql.md:28` | The same |
+
+   This record names no branch commit either. A sweep of `docs/` and this folder finds no remaining
+   citation of a commit that exists only on this branch.
 
 ## Decided at the step 3.6 review (2026-12-15)
 

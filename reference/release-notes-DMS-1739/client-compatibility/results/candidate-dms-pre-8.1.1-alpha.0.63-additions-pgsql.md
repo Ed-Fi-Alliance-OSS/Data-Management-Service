@@ -12,7 +12,7 @@ the published `alpha.0.63` images on one fresh PostgreSQL store on 2026-12-15. R
 
 | Item | Value |
 | --- | --- |
-| `additions/replay_additions.py` | `eb071e93016d79b18077325b263650d9a10d0e2cd9a75e26bfd6a73ed999b101`, as committed in `55202e843` |
+| `additions/replay_additions.py` | `eb071e93016d79b18077325b263650d9a10d0e2cd9a75e26bfd6a73ed999b101`, the file at [`additions/replay_additions.py`](../additions/replay_additions.py) |
 | `additions/rc-additions.jsonl` | `4cab545ad81c8b3d103690602b427e4ba61b80af294eb83de2fc7ee709c5bf71`, 21 exchanges |
 | Expected results | The case table in [`additions/README.md`](../additions/README.md#cases) |
 

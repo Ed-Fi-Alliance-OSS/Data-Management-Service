@@ -22,7 +22,7 @@ candidate commit before the "verified" pass.
 | DMS-1269: the generated SQL groups reference lookups by source table, `CROSS JOIN LATERAL` / `CROSS APPLY`; the planner decides the scan count; no setting | 3.1, DMS-1269 row. The grouping is a property of the generated SQL; the physical scan count is the query planner's, so the changelog does not claim one scan per table |
 | DMS-1329: authorization views without `DISTINCT`, both engines; no setting | 3.1, DMS-1329 row |
 | DMS-1331: relationship-authorization paging anchored on root-row columns, both engines; no setting | 3.1, DMS-1331 row |
-| DMS-1332: fewer write-path round trips, both engines; `COMMIT` still separate on both; no setting | 3.1, DMS-1332 row, as corrected in `be4914d6d` |
+| DMS-1332: fewer write-path round trips, both engines; `COMMIT` still separate on both; no setting | 3.1, DMS-1332 row, which states that `COMMIT` still takes a separate round trip on both providers |
 | DMS-1251: descriptor paging index present; two indexes absent; only newly provisioned databases | 3.1, DMS-1251 row. At `194ab081c`, `IX_Descriptor_ResourceKeyId_DocumentId` appears in 36 DDL fixture files, the two dropped names in none |
 | `dms.ReferentialIdentity` removal is in the 8.1.0 breaking changes | 3.1, DMS-1251 row (`docs/changelog/8.1.0.md:624-627`) |
 | DMS-1298: `ContentVersion` ordering for bounded and max-only windows; switch default `false` | 3.1, DMS-1298 row; `appsettings.json:25` and `docs/CONFIGURATION.md:212` at `194ab081c` |
@@ -43,7 +43,7 @@ candidate commit before the "verified" pass.
 | `max_locks_per_transaction` `256` in Compose, default `64`, set at server start | 3.1, `max_locks_per_transaction` row; `eng/docker-compose/postgresql.compose.yml:13` at `194ab081c`. Server start only: [PostgreSQL 18: lock management](https://www.postgresql.org/docs/18/runtime-config-locks.html) |
 | Memory and autovacuum settings not set by Compose; no recommended values | 3.1, server memory row |
 | The values DMS sets are listed in CACHING-STRATEGY | 3.1, settings table. At `194ab081c` they are at `docs/CACHING-STRATEGY.md:344-347`, still under the earlier file location (line 328) |
-| Connection capacity: one pool per distinct connection string per DMS process; a derivative adds a pool when its string is distinct from those in use by that API process | 3.1, DMS connection pools row, as corrected in `be4914d6d` |
+| Connection capacity: one pool per distinct connection string per DMS process; a derivative adds a pool when its string is distinct from those in use by that API process | 3.1, DMS connection pools row, which states that a snapshot or read replica adds a pool when its connection string is distinct from the strings already in use by that API process |
 | Raise `max_connections` or lower `Max Pool Size` | 3.1, `max_connections` and DMS connection pools rows (Considerations for API Hosts) |
 | `ddl provision` runs in one transaction; error `53200` with the default lock budget; Compose raises it for this reason | 3.1, `max_locks_per_transaction` row; `docs/RELATIONAL-BACKEND.md:804` and the Compose comment at `postgresql.compose.yml:10-12`, at `194ab081c` |
 
