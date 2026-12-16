@@ -630,7 +630,7 @@ is skipped in restore mode: the restored artifact already carries the schema and
 ```
 
 `-PackageDirectory` reads every `.nupkg` in the directory and requires exactly one: the template package.
-A directory prepared for an earlier DMS release can still hold the companion package that releases used to keep next to the template.
+A directory used with an older local signing setup can still hold the companion package that setup produced next to the template; Ed-Fi never published companion packages.
 Restore counts it as a second package and stops with `Expected exactly one template .nupkg in '<directory>', found 2`.
 Keep the template `.nupkg` in a directory of its own, or delete the other `.nupkg` files from it.
 
