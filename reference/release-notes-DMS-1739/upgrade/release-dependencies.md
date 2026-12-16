@@ -145,3 +145,111 @@ The 8.1.1 release notes link the procedure only when all of these exist:
    the release inventory records that it is excluded.
 6. **No superseded evidence.** If the runbook or utility changes after qualification, the freeze,
    build and qualification repeat. Evidence from superseded bytes is not reused.
+
+## Changes between `194ab081c` and the merged source (step 5.2)
+
+The sections above remain the record as of `194ab081c`. This section covers the source after the
+merge of `origin/main` at `ff4f4e68e`, read on 2026-12-15. It is a candidate finding: the release
+candidate is not tagged yet, so this check is repeated on the candidate commit.
+
+### Method and result
+
+- The 2.1 method over the merged source, `git log 194ab081c..HEAD` on the DDL emitter
+  (`src/dms/backend/EdFi.DataManagementService.Backend.Ddl`), its expected fixtures
+  (`src/dms/backend/Fixtures`) and `src/shared`, finds one commit: `c568ba85a`, DMS-1726.
+- DMS-1726's mapping change lives in `Backend.RelationalModel`, which the 2.1 method does not name.
+  The same log over that project also finds only `c568ba85a`, and none between `583a09b9c` and
+  `194ab081c`.
+- The other merged commit, `ff4f4e68e`, changes none of these paths.
+- Under `src/config`, the merge changed only the `dotnet-stryker` version in
+  `.config/dotnet-tools.json`, so the upgrade utility's source is unchanged from `194ab081c`.
+
+| Item | Commit | Status at 2026-12-15 | Change | Owner |
+| --- | --- | --- | --- | --- |
+| [DMS-1726](https://edfi.atlassian.net/browse/DMS-1726) extension tables | `c568ba85a` (PR #1532) | Done | Two extension mappings change. Requiredness comes from the extension row's own `required` lists, so a required scalar or descriptor member becomes `NOT NULL`. Extension sites inside an inlined object that share a base table get a table each. Neither change alters `RelationalMappingVersion` (`v3`) or the effective schema hash for the same inputs, and create-only provisioning leaves existing tables unchanged ([extension tables for inlined objects](../../../docs/RELATIONAL-BACKEND.md#extension-tables-for-inlined-objects-and-required-extension-members-811)) | **Final-release reconciliation item:** not in DMS-1766's known items |
+
+### Effect on the shipped schema sets
+
+**What the expected fixtures show.** Between `194ab081c` and `HEAD`, the Sample authoritative
+fixture changes in exactly two lines on each engine, both `OnBusRoute` going from `NULL` to `NOT NULL`:
+
+| Table | PostgreSQL (`sample/expected/pgsql.sql`) | SQL Server (`sample/expected/mssql.sql`) |
+| --- | --- | --- |
+| `sample.ContactExtensionAddress` | line 2135, `"OnBusRoute" boolean NOT NULL` | line 2077, `[OnBusRoute] bit NOT NULL` |
+| `sample.StudentEducationOrganizationAssociationExtensionAddress` | line 7439, `"OnBusRoute" boolean NOT NULL` | line 7709, `[OnBusRoute] bit NOT NULL` |
+
+- The diff adds or removes no `CREATE TABLE`.
+- Neither version of either file contains a `_Present` column.
+- The `ds-5.2` and `ds-5.2-tpdm` fixtures are unchanged.
+
+**Limits of the fixture evidence.**
+- The fixture inputs are not the shipped package bytes:
+  - Sample input SHA-256 `3e7bf2ca…`, against the pinned DS 5.2 Sample `ApiSchema.json`
+    `0d88aba8…`;
+  - TPDM input `bc0c0092…`, against the pinned TPDM `38b62d1b…`.
+- No fixture covers Homograph, Data Standard 6.1, or either shipped set as a whole.
+
+**What the shipped packages declare.** This is a reading of `jsonSchemaForInsert` in the ApiSchema
+`1.0.335` packages, whose `ApiSchema.json` digests equal those pinned in
+[`references.json`](../../../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/references.json).
+It predicts which columns change. It does not replace `ddl emit` on the shipped bytes with the 8.1.0
+and candidate tools (step 5.4) or the catalog comparison (step 2.5 item 8).
+
+| Package | `_ext` sites | Collection-site `_ext.sample` objects whose `required` list names `onBusRoute` |
+| --- | --- | --- |
+| DS 5.2 Sample | 10 root, 3 in collections, 0 in inlined objects | `contacts` and `studentEducationOrganizationAssociations` `addresses[*]`, the same lists as the fixture input |
+| DS 6.1 Sample | 12 root, 3 in collections, 0 in inlined objects | `contacts` and **`studentDirectories`** `addresses[*]` |
+| DS 5.2 TPDM | 3 root | None. Its only `required` lists are inside references, whose columns DMS-1726 does not change |
+| DS 5.2 and DS 6.1 Homograph | None | None |
+
+- **Data Standard 6.1 differs.** In Data Standard 6.1, Sample extends the addresses of
+  `studentDirectories`, not of `studentEducationOrganizationAssociations`. So for
+  `ds-6.1-sample-homograph`, the second `OnBusRoute` column is expected on the Student Directory
+  address extension table. Spec step 2.5 item 8 names the Student Education Organization
+  Association table for both sets, which fits Data Standard 5.2 only. The exact Data Standard 6.1
+  table name is owed by `ddl emit`.
+- **No shipped package has an `_ext` site inside an inlined object,** so the table split does not
+  apply to any shipped set.
+
+### Nullability changes and incompatible custom-extension layouts
+
+| Difference | Shipped sets | Custom extensions | Effect on an upgraded 8.1.0 database |
+| --- | --- | --- | --- |
+| **Nullability only:** a column is `NULL` in the 8.1.0 DDL and `NOT NULL` in 8.1.1, otherwise unchanged | Expected: the two `OnBusRoute` columns of each shipped set, on both engines | Possible wherever a required scalar or descriptor member sits under an optional ancestor | The 8.1.1 runtime reads and writes the column correctly, but the database does not enforce the constraint until it is reprovisioned. Existing NULLs need counting before data is carried forward. On its own, this does not make a deployment ineligible |
+| **Removed presence flag:** a `<Member>_Present` column in the 8.1.0 DDL is gone in 8.1.1 | None expected: neither Sample fixture has one, and DMS-1726 states that the bundled Sample extension has only nullability differences | Possible where a required member shares storage with another member through an equality constraint | GET responses omit the required value of every extension row 8.1.1 inserts, without an error. DMS-1726: do not run 8.1.1 against such a database; provision a fresh database from the 8.1.1 DDL and carry the data forward |
+| **Table split:** extension sites of one project inside inlined objects that share a base table | None: no shipped package has an inlined-object site | Possible, as in the Student Transcript example | The DMS-1726 changelog entry (`docs/changelog/8.1.1.md`, bug fixes) says that in 8.1.0 both Student Transcript sites derived the same table name, so provisioning failed. A working 8.1.0 database is therefore not expected to have this layout where the 8.1.0 names collided. `ddl emit` confirms it for each deployment |
+
+**Custom extensions are outside the in-place package.** The utility accepts only the schema sets in
+its release inventory (`ds-5.2-tpdm-sample-homograph` and `ds-6.1-sample-homograph`). A primary
+with a custom extension, or with any other set, fails its schema-identity check (`DmsSchemaIdentity.cs`
+lines 77, 211 and 236 at `194ab081c`, unchanged since). The extension-table cases above therefore
+reach an operator through step 2.7's alternate path, not through the package.
+
+### What DMS-1766 must reconcile against the final package
+
+1. **The `OnBusRoute` columns on upgraded databases.** The utility contains no extension-column DDL.
+   Its only `ALTER TABLE` statements convert the SQL Server `dms.DocumentCache`. After `apply`, the
+   two `OnBusRoute` columns of each shipped set therefore stay nullable on both engines, and differ
+   from a fresh final target. DMS-1766 decides and records one of two outcomes:
+   - the package applies the constraint after checking for NULLs, which is a utility change;
+   - the runbook states that these columns remain nullable after an in-place upgrade, how to count
+     NULLs, and that enforcing the constraint requires reprovisioning, as the DMS-1726 guidance says.
+
+   Either way, step 2.5 item 8 confirms the outcome on the catalog of both engines.
+2. **The catalog checks do not see it.** The runbook's catalog checks (step 2.3) compare indexes,
+   triggers and functions, not columns, so a nullability difference passes them. Step 2.5 item 8 is
+   where it is compared.
+3. **The target digests in `references.json`.** The `ddlSha256` and `provisionedManifestSha256`
+   targets for both sets and both engines describe the interim `alpha.0.52` target. DMS-1723, DMS-1017
+   and now DMS-1726 change the target DDL of both shipped sets, so these values must be regenerated
+   from the final target builds. Nothing in the repository reads them (`git grep`), so they record
+   provenance, not a check.
+4. **The exact columns for the shipped bytes.** `ddl emit` with the 8.1.0 and final SchemaTools, for
+   both shipped sets on both engines, must:
+   - confirm the two nullability changes per set and their table names, including the Data Standard
+     6.1 Student Directory table;
+   - show that no presence flag is removed and no table is split.
+5. **Custom-extension deployments.** These are outside the in-place package, and their path is step
+   2.7. DMS-1766 confirms that path (decision D11).
+
+Ownership of DMS-1766 and the final package's behavior remain **Pending**.
