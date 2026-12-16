@@ -93,16 +93,15 @@ ships without figures, and step 3.5 follows as P5.
 1. **Named approvers and dates.** Every row marked **Pending** above.
 2. **Branch commits cited in evidence: fixed at the pre-PR provenance checkpoint, awaiting review.**
    Both repositories merge by squash, so commits on this branch are not on `main` after the merge. Six
-   lines cited branch commits. Each now cites something that survives the merge: a repository path, the
-   base commit `194ab081c` (an ancestor of `main`), or a full digest checked against the artifact. None
-   relies on a branch name.
+   lines cited branch commits. Each now cites something that survives the merge: a repository path, or a
+   full digest checked against the artifact. None relies on a branch name.
 
    | Line | Now cites |
    | --- | --- |
    | `performance/postgresql-tuning-changelog-trace.md:25` | The DMS-1332 row of `postgresql-tuning-coverage.md`, quoting the corrected wording |
    | `performance/postgresql-tuning-changelog-trace.md:46` | The DMS connection pools row of the same file, quoting the corrected wording |
    | `upgrade/qualification-order.md:77` | The draft runbook's git blob ID and its full SHA-256 |
-   | `upgrade/catalog-checks/README.md:109` | `src/dms` at `194ab081c` and the full SHA-256 of `api-schema-tools.dll` |
+   | `upgrade/catalog-checks/README.md:109` | The full SHA-256 of `api-schema-tools.dll`, which identifies the tested binary. It was built from the DMS-1739 worktree, whose source matched `194ab081c` |
    | `client-compatibility/results/candidate-dms-pre-8.1.1-alpha.0.63-additions-pgsql.md:15` | The repository path of `replay_additions.py` and its full SHA-256 |
    | `client-compatibility/results/candidate-dms-pre-8.1.1-alpha.0.63-mssql.md:28` | The same |
 

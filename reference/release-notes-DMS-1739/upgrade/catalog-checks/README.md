@@ -106,7 +106,7 @@ work directory (`<work>`) and the repository (`<repo>`).
 
 | Input | Value |
 | --- | --- |
-| SchemaTools | Built in Release from `src/dms` at `194ab081c`. The DMS-1739 changes touch no file under `src/`, so the build matches that commit. `api-schema-tools.dll` SHA-256 `68ccd52f6cf12bee6761c67512a03dbf5cd0dcf954faedfe1e96f5167c9fa3eb` |
+| SchemaTools | Built in Release from the DMS-1739 worktree. The worktree's source matched `194ab081c`, because the DMS-1739 changes touch no file under `src/`. The DLL's embedded product version names the branch commit it was built at, not `194ab081c`. The tested binary is identified by its digest: `api-schema-tools.dll` SHA-256 `68ccd52f6cf12bee6761c67512a03dbf5cd0dcf954faedfe1e96f5167c9fa3eb` |
 | Schema set | `ds-5.2-tpdm-sample-homograph`: ApiSchema packages `1.0.335`, with the `ApiSchema.json` digests pinned in [`references.json`](../../../../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/references.json). Effective schema hash `fd0c20a4…51f1` on every database |
 | PostgreSQL | 18.6, image `postgres@sha256:9ba53c7d…085b` |
 | SQL Server | 2025 RTM-CU11 17.0.5065.9, image `mssql/server@sha256:05644dad…d9d9`, data on tmpfs |
