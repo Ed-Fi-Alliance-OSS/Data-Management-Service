@@ -181,6 +181,96 @@ public class Given_clock_scope_at_an_implicit_timer
     }
 
     [Test]
+    public async Task It_excludes_a_null_clock_in_both_expression_and_block_bodied_methods()
+    {
+        const string Source = """
+            #nullable enable
+            class Worker
+            {
+                static Task Run(TimeProvider? clock) =>
+                    clock is null ? Task.Delay(1) : Task.CompletedTask;
+                static Task Block(TimeProvider? clock)
+                {
+                    return clock is null ? Task.Delay(2) : Task.CompletedTask;
+                }
+                static Task Inverted(TimeProvider? clock) =>
+                    clock is not null ? Task.Delay(3) : Task.Delay(4);
+                static Task InvertedBlock(TimeProvider? clock)
+                {
+                    return clock is not null ? Task.Delay(5) : Task.Delay(6);
+                }
+                static Task WithOtherClock(TimeProvider? clock, TimeProvider other) =>
+                    clock is null ? Task.Delay(7) : Task.CompletedTask;
+            }
+            """;
+
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1001", "Task.Delay(1)"),
+            ("EDFI1001", "Task.Delay(2)"),
+            ("EDFI1002", "Task.Delay(3)"),
+            ("EDFI1001", "Task.Delay(4)"),
+            ("EDFI1002", "Task.Delay(5)"),
+            ("EDFI1001", "Task.Delay(6)"),
+            ("EDFI1002", "Task.Delay(7)")
+        );
+    }
+
+    [Test]
+    public async Task It_rejects_a_null_guard_when_the_expression_body_can_change_the_clock()
+    {
+        const string Source = """
+            #nullable enable
+            class Worker
+            {
+                static Task Run(TimeProvider? clock) =>
+                    clock is null ? Task.Delay(Change(ref clock)) : Task.CompletedTask;
+                static int Change(ref TimeProvider? clock)
+                {
+                    clock = new FakeTimeProvider();
+                    return 1;
+                }
+                static Task Callback(TimeProvider? clock) =>
+                    clock is null ? Task.Delay(2) : Task.Run(() => clock = new FakeTimeProvider());
+            }
+            """;
+
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1002", "Task.Delay(Change(ref clock))"),
+            ("EDFI1002", "Task.Delay(2)")
+        );
+    }
+
+    [Test]
+    public async Task It_reports_a_guarded_explicit_system_fallback_only_in_a_block_body()
+    {
+        const string Source = """
+            #nullable enable
+            class Worker
+            {
+                static Task Run(TimeProvider? clock) => clock is null
+                    ? Task.Delay(TimeSpan.FromSeconds(1), clock ?? TimeProvider.System)
+                    : Task.CompletedTask;
+                static Task Infinite(TimeProvider? clock) => clock is null
+                    ? Task.Delay(TimeSpan.FromTicks(-TimeSpan.TicksPerMillisecond), clock ?? TimeProvider.System)
+                    : Task.CompletedTask;
+                static Task Block(TimeProvider? clock)
+                {
+                    return clock is null
+                        ? Task.Delay(TimeSpan.FromSeconds(2), clock ?? TimeProvider.System)
+                        : Task.CompletedTask;
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(
+            Source,
+            ("EDFI1001", "Task.Delay(TimeSpan.FromSeconds(2), clock ?? TimeProvider.System)")
+        );
+    }
+
+    [Test]
     public async Task It_allows_static_functions_to_use_their_own_parameters_but_blocks_outer_captures()
     {
         const string Source = """

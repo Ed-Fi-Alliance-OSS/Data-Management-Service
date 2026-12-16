@@ -16,7 +16,8 @@ internal static class ParameterNullGuard
     public static bool ProvesNull(
         IParameterSymbol parameter,
         IOperation use,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool allowExpressionBody = false
     )
     {
         if (parameter.RefKind != RefKind.None || use.SemanticModel is not { } model)
@@ -58,7 +59,14 @@ internal static class ParameterNullGuard
             var function = parameter
                 .ContainingSymbol.DeclaringSyntaxReferences.FirstOrDefault()
                 ?.GetSyntax(cancellationToken);
-            return function?.ChildNodes().OfType<BlockSyntax>().FirstOrDefault() is { } body
+            SyntaxNode? body = function?.ChildNodes().OfType<BlockSyntax>().FirstOrDefault();
+            // Only clock availability uses expression bodies. Keep explicit provider resolution block-only.
+            if (body is null && allowExpressionBody && function is MethodDeclarationSyntax method)
+            {
+                body = method.ExpressionBody?.Expression;
+            }
+
+            return body is not null
                 && body.SyntaxTree == model.SyntaxTree
                 && model.AnalyzeDataFlow(body) is { Succeeded: true } flow
                 && !flow.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
