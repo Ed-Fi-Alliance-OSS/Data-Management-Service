@@ -3,13 +3,13 @@
 This record traces each statement in two runbook subsections of `docs/UPGRADE-8.1.1.md`, both under
 "Pilot eligibility": "Deployments this package does not cover" (line 181) and "Extension-table
 check" (line 251). It also traces the Production outage step 4 requirement that links to them
-(line 558). The section is a **draft**:
+(line 493). The section is a **draft**:
 - final package coverage is **Pending qualification** (step 2.5);
 - which alternate paths the runbook may name is **Pending** decision D11 (DMS-1766 owner, DMS-1739
   assignee);
 - the carry-forward paths named for uncovered deployments are not verified;
-- the catalog queries have not been run on either engine. They must be tested on both before the
-  runbook is frozen.
+- the extension-table check's expected differences are confirmed against the final package in the
+  joint rehearsal (step 2.5); the bounded test below is not final qualification.
 
 The sources were read on 2026-12-15 on the merged source. Under `src/config`, that source differs
 from `194ab081c` only in the `dotnet-stryker` version, so every utility line cited is unchanged from
@@ -21,12 +21,12 @@ from `194ab081c` only in the `dotnet-stryker` version, so every utility line cit
 | --- | --- | --- |
 | 1. Eligibility failure | An explicit `[Blocked]` schema-identity or engine message, reported after the selection has been checked | Spec step 2.7 and its clarifications (2026-12-15) |
 | 2. Recoverable preflight error | Connection, permission and other errors that the runbook already tells the operator to resolve while offline | Spec step 2.7 clarification; runbook Production outage step 4 |
-| 3. Extension-table layout | Found by the extension-table check. `ddl emit` shows what to check, and the catalog confirms it by exact name. A removed column (presence flag or other) or an incompatible layout is ineligible; nullability only is not | Spec 2.5 item 8 and step 2.7 (step 5.2 review and the 2.7 review); DMS-1726 guidance |
+| 3. Extension-table layout | Found by the extension-table check: `ddl emit` shows the expected differences, and the primary's catalog confirms them. The known `OnBusRoute` nullability differences are recorded; any other difference, or compatibility that cannot be established, stops the upgrade | Spec 2.5 item 8 and step 2.7 (step 5.2 review and the 2.7 review); DMS-1726 guidance |
 
 ## Kind 1: eligibility messages and the selection check
 
 The messages are quoted verbatim from `src/config/clis/EdFi.DmsConfigurationService.Upgrade811/`.
-Output takes the form `<label> [Blocked] <message>`, as in the runbook's own example (line 471).
+Output takes the form `<label> [Blocked] <message>`, as in the runbook's own example (line 406).
 
 | Statement | Source |
 | --- | --- |
@@ -45,7 +45,7 @@ Output takes the form `<label> [Blocked] <message>`, as in the runbook's own exa
 | Statement | Source |
 | --- | --- |
 | `Unable to read the required DMS schema information.` is recoverable | `DmsSchemaIdentity.cs:62`. It is returned for a `DbException` that comes with guidance, which is a connection or permission problem |
-| A datastore-name collision, a conflicting claim, an incompatible cache row, and a partial or conflicting index set are resolved offline, then `dry-run` is repeated | Runbook Production outage step 4 (lines 566–577) |
+| A datastore-name collision, a conflicting claim, an incompatible cache row, and a partial or conflicting index set are resolved offline, then `dry-run` is repeated | Runbook Production outage step 4 (lines 501–512) |
 | Permission errors; an `apply` that stops part way | Runbook "CMS upgrade permissions"; "Interrupted apply or unknown commit outcome" |
 
 ## Kind 3: the extension-table check
@@ -53,24 +53,25 @@ Output takes the form `<label> [Blocked] <message>`, as in the runbook's own exa
 | Statement | Source |
 | --- | --- |
 | `dry-run` can report `[Pending]` or `[Target]` for a primary whose extension tables 8.1.1 cannot use | The utility's per-primary checks are the schema identity, cache, indexes and school years (`DmsSchemaIdentity.cs:66–157`). It has no extension-column DDL (step 5.2). Neither DMS-1726 change alters the hash for the same inputs (`RELATIONAL-BACKEND.md`, the DMS-1726 section from line 538) |
-| The check runs on every selected primary in Production outage step 4, and in the rehearsal, and must be complete and pass before `apply` | 2.7 review (2026-12-15). The rehearsal follows the production steps (runbook, Production outage, opening paragraph) |
-| `ddl emit` with the provisioning build and the 8.1.1 build, for the engine and exact schema set | `RELATIONAL-BACKEND.md:571`. Syntax from the SchemaTools README `ddl emit` section, the same in `v8.1.0` and now: one `-s` per file, core first (line 103 example). The example quotes every path |
-| Names must be taken exactly from the DDL, not matched by pattern, because shortening can replace the end of a name | `SqlDialectRules.cs`: `MaxIdentifierLength` is 63 for PostgreSQL (line 84) and 128 for SQL Server (line 123). `ApplyDialectIdentifierShorteningPass.cs:556`: presence columns are shortened like any other column. Example: in `Backend.Ddl.Tests.Unit/Fixtures/small/profile-root-only-merge/expected/pgsql.sql:1000`, a presence flag's check constraint is named `CK_ProfileRootOnlyMergeItem_PrimarySchoolTypeDescrip_61d9cbded7`, which loses its `_Present_NullOrTrue` ending |
-| A presence flag gates a computed alias and has a `CHECK (<flag> IS NULL OR <flag> = true)` constraint (`= 1` on SQL Server) | The same fixture, `pgsql.sql:1000` and `mssql.sql:860` and `:869`. `RelationalModelDdlEmitter.cs:2878` emits the `NullOrTrue` check |
-| Verify the connection and metadata visibility; a positive control must return 1 | 2.7 review. `dms.Document` is created by every DMS database (`ds-5.2/expected/pgsql.sql:248`, `mssql.sql:350`; also in the `v8.1.0` fixture). On PostgreSQL, the role must own the database or be a superuser. On SQL Server, the user must be `dbo` or hold `VIEW DEFINITION`. The utility already requires effective `dbo` for some SQL Server checks (runbook line 471) |
-| Read the catalog by exact schema, table and column names through `pg_catalog` and `sys` views; do not use `OBJECT_ID` to decide absence | SQL Server metadata visibility: `OBJECT_ID` returns `NULL` when the caller cannot see the object ([OBJECT_ID](https://learn.microsoft.com/en-us/sql/t-sql/functions/object-id-transact-sql?view=sql-server-ver17); 2.7 review). "No rows" means absent only after the visibility check passed |
-| A failed query, a wrong database, failed visibility, a failed positive control, or catalog columns matching neither output make the check incomplete, and `apply` does not run | 2.7 review: query errors or uncertain visibility make the check incomplete |
-| Nullability only is not ineligible on its own. Record it with its NULL count; enforcement requires reprovisioning | `RELATIONAL-BACKEND.md:575`, `:593`; changelog breaking-changes entry for DMS-1726 |
-| The bundled Sample extension has this kind in `OnBusRoute` | `RELATIONAL-BACKEND.md:593`; the step 5.2 record in [release dependencies](release-dependencies.md) |
+| The check runs on every selected primary in Production outage step 4 (line 493), and in the rehearsal, and must pass before `apply` | 2.7 reviews (2026-12-15). The rehearsal follows the production steps (runbook, Production outage, opening paragraph) |
+| Step 1: confirm the connection names the selected primary; on SQL Server use the effective `dbo` connection, because another user can be denied sight of a table | The runbook already requires effective `dbo` for `dry-run` and `apply` on a SQL Server primary pending native conversion, verified with `SELECT DB_NAME(), USER_NAME();` (line 399). `dbo` is not subject to permission checks, while a `DENY` can hide an object from a user that holds `VIEW DEFINITION` ([metadata visibility](https://learn.microsoft.com/en-us/sql/relational-databases/security/metadata-visibility-configuration?view=sql-server-ver16); 2.7 review) |
+| Step 2: `ddl emit` with the provisioning build and the 8.1.1 build, then compare the extension tables' `CREATE TABLE` statements | `RELATIONAL-BACKEND.md:571`. Syntax from the SchemaTools README `ddl emit` section, the same in `v8.1.0` and now; the example quotes every path |
+| Step 2: take names exactly as emitted; shortening can change the end of a long name | `SqlDialectRules.cs:84` (63 characters on PostgreSQL) and `:123` (128 on SQL Server). `ApplyDialectIdentifierShorteningPass.cs:556` shortens presence columns too |
+| Step 3: read columns with `\d` in `psql` or `sp_help` on SQL Server, and count NULLs in each column that becomes `NOT NULL` | Existing client tools; no new script (2.7 review) |
+| Step 4: the known nullability differences are the two Sample `OnBusRoute` columns, which differ by schema set | Step 5.2 record in [release dependencies](release-dependencies.md): DS 5.2 Sample fixture lines (pgsql 2135/7439, mssql 2077/7709); the pinned DS 6.1 Sample package lists `onBusRoute` under `contacts` and `studentDirectories` addresses |
+| Step 4: nullability only does not by itself make a deployment ineligible; record it with its NULL count; enforcement requires reprovisioning | `RELATIONAL-BACKEND.md:575`, `:593`; changelog breaking-changes entry for DMS-1726 |
 | Whether the final package applies these constraints is pending | Step 5.2 record, reconciliation item 1 (DMS-1766) |
-| A removed presence flag, or any other removed column, is ineligible; do not run 8.1.1 against the database | `RELATIONAL-BACKEND.md:578`, `:589`. DMS-1726 removes only presence flags, so any other removed column is a difference beyond nullability |
-| An added table or column, or a changed type or expression that the package does not apply, is ineligible | Spec 2.7 (step 5.2 review). The utility creates no extension tables or columns (step 5.2) |
+| Step 4: any other difference (removed presence flag or other column, new table or column, changed type or expression) means the deployment is not eligible; follow the documented path | `RELATIONAL-BACKEND.md:578`, `:589` (DMS-1726). Spec 2.7 (step 5.2 review). The utility creates no extension tables or columns (step 5.2) |
+| Step 4: stop when compatibility cannot be established: wrong connection, non-`dbo` on SQL Server, unreadable table or column, or an unclassified difference | 2.7 reviews (2026-12-15): treat uncertain visibility or an unexplained difference as an incomplete check |
 
-**The queries are untested.** They have not been run against a database on either engine, because
-no database was started for this step. They must be tested on both engines before the runbook is
-frozen (2.7 review). Step 2.5 item 8 then runs them on the upgraded databases and fresh final
-targets. The SQL Server queries use bracket quoting, which works with `sqlcmd`'s default
-`QUOTED_IDENTIFIER OFF`.
+**Evidence.** A bounded test on disposable PostgreSQL 18.6 and SQL Server 2025 CU11 databases
+(2026-12-15) supports the expected differences. On both engines, a `ds-5.2-tpdm-sample-homograph`
+database provisioned with the 8.1.0 SchemaTools differed from a target provisioned with DMS-1726's
+source in exactly the two Sample `OnBusRoute` nullability changes. The test also showed that a SQL
+Server user holding database `VIEW DEFINITION`, with a `DENY` on one table, no longer sees that table,
+which is why step 1 requires `dbo`. The PR carries a short summary. The harness and raw output are kept
+locally and are not part of this branch. Final qualification uses the published package and both
+supported schema sets (step 2.5).
 
 ## The alternative when the package does not cover a deployment
 

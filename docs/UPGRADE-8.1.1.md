@@ -252,135 +252,70 @@ confirmed for a deployment, it stays on 8.1.0.
 
 Run this check on every selected primary during
 [Production outage](#production-outage) step 4, and in the rehearsal, before
-`apply`. It is read-only.
+`apply`. It is read-only. It decides whether 8.1.1 can use the primary's
+extension tables, which the utility does not inspect
+([DMS-1726 guidance](RELATIONAL-BACKEND.md#extension-tables-for-inlined-objects-and-required-extension-members-811)).
 
-**Pending qualification:** these queries have not yet been run against an
-8.1.0 database on either engine.
+**Pending qualification:** the expected differences below are confirmed against
+the final package for both schema sets.
 
-1. **Emit both layouts.** Run `ddl emit` for the primary's engine with its
-   exact core and extension `ApiSchema.json` files, core first and one `-s` per
-   file. Run it once with the SchemaTools build that provisioned the database
-   and once with the 8.1.1 build, into separate directories:
+1. **Confirm the connection.** Connect to the selected primary and check that
+   `SELECT current_database();` (PostgreSQL) or `SELECT DB_NAME(), USER_NAME();`
+   (SQL Server) names it. On SQL Server, use the effective `dbo` connection that
+   `dry-run` and `apply` already require
+   ([Ed-Fi school years (2038–2050)](#ed-fi-school-years-20382050)). Another
+   user can be denied sight of a table, which then looks absent.
+2. **Find the expected differences.** Run `ddl emit` for the primary's engine and
+   exact core and extension `ApiSchema.json` files, once with the SchemaTools
+   build that provisioned the database and once with the 8.1.1 build. Then
+   compare the `CREATE TABLE` statements of the extension tables:
 
    ```sh
-   # With the SchemaTools build that provisioned the database (8.1.0):
-   api-schema-tools ddl emit -s "<core>/ApiSchema.json" -s "<extension>/ApiSchema.json" \
-     -o "./ddl-before" -d pgsql
-
-   # With the 8.1.1 SchemaTools build:
    api-schema-tools ddl emit -s "<core>/ApiSchema.json" -s "<extension>/ApiSchema.json" \
      -o "./ddl-8.1.1" -d pgsql
    ```
 
-   Use `-d mssql` for SQL Server.
-
-2. **Compare the extension tables in the two outputs.** Take every schema,
-   table and column name exactly as written in the DDL. Do not search for name
-   patterns: dialect identifier shortening (63 characters on PostgreSQL, 128 on
-   SQL Server) can replace the end of a name, including a `_Present` suffix.
-   Record:
-   - tables in one output and not the other;
-   - for each table in both, columns in one output and not the other;
-   - columns whose type, nullability or generated expression differs.
-
-   A presence flag in the older output is a column that gates a computed alias
-   (`CASE WHEN <flag> IS NULL THEN NULL ELSE … END`) and has a check constraint
-   `CHECK (<flag> IS NULL OR <flag> = true)` (`= 1` on SQL Server). The
-   constraint's name can be shortened too, so identify it by its expression.
-
-3. **Verify the connection and metadata visibility.** Run these on the primary
-   with the account used for the check:
+   Use `-d mssql` for SQL Server. Take table and column names exactly as the
+   output writes them; identifier shortening can change the end of a long name.
+3. **Confirm them on the primary.** For each extension table that differs, read
+   its columns with `\d "<schema>"."<table>"` in `psql`, or with
+   `EXEC sp_help N'[<schema>].[<table>]';` on SQL Server. For each column that
+   becomes `NOT NULL`, count its NULLs:
 
    ```sql
-   -- PostgreSQL: must name the selected database, and can_see_all must be true.
-   SELECT current_database() AS database_name, current_user AS role_name,
-          (pg_catalog.pg_get_userbyid(d.datdba) = current_user
-           OR (SELECT r.rolsuper FROM pg_catalog.pg_roles AS r
-               WHERE r.rolname = current_user)) AS can_see_all
-   FROM pg_catalog.pg_database AS d
-   WHERE d.datname = current_database();
-
-   -- PostgreSQL positive control: must return 1.
-   SELECT count(*) FROM pg_catalog.pg_class AS c
-   JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-   WHERE n.nspname = 'dms' AND c.relname = 'Document';
-
-   -- SQL Server: must name the selected server and database. database_user
-   -- must be dbo, or can_view_definition must be 1.
-   SELECT @@SERVERNAME AS server_name, DB_NAME() AS database_name,
-          USER_NAME() AS database_user,
-          HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'VIEW DEFINITION')
-            AS can_view_definition;
-
-   -- SQL Server positive control: must return 1.
-   SELECT COUNT(*) FROM sys.tables AS t
-   JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-   WHERE s.name = N'dms' AND t.name = N'Document';
+   SELECT count(*) FROM "<schema>"."<table>" WHERE "<column>" IS NULL;  -- PostgreSQL
+   SELECT COUNT_BIG(*) FROM [<schema>].[<table>] WHERE [<column>] IS NULL;  -- SQL Server
    ```
 
-4. **Read each extension table from the catalog by its exact names.** For
-   every extension table named in either output:
+4. **Decide.**
+   - **Known nullability differences: continue, and record them.** In the
+     bundled Sample extension, `OnBusRoute` becomes `NOT NULL` in two address
+     extension tables:
+     - `ds-5.2-tpdm-sample-homograph`: `sample.ContactExtensionAddress` and
+       `sample.StudentEducationOrganizationAssociationExtensionAddress`;
+     - `ds-6.1-sample-homograph`: the Contact and Student Directory address
+       extension tables, under the names the 8.1.1 output gives.
 
-   ```sql
-   -- PostgreSQL: every column, in order. No rows means the table is absent.
-   SELECT a.attname AS column_name, a.attnotnull AS not_null,
-          pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
-          a.attgenerated AS generated
-   FROM pg_catalog.pg_attribute AS a
-   JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
-   JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-   WHERE n.nspname = '<schema>' AND c.relname = '<table>'
-     AND a.attnum > 0 AND NOT a.attisdropped
-   ORDER BY a.attnum;
+     Record each column with its NULL count. 8.1.1 reads and writes these
+     columns, but the database does not enforce `NOT NULL` until it is
+     reprovisioned. **Pending qualification:** whether the final package applies
+     the constraints.
+   - **Any other difference: stop.** This covers a removed presence flag or any
+     other removed column, a new table or column, and a changed type or
+     expression. The deployment is not eligible for the in-place path. Follow
+     [When the package does not cover a deployment](#deployments-this-package-does-not-cover)
+     and the DMS-1726 guidance.
+   - **Compatibility not established: stop.** Do not run `apply` if any of these
+     is true:
+     - the connection does not name the selected primary;
+     - on SQL Server, the connection is not `dbo`;
+     - a table or column from the `ddl emit` comparison cannot be read;
+     - a difference fits neither case above.
 
-   -- PostgreSQL: NULL count of a column whose nullability changes.
-   SELECT count(*) FROM "<schema>"."<table>" WHERE "<column>" IS NULL;
+     Resolve the cause and repeat the check.
 
-   -- SQL Server: every column, in order. No rows means the table is absent.
-   SELECT c.name AS column_name, c.is_nullable, c.is_computed,
-          TYPE_NAME(c.user_type_id) AS data_type
-   FROM sys.columns AS c
-   JOIN sys.tables AS t ON t.object_id = c.object_id
-   JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-   WHERE s.name = N'<schema>' AND t.name = N'<table>'
-   ORDER BY c.column_id;
-
-   -- SQL Server: NULL count of a column whose nullability changes.
-   SELECT COUNT_BIG(*) FROM [<schema>].[<table>] WHERE [<column>] IS NULL;
-   ```
-
-   "No rows" means a table is absent only after step 3 passed. Do not use
-   `OBJECT_ID` for this: it returns `NULL` both for a missing object and for one
-   that the account cannot see.
-
-**The check is incomplete, and `apply` does not run, if:**
-- any query fails;
-- step 3 names another database, the account fails the visibility test, or the
-  positive control does not return 1;
-- a table's catalog columns match neither output.
-
-Resolve the cause and run the check again.
-
-**Classify each difference that the catalog confirms:**
-
-- **Nullability only.** The column is `NULL` in the older output and `NOT NULL`
-  in the 8.1.1 output, and otherwise unchanged. On its own, this does not make
-  the deployment ineligible. Record the column and its NULL count. 8.1.1 reads
-  and writes the column, but the database does not enforce the constraint until
-  it is reprovisioned. The bundled Sample extension has this kind of difference
-  in its `OnBusRoute` columns. **Pending qualification:** whether the final
-  package applies these constraints or leaves the columns nullable.
-- **A removed presence flag, or any other removed column.** The primary has a
-  column from the older output that the 8.1.1 output lacks. The deployment is
-  not eligible for the in-place path. Do not run 8.1.1 against the database.
-- **An incompatible table layout.** The 8.1.1 output has an extension table or
-  column that the primary lacks, or a type or expression differs, and the
-  package does not apply the change. The deployment is not eligible for the
-  in-place path.
-
-The check passes when it is complete, it confirms neither of the last two kinds,
-and every nullability-only difference is recorded with its NULL count. Save the
-results with the preflight output.
+Save the `ddl emit` comparison, the catalog output and the NULL counts with the
+preflight output.
 
 ### Ed-Fi school years (2038–2050)
 
