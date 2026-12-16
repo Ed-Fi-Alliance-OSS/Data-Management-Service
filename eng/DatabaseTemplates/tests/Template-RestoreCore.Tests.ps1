@@ -997,22 +997,29 @@ Describe "PostgreSQL template ownership finalization" {
         { Get-PostgresqlTemplateOwnershipQuerySql -SchemaName @("dms", "edfi');--") } | Should -Throw "*Dumped schema name*unsupported characters*"
     }
 
-    It "restores the enqueue owner of each SECURITY DEFINER function, quoting the role" {
+    It "restores the enqueue owner of each SECURITY DEFINER function inside a temporary CREATE grant on dms, quoting the role" {
         $sql = ConvertTo-PostgresqlTemplateOwnershipFinalizationSql -OwnershipRow @(
             'function|edfi_dms_enqueue_owner|dms."TF_Document_EnqueueProjectionInsert"()',
             '',
             'function|edfi_dms_enqueue_owner|dms."odd|name"(a integer)'
         )
 
-        @($sql -split "`n" | Where-Object { $_ -like "ALTER *" }) | Should -Be @(
+        $sql | Should -Not -Match "`r" -Because "the finalization is joined with LF"
+        # The grant must precede every transfer and the revoke must follow the last one, so the
+        # enqueue owner ends the replay without CREATE on dms.
+        @($sql -split "`n") | Should -Be @(
+            '',
+            '-- Ownership the --no-owner dump does not carry (DMS template finalization).',
+            'GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";',
             'ALTER FUNCTION dms."TF_Document_EnqueueProjectionInsert"() OWNER TO "edfi_dms_enqueue_owner";',
-            'ALTER FUNCTION dms."odd|name"(a integer) OWNER TO "edfi_dms_enqueue_owner";'
+            'ALTER FUNCTION dms."odd|name"(a integer) OWNER TO "edfi_dms_enqueue_owner";',
+            'REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";'
         )
     }
 
     It "adds no statement when the dumping administrator owns everything" {
         $sql = ConvertTo-PostgresqlTemplateOwnershipFinalizationSql -OwnershipRow @()
-        $sql | Should -Not -BeLike "*ALTER*"
+        $sql | Should -BeExactly ("`n" + '-- Ownership the --no-owner dump does not carry (DMS template finalization).') -Because "no transfer needs no temporary grant or revoke"
     }
 
     It "refuses ownership it cannot reproduce without naming a source role (<Case>)" -ForEach @(

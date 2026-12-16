@@ -623,8 +623,10 @@ Describe "Invoke-DatabaseDump" {
                 $lines | Should -Be @(
                     '-- dump body',
                     '-- Ownership the --no-owner dump does not carry (DMS template finalization).',
+                    'GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";',
                     'ALTER FUNCTION dms."TF_Document_EnqueueProjectionInsert"() OWNER TO "edfi_dms_enqueue_owner";',
-                    'ALTER FUNCTION dms."TF_Document_EnqueueProjectionUpdate"() OWNER TO "edfi_dms_enqueue_owner";'
+                    'ALTER FUNCTION dms."TF_Document_EnqueueProjectionUpdate"() OWNER TO "edfi_dms_enqueue_owner";',
+                    'REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";'
                 )
             }
         }

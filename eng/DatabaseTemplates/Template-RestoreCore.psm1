@@ -2548,6 +2548,11 @@ function ConvertTo-PostgresqlTemplateOwnershipFinalizationSql {
     PostgreSQL carries the restoring owner's privileges over to the new owner. Any other
     ownership the source carries cannot be reproduced without naming a source role, so it fails
     the build instead of being silently reassigned.
+
+    PostgreSQL lets a non-superuser transfer a function only when the new owner holds CREATE on
+    the function's schema, so the transfers are wrapped in a GRANT CREATE ON SCHEMA dms to the
+    enqueue owner and the matching REVOKE right after them. Replay runs in a single transaction,
+    so the grant never outlives the transfers, and the restored role holds no CREATE on dms.
     #>
     param (
         [AllowEmptyCollection()]
@@ -2560,6 +2565,11 @@ function ConvertTo-PostgresqlTemplateOwnershipFinalizationSql {
             -SourceDescription "The template source" `
             -FailureSuffix "A portable dump cannot reproduce it without naming a source role. Nothing was dumped or packaged.")
     $statements = @($enqueueOwnedFunctions | ForEach-Object { "ALTER FUNCTION $_ OWNER TO `"edfi_dms_enqueue_owner`";" })
+    if ($statements.Count -gt 0) {
+        $statements = @('GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";') +
+            $statements +
+            @('REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";')
+    }
 
     return (@("", "-- Ownership the --no-owner dump does not carry (DMS template finalization).") + $statements) -join "`n"
 }
