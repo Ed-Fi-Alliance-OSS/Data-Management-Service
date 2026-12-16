@@ -2795,6 +2795,7 @@ function Assert-DmsProjectionReaderKeycloakTrxResults {
         Keycloak fixture is present, under the project's Keycloak namespace, with outcome Passed. A run that
         selects the wrong category, or loses a case, cannot pass on a count alone.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The DMS E2E guide names this guard for the complete set of Keycloak TRX results.')]
     param(
         [string]
         $TrxFile
@@ -2857,6 +2858,7 @@ function Assert-DmsProjectionReaderTrxResults {
         also fails if any result comes from the project's Keycloak namespace, whose fixture never belongs to an
         Instance run.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The Instance Management E2E guide names this guard for the live and harness TRX results.')]
     param(
         [string]
         $TrxFile,
