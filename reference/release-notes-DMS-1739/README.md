@@ -13,6 +13,7 @@ the work.
 | [upgrade/catalog-checks/](upgrade/catalog-checks/) | A test of the runbook's catalog checks on disposable databases |
 | [performance/postgresql-tuning-coverage.md](performance/postgresql-tuning-coverage.md) | PostgreSQL tuning that shipped by 8.1, the engines it affects, the settings that apply at `v8.1.0`, and what the 8.1 documents covered |
 | [performance/postgresql-tuning-changelog-trace.md](performance/postgresql-tuning-changelog-trace.md) | The source of each statement in the 8.1.1 changelog's PostgreSQL section (step 3.2) |
+| [performance/evidence-inventory.md](performance/evidence-inventory.md) | The performance evidence that exists, kept in separate groups (DMS-1575 spike, Northridge, Indiana, earlier runs), with each figure's workload and environment and the gaps (step 3.3) |
 
 Files under `client-compatibility/kit/` are copies of a Jira attachment and must not be edited. Results are
 added as separate files.
