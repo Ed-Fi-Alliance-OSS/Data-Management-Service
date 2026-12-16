@@ -77,7 +77,7 @@ Tools build" at commit `9c3f40d0616952295fa1e9c6f538bfcef1d4a9db`:
 - no pull request or commit mentions METAED-1699, and no branch name contains `1699` or `4.10`;
 - the repository was last pushed on 2026-12-09, before METAED-1699 was created.
 
-**No MetaEd 4.10 build exists, and no commit contains the fix.** The release and commit that
+**As of December 15, no MetaEd 4.10 build or commit containing METAED-1699 was identified in the sources reviewed.** The release and commit that
 contain it are **Pending**.
 
 ## Related tickets
@@ -95,7 +95,7 @@ mention it. DMS-1774 and METAED-1699 have no comments.
 | # | Decision | State | Who decides |
 | --- | --- | --- | --- |
 | D8 | Who owns DMS-1774, and so who produces the evidence in steps 5.3–5.5 | **Pending.** DMS-1774 is unassigned. The recommendation is the DMS-1739 assignee; until then, 5.3–5.5 are written to also check another owner's delivery | Product owner, DMS-1739 assignee |
-| D9 | What simulated evidence may support, and whether to ship while AC 4 is open | **Pending.** No MetaEd 4.10 build exists, so H2b and H3 in step 5.3 and the After inputs of step 5.4 can use only DMS-1774's simulation, labelled "simulated". That supports a reviewed draft, not "verified" (AC4.e). Shipping 8.1.1 while AC 4 is open is for the release lead and the product owner | Release lead, product owner |
+| D9 | What simulated evidence may support, and whether to ship while AC 4 is open | **Pending.** As of December 15, no MetaEd 4.10 build or commit containing METAED-1699 was identified in the sources reviewed. Until one is, H2b and H3 in step 5.3 and the After inputs of step 5.4 can use only DMS-1774's simulation, labelled "simulated". That supports a reviewed draft, not "verified" (AC4.e). Shipping 8.1.1 while AC 4 is open is for the release lead and the product owner | Release lead, product owner |
 | — | DMS-1766 owner | **Pending.** Unassigned | Product owner |
 | — | When MetaEd 4.10 is released relative to Ed-Fi API 8.1.1 | **Pending.** The MetaEd 4.10 version has no release date in Jira | MetaEd and release leads |
 
