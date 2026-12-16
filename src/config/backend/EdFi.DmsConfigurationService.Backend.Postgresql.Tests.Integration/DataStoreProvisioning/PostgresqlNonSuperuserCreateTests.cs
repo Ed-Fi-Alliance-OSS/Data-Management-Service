@@ -176,12 +176,17 @@ public class PostgresqlNonSuperuserCreateTests
     /// First use: no enqueue owner exists, so the login creates it, which gives the login PostgreSQL's admin-only
     /// membership, and the D-16 block uses that authority to grant the login <c>SET</c>-only membership. A second
     /// create finds the membership and changes nothing. The lane's existing role is renamed aside for the fixture
-    /// and restored afterwards.
+    /// and restored afterwards; teardown drops a role under the enqueue owner's name only once the original was
+    /// renamed aside or found absent, so a skipped or failed setup leaves the original untouched.
     /// </summary>
     [TestFixture]
     public class Given_a_non_superuser_administrator_creating_the_enqueue_owner_on_first_use
     {
+        /// <summary>The name the pre-existing enqueue owner was renamed to; set only once the rename succeeded.</summary>
         private string? _parked;
+
+        /// <summary>Whether no role held the enqueue owner's name when setup went on, so any role under it now is the fixture's.</summary>
+        private bool _ownerNameFreed;
         private string? _role;
         private Lane? _first;
         private Lane? _second;
@@ -206,13 +211,15 @@ public class PostgresqlNonSuperuserCreateTests
                 )
             )
             {
-                _parked =
+                string parked =
                     "dms1438_parked_owner_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
                 await ExecuteOnServerAsync(
-                    $"ALTER ROLE {_ownerRole} RENAME TO {PostgresqlIdentifiers.Quote(_parked)};"
+                    $"ALTER ROLE {_ownerRole} RENAME TO {PostgresqlIdentifiers.Quote(parked)};"
                 );
+                _parked = parked;
             }
 
+            _ownerNameFreed = true;
             _role = await CreateAdministratorAsync("firstuse");
 
             _first = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
@@ -236,29 +243,54 @@ public class PostgresqlNonSuperuserCreateTests
         [OneTimeTearDown]
         public async Task TearDown()
         {
-            // The targets hold functions the role owns, so they go first; dropping the role then removes
-            // every membership in it before the login is dropped.
-            if (_second is not null)
+            // The targets hold functions the fixture's role owns, so they go first; dropping that role then
+            // removes every membership in it before the original is renamed back and the login is dropped.
+            // Each later step runs even when an earlier one throws.
+            try
             {
-                await _second.DisposeAsync();
+                if (_second is not null)
+                {
+                    await _second.DisposeAsync();
+                }
             }
-
-            if (_first is not null)
+            finally
             {
-                await _first.DisposeAsync();
+                try
+                {
+                    if (_first is not null)
+                    {
+                        await _first.DisposeAsync();
+                    }
+                }
+                finally
+                {
+                    await RestoreEnqueueOwnerAsync();
+                }
             }
+        }
 
-            await ExecuteOnServerAsync($"DROP ROLE IF EXISTS {_ownerRole};");
-            if (_parked is not null)
+        private async Task RestoreEnqueueOwnerAsync()
+        {
+            try
             {
-                await ExecuteOnServerAsync(
-                    $"ALTER ROLE {PostgresqlIdentifiers.Quote(_parked)} RENAME TO {_ownerRole};"
-                );
+                if (_ownerNameFreed)
+                {
+                    await ExecuteOnServerAsync($"DROP ROLE IF EXISTS {_ownerRole};");
+                }
+
+                if (_parked is not null)
+                {
+                    await ExecuteOnServerAsync(
+                        $"ALTER ROLE {PostgresqlIdentifiers.Quote(_parked)} RENAME TO {_ownerRole};"
+                    );
+                }
             }
-
-            if (_role is not null)
+            finally
             {
-                await DropRoleAsync(_role);
+                if (_role is not null)
+                {
+                    await DropRoleAsync(_role);
+                }
             }
         }
 
