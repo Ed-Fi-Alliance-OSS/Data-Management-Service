@@ -255,6 +255,32 @@ public class Given_clock_scope_at_an_implicit_timer
     }
 
     [Test]
+    public async Task It_excludes_a_captured_clock_known_to_be_null()
+    {
+        const string Source = """
+            #nullable enable
+            class Worker
+            {
+                static Func<Task> Callback()
+                {
+                    TimeProvider? clock = null;
+                    return () => { _ = clock?.GetTimestamp(); return Task.Delay(1); };
+                }
+
+                static Task LocalFunction()
+                {
+                    TimeProvider? clock;
+                    Task Run() { _ = clock?.GetTimestamp(); return Task.Delay(2); }
+                    clock = default;
+                    return Run();
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(Source, ("EDFI1001", "Task.Delay(1)"), ("EDFI1001", "Task.Delay(2)"));
+    }
+
+    [Test]
     public async Task It_recognizes_a_captured_clock_only_where_the_callback_has_definitely_assigned_it()
     {
         const string Source = """

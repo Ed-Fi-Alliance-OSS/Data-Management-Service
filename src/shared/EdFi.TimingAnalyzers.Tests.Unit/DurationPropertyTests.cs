@@ -149,11 +149,13 @@ public class Given_Duration_properties
             int n = scenario.Finite;
             snippet.Append(
                 $$"""
-                        static void Pass(ref long value) { }
+                        static void Pass<T>(ref T value) { }
                         long ms = {{n}}L - {{n + 1}}, finite = {{n}}, changed = -1, escaped = -1;
                         changed = finite;
                         Pass(ref escaped);
-                        int integer = Timeout.Infinite;
+                        int integer = Timeout.Infinite, control = {{n}}, updated = -1, byRef = -1;
+                        updated = control;
+                        Pass(ref byRef);
                         double assigned;
                         assigned = -1d;
                 """
@@ -171,7 +173,14 @@ public class Given_Duration_properties
             snippet.Check(Factory("finite", 0), infinite: false);
             snippet.Check(Factory("changed", 0), infinite: false);
             snippet.Check(Factory("escaped", 0), infinite: false);
-            snippet.Check("TimeSpan.FromMilliseconds(integer)", infinite: true);
+            foreach (string cast in new[] { "", "(long)", "(double)" })
+            {
+                snippet.Check($"TimeSpan.FromMilliseconds({cast}integer)", infinite: true);
+                snippet.Check($"TimeSpan.FromMilliseconds({cast}control)", infinite: false);
+                snippet.Check($"TimeSpan.FromMilliseconds({cast}updated)", infinite: false);
+                snippet.Check($"TimeSpan.FromMilliseconds({cast}byRef)", infinite: false);
+            }
+            snippet.Check("TimeSpan.FromMilliseconds(unchecked((byte)integer))", infinite: false);
             snippet.Check("TimeSpan.FromMilliseconds(assigned)", infinite: true);
             return snippet.VerifyAsync();
         });

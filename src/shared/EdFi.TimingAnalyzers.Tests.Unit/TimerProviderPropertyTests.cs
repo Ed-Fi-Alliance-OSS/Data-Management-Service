@@ -110,22 +110,24 @@ public class Given_TimerProvider_properties
         """;
 
     [Test]
-    public Task It_uses_the_immediate_null_guard_for_a_delay([Values] bool explicitProvider)
+    public Task It_preserves_the_null_guard_across_unrelated_statements([Values] bool explicitProvider)
     {
         var guards =
             from negated in Gen.Bool
             from inElse in Gen.Bool
             from braces in Gen.Bool
             from statement in Gen.OneOf("return ", "", "_ = ")
+            from prior in Gen.Int[1, 3]
             select new
             {
                 Negated = negated,
                 InElse = inElse,
                 Braces = braces,
                 Statement = statement,
+                Prior = prior,
             };
 
-        return TimingAnalyzerTest.CheckPropertyAsync(guards, guard =>
+        return TimingAnalyzerTest.CheckPropertyAsync(guards, async guard =>
         {
             const string Done = "return Task.CompletedTask;";
             string branch = $"if (clock is {(guard.Negated ? "not " : "")}null) ";
@@ -135,14 +137,34 @@ public class Given_TimerProvider_properties
             }
             string tail = guard.InElse && guard.Statement == "return " ? "" : Done;
             bool provenNull = guard.Negated == guard.InElse;
-            return VerifyOptionalDelayAsync(
+            string? id =
+                provenNull ? "EDFI1001"
+                : explicitProvider ? null
+                : "EDFI1002";
+            await VerifyOptionalDelayAsync(
                 branch + (guard.Braces ? "{ " : "") + guard.Statement,
                 OptionalDelay(explicitProvider),
                 (guard.Braces ? "; } " : "; ") + tail,
-                provenNull ? "EDFI1001"
-                    : explicitProvider ? null
-                    : "EDFI1002"
+                id
             );
+
+            string before = branch + "{ " + string.Concat(Enumerable.Repeat("_ = clock; ", guard.Prior));
+            string after = "; } " + tail;
+            await VerifyOptionalDelayAsync(
+                before + guard.Statement,
+                OptionalDelay(explicitProvider),
+                after,
+                id
+            );
+            if (explicitProvider)
+            {
+                await VerifyOptionalDelayAsync(
+                    before + "var provider = clock ?? TimeProvider.System; " + guard.Statement,
+                    "Task.Delay(TimeSpan.FromSeconds(1), provider)",
+                    after,
+                    id
+                );
+            }
         });
     }
 

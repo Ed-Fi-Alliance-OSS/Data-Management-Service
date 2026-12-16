@@ -163,7 +163,8 @@ internal sealed class ClockScope(
             && IsClock(local.Type)
             // Lookup also finds locals declared after the function body.
             && local.DeclaringSyntaxReferences.Any(r => r.Span.Start < _timer.SpanStart)
-            && IsVisible(local);
+            && IsVisible(local)
+            && !TimerProviderAnalysis.IsKnownNull(local, timerOperation, cancellationToken);
     }
 
     private bool IsVisible(ISymbol symbol) =>

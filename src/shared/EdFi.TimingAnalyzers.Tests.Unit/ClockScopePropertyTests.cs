@@ -224,6 +224,34 @@ public class Given_ClockScope_properties
         });
     }
 
+    [Test]
+    public Task It_excludes_only_unchanged_null_captures([Values] Callback callback) =>
+        TimingAnalyzerTest.CheckPropertyAsync(_scenarios, scenario =>
+        {
+            var (type, name, delay) = scenario;
+            var snippet = new Snippet(delay);
+            snippet.Append("#nullable enable\nclass Worker {");
+            Check("Missing", "null", hasClock: false);
+            Check("Default", "default", hasClock: false);
+            Check("Present", "new FakeTimeProvider()", hasClock: true);
+            Check("Reassigned", $"null; {name} = new FakeTimeProvider()", hasClock: true);
+            Check("WithSpare", "null", hasClock: true, spare: "TimeProvider spare");
+            snippet.Append("}");
+            return snippet.VerifyAsync();
+
+            void Check(string method, string value, bool hasClock, string spare = "")
+            {
+                snippet.Append($"    static Task {method}({spare}) {{ {type}? {name} = {value};");
+                snippet.Delay(
+                    callback == Callback.Lambda
+                        ? "        Func<Task> Run = () => "
+                        : "        Task Run() => ",
+                    hasClock
+                );
+                snippet.Append("        return Run(); }");
+            }
+        });
+
     public enum Assignment
     {
         LambdaCapture,

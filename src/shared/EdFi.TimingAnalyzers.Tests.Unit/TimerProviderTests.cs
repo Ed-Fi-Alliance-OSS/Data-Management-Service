@@ -344,6 +344,35 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
+    public async Task It_keeps_an_unchanged_clock_null_throughout_the_guarded_block()
+    {
+        const string Source = """
+            class Scheduler
+            {
+                static async Task Run(TimeProvider? clock, TimeSpan delay)
+                {
+                    if (clock is null)
+                    {
+                        await Task.Delay(1);
+                        await Task.Delay(2);
+                        await Task.Delay(delay, clock ?? TimeProvider.System);
+                        var provider = clock ?? TimeProvider.System;
+                        await Task.Delay(delay, provider);
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(
+            Source,
+            ("Task.Delay", "Task.Delay(1)"),
+            ("Task.Delay", "Task.Delay(2)"),
+            ("Task.Delay", "Task.Delay(delay, clock ?? TimeProvider.System)"),
+            ("Task.Delay", "Task.Delay(delay, provider)")
+        );
+    }
+
+    [Test]
     public async Task It_retains_the_guarded_system_fallback_for_a_declared_source_and_its_reset()
     {
         const string Source = """
@@ -365,6 +394,7 @@ public class Given_an_explicit_timer_provider
                     if (clock is null)
                     {
                         Func<Task> wait = () => Task.Delay(TimeSpan.Zero, clock ?? TimeProvider.System);
+                        Task Later() => Task.Delay(TimeSpan.Zero, clock ?? TimeProvider.System);
                     }
                 }
 

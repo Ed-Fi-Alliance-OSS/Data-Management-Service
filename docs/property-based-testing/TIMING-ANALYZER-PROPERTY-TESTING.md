@@ -21,18 +21,19 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both reset overloads, initializers and captures, independent durations, straight-line assignments, deliberate misses, conflicting writes and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 20 | 450 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across guards and assignment orders |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 40 | 1,000 | Finite and infinite values across all four APIs, signed widening, millisecond locals, identity casts, grouped declarations, `for` initializers, writes and captured assignments |
-| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 15 | 375 | Parameter and member accessibility, null receivers, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
+| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 17 | 425 | Parameter and member accessibility, null receivers and captures, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The category includes **96 cases and 2,325 samples**. Two timer provider cases and one harness
-case are deterministic. The other 93 cases generate 25 samples each. One sample can exercise
+The category includes **98 cases and 2,375 samples**. Two timer provider cases and one harness
+case are deterministic. The other 95 cases generate 25 samples each. One sample can exercise
 multiple operations and projects.
 
 The millisecond property moves a constant into an unchanged local passed to `TimeSpan.FromMilliseconds`.
-The infinite exemption must survive named arguments and numeric widening. A finite value,
-a nonzero microsecond component, a reassignment or a `ref` escape must still produce a warning
-where the rule applies. The duration and cancellation properties also compare plain and cast
+The infinite exemption must survive named arguments and widening from `int` to `long` or `double`,
+including explicitly written casts. A finite value, a nonzero microsecond component, a reassignment
+or a `ref` escape must still produce a warning where the rule applies.
+The duration and cancellation properties also compare plain and cast
 expressions. Identity casts on a duration, source creation or reset receiver preserve the diagnostic
 at the corresponding operation. The signed-local property pairs `ms` with `(int)ms` for every
 integer overload. Widening an unchanged `short` or `sbyte` preserves the infinite exemption.
@@ -49,7 +50,9 @@ provider hides or overrides `CreateTimer`.
 The null-guard properties check both the timer provider and the available clocks. In the null
 arm, a declaration that uses `clock ?? TimeProvider.System` selects system time for the source
 and its resets. The properties vary the two durations independently and include a fake fallback.
-A clock property on a null parameter cannot supply a clock. Another usable parameter still can.
+Inserting harmless reads before a delay or storing the fallback in an unchanged local preserves
+the result. A null parameter cannot supply a clock through a property. A lambda or local function
+also cannot use a captured clock that remains `null` or `default`. A second usable clock still counts.
 
 The `for` initializer property checks that moving an unchanged infinite duration into the loop
 initializer preserves the exemption. Every sample pairs it with a finite control and writes in a
@@ -106,12 +109,12 @@ time dotnet test "$tests" -c Release --no-build --no-restore --filter 'Category=
 
 | Release run | Passed | VSTest | Wall time |
 | --- | ---: | ---: | ---: |
-| Before simplification at `12d87bcc5` | 227/227 | 77 s | 79 s |
-| After simplification | 177/177 | 39 s | 41 s |
-| Focused category after simplification | 96/96 | 48 s | 49 s |
+| Before simplification, including the null-guard, captured-clock and cast fixes | 231/231 | 48 s | 51 s |
+| After simplification with those fixes | 181/181 | 47 s | 52 s |
+| Focused category after simplification | 98/98 | 68 s | 70 s |
 
-The analyzer went from 1,316 to 983 C# lines, including headers and blank lines. The full
-suite passed after each change with 179, 176 and 177 tests respectively. The reduction in
+The analyzer went from 1,312 to 971 C# lines, including headers and blank lines. The full
+suite passed after each change with 183, 180 and 181 tests respectively. The reduction in
 cases comes from replacing loop simulations and callback permutations with paired scenarios.
 
 For discovery, add `--logger 'trx;LogFileName=focused.trx'` to the category run and
@@ -247,6 +250,18 @@ CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore --filter "$cas
 The unfiltered Release run grew from 216 cases at `dd9667883` to 227 with these changes.
 The two local runs took 46.188 s and 47.866 s wall time. All 130 focused cases passed
 in 46.796 s and appeared in the unfiltered TRX with no skips.
+
+## Null guards, captured clocks and millisecond casts
+
+With the updated tests and the analyzer from `12d87bcc5`, all 15 targeted cases failed.
+All 231 cases passed after the fixes, including the 132 cases in the focused property run.
+Each seed below reproduced the indicated failure and passed after the fix. Use the replay command above.
+
+| Seed | NUnit filter for `--filter` | Failure before the fix |
+| --- | --- | --- |
+| `bhn-QWUB1sH7` | `Name~It_preserves_the_null_guard_across_unrelated_statements&Name~True` | A read of the guarded parameter hid the EDFI1001 warning for the system fallback. |
+| `bs0uxlng3gI2` | `Name~It_excludes_only_unchanged_null_captures&Name~Lambda` | A null captured clock selected EDFI1002 instead of EDFI1001. |
+| `8xIHgIK1DGD5` | `Name~It_checks_millisecond_locals_in_time_span_factories&Name~Delay&Name~True` | Explicit widening of infinite milliseconds produced two extra EDFI1002 warnings. |
 
 ## Service builds
 

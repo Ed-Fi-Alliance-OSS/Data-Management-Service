@@ -111,8 +111,7 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
                         IsNullConstant(left)
                         || (
                             coalesce.Value is IParameterReferenceOperation parameter
-                            && coalesce.Parent is IArgumentOperation { Parent: { } call }
-                            && ParameterNullGuard.ProvesNull(parameter.Parameter, call, cancellationToken)
+                            && ParameterNullGuard.ProvesNull(parameter.Parameter, coalesce, cancellationToken)
                         )
                     )
                     {
@@ -126,4 +125,12 @@ internal sealed class TimerProviderAnalysis(INamedTypeSymbol? timeProvider)
             }
         }
     }
+
+    internal static bool IsKnownNull(
+        ILocalSymbol local,
+        IOperation use,
+        CancellationToken cancellationToken
+    ) =>
+        LocalValue.Unchanged(local, use, cancellationToken) is { } value
+        && IsNullConstant(UnwrapConversions(value));
 }

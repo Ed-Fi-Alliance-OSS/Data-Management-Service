@@ -197,6 +197,8 @@ public class Given_direct_waits_and_deadlines
                     value = -1d;
                     _ = Task.Delay(TimeSpan.FromMilliseconds(ms));
                     Thread.Sleep(TimeSpan.FromMilliseconds(integer));
+                    Thread.Sleep(TimeSpan.FromMilliseconds((long)integer));
+                    _ = Task.Delay(TimeSpan.FromMilliseconds((double)integer));
                     _ = new CancellationTokenSource(TimeSpan.FromMilliseconds(value));
                     _ = Task.Delay(TimeSpan.FromMilliseconds(microseconds: 0, milliseconds: ms));
                     _ = Task.Delay(TimeSpan.FromMilliseconds(ms, 1000));
