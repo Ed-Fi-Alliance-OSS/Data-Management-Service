@@ -105,7 +105,8 @@ public sealed class Given_CdcWorkerDockerCommand
                 cleanupStarted.SetResult();
                 // Model a descendant whose exit observation completes after the parent.
                 await cleanupFinished.Task.WaitAsync(token);
-            }
+            },
+            cleanupClock: new FakeTimeProvider()
         );
         await WithDockerAsync(mode, async (run, caller, directory) =>
         {
