@@ -30,12 +30,17 @@ case are deterministic. The other 93 cases generate 25 samples each. One sample 
 multiple operations and projects.
 
 The millisecond property moves a constant into an unchanged local passed to `TimeSpan.FromMilliseconds`.
-The infinite exemption must survive named arguments and implicit numeric widening. A finite value,
+The infinite exemption must survive named arguments and numeric widening. A finite value,
 a nonzero microsecond component, a reassignment or a `ref` escape must still produce a warning
 where the rule applies. The duration and cancellation properties also compare plain and cast
 expressions. Identity casts on a duration, source creation or reset receiver preserve the diagnostic
 at the corresponding operation. The signed-local property pairs `ms` with `(int)ms` for every
 integer overload. Widening an unchanged `short` or `sbyte` preserves the infinite exemption.
+
+A paired deterministic test in [TimerProviderTests](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderTests.cs)
+passes an infinite duration and a system clock as `out` arguments. Both initial values become
+unreliable. A subsequent delay using the duration with a known system clock should warn in
+unit scope. A delay using the unknown clock should stay silent.
 
 The provider construction property compares `using var` with a parenthesized `using` statement.
 Both forms must preserve the timer chosen by the constructed type, including when an unsealed
@@ -89,32 +94,31 @@ ID, default enablement, warning severity, source tree, span and message. Only
 
 ## Discovery and execution time
 
-The original measurements used .NET SDK 10.0.102. The final run at
-`15aa04c20d660fc64c5a3a3c5c6a3ac554537fa1` predates the additional loop and captured provider coverage.
-With the analyzer restored, rebuild once and time each run separately. The `real` column includes
-test runner startup. The VSTest column shows the duration printed by `dotnet test`.
+Run the unfiltered suite before and after changes, then time the focused category separately.
+The wall time includes runner startup and the build for unfiltered runs. These single runs used
+.NET SDK 10.0.102 and overlapped other verification work. Load varied, so the times cannot
+establish a speedup or predict the cost of an individual property.
 
 ```bash
-dotnet build "$tests" -c Release --no-restore
+time dotnet test "$tests" -c Release
 time dotnet test "$tests" -c Release --no-build --no-restore --filter 'Category=TimingAnalyzerProperty'
-time dotnet test "$tests" -c Release --no-build --no-restore
 ```
 
-| Release run | Revision | Passed | VSTest | Bash `real` |
-| --- | --- | ---: | ---: | ---: |
-| Unfiltered before the property harness | `911c6cb5d230bcca181ebd723a228d42e369f36f` | 65/65 | 2 s | 3.220 s |
-| Focused category | `15aa04c20` | 63/63 | 22 s | 23.403 s |
-| Unfiltered with all five suites | `15aa04c20` | 133/133 | 23 s | 24.621 s |
+| Release run | Passed | VSTest | Wall time |
+| --- | ---: | ---: | ---: |
+| Before simplification at `12d87bcc5` | 227/227 | 77 s | 79 s |
+| After simplification | 177/177 | 39 s | 41 s |
+| Focused category after simplification | 96/96 | 48 s | 49 s |
 
-The unfiltered run took 21.401 s longer than the recorded baseline. It added 63 category cases and
-five deterministic loop cases. Given that local cost, the sample count remains 25 per generated case.
-These are single measurements and may vary with the machine and load.
+The analyzer went from 1,316 to 983 C# lines, including headers and blank lines. The full
+suite passed after each change with 179, 176 and 177 tests respectively. The reduction in
+cases comes from replacing loop simulations and callback permutations with paired scenarios.
 
 For discovery, add `--logger 'trx;LogFileName=focused.trx'` to the category run and
-`--logger 'trx;LogFileName=unfiltered.trx'` to a separate unfiltered run. Comparing the two TRX
-reports by fixture and parameterized test name confirmed that all 63 focused cases ran and passed
-under ordinary discovery, with no skips. The [DMS workflow](../../.github/workflows/on-dms-pullrequest.yml)
-runs this project without a category filter.
+`--logger 'trx;LogFileName=unfiltered.trx'` to a separate unfiltered run. Comparing the two
+reports by fixture and parameterized test name confirmed that every focused case appeared
+once in the unfiltered suite. All five suites and the harness passed without skips.
+The [DMS workflow](../../.github/workflows/on-dms-pullrequest.yml) runs this project unfiltered.
 
 ## Mutation checks and replay
 
@@ -125,11 +129,26 @@ same seed. Always rebuild. CsCheck can shrink the example further on replay.
 - In `CancellationSourceAnalysis.SingleDefinition`, return `null` for a receiver inside a lambda.
   The ordinary source with a clock loses the captured EDFI1002, leaving six of seven warnings.
   Seed `aRHJfxWI-9D2` shrank once to a 134 ms integer reset. Replay shrank once more to
-  a named 645 ms `TimeSpan` reset (`a6-c_Wu3ltm1`). The original seed passed after restoration.
+  a named 645 ms `TimeSpan` reset (`a6-c_Wu3ltm1`).
+- In `TimingAnalyzer.Analyze`, remove the `IsInfinite` check. The delay case with a clock
+  produced 42 warnings instead of 18. Seed `495U02ZjGIn3` shrank five times to separate
+  declarations with a 12 ms control, 2,702 microseconds and positional arguments. Replay
+  produced the same mismatch without further shrinking.
+- In `TimingAnalyzer.GetRule`, select EDFI1001 in unit scope when both rules apply.
+  The linked-helper case with a clock received EDFI1001 instead of EDFI1002.
+  Seed `ce451fPG_Th2` shrank three times to a 24 ms `TimeSpan` delay without a token.
+  Replay shrank once more to a 7 ms integer delay without a token (`9R60E2x7GW81`).
+
+All three failures reproduced with the edits in place. Each original seed passed on the
+restored analyzer.
 
 ```bash
 CsCheck_Seed=aRHJfxWI-9D2 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_preserves_the_timer_for_direct_assigned_and_captured_resets&Name~Ordinary&Name~True'
+CsCheck_Seed=495U02ZjGIn3 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_distinguishes_direct_and_unchanged_infinite_values&Name~Delay&Name~True'
+CsCheck_Seed=ce451fPG_Th2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_selects_one_rule_per_operation_across_linked_and_renamed_helpers&Name~True'
 ```
 
 Keep the generator revision, CsCheck version, NUnit parameters and reduced input with the seed.
@@ -166,10 +185,10 @@ failed all eight cases.
 
 ## Retired reachability checks
 
-The loop simulations, local function call permutations and original replay commands are preserved in this guide at
-`12d87bcc5`. Warnings that require reconstructing earlier iterations or call order are outside
-the current contract. The paired cases in `CancellationSourcePropertyTests` and
-`ClockScopePropertyTests` document both boundaries.
+The guide at `12d87bcc5` preserves the original replay commands for the loop simulations
+and local function call permutations. Warnings that require reconstructing earlier iterations
+or call order are outside the current contract. The paired cases in
+`CancellationSourcePropertyTests` and `ClockScopePropertyTests` document both boundaries.
 
 ## Captured null fallback regression
 
@@ -201,9 +220,13 @@ CsCheck_Seed=dRJZw23vxTo3 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_distinguishes_direct_and_unchanged_infinite_values&Name~Delay&Name~True'
 CsCheck_Seed=edf0en4TBQm2 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name~It_preserves_the_timer_for_direct_assigned_and_captured_resets&Name~Ordinary&Name~True'
+CsCheck_Seed=495U02ZjGIn3 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_distinguishes_direct_and_unchanged_infinite_values&Name~Delay&Name~True'
+CsCheck_Seed=ce451fPG_Th2 dotnet test "$tests" -c Release --no-restore \
+  --filter 'Name~It_selects_one_rule_per_operation_across_linked_and_renamed_helpers&Name~True'
 ```
 
-## Guarded timers, reachable resets and signed widening
+## Guarded timers and signed widening
 
 With the updated tests and the analyzer from `dd9667883`, all 21 targeted cases failed on a
 diagnostic count or ID. All 21 passed after the fixes. Each seed below reproduced a failure
@@ -227,12 +250,13 @@ in 46.796 s and appeared in the unfiltered TRX with no skips.
 
 ## Service builds
 
-After the final replay, both locked Release builds compiled the restored analyzer and finished
-with zero warnings and errors. The shared sources matched the tested revision.
+Compare the project, diagnostic ID and source location for each EDFI1001 and EDFI1002 in the
+two builds before and after a change. Both services built with zero warnings and errors before
+and after simplification. No timing diagnostics changed at existing call sites. Force fresh
+compilation and use the locked dependencies to repeat the comparison.
 
 ```bash
-git diff --exit-code HEAD -- src/shared
-pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
-pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
+dotnet build src/dms/EdFi.DataManagementService.sln -c Release --no-incremental -p:RestoreLockedMode=true
+dotnet build src/config/EdFi.DmsConfigurationService.sln -c Release --no-incremental -p:RestoreLockedMode=true
 git diff --check
 ```

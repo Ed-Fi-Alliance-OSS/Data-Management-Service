@@ -174,6 +174,29 @@ public class Given_an_explicit_timer_provider
         );
     }
 
+    [Test]
+    public async Task It_checks_an_unknown_duration_but_skips_an_unknown_provider()
+    {
+        const string Source = """
+            class Scheduler
+            {
+                static void Replace(out TimeSpan delay, out TimeProvider clock) =>
+                    (delay, clock) = (TimeSpan.Zero, new FakeTimeProvider());
+
+                void Start()
+                {
+                    var delay = Timeout.InfiniteTimeSpan;
+                    var clock = TimeProvider.System;
+                    Replace(out delay, out clock);
+                    _ = Task.Delay(delay, TimeProvider.System);
+                    _ = Task.Delay(TimeSpan.Zero, clock);
+                }
+            }
+            """;
+
+        await VerifyAsync(Source, ("Task.Delay", "Task.Delay(delay, TimeProvider.System)"));
+    }
+
     [TestCase("TimeProvider real = TimeProvider.System, fake = new FakeTimeProvider();")]
     [TestCase("TimeProvider real = TimeProvider.System; TimeProvider fake = new FakeTimeProvider();")]
     [TestCase("TimeProvider real, fake; real = TimeProvider.System; fake = new FakeTimeProvider();")]

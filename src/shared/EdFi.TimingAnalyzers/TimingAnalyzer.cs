@@ -210,27 +210,8 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
 
         private bool IsInfinite(IOperation duration, CancellationToken cancellationToken)
         {
-            var value = UnwrapIdentityConversions(duration);
-            if (
-                value is IConversionOperation
-                {
-                    Conversion.IsNumeric: true,
-                    Type.SpecialType: SpecialType.System_Int32,
-                    Operand.Type.SpecialType: SpecialType.System_SByte or SpecialType.System_Int16
-                } toInt
-            )
-            {
-                value = UnwrapIdentityConversions(toInt.Operand);
-            }
-
-            bool canFollowMilliseconds = value is not ILocalReferenceOperation;
-            if (value is ILocalReferenceOperation { Local.IsConst: false } local)
-            {
-                value = UnwrapIdentityConversions(
-                    TimerProviderAnalysis.UnchangedValue(local, cancellationToken)
-                );
-            }
-
+            var argumentValue = UnwrapIdentityConversions(duration);
+            var value = DurationValue(argumentValue, cancellationToken);
             if (IsConstantMinusOne(value))
             {
                 return true;
@@ -266,23 +247,24 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            if (milliseconds?.ConstantValue is { HasValue: true } constant)
-            {
-                return constant.Value is -1L or -1d;
-            }
-
-            // A local initialized with Timeout.Infinite widens to the factory parameter type.
-            if (
-                milliseconds is IConversionOperation { IsImplicit: true, Conversion.IsNumeric: true } widening
-            )
-            {
-                milliseconds = widening.Operand;
-            }
-
             // Follow at most one local, either the TimeSpan or its millisecond argument.
-            return canFollowMilliseconds
-                && UnwrapIdentityConversions(milliseconds) is ILocalReferenceOperation reference
-                && IsConstantMinusOne(TimerProviderAnalysis.UnchangedValue(reference, cancellationToken));
+            if (argumentValue is not ILocalReferenceOperation)
+            {
+                milliseconds = DurationValue(UnwrapIdentityConversions(milliseconds), cancellationToken);
+            }
+            return IsConstantMinusOne(milliseconds);
+        }
+
+        private static IOperation? DurationValue(IOperation? value, CancellationToken cancellationToken)
+        {
+            // A widening conversion preserves -1 even when the caller spells out the cast.
+            if (value is IConversionOperation { Conversion: { IsImplicit: true, IsNumeric: true } } widening)
+            {
+                value = UnwrapIdentityConversions(widening.Operand);
+            }
+            return value is ILocalReferenceOperation { Local.IsConst: false } local
+                ? UnwrapIdentityConversions(LocalValue.Unchanged(local, cancellationToken))
+                : value;
         }
 
         private static bool IsConstantMinusOne(IOperation? value) =>

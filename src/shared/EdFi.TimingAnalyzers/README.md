@@ -53,8 +53,8 @@ and its effects. Test caller cancellation separately with time frozen.
   infinite waits such as `Timeout.Infinite`, constant `-1` milliseconds and `Timeout.InfiniteTimeSpan`
   are skipped. For example, `Task.Delay(Timeout.Infinite, token)` can wait for cancellation.
   The analyzer can follow one unchanged local, either the duration itself or the milliseconds
-  in `TimeSpan.FromMilliseconds(ms)`. Reassignment or passing the local by reference prevents
-  that inference. Identity casts preserve the result for both durations and `CancelAfter` receivers.
+  in `TimeSpan.FromMilliseconds(ms)`. Widening a signed millisecond value preserves `-1`, even
+  with an explicit cast. Identity casts preserve the result for durations and `CancelAfter` receivers.
 - A clock can be a `TimeProvider` or subtype available through a method or primary constructor parameter,
   a readable instance field or property (including inherited members), a legal capture, or a readable
   property directly on a parameter. Static functions cannot capture an outer clock.
@@ -97,6 +97,11 @@ block. It also accepts a clock initialized by the block's first declaration if t
 cannot call or reference a local function. It skips other captures that would require checking
 individual calls or delegate conversions. A different usable clock still triggers EDFI1002.
 If no clock qualifies, a real timer still triggers EDFI1001 in unit scope.
+
+The same unchanged-local check supports durations and explicit providers. Reassignment or
+passing the local by reference prevents the analyzer from relying on its old value. An unknown
+duration still needs checking because it might be finite. An unknown explicit provider gives
+no evidence of a real timer, so EDFI1001 stays silent.
 
 ## Exceptions
 
