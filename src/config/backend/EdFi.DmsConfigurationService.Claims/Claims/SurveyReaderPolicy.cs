@@ -138,8 +138,11 @@ public static class SurveyReaderPolicy
                 return actions.Length == 2
                     && actions
                         .Select(a => a.Name)
-                        .Order(StringComparer.Ordinal)
-                        .SequenceEqual(new[] { "Read", "ReadChanges" }, StringComparer.Ordinal)
+                        .Order(StringComparer.InvariantCultureIgnoreCase)
+                        .SequenceEqual(
+                            new[] { "Read", "ReadChanges" },
+                            StringComparer.InvariantCultureIgnoreCase
+                        )
                     && Array.TrueForAll(actions, a =>
                         a.AuthorizationStrategies.Length == 1
                         && a.AuthorizationStrategies[0].Name == "NamespaceBased"

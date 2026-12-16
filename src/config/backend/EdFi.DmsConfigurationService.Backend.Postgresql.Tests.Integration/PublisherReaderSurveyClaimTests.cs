@@ -496,6 +496,109 @@ public class Given_PublisherReaderSurvey_an_already_correct_catalog
 }
 
 [TestFixture]
+public class Given_PublisherReaderSurvey_a_custom_Reader_identity
+{
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_never_adds_access_to_a_non_reserved_Reader(bool partialGrant)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.ExecuteAsync(
+                """UPDATE "dmscs"."ClaimSet" SET "IsSystemReserved" = false WHERE "ClaimSetName" = @Reader;""",
+                new { Reader }
+            );
+            if (partialGrant)
+            {
+                await catalog.MutateAsync(roots =>
+                    ClaimSetsOf(Domain(roots)).Add(Assignment(Reader, "Read"))
+                );
+            }
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> policyBefore = await catalog.EffectiveAsync(Reader);
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "including token and audit fields");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_reduced_nested_catalog
+{
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_requires_effective_access_when_the_Data_Standard_is_ambiguous(bool alreadyCorrect)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: !alreadyCorrect);
+            await catalog.MutateAsync(roots =>
+            {
+                foreach (string name in Leaves("6.1").Except(Leaves("5.2")))
+                {
+                    JsonObject resource = Claim(roots, name);
+                    resource.Parent!.AsArray().Remove(resource);
+                }
+                JsonObject domain = Domain(roots);
+                roots.Remove(domain);
+                JsonObject parent = Claim(roots, RelationshipBasedData);
+                ClaimSetsOf(parent).Remove(ReaderOf(parent));
+                parent["claims"]!.AsArray().Add(domain);
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            if (!alreadyCorrect)
+            {
+                string error = ErrorText(catalog.Deploy());
+                error.Should().Contain("survey-standard-ambiguous").And.Contain("before retrying");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+
+                // An operator can reconcile the policy and retry the unjournaled migration.
+                await catalog.MutateAsync(roots =>
+                    ClaimSetsOf(Domain(roots)).Add(Assignment(Reader, "Read", "ReadChanges"))
+                );
+                before = await catalog.SnapshotAsync();
+            }
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "including token and audit fields");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            SortedDictionary<string, string> policy = await catalog.EffectiveAsync(Reader);
+            foreach (string leaf in Leaves("6.1").Intersect(Leaves("5.2")))
+            {
+                policy[leaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+            }
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
 public class Given_PublisherReaderSurvey_a_ds52_catalog
 {
     [Test]
@@ -596,6 +699,13 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
             ReaderOf(Domain(roots)).Should().BeNull("DS 5.2 Reader is inherited");
             SurveyCatalog.State before = await catalog.SnapshotAsync();
             var auditBefore = await catalog.AuditAsync();
+
+            if (readOnlyCustomization && omitTpdmClaims)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("survey-standard-ambiguous");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
 
             catalog.DeployOk();
 
@@ -1456,6 +1566,61 @@ public class Given_PublisherReaderSurvey_a_source_replacement
 [TestFixture]
 public class Given_PublisherReaderSurvey_effectively_correct_leaf_policies
 {
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_effective_namespace_access_with_case_variant_actions(
+        bool explicitOverrides
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                foreach (JsonObject action in ReaderOf(domain)!["actions"]!.AsArray().OfType<JsonObject>())
+                {
+                    string name = action["name"]!.GetValue<string>().ToLowerInvariant();
+                    action["name"] = name;
+                    if (explicitOverrides)
+                    {
+                        action["authorizationStrategyOverrides"] = new JsonArray(
+                            new JsonObject { ["name"] = "NamespaceBased" }
+                        );
+                    }
+                    else
+                    {
+                        domain["defaultAuthorization"]!["actions"]!
+                            .AsArray()
+                            .Add(DefaultFor(name, "NamespaceBased")["actions"]![0]!.DeepClone());
+                    }
+                }
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> policyBefore = await catalog.EffectiveAsync(Reader);
+            foreach (string leaf in Leaves("6.1"))
+            {
+                policyBefore[leaf].Should().Be("read=NamespaceBased;readchanges=NamespaceBased");
+            }
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "including token and audit fields");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [TestCase(false, false)]
     [TestCase(true, false)]
     [TestCase(false, true)]

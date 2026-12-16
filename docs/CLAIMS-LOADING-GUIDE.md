@@ -767,13 +767,16 @@ from which the Reader already inherits `Read` and `ReadChanges`, and it exposes 
 (the two person-target associations are `tpdm` claims).
 
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
-adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
-other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+adds the missing actions to compatible root survey-domain policies in existing catalogs with one
+unambiguous, system-reserved Reader identity. A custom claim set with the same name is left unchanged;
+conflicting equivalent identities still stop a root-domain upgrade. It preserves other grants and
+existing Reader action objects, and leaves already-correct policies unchanged.
 A root edit requires compatible namespace defaults and no non-empty Reader override directly on the
 root survey domain, even one that specifies `NamespaceBased`. These edit prerequisites do not apply
-when every present survey leaf already has the required effective policy; its hierarchy, token and
-audits remain unchanged. Overrides on descendant claims are accepted when the Reader's effective
-policy for each leaf is still exactly `NamespaceBased`. Every shipped survey resource claim that
+when every present survey leaf already has the required effective policy, using DMS's case-insensitive
+action matching; its hierarchy, token and audits remain unchanged. Overrides on descendant claims are
+accepted when the Reader's effective policy for each leaf is still exactly `NamespaceBased`.
+Every shipped survey resource claim that
 exists must be a leaf and is checked even if a custom hierarchy places it outside `surveyDomain`; the
 upgrade stops if its effective Reader policy is missing, grants writes, or uses incompatible
 strategies. A resource a custom catalog intentionally omits is left omitted. A survey domain placed
@@ -785,10 +788,13 @@ resource, but the new grant must not newly reach it: if such a leaf would gain `
 its own Reader grant of that action so its access is explicit, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
-domains, are left unchanged with a diagnostic. A nested domain counts as DS 5.2 unless the catalog
-holds one of the three survey claims that only DS 6.1 ships under `ed-fi` (the two person-target
-associations and `surveySectionAggregateResponse`); the `tpdm` claims are optional and are not
-required. With such a claim the nested domain is validated like a custom placement. On PostgreSQL
+domains, are left unchanged with a diagnostic. A nested domain is validated like a custom placement
+when the catalog holds one of the three survey claims that only DS 6.1 ships under `ed-fi` (the two
+person-target associations and `surveySectionAggregateResponse`). Otherwise, a `tpdm` survey
+person-target association identifies the DS 5.2 layout. Without either identifying claim, the reduced
+catalog is left unchanged only if the Reader already has the required effective namespace access.
+Otherwise deployment stops with `survey-standard-ambiguous`: review the Reader's intended namespace
+policy or restore the appropriate identifying survey claims before retrying. On PostgreSQL
 the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
 records.
 
@@ -803,22 +809,25 @@ Configuration Service version runs it. With it disabled, run the installer yours
 connection string from your own secret store (do not paste credentials into scripts or tickets):
 
 Set `CMS_DATABASE_CONNECTION_STRING` in your environment from that secret store, using the
-connection string for the selected CMS database. Run the example for your engine:
+connection string for the selected CMS database. From a checkout of this release, with the .NET 10 SDK
+installed, run the example for your engine at the repository root:
 
 ```powershell
 # PostgreSQL
-EdFi.DmsConfigurationService.Backend.Installer --engine postgresql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
+dotnet run --project src/config/backend/EdFi.DmsConfigurationService.Backend.Installer -- --engine postgresql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
 
 # SQL Server
-EdFi.DmsConfigurationService.Backend.Installer --engine mssql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
+dotnet run --project src/config/backend/EdFi.DmsConfigurationService.Backend.Installer -- --engine mssql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
 ```
 
 **Keep the claims source current.** `POST /management/reload-claims` and
 `POST /management/upload-claims` replace the whole stored hierarchy with their source, and this
 one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
-that predates this change removes the Reader's survey grant when applied. Update it to carry the
-two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
-preserves existing domain Reader assignments from fragments, including their actions and overrides.
+that predates this change removes the Reader's survey grant when applied. Hybrid mode also preserves
+explicit domain Reader assignments from fragments, including their original actions and overrides:
+a `Read`-only fragment can remove `ReadChanges` added by the migration on the next reload.
+Reconcile Filesystem and uploaded sources and explicit Hybrid Reader assignments to carry the
+two-action assignment (and, for DS 6.1, the namespace defaults) before replacing.
 When no fragment supplies that assignment, the corrected embedded grant is applied. If a fragment adds
 an extension leaf under the DS 6.1 survey domain, initialization and reload reject the composition when
 the new embedded grant would implicitly

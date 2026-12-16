@@ -337,6 +337,16 @@ public static class PublisherReaderSurveyPolicy
                 "reader-assignment-duplicate"
             ),
             new(
+                "duplicate_reader_assignment_with_effective_access",
+                roots =>
+                {
+                    JsonArray sets = ClaimSetsOf(Domain(roots));
+                    sets.Add(Assignment(Reader, "Read", "ReadChanges"));
+                    sets.Add(Assignment("edfiapipublisherreader", "Read"));
+                },
+                "reader-assignment-duplicate"
+            ),
+            new(
                 "descendant_default_defeats_namespace",
                 roots =>
                     Claim(roots, Leaf("survey"))["defaultAuthorization"] = DefaultFor(

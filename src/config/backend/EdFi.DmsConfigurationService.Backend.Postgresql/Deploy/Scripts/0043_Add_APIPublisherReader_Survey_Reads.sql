@@ -14,13 +14,14 @@
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
 --     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
 --     directly under relationshipBasedData (DS 5.2) or at a custom placement.
---     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
+--     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
+--     and that identity must be system-reserved; a custom identity is left unchanged.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
---   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed. A nested
---     domain is DS 5.2 unless the catalog holds a survey resource that only DS 6.1 ships under
---     ed-fi; with one it is a custom placement. The optional tpdm claims are not required.
+--   * Nested domain: DS 6.1-only survey claims identify a custom placement. Otherwise a tpdm
+--     survey association identifies the DS 5.2 no-op. Without either discriminator, existing
+--     access must already be correct or the reduced catalog is reported as ambiguous.
 --   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, the resulting effective Reader policy of every shipped survey
@@ -36,7 +37,8 @@
 -- Claim-set names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names
 -- that is "equal after ASCII upper-casing"; the "C" collation keeps upper() ASCII-only and
 -- independent of the database collation, and a name with any non-ASCII character never matches.
--- Action and strategy names are exact and case-sensitive.
+-- Edits require canonical action names and exact strategy names. Already-correct effective
+-- policies use DMS's case-insensitive action matching and remain unchanged.
 --
 -- The catalog is locked SHARE and then the hierarchy EXCLUSIVE before anything is read, so a
 -- concurrent writer is serialized and its committed change is what this script classifies. The
@@ -234,26 +236,43 @@ BEGIN
     JOIN pg_temp."dms1677_resource_names" r
       ON (n.node ->> 'name') COLLATE "C" = r.name COLLATE "C";
 
-    -- A nested domain is DS 5.2 unless the catalog holds a resource that only DS 6.1 ships under
-    -- ed-fi; the optional tpdm survey claims are not required, so a DS 5.2 catalog that omits them
-    -- keeps its inherited policy. With that DS 6.1 evidence it is a customized DS 6.1 catalog and
-    -- is validated.
+    -- DS 6.1-only survey resources identify a customized placement. Without them, a tpdm
+    -- survey association identifies the DS 5.2 layout. A reduced catalog without either
+    -- discriminator can be skipped safely only when its Reader access is already correct.
     IF placement = 'nested' THEN
         IF EXISTS (
             SELECT 1 FROM pg_temp."dms1677_names" s
             WHERE s.canonical = ANY (c_ds61_only)
         ) THEN
             placement := 'custom';
-        ELSE
+        ELSIF EXISTS (
+            SELECT 1 FROM pg_temp."dms1677_nodes" n
+            WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+              AND upper((n.node ->> 'name') COLLATE "C") IN (
+                  upper('http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation' COLLATE "C"),
+                  upper('http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation' COLLATE "C")
+              )
+        ) OR (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
             INSERT INTO pg_temp."dms1677_outcome" (reason)
-            VALUES (format('%s: DS 5.2 survey domain; not applicable, catalog unchanged.', c_script));
+            VALUES (format('%s: nested survey domain; DS 5.2 layout or already-correct reduced policy, catalog unchanged.', c_script));
             RETURN;
+        ELSE
+            RAISE EXCEPTION '%: survey-standard-ambiguous (hierarchy %, location %); no Data Standard-specific survey claims identify this reduced catalog. Review the Reader namespace policy or restore the identifying survey claims before retrying.',
+                c_script, hierarchy_id, domain_path::text;
         END IF;
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
     IF placement = 'root' AND reader_rows > 1 THEN
         RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
+    END IF;
+    IF placement = 'root' AND NOT EXISTS (
+        SELECT 1 FROM "dmscs"."ClaimSet"
+        WHERE "ClaimSetName" COLLATE "C" = reader_name COLLATE "C" AND "IsSystemReserved"
+    ) THEN
+        INSERT INTO pg_temp."dms1677_outcome" (reason)
+        VALUES (format('%s: reader-catalog-not-system-reserved; custom Reader identity, catalog unchanged.', c_script));
+        RETURN;
     END IF;
 
     -- Survey targets are validated: every shipped survey resource that exists, even when a custom
@@ -385,10 +404,16 @@ BEGIN
         END IF;
     END LOOP;
 
+    -- The runtime resolver and DMS action matching already establish the required access.
+    -- Keep structural/ambiguity checks above, but do not reclassify action casing in SQL.
+    IF (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
+        RETURN;
+    END IF;
+
     patched := doc;
 
     -- Only a root domain is patched; a custom placement is validated as it stands.
-    IF placement = 'root' AND NOT (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
+    IF placement = 'root' THEN
         -- The domain defaults for the two required actions must each be exactly NamespaceBased.
         FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
             IF (

@@ -12,13 +12,14 @@
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
 --     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
---     directly under relationshipBasedData (DS 5.2) or at a custom placement. A nested domain is
---     DS 5.2 unless the catalog holds a survey resource that only DS 6.1 ships under ed-fi; the
---     optional tpdm claims are not required.
---     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
+--     directly under relationshipBasedData (DS 5.2) or at a custom placement.
+--     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
+--     and that identity must be system-reserved; a custom identity is left unchanged.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
---   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
+--   * Nested domain: DS 6.1-only survey claims identify a custom placement. Otherwise a tpdm
+--     survey association identifies the DS 5.2 no-op. Without either discriminator, existing
+--     access must already be correct or the reduced catalog is reported as ambiguous.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, every shipped survey resource that exists (including custom
 --     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
@@ -36,6 +37,7 @@
 -- from folding a non-ASCII letter onto an ASCII one, and the DATALENGTH check stops = from
 -- ignoring trailing spaces. JSON keys, action names and strategy names use binary comparisons
 -- plus DATALENGTH equality, including action grouping, so trailing spaces remain significant.
+-- Already-correct effective policies use DMS's case-insensitive action matching and remain unchanged.
 --
 -- The catalog is locked shared and then the hierarchy exclusively before anything is read, inside
 -- one script-owned transaction, so a concurrent writer is serialized and its committed change is
@@ -280,10 +282,9 @@ BEGIN TRY
     ELSE
         SET @placement = N'custom';
 
-    -- A nested domain is DS 5.2 unless the catalog holds a resource that only DS 6.1 ships under
-    -- ed-fi; the optional tpdm survey claims are not required, so a DS 5.2 catalog that omits them
-    -- keeps its inherited policy. With that DS 6.1 evidence it is a customized DS 6.1 catalog and
-    -- is validated.
+    -- DS 6.1-only survey resources identify a customized placement. Without them, a tpdm
+    -- survey association identifies the DS 5.2 layout. A reduced catalog without either
+    -- discriminator can be skipped safely only when its Reader access is already correct.
     IF @placement = N'nested'
     BEGIN
         IF EXISTS (
@@ -294,11 +295,26 @@ BEGIN TRY
                     N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse')
             )
             SET @placement = N'custom';
-        ELSE
+        ELSE IF EXISTS (
+            SELECT 1 FROM #Nodes n
+            CROSS JOIN (VALUES
+                (N'http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation'),
+                (N'http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation')
+            ) r(Name)
+            WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+              AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
+              AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name COLLATE Latin1_General_100_BIN2)
+        ) OR EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
         BEGIN
-            PRINT CONCAT(@script, N': DS 5.2 survey domain; not applicable, catalog unchanged.');
+            PRINT CONCAT(@script, N': nested survey domain; DS 5.2 layout or already-correct reduced policy, catalog unchanged.');
             COMMIT TRANSACTION;
             RETURN;
+        END
+        ELSE
+        BEGIN
+            SET @msg = CONCAT(@script, N': survey-standard-ambiguous (hierarchy ', @hierarchyId, N', location ', @dp,
+                N'); no Data Standard-specific survey claims identify this reduced catalog. Review the Reader namespace policy or restore the identifying survey claims before retrying.');
+            THROW 50000, @msg, 1;
         END;
     END;
 
@@ -307,6 +323,16 @@ BEGIN TRY
     BEGIN
         SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
         THROW 50000, @msg, 1;
+    END;
+    IF @placement = N'root' AND NOT EXISTS (
+        SELECT 1 FROM dmscs.ClaimSet
+        WHERE ClaimSetName COLLATE Latin1_General_100_BIN2 = @readerName COLLATE Latin1_General_100_BIN2
+          AND DATALENGTH(ClaimSetName) = DATALENGTH(@readerName) AND IsSystemReserved = 1
+    )
+    BEGIN
+        PRINT CONCAT(@script, N': reader-catalog-not-system-reserved; custom Reader identity, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
     END;
 
     -- Every shipped survey resource that exists is a survey target, including custom placements; an
@@ -626,10 +652,18 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
+    -- The runtime resolver and DMS action matching already establish the required access.
+    -- Keep structural/ambiguity checks above, but do not reclassify action casing in SQL.
+    IF EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
+    BEGIN
+        COMMIT TRANSACTION;
+        RETURN;
+    END;
+
     SET @patched = @doc;
 
     -- Only a root domain is patched; a custom placement is validated as it stands.
-    IF @placement = N'root' AND NOT EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
+    IF @placement = N'root'
     BEGIN
         -- The domain defaults for the two required actions must each be exactly NamespaceBased.
         DECLARE @requiredAction NVARCHAR(20);
