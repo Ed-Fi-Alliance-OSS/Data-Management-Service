@@ -1130,7 +1130,7 @@ function Restore-TemplatePackage {
         & docker cp $sqlFile.FullName "$($ContainerName):/tmp/template-restore.sql" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Failed to copy the dump into container '$ContainerName'." }
 
-        & docker exec $ContainerName psql -U postgres -d $DatabaseName -v ON_ERROR_STOP=1 -f /tmp/template-restore.sql | Out-Null
+        & docker exec $ContainerName psql -U postgres -d $DatabaseName -v ON_ERROR_STOP=1 --single-transaction -f /tmp/template-restore.sql | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Restore of '$($sqlFile.Name)' into '$DatabaseName' failed." }
 
         Invoke-RestoredDataStoreIdentitySourceIdentityReseed -DatabaseEngine $DatabaseEngine -ContainerName $ContainerName -DatabaseName $DatabaseName -MssqlPassword $MssqlPassword
