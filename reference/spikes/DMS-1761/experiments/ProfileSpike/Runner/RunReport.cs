@@ -182,7 +182,7 @@ public static class RunReport
     /// Which scopes the checked cases judged, and in which state: a value the request set, a value
     /// the request omitted, a hidden value, a hidden item kept, a visible item omitted (so deleted
     /// with what is below it) and a visible item kept or added. Counts are cases, and only cases
-    /// whose update answered 2xx are counted, because only those were checked against storage.
+    /// whose post-update document was checked against the expectations are counted.
     /// </summary>
     private static void AppendCoverage(
         StringBuilder md,
@@ -195,6 +195,8 @@ public static class RunReport
             "visible value",
             "visible omitted",
             "hidden value",
+            "hidden absent",
+            "hidden item count",
             "hidden item kept",
             "visible item omitted",
             "visible item present",
@@ -205,7 +207,7 @@ public static class RunReport
         );
         var cases = new Dictionary<(string Scope, string State), HashSet<string>>();
 
-        foreach (CaseResult result in results.Where(result => result.UpdateStatus is >= 200 and < 300))
+        foreach (CaseResult result in results.Where(result => result.StorageChecked))
         {
             foreach (JsonObject expectation in byId[result.CaseId].Expectations.Cast<JsonObject>())
             {
@@ -222,14 +224,17 @@ public static class RunReport
                     ("visible", "value", _) => "visible value",
                     ("visible", "absent", false) => "visible omitted",
                     ("hidden", "value", _) => "hidden value",
+                    ("hidden", "absent", _) => "hidden absent",
+                    ("hidden", "hidden-count", _) => "hidden item count",
                     ("hidden", "present", true) => "hidden item kept",
                     ("visible", "absent", true) => "visible item omitted",
                     ("visible", "present", true) => "visible item present",
                     _ => $"{origin} {kind}",
                 };
                 string shape = ExpectationChecker.Shape(address);
-                string scope = item
-                    ? shape
+                string scope =
+                    kind == "hidden-count" ? shape + "[]"
+                    : item ? shape
                     : (shape.LastIndexOf('.') is var dot and > 0 ? shape[..dot] : "$");
                 if (!cases.TryGetValue((scope, state), out HashSet<string>? ids))
                 {
@@ -241,7 +246,7 @@ public static class RunReport
 
         md.AppendLine("## Scope coverage");
         md.AppendLine();
-        md.AppendLine("Cases that checked each scope in each state (2xx updates only).");
+        md.AppendLine("Cases that checked each scope in each state after reading back the update.");
         md.AppendLine();
         md.AppendLine("| scope | " + string.Join(" | ", states) + " |");
         md.AppendLine("| --- |" + string.Concat(states.Select(_ => " ---: |")));
@@ -268,6 +273,7 @@ public static class RunReport
             ["caseId"] = result.CaseId,
             ["outcome"] = result.Outcome.ToString(),
             ["updateStatus"] = result.UpdateStatus,
+            ["storageChecked"] = result.StorageChecked,
             ["ms"] = Math.Round(result.ElapsedMilliseconds, 1),
             ["signature"] = result.Signature,
             ["factors"] = result.Factors.DeepClone(),

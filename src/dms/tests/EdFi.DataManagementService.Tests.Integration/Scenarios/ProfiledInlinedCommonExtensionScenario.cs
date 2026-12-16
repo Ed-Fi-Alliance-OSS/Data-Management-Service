@@ -37,21 +37,24 @@ internal static class ProfiledInlinedCommonExtensionScenario
     private const string ExtensionExcludesSubmission =
         "StudentAcademicRecord-Extension-Excludes-SubmissionCertification";
 
+    private const string NamedClassRankingExcludesSubmission =
+        "StudentAcademicRecord-ClassRanking-Extension-Excludes-SubmissionCertification";
+
     private const string Graduated = $"{Namespace}/SpecialEducationGraduationStatusDescriptor#Graduated";
     private const string NotGraduated =
         $"{Namespace}/SpecialEducationGraduationStatusDescriptor#NotGraduated";
     private const string Certified = $"{Namespace}/SubmissionCertificationDescriptor#Certified";
     private const string Pending = $"{Namespace}/SubmissionCertificationDescriptor#Pending";
 
-    /// <summary>
-    /// A profile that names only the resource's extension leaves classRanking and its common extension
-    /// fully visible, although no rule names them, so a POST through it creates a record with both
-    /// (profiles.md, separate-table scope VisiblePresent with no stored scope: Insert when creatable).
-    /// Skipped against DMS-1775, which fails these writes with HTTP 500.
-    /// </summary>
-    public static async Task It_creates_a_class_ranking_extension_through_a_profile_that_does_not_name_the_class_ranking(
+    public static Task It_creates_a_class_ranking_extension_through_a_profile_that_names_the_class_ranking(
         ApiIntegrationHarness harness
-    )
+    ) => CreateRankingExtensionAsync(harness, NamedClassRankingExcludesSubmission);
+
+    public static Task It_creates_a_class_ranking_extension_through_a_profile_that_does_not_name_the_class_ranking(
+        ApiIntegrationHarness harness
+    ) => CreateRankingExtensionAsync(harness, ExtensionExcludesSubmission);
+
+    private static async Task CreateRankingExtensionAsync(ApiIntegrationHarness harness, string profile)
     {
         await SeedAsync(harness);
         JsonObject record = Record("E3-CREATE", StoredRanking(Graduated), submissionCertification: null);
@@ -61,7 +64,7 @@ internal static class ProfiledInlinedCommonExtensionScenario
             HttpMethod.Post,
             Endpoint,
             record,
-            Writable(Resource, ExtensionExcludesSubmission)
+            Writable(Resource, profile)
         );
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         string location = response.Headers.Location!.IsAbsoluteUri
@@ -162,16 +165,17 @@ internal static class ProfiledInlinedCommonExtensionScenario
         }
     }
 
-    /// <summary>
-    /// A profile that names only the resource's extension leaves classRanking and its common extension
-    /// fully visible, although no rule names them: an update changes the common extension, and a later
-    /// update that omits it deletes its row, while the hidden submissionCertificationDescriptor of the
-    /// resource extension is kept throughout (profiles.md, separate-table scope VisiblePresent and
-    /// VisibleAbsent with a visible stored scope).
-    /// Skipped against DMS-1775, which fails these writes with HTTP 500.
-    /// </summary>
-    public static async Task It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_does_not_name_the_class_ranking(
+    public static Task It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_names_the_class_ranking(
         ApiIntegrationHarness harness
+    ) => ChangeAndDeleteRankingExtensionAsync(harness, NamedClassRankingExcludesSubmission);
+
+    public static Task It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_does_not_name_the_class_ranking(
+        ApiIntegrationHarness harness
+    ) => ChangeAndDeleteRankingExtensionAsync(harness, ExtensionExcludesSubmission);
+
+    private static async Task ChangeAndDeleteRankingExtensionAsync(
+        ApiIntegrationHarness harness,
+        string profile
     )
     {
         await SeedAsync(harness);
@@ -184,7 +188,7 @@ internal static class ProfiledInlinedCommonExtensionScenario
                 Endpoint,
                 Record(id, StoredRanking(Graduated), Certified)
             );
-            await AssertProfileHidesAsync(harness, location, ExtensionExcludesSubmission, read =>
+            await AssertProfileHidesAsync(harness, location, profile, read =>
                 read["_ext"]![ExtensionSchema]!.AsObject().ContainsKey("submissionCertificationDescriptor")
             );
 
@@ -194,7 +198,7 @@ internal static class ProfiledInlinedCommonExtensionScenario
                 Endpoint,
                 location,
                 Record(id, StoredRanking(NotGraduated), submissionCertification: null),
-                Writable(Resource, ExtensionExcludesSubmission)
+                Writable(Resource, profile)
             );
             await AssertStoredAsync(
                 harness,
@@ -209,7 +213,7 @@ internal static class ProfiledInlinedCommonExtensionScenario
                 Endpoint,
                 location,
                 Record(id, StoredRanking(extensionStatus: null), submissionCertification: null),
-                Writable(Resource, ExtensionExcludesSubmission)
+                Writable(Resource, profile)
             );
             await AssertStoredAsync(
                 harness,
@@ -395,7 +399,7 @@ internal static class ProfiledInlinedCommonExtensionScenario
         Func<JsonObject, bool> showsHiddenMember
     )
     {
-        JsonObject read = await GetThroughProfileAsync(harness, location, Readable(Resource, profile));
+        JsonObject read = await GetAsync(harness, location, Readable(Resource, profile));
         showsHiddenMember(read).Should().BeFalse($"the {profile} profile hides the member: {read}");
     }
 

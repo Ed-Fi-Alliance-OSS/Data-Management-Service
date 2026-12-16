@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -14,15 +15,16 @@ public sealed record AddressStep(string Name, IReadOnlyDictionary<string, string
 
 /// <summary>
 /// An expected fact about the stored document after the update. Kind is <c>value</c>,
-/// <c>present</c> or <c>absent</c>. Origin is <c>hidden</c> (data the profile hides, which must be
-/// preserved), <c>visible</c> (what the request says) or <c>marker</c> (the change that proves the
-/// update reached storage).
+/// <c>present</c>, <c>absent</c> or <c>hidden-count</c>. Origin is <c>hidden</c> (data the profile
+/// hides), <c>visible</c> (what the request says) or <c>marker</c> (the change that proves the
+/// update reached storage). A hidden count with no filter covers the whole collection.
 /// </summary>
 public sealed record Expectation(
     string Kind,
     string Origin,
     IReadOnlyList<AddressStep> Address,
-    string? Value
+    string? Value,
+    ItemFilter? Filter = null
 );
 
 public sealed record GeneratedCase(
@@ -771,10 +773,9 @@ public static class CaseGenerator
 
         if (rule is null || !Visibility.IsLeafVisible(rule, name))
         {
-            if (storedValue is not null)
-            {
-                expectations.Add(new Expectation("value", "hidden", address, storedValue));
-            }
+            expectations.Add(
+                new Expectation(storedValue is null ? "absent" : "value", "hidden", address, storedValue)
+            );
             return;
         }
 
@@ -804,6 +805,7 @@ public static class CaseGenerator
             ? []
             : [.. (request?[collection.Name] as JsonArray ?? []).Cast<JsonObject>()];
         HashSet<JsonObject> matchedRequestItems = [];
+        int hiddenCount = 0;
 
         foreach (JsonObject storedItem in storedItems)
         {
@@ -812,6 +814,7 @@ public static class CaseGenerator
 
             if (collectionRule is null || !Visibility.IsItemVisible(collectionRule, storedItem))
             {
+                hiddenCount++;
                 expectations.Add(new Expectation("present", "hidden", itemAddress, null));
                 ExpectScope(collection.Members, null, storedItem, null, itemAddress, expectations);
                 continue;
@@ -828,6 +831,7 @@ public static class CaseGenerator
             }
 
             matchedRequestItems.Add(requestItem);
+            expectations.Add(new Expectation("present", "visible", itemAddress, null));
             ExpectScope(
                 collection.Members,
                 collectionRule,
@@ -835,6 +839,21 @@ public static class CaseGenerator
                 requestItem,
                 itemAddress,
                 expectations
+            );
+        }
+
+        // Every stored hidden key must match exactly once. The count also rules out new
+        // hidden keys, including rows added to a previously empty collection.
+        if (collectionRule is null || collectionRule.Filter is not null)
+        {
+            expectations.Add(
+                new Expectation(
+                    "hidden-count",
+                    "hidden",
+                    [.. prefix, new AddressStep(collection.Name)],
+                    hiddenCount.ToString(CultureInfo.InvariantCulture),
+                    collectionRule?.Filter
+                )
             );
         }
 

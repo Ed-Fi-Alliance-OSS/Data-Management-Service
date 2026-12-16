@@ -3,8 +3,11 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using ProfileSpike.Corpus;
 
 namespace ProfileSpike.Runner;
 
@@ -36,12 +39,21 @@ public static class ExpectationChecker
             string? expected = expectation["value"]?.GetValue<string>();
             (JsonNode? node, string? problem) = Resolve(document, address);
             string? actual = problem ?? Describe(node);
+            if (kind == "hidden-count" && problem is null && node is null or JsonArray)
+            {
+                ItemFilter? filter = expectation["filter"]?.Deserialize<ItemFilter>();
+                int count = node?.AsArray()
+                    .Count(item => filter is null || !Visibility.IsItemVisible(filter, item!.AsObject()))
+                    ?? 0;
+                actual = count.ToString(CultureInfo.InvariantCulture);
+            }
 
             bool holds = kind switch
             {
                 "value" => problem is null
                     && node is JsonValue
                     && ValuesMatch(expected!, node.GetValue<string>()),
+                "hidden-count" => problem is null && actual == expected,
                 "present" => problem is null && node is not null,
                 "absent" => problem is null && node is null,
                 _ => throw new InvalidOperationException($"Unknown expectation kind '{kind}'."),

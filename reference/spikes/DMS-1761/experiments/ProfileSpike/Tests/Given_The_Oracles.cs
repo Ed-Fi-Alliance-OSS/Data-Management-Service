@@ -88,11 +88,11 @@ public class Given_The_Oracles
         {
             items.Add(new JsonObject { ["itemCode"] = "B", ["itemNote"] = "visible-b" });
         }
-        items.Insert(reverse ? items.Count : 0, itemA);
         if (keepHidden)
         {
             items.Add(new JsonObject { ["itemCode"] = "H", ["itemNote"] = "filtered-h" });
         }
+        items.Insert(reverse ? items.Count : 0, itemA);
         return new JsonObject
         {
             ["id"] = "00000000000000000000000000000001",
@@ -123,6 +123,33 @@ public class Given_The_Oracles
             After("m1", "hidden-a", keepB: false, reverse: true)
         );
         result.Outcome.Should().Be(Outcome.Pass, result.Detail);
+        result.StorageChecked.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task It_does_not_count_a_mismatched_initial_read_as_an_update()
+    {
+        CorpusCase input = Case();
+        input.Stored["marker"] = "different";
+        using var http = new HttpClient(new ScriptedHandler(HttpStatusCode.NoContent, null, null))
+        {
+            BaseAddress = new Uri("http://localhost"),
+        };
+
+        CaseResult result = await CaseRunner.RunAsync(http, new ExceptionCapture(), input);
+
+        result.Outcome.Should().Be(Outcome.SetupError);
+        result.UpdateStatus.Should().BeNull();
+        result.StorageChecked.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task It_keeps_the_update_status_when_the_final_read_fails()
+    {
+        CaseResult result = await RunAsync(HttpStatusCode.NoContent, after: null);
+        result.Outcome.Should().Be(Outcome.SetupError);
+        result.UpdateStatus.Should().Be(204);
+        result.StorageChecked.Should().BeFalse();
     }
 
     [Test]

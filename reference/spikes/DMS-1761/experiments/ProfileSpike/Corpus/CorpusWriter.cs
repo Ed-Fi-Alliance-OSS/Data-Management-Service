@@ -24,7 +24,7 @@ namespace ProfileSpike.Corpus;
 /// </summary>
 public static class CorpusWriter
 {
-    public const string GeneratorVersion = "dms-1761-profile-spike/1";
+    public const string GeneratorVersion = "dms-1761-profile-spike/2";
 
     private static readonly JsonSerializerOptions _indented = new()
     {
@@ -37,7 +37,7 @@ public static class CorpusWriter
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static string Write(string directory, int? caseLimit = null)
+    public static string Write(string directory)
     {
         if (Directory.Exists(directory))
         {
@@ -99,10 +99,6 @@ public static class CorpusWriter
                 );
                 foreach (GeneratedCase generated in CaseGenerator.Cases(shape, profile))
                 {
-                    if (caseLimit is { } limit && caseCount >= limit)
-                    {
-                        break;
-                    }
                     caseLines.Append(CaseJson(generated).ToJsonString(_compact)).Append('\n');
                     caseCount++;
                 }
@@ -257,6 +253,10 @@ public static class CorpusWriter
         if (expectation.Value is not null)
         {
             json["value"] = expectation.Value;
+        }
+        if (expectation.Filter is not null)
+        {
+            json["filter"] = JsonSerializer.SerializeToNode(expectation.Filter);
         }
         return json;
     }

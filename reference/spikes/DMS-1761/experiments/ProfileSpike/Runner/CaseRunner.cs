@@ -52,7 +52,8 @@ public sealed record CaseResult(
     string? Detail,
     IReadOnlyList<ExpectationFailure> Failures,
     IReadOnlyList<CapturedException> Exceptions,
-    double ElapsedMilliseconds
+    double ElapsedMilliseconds,
+    bool StorageChecked = false
 )
 {
     /// <summary>
@@ -143,7 +144,7 @@ public static class CaseRunner
         {
             return Result(
                 Outcome.SetupError,
-                (int)createStatus,
+                null,
                 $"create answered {(int)createStatus}: {Truncate(createBody)}"
             );
         }
@@ -153,8 +154,8 @@ public static class CaseRunner
         {
             return Result(
                 Outcome.SetupError,
-                (int)beforeStatus,
-                $"stored document reads back differently: {Truncate(before?.ToJsonString() ?? string.Empty)}"
+                null,
+                $"read before the update answered {(int)beforeStatus} with a missing or different document: {Truncate(before?.ToJsonString() ?? string.Empty)}"
             );
         }
 
@@ -197,7 +198,7 @@ public static class CaseRunner
         {
             return Result(
                 (int)afterStatus >= 500 ? Outcome.ServerError : Outcome.SetupError,
-                (int)afterStatus,
+                status,
                 $"read after the update answered {(int)afterStatus}"
             );
         }
@@ -219,7 +220,8 @@ public static class CaseRunner
             outcome == Outcome.Pass ? null : Truncate(after.ToJsonString(), 2000),
             failures,
             exceptions,
-            stopwatch.Elapsed.TotalMilliseconds
+            stopwatch.Elapsed.TotalMilliseconds,
+            StorageChecked: true
         );
     }
 

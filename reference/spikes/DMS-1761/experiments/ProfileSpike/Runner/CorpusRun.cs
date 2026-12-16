@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -63,7 +64,12 @@ public static class CorpusRun
     }
 
     public static IReadOnlyDictionary<string, string> HostSettings(CorpusFiles corpus) =>
-        new Dictionary<string, string> { ["AppSettings:ApiSchema:Path"] = corpus.Directory };
+        new Dictionary<string, string>
+        {
+            ["AppSettings:ApiSchema:Path"] = corpus.Directory,
+            // A run can deliberately trigger many backend failures. Keep later cases reaching DMS.
+            ["CircuitBreaker:MinimumThroughput"] = int.MaxValue.ToString(CultureInfo.InvariantCulture),
+        };
 
     public static void RegisterDoubles(
         IServiceCollection services,

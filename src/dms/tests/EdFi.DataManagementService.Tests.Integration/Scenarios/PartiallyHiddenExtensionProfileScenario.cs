@@ -92,8 +92,8 @@ internal static class PartiallyHiddenExtensionProfileScenario
     /// An update through the same profile that omits the Contact's Sample extension keeps its row for
     /// the hidden luckyNumber, clears the visible gpa and deletes the rows of the visible authors
     /// (profiles.md, separate-table scope VisibleAbsent with a visible stored scope that holds a hidden
-    /// value). The stored extension holds none of the members the Sample schema lists as required at the
-    /// root of the Contact extension, so the outcome does not depend on whether they are required.
+    /// value). This fixture has no required members on the Sample extension object. When it does,
+    /// seed those members and expect the retained row to keep them alongside luckyNumber.
     /// </summary>
     public static async Task It_keeps_only_the_hidden_lucky_number_when_an_update_omits_the_contact_extension(
         ApiIntegrationHarness harness
@@ -292,8 +292,8 @@ internal static class PartiallyHiddenExtensionProfileScenario
 
     /// <summary>
     /// Through a profile that filters a Contact address extension's terms to Fall and Winter, an update
-    /// that resends Fall and adds Winter inserts Winter and keeps the stored Spring the filter hides
-    /// (profiles.md, collection outcome table: a hidden stored row with no request match is preserved).
+    /// that resends Fall and adds Winter inserts Winter immediately after Fall, the last previously
+    /// visible term, before the hidden Spring (profiles.md, collection ordering rules).
     /// Nothing visible is omitted, so this stays clear of DMS-1754.
     /// </summary>
     public static async Task It_keeps_a_term_the_filter_hides_while_an_update_adds_a_term_it_shows(
@@ -315,11 +315,7 @@ internal static class PartiallyHiddenExtensionProfileScenario
                     Address(Physical, AddressExtension(true, null, ["District One"], [Fall, Spring]))
                 )
             );
-            JsonObject read = await GetThroughProfileAsync(
-                harness,
-                location,
-                Readable(Contact, AddressTermsFilter)
-            );
+            JsonObject read = await GetAsync(harness, location, Readable(Contact, AddressTermsFilter));
             read["addresses"]![0]!["_ext"]!["sample"]!["terms"]!
                 .AsArray()
                 .Select(term => term!["termDescriptor"]!.GetValue<string>())
@@ -347,10 +343,9 @@ internal static class PartiallyHiddenExtensionProfileScenario
                     id,
                     "Updated",
                     null,
-                    Address(Physical, AddressExtension(true, null, ["District One"], [Fall, Spring, Winter]))
+                    Address(Physical, AddressExtension(true, null, ["District One"], [Fall, Winter, Spring]))
                 ),
-                $"{method}: Winter is added and the hidden Spring is kept",
-                sortArrays: true
+                $"{method}: Winter follows Fall and the hidden Spring stays last"
             );
         }
     }
@@ -637,7 +632,7 @@ internal static class PartiallyHiddenExtensionProfileScenario
         Func<JsonObject, bool> showsHiddenMember
     )
     {
-        JsonObject read = await GetThroughProfileAsync(harness, location, Readable(resource, profile));
+        JsonObject read = await GetAsync(harness, location, Readable(resource, profile));
         showsHiddenMember(read).Should().BeFalse($"the {profile} profile hides the member: {read}");
     }
 

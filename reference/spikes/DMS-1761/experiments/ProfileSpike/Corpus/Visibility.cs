@@ -42,13 +42,11 @@ public static class Visibility
     /// Whether a collection item passes the collection rule's item filter. An item without a value
     /// for the filtered member fails an IncludeOnly filter and passes an ExcludeOnly filter.
     /// </summary>
-    public static bool IsItemVisible(ScopeRule collectionRule, JsonObject item)
-    {
-        if (collectionRule.Filter is not { } filter)
-        {
-            return true;
-        }
+    public static bool IsItemVisible(ScopeRule collectionRule, JsonObject item) =>
+        collectionRule.Filter is null || IsItemVisible(collectionRule.Filter, item);
 
+    public static bool IsItemVisible(ItemFilter filter, JsonObject item)
+    {
         string? value = item[filter.PropertyName]?.GetValue<string>();
         if (value is null)
         {

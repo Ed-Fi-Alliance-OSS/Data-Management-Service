@@ -68,4 +68,16 @@ public sealed class Given_Postgresql_ProfiledInlinedCommonExtension : Postgresql
         ProfiledInlinedCommonExtensionScenario.It_keeps_the_required_rank_beside_the_hidden_total_and_deletes_the_visible_extension_when_an_update_omits_the_class_ranking(
             Harness
         );
+
+    [Test]
+    public Task It_creates_a_class_ranking_extension_through_a_profile_that_names_the_class_ranking() =>
+        ProfiledInlinedCommonExtensionScenario.It_creates_a_class_ranking_extension_through_a_profile_that_names_the_class_ranking(
+            Harness
+        );
+
+    [Test]
+    public Task It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_names_the_class_ranking() =>
+        ProfiledInlinedCommonExtensionScenario.It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_names_the_class_ranking(
+            Harness
+        );
 }

@@ -49,7 +49,7 @@ internal static class NestedHiddenRequiredMemberProfileScenario
                 Endpoint,
                 StudentAssessment(id, Objective("OA-1", Score(ScaleScore, "10", Integer)))
             );
-            JsonObject read = await GetThroughProfileAsync(harness, location, Readable(Resource, Profile));
+            JsonObject read = await GetAsync(harness, location, Readable(Resource, Profile));
             read["studentObjectiveAssessments"]![0]!["scoreResults"]![0]!
                 .AsObject()
                 .ContainsKey("resultDatatypeTypeDescriptor")
@@ -119,6 +119,43 @@ internal static class NestedHiddenRequiredMemberProfileScenario
         }
     }
 
+    public static async Task It_adds_an_objective_assessment_without_score_results(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAsync(harness);
+
+        foreach (HttpMethod method in UpdateMethods)
+        {
+            string id = $"R3D-{method.Method}";
+            string location = await CreateAsync(
+                harness,
+                Endpoint,
+                StudentAssessment(id, Objective("OA-1", Score(ScaleScore, "10", Integer)))
+            );
+
+            await UpdateExpectingSuccessAsync(
+                harness,
+                method,
+                Endpoint,
+                location,
+                StudentAssessment(
+                    id,
+                    Objective("OA-1", Score(ScaleScore, "12", datatype: null)),
+                    Objective("OA-2")
+                ),
+                Writable(Resource, Profile)
+            );
+
+            await AssertStoredAsync(
+                harness,
+                location,
+                StudentAssessment(id, Objective("OA-1", Score(ScaleScore, "12", Integer)), Objective("OA-2")),
+                $"{method}: only a new score result needs the hidden datatype"
+            );
+        }
+    }
+
     /// <summary>
     /// An update that adds an objective assessment carrying a score result is refused, because the new
     /// nested score result is not creatable, and changes nothing, including the stored objective
@@ -176,8 +213,9 @@ internal static class NestedHiddenRequiredMemberProfileScenario
             ["studentObjectiveAssessments"] = new JsonArray([.. objectives]),
         };
 
-    private static JsonObject Objective(string identificationCode, params JsonObject[] scoreResults) =>
-        new()
+    private static JsonObject Objective(string identificationCode, params JsonObject[] scoreResults)
+    {
+        var objective = new JsonObject
         {
             ["objectiveAssessmentReference"] = new JsonObject
             {
@@ -185,8 +223,13 @@ internal static class NestedHiddenRequiredMemberProfileScenario
                 ["identificationCode"] = identificationCode,
                 ["namespace"] = AssessmentNamespace,
             },
-            ["scoreResults"] = new JsonArray([.. scoreResults]),
         };
+        if (scoreResults.Length > 0)
+        {
+            objective["scoreResults"] = new JsonArray([.. scoreResults]);
+        }
+        return objective;
+    }
 
     private static JsonObject Score(string reportingMethod, string result, string? datatype)
     {

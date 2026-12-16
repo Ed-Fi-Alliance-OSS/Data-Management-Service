@@ -885,6 +885,16 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_required_members_of_a_performance_level_an_update_omits_when_the_profile_hides_its_reporting_method"
         ),
         ProfiledInlinedCommonExtension(
+            "NamedObjectExtensionChangedAndDeleted",
+            "Through a profile that explicitly includes classRanking, PUT and update-by-POST change its common extension, then delete only that extension on omission and keep the hidden certification.",
+            "It_changes_and_deletes_the_class_ranking_extension_through_a_profile_that_names_the_class_ranking"
+        ),
+        ProfiledInlinedCommonExtension(
+            "NamedObjectExtensionCreated",
+            "A profiled POST that explicitly includes classRanking creates the record with its common extension.",
+            "It_creates_a_class_ranking_extension_through_a_profile_that_names_the_class_ranking"
+        ),
+        ProfiledInlinedCommonExtension(
             "HiddenExtensionKept",
             "A PUT and a POST that updates, through a classRanking rule that excludes its common extension, change classRanking and keep the extension.",
             "It_keeps_the_hidden_class_ranking_extension_when_an_update_changes_the_class_ranking"
@@ -941,7 +951,7 @@ public static partial class ParityScenarioCatalog
         ),
         PartiallyHiddenExtension(
             "ExtensionCollectionFilterKeepsHiddenItem",
-            "A PUT and a POST that updates, through a filter that shows only Fall and Winter terms of an address extension, add Winter beside the resent Fall and keep the stored Spring.",
+            "A PUT and a POST that updates, through a filter that shows only Fall and Winter terms of an address extension, insert Winter immediately after Fall and before the hidden Spring.",
             "It_keeps_a_term_the_filter_hides_while_an_update_adds_a_term_it_shows"
         ),
         PartiallyHiddenExtension(
@@ -993,6 +1003,11 @@ public static partial class ParityScenarioCatalog
             "UnprofiledControlRemovesSecondary",
             "A PUT and a POST that updates without a profile, sending primarySchoolTypeDescriptor and omitting secondarySchoolTypeDescriptor, remove the secondary.",
             "It_removes_the_secondary_school_type_through_an_unprofiled_update_that_omits_it"
+        ),
+        NestedHiddenRequiredMember(
+            "NewParentWithoutNestedItems",
+            "PUT and update-by-POST add an objective assessment without score results and update the existing result while keeping its hidden datatype.",
+            "It_adds_an_objective_assessment_without_score_results"
         ),
         NestedHiddenRequiredMember(
             "MatchedNestedItemKeepsHiddenMember",
@@ -1100,7 +1115,7 @@ public static partial class ParityScenarioCatalog
         );
 
     /// <summary>
-    /// A row for a profiled update of a StudentAcademicRecord whose inlined classRanking carries a common
+    /// A row for a profiled write of a StudentAcademicRecord whose inlined classRanking carries a common
     /// extension, covered by mirrored fixtures declared in the
     /// <c>Given_{Engine}_ProfiledInlinedCommonExtension.cs</c> wrapper files.
     /// </summary>

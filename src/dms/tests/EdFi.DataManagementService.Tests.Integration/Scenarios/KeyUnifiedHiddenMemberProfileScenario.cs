@@ -81,7 +81,7 @@ internal static class KeyUnifiedHiddenMemberProfileScenario
                 Endpoint,
                 Item(itemId, "Original", Regular, Regular)
             );
-            JsonObject read = await GetThroughProfileAsync(harness, location, Readable(Resource, Profile));
+            JsonObject read = await GetAsync(harness, location, Readable(Resource, Profile));
             read.ContainsKey("secondarySchoolTypeDescriptor")
                 .Should()
                 .BeFalse($"the profile hides it: {read}");

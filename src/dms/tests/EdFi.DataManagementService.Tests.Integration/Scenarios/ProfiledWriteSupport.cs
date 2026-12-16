@@ -197,20 +197,17 @@ internal static class ProfiledWriteSupport
 
     /// <summary>
     /// Reads the document without a profile and requires it to equal <paramref name="expected"/>, apart
-    /// from its id, etag, last-modified date and reference links. With <paramref name="sortArrays"/>,
-    /// the items of every array are compared in sorted order, for a collection whose hidden stored rows
-    /// and new rows have no order the contract fixes.
+    /// from its id, etag, last-modified date and reference links.
     /// </summary>
     public static async Task AssertStoredAsync(
         ApiIntegrationHarness harness,
         string location,
         JsonObject expected,
-        string because,
-        bool sortArrays = false
+        string because
     )
     {
-        JsonObject stored = Normalized(await GetAsync(harness, location), sortArrays);
-        JsonObject wanted = Normalized(expected, sortArrays);
+        JsonObject stored = Normalized(await GetAsync(harness, location));
+        JsonObject wanted = Normalized(expected);
         JsonNode
             .DeepEquals(stored, wanted)
             .Should()
@@ -223,17 +220,7 @@ internal static class ProfiledWriteSupport
             );
     }
 
-    /// <summary>
-    /// Reads the document through the profile's readable content type, which proves the profile loads,
-    /// and returns it.
-    /// </summary>
-    public static Task<JsonObject> GetThroughProfileAsync(
-        ApiIntegrationHarness harness,
-        string location,
-        string readableContentType
-    ) => GetAsync(harness, location, readableContentType);
-
-    private static JsonObject Normalized(JsonObject document, bool sortArrays)
+    private static JsonObject Normalized(JsonObject document)
     {
         JsonObject copy = document.DeepClone().AsObject();
         foreach (string member in _serverMembers)
@@ -241,27 +228,8 @@ internal static class ProfiledWriteSupport
             copy.Remove(member);
         }
         RemoveLinks(copy);
-        return sortArrays ? (JsonObject)SortArrays(copy) : copy;
+        return copy;
     }
-
-    private static JsonNode SortArrays(JsonNode node) =>
-        node switch
-        {
-            JsonObject obj => new JsonObject(
-                obj.Select(member =>
-                    KeyValuePair.Create(
-                        member.Key,
-                        member.Value is null ? null : SortArrays(member.Value.DeepClone())
-                    )
-                )
-            ),
-            JsonArray array => new JsonArray([
-                .. array
-                    .Select(item => item is null ? null : SortArrays(item.DeepClone()))
-                    .OrderBy(item => item?.ToJsonString(), StringComparer.Ordinal),
-            ]),
-            _ => node.DeepClone(),
-        };
 
     private static void RemoveLinks(JsonNode? node)
     {

@@ -34,4 +34,10 @@ public sealed class Given_Postgresql_NestedHiddenRequiredMemberProfile : Postgre
         NestedHiddenRequiredMemberProfileScenario.It_refuses_a_nested_score_result_under_an_objective_assessment_an_update_adds(
             Harness
         );
+
+    [Test]
+    public Task It_adds_an_objective_assessment_without_score_results() =>
+        NestedHiddenRequiredMemberProfileScenario.It_adds_an_objective_assessment_without_score_results(
+            Harness
+        );
 }
