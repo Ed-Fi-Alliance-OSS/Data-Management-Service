@@ -503,6 +503,30 @@ public class Given_clock_scope_at_an_implicit_timer
         );
     }
 
+    [TestCase("return Task.Delay(1, cts.Token);")]
+    [TestCase("{ return Task.Delay(1, cts.Token); }")]
+    public async Task It_excludes_a_clock_assigned_null_before_a_using_statement_in_a_callback(string body)
+    {
+        var source = $$"""
+            #nullable enable
+            class Worker
+            {
+                static Task Run()
+                {
+                    TimeProvider? clock;
+                    return Task.Run(() =>
+                    {
+                        clock = null;
+                        using (var cts = new CancellationTokenSource())
+                            {{body}}
+                    });
+                }
+            }
+            """;
+
+        await VerifyDelaysAsync(source, ("EDFI1001", "Task.Delay(1, cts.Token)"));
+    }
+
     [Test]
     public async Task It_recognizes_a_captured_clock_only_where_the_callback_has_definitely_assigned_it()
     {

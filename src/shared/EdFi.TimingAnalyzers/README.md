@@ -69,7 +69,11 @@ and its effects. Test caller cancellation separately with time frozen.
   In the null branch of `clock is null ? … : …`, EDFI1001 recognizes this fallback on an
   unchanged parameter in a block body. It misses the fallback in expression-bodied methods,
   local functions and lambdas. For implicit timers, EDFI1002 excludes the null parameter in
-  both body forms.
+  both body forms when the method, local function or lambda declares it.
+- EDFI1002 can still count a clock as available and flag an implicit timer in the `clock is null`
+  branch. This can happen when an instance method checks a primary constructor parameter, an
+  expression-bodied constructor checks its own parameter, or a callback checks a captured local
+  initialized by a factory. A direct null check on a `readonly` instance field has the same limitation.
 - `CancelAfter` checks the new duration independently of construction. A timed source retains its
   provider. An ordinary or linked source uses system time. The analyzer follows direct creation,
   an unchanged initializer (including an initialized capture) or one unambiguous assignment.
@@ -109,7 +113,8 @@ block. It also accepts a clock initialized by the block's first declaration if t
 cannot call or reference a local function. It skips other captures that would require checking
 individual calls or delegate conversions. A captured clock declared without an initializer is
 still unusable if its only assignment is a standalone `clock = null;` or `clock = default;`
-earlier in the same callback body. A different usable clock still triggers EDFI1002.
+earlier in the same callback body, even when the timer is inside a braced `using` statement.
+A different usable clock still triggers EDFI1002.
 If no clock qualifies, a real timer still triggers EDFI1001 in unit scope.
 
 The same unchanged-local check supports durations and explicit providers. Reassignment or

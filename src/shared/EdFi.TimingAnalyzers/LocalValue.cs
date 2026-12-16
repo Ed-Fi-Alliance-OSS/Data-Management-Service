@@ -57,17 +57,16 @@ internal static class LocalValue
             }
 
             // For clock availability, also check earlier statements in the timer's own callback.
-            var scope = use;
-            while (scope is not IBlockOperation && scope.Parent is { } parent)
+            for (var scope = use; scope.Parent is { } parent; scope = parent)
             {
-                scope = parent;
-            }
-            if (
-                scope is IBlockOperation callback
-                && callback.Parent is IAnonymousFunctionOperation or ILocalFunctionOperation
-            )
-            {
-                var earlier = SingleAssignment(callback, use.Syntax.SpanStart);
+                if (parent is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                {
+                    continue;
+                }
+
+                var earlier = scope is IBlockOperation callback
+                    ? SingleAssignment(callback, use.Syntax.SpanStart)
+                    : null;
                 return earlier?.ConstantValue is { HasValue: true, Value: null } ? earlier : null;
             }
             return null;
