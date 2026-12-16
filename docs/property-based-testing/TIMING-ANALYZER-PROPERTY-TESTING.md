@@ -21,12 +21,12 @@ uses `SampleAsync` with `iter: 25` and `threads: 1` per generated case.
 | [Cancellation sources](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/CancellationSourcePropertyTests.cs) | 16 | 400 | Both reset overloads, initializers and captures, independent durations, straight-line assignments, deliberate misses, conflicting writes and ref escapes |
 | [Timer providers](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimerProviderPropertyTests.cs) | 20 | 450 | Explicit and target-typed construction, inherited, hidden and overridden timers, captured locals, aliases and nullable fallbacks across guards and assignment orders |
 | [Durations](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DurationPropertyTests.cs) | 40 | 1,000 | Finite and infinite values across all four APIs, signed widening, millisecond locals, identity casts, grouped declarations, `for` initializers, writes and captured assignments |
-| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 17 | 425 | Parameter and member accessibility, null receivers, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
+| [Clock scope](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/ClockScopePropertyTests.cs) | 15 | 375 | Parameter and member accessibility, null receivers, shadowing, static boundaries and definite assignment in callbacks and `out` parameters |
 | [Diagnostic selection](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/DiagnosticSelectionPropertyTests.cs) | 2 | 50 | Ten compiling project names, equivalent renamed helpers, overloads, aliases, named arguments, silent controls and rule precedence |
 | [Harness](../../src/shared/EdFi.TimingAnalyzers.Tests.Unit/TimingAnalyzerHarnessTests.cs) | 3 | 50 | Two generated cases for repeated and nested calls and one deterministic check that rejects a warning at the wrong occurrence |
 
-The category includes **98 cases and 2,375 samples**. Two timer provider cases and one harness
-case are deterministic. The other 95 cases generate 25 samples each. One sample can exercise
+The category includes **96 cases and 2,325 samples**. Two timer provider cases and one harness
+case are deterministic. The other 93 cases generate 25 samples each. One sample can exercise
 multiple operations and projects.
 
 The millisecond property moves a constant into an unchanged local passed to `TimeSpan.FromMilliseconds`.
@@ -62,10 +62,11 @@ pass. The analyzer also skips a branch-dependent assignment and a nullable captu
 assignment. These are deliberate misses. The tests specify the result directly, without simulating
 the loop or tracing callback invocations.
 
-The local function property shuffles a direct call, a delegate conversion and a clock assignment
-around the function declaration. It compiles a second snippet that reads the clock in place of
-the delay. If C# rejects the read because the clock is unassigned, the delay should produce
-EDFI1001 only in unit tests. A legal capture should produce EDFI1002 in both projects.
+The local function property pairs a clock initialized at the start of a block with a clock
+assigned after the function declaration. The latter would require checking when the function
+runs. With this uncertain capture, expect EDFI1001 in unit scope and silence in production.
+Adding a second, accessible clock restores EDFI1002 in both scopes. Deterministic tests cover
+early calls, method groups and calls during initialization.
 
 The captured provider properties move an assignment across a local function declaration.
 Both versions assign the provider before the call. In unit projects, `TimeProvider.System` and
@@ -165,9 +166,10 @@ failed all eight cases.
 
 ## Retired reachability checks
 
-The loop simulations and their original replay commands are preserved in this guide at
-`12d87bcc5`. Their cross-iteration warnings are outside the current contract. For the
-replacement, compare the paired cases in `CancellationSourcePropertyTests`.
+The loop simulations, local function call permutations and original replay commands are preserved in this guide at
+`12d87bcc5`. Warnings that require reconstructing earlier iterations or call order are outside
+the current contract. The paired cases in `CancellationSourcePropertyTests` and
+`ClockScopePropertyTests` document both boundaries.
 
 ## Captured null fallback regression
 
@@ -181,19 +183,6 @@ Both seeds passed with the fix.
 ```bash
 CsCheck_Seed=001zOwK3ybk1 dotnet test "$tests" -c Release --no-restore \
   --filter 'Name=It_preserves_proven_null_fallback_diagnostics_across_local_function_assignment_order'
-```
-
-## Two-arm guards and clock captures in local functions
-
-With the new tests and the analyzer from `48627502c`, the cancellation property caught both
-missing and unexpected warnings. The clock property caught cases where the diagnostic disagreed
-with the compiler's definite assignment check. All four seeds passed with both fixes at `3be7abaf6`.
-
-```bash
-for seed in 31LTKwTY-oL8 001BfrAeXCg5; do
-  CsCheck_Seed="$seed" dotnet test "$tests" -c Release --no-restore \
-    --filter 'Name~It_matches_the_compiler_when_local_function_uses_and_clock_assignment_are_reordered'
-done
 ```
 
 ## Disposable providers, millisecond locals and identity casts

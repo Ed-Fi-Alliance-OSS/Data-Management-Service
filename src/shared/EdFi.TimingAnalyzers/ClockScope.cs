@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -124,29 +123,39 @@ internal sealed class ClockScope(
 
     private bool HasCapturedLocal(IMethodSymbol function)
     {
-        var declaration = function.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
-        if (declaration is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
-        {
-            return false;
-        }
-
-        // The callback can assign a captured local itself before reaching the timer.
+        // A callback can assign a captured local before reaching the timer.
         if (model.AnalyzeDataFlow(_timer)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true)
         {
             return true;
         }
 
-        if (
-            declaration is LocalFunctionStatementSyntax
-            && model.GetOperation(declaration, cancellationToken)?.Parent is { } scope
-            && AssignedAtLocalFunctionUses(function, declaration, scope) is { } assigned
-        )
+        var declaration = function.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
+        if (declaration is AnonymousFunctionExpressionSyntax)
         {
-            return assigned.Any(IsClockLocal);
+            return model.AnalyzeDataFlow(declaration)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true;
         }
 
-        // For lambdas and unused local functions, keep the state at the declaration.
-        return model.AnalyzeDataFlow(declaration)?.DefinitelyAssignedOnEntry.Any(IsClockLocal) == true;
+        // A local function can run before its declaration. Only rely on clocks assigned
+        // at block entry or by an initial declaration that cannot use a local function.
+        if (
+            declaration is not LocalFunctionStatementSyntax { Parent: BlockSyntax block }
+            || model.AnalyzeDataFlow(block.Statements[0]) is not { Succeeded: true } entry
+        )
+        {
+            return false;
+        }
+
+        return entry.DefinitelyAssignedOnEntry.Any(IsClockLocal)
+            || (
+                block.Statements[0] is LocalDeclarationStatementSyntax first
+                && entry.DefinitelyAssignedOnExit.Any(IsClockLocal)
+                && model.GetOperation(first, cancellationToken)?.Descendants().Any(UsesLocalFunction) == false
+            );
+
+        static bool UsesLocalFunction(IOperation operation) =>
+            operation
+                is IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction }
+                    or IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction };
 
         bool IsClockLocal(ISymbol symbol) =>
             symbol is ILocalSymbol { RefKind: RefKind.None } local
@@ -155,63 +164,6 @@ internal sealed class ClockScope(
             // Lookup also finds locals declared after the function body.
             && local.DeclaringSyntaxReferences.Any(r => r.Span.Start < _timer.SpanStart)
             && IsVisible(local);
-    }
-
-    private HashSet<ISymbol>? AssignedAtLocalFunctionUses(
-        IMethodSymbol function,
-        SyntaxNode declaration,
-        IOperation scope
-    )
-    {
-        if (scope is ISwitchCaseOperation { Parent: { } statement })
-        {
-            scope = statement;
-        }
-
-        // Calls and method group conversions can precede the declaration. The same clock
-        // must be assigned at each use, including uses inside a sibling function.
-        HashSet<ISymbol>? assigned = null;
-        foreach (var operation in scope.Descendants())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var target = operation switch
-            {
-                IInvocationOperation call => call.TargetMethod,
-                IDelegateCreationOperation { Target: IMethodReferenceOperation reference } =>
-                    reference.Method,
-                _ => null,
-            };
-            if (
-                target is null
-                || !SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, function)
-                // Recursive uses already require an entry into this function.
-                || declaration.Span.Contains(operation.Syntax.Span)
-            )
-            {
-                continue;
-            }
-
-            // Arguments execute before the function, but its own writes happen after entry.
-            var atUse = (
-                operation.Syntax is InvocationExpressionSyntax invocation
-                && invocation.ArgumentList.Arguments.LastOrDefault() is { } last
-                    ? model.AnalyzeDataFlow(last.Expression)?.DefinitelyAssignedOnExit
-                    : model.AnalyzeDataFlow(operation.Syntax)?.DefinitelyAssignedOnEntry
-            ) ?? [];
-            if (assigned is null)
-            {
-                assigned = new HashSet<ISymbol>(atUse, SymbolEqualityComparer.Default);
-            }
-            else
-            {
-                assigned.IntersectWith(atUse);
-            }
-            if (assigned.Count == 0)
-            {
-                break;
-            }
-        }
-        return assigned;
     }
 
     private bool IsVisible(ISymbol symbol) =>

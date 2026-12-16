@@ -91,6 +91,13 @@ for (int i = 0; i < 2; i++)
 Moving initialization before the loop makes the reset visible to both rules. In a unit test
 without an accessible clock this produces EDFI1001. With a usable clock, EDFI1002 takes precedence.
 
+A local function can run before its declaration. To check captured clocks the analyzer uses
+definite assignment at the timer, at lambda creation or on entry to the local function's enclosing
+block. It also accepts a clock initialized by the block's first declaration if that declaration
+cannot call or reference a local function. It skips other captures that would require checking
+individual calls or delegate conversions. A different usable clock still triggers EDFI1002.
+If no clock qualifies, a real timer still triggers EDFI1001 in unit scope.
+
 ## Exceptions
 
 Reserve exceptions for independent hang guards or tests that intentionally exercise real timers or
