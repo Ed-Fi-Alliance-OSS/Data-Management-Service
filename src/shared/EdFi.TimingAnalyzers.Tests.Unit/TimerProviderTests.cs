@@ -344,6 +344,33 @@ public class Given_an_explicit_timer_provider
     }
 
     [Test]
+    public async Task It_skips_the_system_fallback_when_the_interval_getter_installs_a_fake_clock()
+    {
+        const string Source = """
+            class SchedulerBase(Action setClock)
+            {
+                protected TimeSpan Interval
+                {
+                    get
+                    {
+                        setClock();
+                        return TimeSpan.FromSeconds(1);
+                    }
+                }
+            }
+
+            class Scheduler : SchedulerBase
+            {
+                public Scheduler(TimeProvider? clock, FakeTimeProvider controlled)
+                    : base(() => clock = controlled) =>
+                    _ = clock is null ? Task.Delay(Interval, clock ?? TimeProvider.System) : Task.CompletedTask;
+            }
+            """;
+
+        await VerifyAsync(Source);
+    }
+
+    [Test]
     public async Task It_keeps_an_unchanged_clock_null_throughout_the_guarded_block()
     {
         const string Source = """
