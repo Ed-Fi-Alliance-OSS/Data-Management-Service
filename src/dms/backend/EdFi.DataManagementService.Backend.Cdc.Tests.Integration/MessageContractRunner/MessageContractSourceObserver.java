@@ -92,6 +92,7 @@ public final class MessageContractSourceObserver implements Transformation<Sourc
             observation.put("uuid", canonicalUuid(uuid));
             observation.put("keyFieldCount", key == null ? 0 : key.schema().fields().size());
             observation.put("keyUuidSchema", schema(key, "DocumentUuid"));
+            observation.put("keyHasHeartbeatId", key != null && key.schema().field("HeartbeatId") != null);
             Struct row = field(envelope, "after") instanceof Struct value ? value : null;
             observation.put("jsonSchema", schema(row, "DocumentJson"));
             observation.put("timeSchema", schema(row, "LastModifiedAt"));
