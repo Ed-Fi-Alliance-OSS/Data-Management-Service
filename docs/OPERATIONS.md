@@ -1670,8 +1670,9 @@ server reports their owner as a superuser, whatever it was when it created them;
 [rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
 A retry of the create reconciles such a target under the same rule: the owner's superuser attribute is read
-from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is
-supported: it can no longer connect, but it stays trusted as an owner. Removing its `SUPERUSER` attribute is
+from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is supported: it disables the login's
+connections and leaves this trust rule unchanged, so its targets stay trusted only while it keeps
+`SUPERUSER`. Removing its `SUPERUSER` attribute is
 not: its targets are then refused with `TargetUnverifiable` at `InspectTarget` and need an operator to transfer
 their ownership. Objects owned by any other role that is not a superuser are still refused with
 `SecurityStateViolation` at `Ownership`, and a newly restored database must still be owned entirely by the login
