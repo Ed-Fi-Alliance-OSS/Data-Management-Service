@@ -20,14 +20,16 @@ Service, and `dms.EffectiveSchema` is a deployment invariant that returns 503 on
 published dataset onto a newer schema therefore means deploying a fresh database at the current schema
 and copying the data across -- never patching the published artifact.
 
-The v81 artifacts (see *Artifact identities*) are the one recorded exception to that route, and the
-published v80 artifacts were not modified to make them: each v81 artifact was produced by restoring
-the published v80 artifact and applying a separately designed, data-preserving physical migration to
-DMS revision `efc9079a0`, validated against a fresh deployment of the same revision before
-publication -- the bounded administrative exception described in
-[RELATIONAL-BACKEND.md](../../docs/RELATIONAL-BACKEND.md#re-stamping-after-a-validated-physical-migration).
-The migration scripts and their checks are not in this repository; the Record for each v81 artifact
-names them and what they verified.
+The v81 and v811 artifacts (see *Artifact identities*) are the recorded exceptions to that route, and
+no published artifact was modified to make them: each was produced by restoring its published
+predecessor and applying a separately designed, data-preserving physical migration -- v80 to DMS
+revision `efc9079a0` for v81, v81 to DMS revision `c9c7e90a2` for v811 -- validated against a fresh
+deployment of the same revision before publication. For v81 that is the bounded administrative
+exception described in
+[RELATIONAL-BACKEND.md](../../docs/RELATIONAL-BACKEND.md#re-stamping-after-a-validated-physical-migration);
+v811 needed no re-stamp, because the effective schema hash is the same at both revisions and only the
+physical shape under it moved. The migration scripts and their checks are not in this repository; the
+Record for each artifact names them and what they verified.
 
 ## Contents
 
@@ -173,7 +175,7 @@ change-version sequences retain their existing checks.
 and staging schema but may leave a partially loaded target; discard and reprovision it before
 retrying. A pre-existing staging schema is refused. The conversion is within this copy tool; it
 introduces no in-place migration. The restore recipe and the Records below describe the published
-artifacts at their recorded revisions; the v81 artifacts' own route is stated in their Records.
+artifacts at their recorded revisions; the v81 and v811 artifacts' own routes are stated in their Records.
 Shared template rebuilds and restore verification for the combined DMS-1404/DMS-1401 schema belong
 to DMS-1401; a full Northridge reload or dataset republication is not a prerequisite for either
 physical change. See the
@@ -194,16 +196,17 @@ Invoke-Pester -Path ./eng/northridge/tests/CompactDescriptorCarryForward.Tests.p
 
 | Item | Value |
 | --- | --- |
-| PostgreSQL artifact | `EdFi_DMS_Northridge_v81_20261104_PG.7z`, 501,783,114 bytes, sha256 `0e3616380b3c667e1404854b916d0fbe3b424029e837e0c26c9514549b2a4f6b` |
-| — published at | <https://odsassets.blob.core.windows.net/public/Northridge/EdFi_DMS_Northridge_v81_20261104_PG.7z> |
-| — as served | `Content-Length: 501783114`, `Content-Type: application/x-compressed`, access tier `not reported in the response headers` |
-| — inner dump | `EdFi_DMS_Northridge_v81_20261104_PG.dump`, 515,027,937 bytes, sha256 `c51033e9357ad71a6ec20b89a2b3be5ba37e6b35c364648f487cfe595a7d97bf`; `pg_dump` 18.0 custom format, archive format 1.16; restore with `pg_restore` 18 or later, the major that wrote it (the compose image qualifies) |
-| — contents | 10,576,801 documents across 210 resources; `dms` 10 tables, `edfi` 467, `tracked_changes_edfi` 139, `dmscs` 29, `auth` 1, `public` 1 |
-| SQL Server artifact | `EdFi_DMS_Northridge_v81_20261104_MSSQL.7z`, 1,219,819,198 bytes, sha256 `21a24f61858d8a564349230e947c9cf42daf9856c742c83ccaf4519d0b2f2786` |
-| — published at | <https://odsassets.blob.core.windows.net/public/Northridge/EdFi_DMS_Northridge_v81_20261104_MSSQL.7z> |
-| — as served | `Content-Length: 1219819198`, `Content-Type: application/x-compressed`, access tier `not reported in the response headers` |
-| — inner backup | `EdFi_DMS_Northridge_v81_20261104_MSSQL.bak`, 1,481,224,192 bytes, sha256 `38b071b1205d83ac671c2e8a7ed1c508e67fe8361de5ee1f5014764df8958049`; SQL Server 2025 compressed full backup with checksums (database version 998, so SQL Server 2025 or later) |
-| Superseded | `EdFi_DMS_Northridge_v80_20260819_PG.7z` (sha256 `49129363581eab342146e8dd9a4da95dd6f7b035f0c39ee39c9691176cd856a0`) and `EdFi_DMS_Northridge_v80_20260808_MSSQL.7z` (sha256 `2b7f1318bdbd5bcead90e6b74bfc3918ff12d31391a88f35f46f3199b6171d71`), both left in place (an anonymous `HEAD` after the upload answered 200 at their original sizes, recorded in the evidence set); the v80 Record below still describes them |
+| PostgreSQL artifact | `EdFi_DMS_Northridge_v811_20261216_PG.7z`, 501,771,734 bytes, sha256 `03838cd9444351d27c79c0b6c794ebe8cd4811dd474a9a222e3521220652497e` |
+| — published at | <https://odsassets.blob.core.windows.net/public/Northridge/EdFi_DMS_Northridge_v811_20261216_PG.7z> |
+| — as served | `Content-Length: 501771734`, `Content-Type: application/x-compressed`, access tier `not reported in the response headers` |
+| — inner dump | `EdFi_DMS_Northridge_v811_20261216_PG.dump`, 517,169,438 bytes, sha256 `844404a2ad53659cdfa46c158fdf1dbedc83b9229471ea32f8e9a3eecbc18d25`; `pg_dump` 18.0 custom format, archive format 1.16; restore with `pg_restore` 18 or later, the major that wrote it (the compose image qualifies) |
+| — contents | 10,576,801 documents across 210 resources; `dms` 10 tables, `edfi` 467, `tracked_changes_edfi` 139, `dmscs` 32, `auth` 1, `public` 1 |
+| SQL Server artifact | `EdFi_DMS_Northridge_v811_20261216_MSSQL.7z`, 1,218,411,086 bytes, sha256 `e20e67117a59d722cde0e24e5ec7557f0b4ebafb39b5204764ef8ecb282e9d94` |
+| — published at | <https://odsassets.blob.core.windows.net/public/Northridge/EdFi_DMS_Northridge_v811_20261216_MSSQL.7z> |
+| — as served | `Content-Length: 1218411086`, `Content-Type: application/x-compressed`, access tier `not reported in the response headers` |
+| — inner backup | `EdFi_DMS_Northridge_v811_20261216_MSSQL.bak`, 1,480,769,536 bytes, sha256 `9fdfd8021f22b5347076dbb45f07d55cc47088f53ac713db5a5018e1d2cb55ba`; SQL Server 2025 compressed full backup with checksums (database version 998, so SQL Server 2025 or later) |
+| — contents | the same 10,576,801 documents across 210 resources; `dms` 11 tables (the ten of PostgreSQL plus `dms.MssqlPhysicalSchema`), `edfi` 467, `tracked_changes_edfi` 139, `dmscs` 32, `auth` 1 |
+| Superseded | `EdFi_DMS_Northridge_v81_20261104_PG.7z` (501,783,114 bytes, sha256 `0e3616380b3c667e1404854b916d0fbe3b424029e837e0c26c9514549b2a4f6b`; inner dump sha256 `c51033e9357ad71a6ec20b89a2b3be5ba37e6b35c364648f487cfe595a7d97bf`) and `EdFi_DMS_Northridge_v81_20261104_MSSQL.7z` (1,219,819,198 bytes, sha256 `21a24f61858d8a564349230e947c9cf42daf9856c742c83ccaf4519d0b2f2786`; inner backup sha256 `38b071b1205d83ac671c2e8a7ed1c508e67fe8361de5ee1f5014764df8958049`), the DMS 8.1.0 pair at revision `efc9079a0`, both left in place at the same prefix (an anonymous `HEAD` after the v811 upload answered 200 at their sizes, recorded in the DMS-1735 evidence set); their Records below still describe them. Before them, `EdFi_DMS_Northridge_v80_20260819_PG.7z` (sha256 `49129363581eab342146e8dd9a4da95dd6f7b035f0c39ee39c9691176cd856a0`) and `EdFi_DMS_Northridge_v80_20260808_MSSQL.7z` (sha256 `2b7f1318bdbd5bcead90e6b74bfc3918ff12d31391a88f35f46f3199b6171d71`), also left in place (an anonymous `HEAD` after the v81 upload answered 200 at their original sizes, recorded in the DMS-1634 evidence set); the v80 Record below still describes them |
 | Source ODS | `EdFi_Ods_Northridge_v73_20241230_PG13.7z`, sha256 `b5e1acf0ea82f226ea44a7ce6bc2c97bc2cd78342ebdd6923a98b54bc34f137e` |
 | ApiSchema | `EdFi.DataStandard52.ApiSchema` v1.0.335, **core only, no TPDM** |
 | Effective schema hash | `a0d39468ef30d3e99273065256bfffa42b799404ca5fbc09a8648f349d9217e1` — identical on both engines |
@@ -216,10 +219,15 @@ Invoke-Pester -Path ./eng/northridge/tests/CompactDescriptorCarryForward.Tests.p
 ## Restore recipe -- PostgreSQL
 
 Two different things are on record about this recipe, and they must not be read as one. The text
-below is the v81 text: the v80 recipe with the pins, the step 3 revision guard and the step 6
-inventory of the `EdFi_DMS_Northridge_v81_20261104_PG` artifact. Whether it has been executed end to
-end, from which commit of this file and from what starting state, is stated only in the *Recipe
-execution record* at the end of this document; nothing in the steps claims a run. For history: the
+below is the v811 text: the v81 recipe with the pins of the `EdFi_DMS_Northridge_v811_20261216_PG`
+artifact -- its name, the two checksums, the dump size and the DMS revision the step 3 guard reads --
+and two wording changes that stop naming v81: the message the step 3 guard prints when it stops, and a
+SQL comment in step 6. No command changed, and the step 6 inventory is the same for both artifacts.
+Whether it has been executed end to end, from which text of this file and from what starting state, is
+stated only in the *Recipe execution record* at the end of this document; nothing in the steps claims a
+run. The superseded v81 artifact is restored with the recipe text of its own publication (this file at
+commit `0fd5300f0`), from a checkout at the revision its Record names; the checksum gate of this text's
+step 1 stops on it. For history: the
 v80 recipe text **as it stood at that publication** -- eleven steps, branch head
 `b303450ab5fd689526696cb088a76a90b7ef6c14`, recorded unchanged in
 `a0eecb58a5e4051730f82ec4c12288a443307250`: no step 5b, no step 5c, and DMS started as its step 10 --
@@ -244,19 +252,19 @@ stack also drop the ownership and privilege metadata the DMS DDL sets on purpose
 proof that it was put back.
 
 > **Run this recipe from the DMS revision the artifact records** -- *DMS revision built*,
-> `efc9079a0d760d3c999d97fd5269a932dbaece16` in the Record at the end of this document -- or from a
+> `c9c7e90a2b715eb4cb8c495bc016d4aff84ba206` in its Record below -- or from a
 > checkout whose `src/` matches it. The hash step 3 expects and the DDL step 5c compares against both
 > come from `src/` at that revision; step 3 checks this and stops otherwise.
 > `Copy-NorthridgeDataForward.ps1` is not a route for this artifact: it converts a legacy dump, and its
-> preflight rejects v81, which already has the compact `dms.Descriptor.DescriptorId` and `ResourceKeyId`
-> on the abstract identity tables. Its source is the retained v80 dump
+> preflight rejects v811 as it rejects v81, which already have the compact `dms.Descriptor.DescriptorId`
+> and `ResourceKeyId` on the abstract identity tables. Its source is the retained v80 dump
 > (`EdFi_DMS_Northridge_v80_20260819_PG`, see *Superseded* above; 10,576,801 documents), as described
 > under *Copy legacy data into the current compact schema*.
 
 ```shell
 DC=~/src/Data-Management-Service/eng/docker-compose   # your checkout
 ART=~/northridge-artifact                             # scratch dir, needs ~12 GB
-ARTIFACT=EdFi_DMS_Northridge_v81_20261104_PG
+ARTIFACT=EdFi_DMS_Northridge_v811_20261216_PG
 
 # 1. Download and verify. A checksum mismatch means stop -- do not restore a partial download.
 mkdir -p "$ART" && cd "$ART"
@@ -264,16 +272,16 @@ curl -O "https://odsassets.blob.core.windows.net/public/Northridge/${ARTIFACT}.7
 #    The status is checked rather than printed. This recipe carries no `set -e`, so on its own
 #    sha256sum reports FAILED and a pasted run carries straight on into the extraction and the
 #    restore with a partial, wrong, or left-over-from-last-time archive.
-echo "0e3616380b3c667e1404854b916d0fbe3b424029e837e0c26c9514549b2a4f6b  ${ARTIFACT}.7z" | sha256sum -c - || \
+echo "03838cd9444351d27c79c0b6c794ebe8cd4811dd474a9a222e3521220652497e  ${ARTIFACT}.7z" | sha256sum -c - || \
   { echo "archive checksum failed -- delete ${ARTIFACT}.7z and download it again; do NOT continue"; exit 1; }
 
-# 2. Extract, in a container so no host 7-Zip is needed. The inner dump is 515,027,937 bytes.
+# 2. Extract, in a container so no host 7-Zip is needed. The inner dump is 517,169,438 bytes.
 docker run --rm -v "$PWD:/w" alpine sh -c \
   "apk add --no-cache p7zip >/dev/null 2>&1 && cd /w && 7z x -y ${ARTIFACT}.7z >/dev/null"
 #    Checked for the same reason as the archive, and because this is the file the restore
 #    actually reads: a failed extraction leaves whatever dump was already in $ART, and a stale
 #    one satisfies every later step while restoring the wrong dataset.
-echo "c51033e9357ad71a6ec20b89a2b3be5ba37e6b35c364648f487cfe595a7d97bf  ${ARTIFACT}.dump" | sha256sum -c - || \
+echo "844404a2ad53659cdfa46c158fdf1dbedc83b9229471ea32f8e9a3eecbc18d25  ${ARTIFACT}.dump" | sha256sum -c - || \
   { echo "extracted dump checksum failed -- delete ${ARTIFACT}.dump and extract it again; do NOT continue"; exit 1; }
 DUMP="$ART/${ARTIFACT}.dump"
 
@@ -288,11 +296,11 @@ cd "$DC"
 #    compares against both come from src/ at that revision. Compared by content, commit to commit, so
 #    an equivalent commit passes; uncommitted src/ edits are not seen, and the commit has to be in the
 #    clone. A path that git cannot find compares as unchanged, hence the directory test in front.
-ARTIFACT_DMS_REV=efc9079a0d760d3c999d97fd5269a932dbaece16   # DMS revision built, from the Record
+ARTIFACT_DMS_REV=c9c7e90a2b715eb4cb8c495bc016d4aff84ba206   # DMS revision built, from the Record
 git cat-file -e "${ARTIFACT_DMS_REV}^{commit}" 2>/dev/null || \
   { echo "commit ${ARTIFACT_DMS_REV} is not in this clone -- fetch the full history (git fetch --unshallow) and retry; do NOT continue"; exit 1; }
 test -d ../../src && git diff --quiet "$ARTIFACT_DMS_REV" HEAD -- ../../src || \
-  { echo "this checkout's src/ differs from the DMS revision the artifact records -- for this recipe check out $ARTIFACT_DMS_REV, or a checkout whose src/ matches it; Copy-NorthridgeDataForward.ps1 is not a way out for this artifact: it converts the legacy v80 dump only and rejects v81; do NOT continue"; exit 1; }
+  { echo "this checkout's src/ differs from the DMS revision the artifact records -- for this recipe check out $ARTIFACT_DMS_REV, or a checkout whose src/ matches it; Copy-NorthridgeDataForward.ps1 is not a way out for this artifact: it converts the legacy v80 dump only and rejects this artifact; do NOT continue"; exit 1; }
 APISCHEMA_VER=1.0.335       # the version THIS artifact was provisioned from
 
 #    Materialize the core package. The repo pins it centrally and references it with
@@ -653,7 +661,7 @@ BEGIN
                (SELECT COUNT(*)::text FROM dms."Descriptor" x
                   JOIN dms."Document" d ON d."DocumentId" = x."DocumentId"
                  WHERE x."ResourceKeyId" <> d."ResourceKeyId")
-        -- DMS-1456 retired dms."ReferentialIdentity"; the v81 artifact carries no referential-identity
+        -- DMS-1456 retired dms."ReferentialIdentity"; this artifact carries no referential-identity
         -- table or rows, and a restore that has one is an older artifact on the wrong recipe. The
         -- catalog is asked, not the table: the table is expected not to exist.
         UNION ALL SELECT 'dms."ReferentialIdentity" present', '0',
@@ -1255,6 +1263,99 @@ Every published artifact records the following, on its ticket and in this direct
    sentence: a summary cannot be re-read to find which resource moved.
 5. **Known limitations** -- that the shipped Configuration Service state is producer-local, and anything deferred.
 
+The v81 and v80 Records further down are unchanged from commit `0fd5300f0`. In them "this text", "this
+commit", "this checkout", "this revision" and "the recipe above" mean those of the artifact's own
+publication (for v81: this file at commit `0fd5300f0` and DMS `efc9079a0`), not the v811 recipe above.
+
+### Record for `EdFi_DMS_Northridge_v811_20261216_PG`
+
+| | |
+| --- | --- |
+| Published | 2026-12-16, to `odsassets` / container `public` / prefix `Northridge/` (blob `Last-Modified: Wed, 16 Dec 2026 22:29:44 GMT`) |
+| Supersedes | `EdFi_DMS_Northridge_v81_20261104_PG` -- the same 10,576,801 documents on the DMS `efc9079a0` physical schema, which is the 8.1.0 one for this schema set. **Left in place, not deleted or renamed** |
+| What changed | the dataset brought to the DMS `c9c7e90a2` physical schema, so that it restores beside, and is served by, the 8.1.1 line. The logical schema did not move: ApiSchema 1.0.335 core only, `EffectiveSchemaHash` `a0d39468…`, `ResourceKeyCount` 351 and `ResourceKeySeedHash` are as in v81. Under it, DMS-1722 reordered 35 nested-collection support indexes to lead with the root document id (each was `ParentCollectionItemId, <Root>_DocumentId`), and DMS-1723 changed the bodies of 1,119 trigger functions; no table, column, constraint, trigger, sequence or grant differs between the two `ddl emit` outputs. Configuration Service: `dmscs` moved from DbUp journal 0038 to 0042 (five scripts, applied by the product's own deployer and journaled): `DataStore.NameComparisonKey` and its uniqueness, the `DataStoreManage`, `EducationOrganizationSnapshot` and `EducationOrganizationSnapshotTarget` tables, and one resource claim (430 rows, was 429) with its place in the claims hierarchy. No document was added, removed or re-stamped, and no row of `dms`, `edfi`, `auth` or `tracked_changes_edfi` changed: `DocumentId`, `DocumentUuid`, `ContentVersion`, every stamp and every sequence position are as in v81 |
+| Route | **not** the copy-forward, and not the 8.1.0 to 8.1.1 offline upgrade utility, whose pilot covers two schema sets that both include extensions ([UPGRADE-8.1.1.md](../../docs/UPGRADE-8.1.1.md#pilot-eligibility)); this dataset is Data Standard 5.2 core only. The published v81 archive was restored on native PostgreSQL 18.0 (Windows) and migrated in place by one generated single-transaction script, `migrate-v81-to-main-c9c7e90a2.pgsql.sql`: gated on the effective schema hash and on the complete source or target index set, every statement taken verbatim from the `ddl emit` output of `c9c7e90a2`, generated from the difference between that output and the `efc9079a0` one by a generator that refuses a difference it does not handle. A second run is accepted (its index statements are `IF EXISTS` / `IF NOT EXISTS` and its functions are replaced by the same bodies), and every check below was taken after it. The Configuration Service scripts were then applied by `DatabaseDeploy` from the `c9c7e90a2` build, `ddl re-stamp` reported `Already stamped; no changes`, and `ddl provision` from that build ran over the migrated database with exit 0. Checked before the dump was taken: the catalog fingerprint of `dms`, `edfi`, `auth` and `tracked_changes_edfi` (19,803 lines) against a fresh `c9c7e90a2` provision differs in six lines, the three CHECK constraints `pg_restore` respells (`CK_DocumentCacheState_Lifecycle`, `CK_RepresentationRestampOperation_Mode`, `_State`; same predicates, and step 5c of the recipe compares the restored artifact against a deployment and passes); `dmscs` against a fresh Configuration Service deployment of that build differs only in the position of `DataStore.Provider`, a column the journal adds to an existing table and creates in place on a new one, and in the same kind of respelling on `dmscs.Job`; per-table row count and row hash over every column against an untouched restore of the v81 archive: 617 tables of `dms`, `edfi`, `auth` and `tracked_changes_edfi`, 21,555,126 rows, 0 differences, with `dmscs` differing exactly where the five scripts write. The dump is `pg_dump -Fc` of that database; restored again, it matches the migrated database in every column of all 650 tables (21,555,684 rows). The script, its generator, the DDL difference and these outputs are not in this repository; they are on DMS-1735 in the evidence set's `migration/` (the materials also packed as `DMS-1735-migration-materials.7z`, sha256 `e5e6030dc366e27db4d859f6ac43fdf098b070fb3a5fbc3bcc0aed10e5339912`) |
+| Sourced from | the published v81 artifact named above (see its Record for the chain back to the Northridge ODS artifact). The dataset of record for this republication is `EdFi_DMS_Northridge_v81_20261104_PG` |
+| DMS revision built | `c9c7e90a2b715eb4cb8c495bc016d4aff84ba206` -- `main` on 2026-12-16 (tag `dms-pre-8.1.1-alpha.0.66`): the revision whose `ddl emit` output the migration recreates, whose `src/` step 3 guards against, and whose compose stack restores the archive. The dump was taken from the migrated database on 2026-12-16 |
+| Branch head at publication | the `DMS-1735` branch carrying this text, based on `main` after `c9c7e90a2`; its changes are confined to `eng/northridge/README.md`, so no DMS `src/` code changed on it. Its `main` base does carry `src/` changes after `c9c7e90a2` (DMS-1761 and later), which is why step 3 stops on this checkout and sends a consumer to `c9c7e90a2`, the revision the artifact records |
+| Recipe text executed | the v811 text, on 2026-12-16, from a clean slate with non-default credentials, steps 1 to 12 as one script in one pass. The recipe's shell block is identified by content: the block of this commit (sha256 `e1abda4647faa34086ead1bef7c5812928383d8932a5587f88ba98c66099f8e1`) is the block that ran; it is on DMS-1735 as `recipe-v811.readme-block.e1abda46.sh` -- see *Recipe execution record* |
+| `SourceIdentity` as shipped | `8b962de6-b979-49aa-bce0-ca59e0a1ad51` -- the same value as v81 and v80, because the in-place route keeps it; rotate it (step 8), and a consumer whose value still reads this has skipped the step |
+| Engine image | none: the dump was taken with `pg_dump` 18.0 from PostgreSQL 18.0 on Windows, not inside the compose image. The archive header reads `Dumped from database version: 18.0` and `Dumped by pg_dump version: 18.0` (`pg_restore -l`), archive format 1.16, 8,181 entries. The compose stack at this revision pins `postgres:18.6-alpine`, which restores it |
+| `ResourceKeySeedHash` | `fae376b7b81722efe1878226a49200d74ae68febac7d21f5121a0824236e981b` -- unchanged |
+| `ResourceKey` rows | 351 |
+| `dms."Descriptor"` rows | 2,968, `DescriptorId` 1 to 2968 |
+| `ChangeVersionSequence` | 21,553,810, unchanged from v81 |
+| Reconciliation evidence | on DMS-1735, not in this repository (see **Never commit**), as the files the scripts wrote plus the captured transcripts. Under `pg/`: `transcript.recipe-v811.txt` with the executed script and its diff against the README block, `schema/` (step 5c, PASS), `restore.log` (empty: `pg_restore --exit-on-error` writes nothing on success), `postrun-transcript.txt`, `schema-pristine-vs-ref2/` (a bare restore plus step 5b against a second `ddl provision` reference, PASS), `checkpoint.V811-PRE.nr_pristine.txt` and `checkpoint.V811-POST.edfi_datamanagementservice.txt` (`Copy-NorthridgeDataForward.ps1 -Mode Checkpoint`, both PASS), `resource-count.pg.v811.csv` (`Get-DmsResourceCount.ps1` count mode), `one-line-checks.txt`, `dms-startup-lines.txt`, `smoke-headers.txt`, `smoke-body.json` and `write-smoke-transcript.txt`. Under `mssql/`: the SQL Server set listed in that Record. At the top level: `reconcile.pg-vs-mssql.txt` (reconcile mode over the two count CSVs), `descriptor-set.pg-vs-mssql.txt`, the negative controls under `controls/`, the `migration/` set (materials and preservation results), the `baseline/` set (each v811 artifact against its v81 baseline on both engines: reconcile and document-presence outputs and the restore transcripts), and `hashes/` (the artifacts, and every file of the set) |
+
+Validation, all on the restored artifact rather than on the database that produced it: the recipe's step 5c
+compare of the restored archive against the bootstrap deployment passed (28,936 snapshot rows on each side,
+ownership, privileges and routine security included) and step 6 reported `restore verified: all 22 published
+values and invariants match`; a second compare of a bare restore plus step 5b against a reference provisioned
+by `ddl provision --create-database` also passed; the startup-computed `EffectiveSchemaHash` logged by DMS
+equals the stored value and the SQL Server artifact's; `Copy-NorthridgeDataForward.ps1 -Mode Checkpoint`
+passed on a pristine restore (shipped `SourceIdentity`, reference database) and on the recipe's database after
+steps 7 to 12 (rotated identity, explicit fingerprint); DMS served authenticated reads with HTTP 200 and
+`Total-Count 21628` on both engines. A read runs none of what this migration replaced, so on each engine DMS
+built from `c9c7e90a2` also wrote through the restored copy: a descriptor created, updated and deleted, an
+existing student updated and put back, and a calendar with a child collection created, given a second child
+row and deleted -- 34 expectations per engine, all met, `_lastModifiedDate` moving on each update and the
+totals back where they started. `Get-DmsResourceCount.ps1` counted 210 resources and 10,576,801 documents on
+each engine and its reconcile mode reported `PASS: zero differences in both directions` (left-only 0,
+right-only 0, shared with differing counts 0, both totals asserted); the sorted set of the 2,968 descriptor
+`Namespace#CodeValue` values is identical across the two engines and equal to the v81 set (sha256
+`64f974ef…`). Against the v81 baselines: the v811 count set of each engine is byte-identical to the v81 one
+recorded on DMS-1634 and reconciles with it (`PASS`, 210 resources and 10,576,801 documents); each published
+v81 artifact was restored beside a restore of its v811 successor, and by `DocumentUuid` every document of the
+v81 baseline is in v811 under the same resource, `DocumentId` and `ContentVersion`, and v811 holds no other
+document (0 missing and 0 extra on each engine). Content rests on the row-hash parity named under *Route*,
+which for this artifact covers the whole route, there being one hop. Each positive result was paired with a
+negative control: a byte-flipped archive fails step 1's checksum gate and `7z t`; a truncated dump fails
+step 2's checksum gate and `pg_restore --exit-on-error` stops with `could not read from input file: end of
+file`; a restore without step 5b fails step 5c in exactly sections 10, 14, 15 and 16; a disabled trigger and
+a dropped index fail it in 05-index, 07-trigger and 13-constraint-trigger; the SQL Server controls are in
+that Record.
+
+Known limitations: as for v81, the `dmscs` rows are producer-local throughout -- connection string, OpenIddict
+signing key, the row for DMS's Configuration Service client, and vendor/application/client rows -- which is
+what steps 7, 9, 10 and 12 exist to replace. `CreatedByOwnershipTokenId` is null on every document.
+`tracked_changes_edfi` is present and empty by design. The `pgcrypto` extension (1.4, schema `public`) is
+still in the dump. `ContentCreatedAt` equals `ContentLastModifiedAt` on every row, as in v81. Two differences
+between the two engines' datasets are carried over unchanged from the v81 pair and are below what a
+per-resource document count can see; neither was introduced, and neither was repaired, by this
+republication. The two Staff documents added for v80 (see *The 7 added documents* in the v80 Record) each have
+one row in `StaffElectronicMail`, `StaffIdentificationCode`, `StaffPersonalIdentificationDocument` and
+`StaffRace` on SQL Server and none on PostgreSQL, so `edfi` holds 10,974,968 rows on SQL Server and
+10,974,960 on PostgreSQL. And `SchoolYearType` holds the same 61 years on both engines (1990 to 2050,
+so the 8.1.1 upgrade's 2038 to 2050 range is already present), with 2026 marked current on PostgreSQL and
+2020 on SQL Server.
+
+Publication was verified from the consumer's side, not the uploader's. After the upload, an anonymous `HEAD`
+reported `Content-Length: 501771734`, `Content-Type: application/x-compressed` and access tier `not reported in the response headers`;
+the blob was then re-downloaded from the public URL into an empty directory and hashed to
+`03838cd9444351d27c79c0b6c794ebe8cd4811dd474a9a222e3521220652497e`, and `cmp` confirmed it byte-for-byte
+identical to the file that was uploaded rather than merely equal in digest. Finally, **step 1 of the recipe
+above was executed verbatim against the published URL** -- `curl -O` followed by `sha256sum -c` -- and reported
+`EdFi_DMS_Northridge_v811_20261216_PG.7z: OK`. The SQL Server archive was checked the same way (`HEAD`,
+re-download, sha256 `e20e67117a59d722cde0e24e5ec7557f0b4ebafb39b5204764ef8ecb282e9d94`, `cmp` identical), and
+the four superseded archives still answered 200 at their recorded sizes. The output is on DMS-1735 as
+`hashes/publication-verification.txt`.
+
+### Record for `EdFi_DMS_Northridge_v811_20261216_MSSQL`
+
+| | |
+| --- | --- |
+| Published | 2026-12-16, same container and prefix as the PostgreSQL artifact (blob `Last-Modified: Wed, 16 Dec 2026 22:28:30 GMT`; as served `Content-Length: 1218411086`, `Content-Type: application/x-compressed`, access tier `not reported in the response headers`; re-downloaded and `cmp`-identical to the uploaded file) |
+| Supersedes | `EdFi_DMS_Northridge_v81_20261104_MSSQL.7z` (sha256 `21a24f61…`). **Left in place** |
+| What changed | the same index and Configuration Service changes as the PostgreSQL Record (the journal is 43 scripts on SQL Server, 0038 to 0042 by the same five), and on this engine: DMS-1328 made `dms.DocumentCache.DocumentJson` a native `json` column with an object-only CHECK (it was `nvarchar(max)`; the cache ships empty, so no value was converted) and added `dms.MssqlPhysicalSchema` with its marker row `(1, 'v2')`; DMS-1723 and DMS-1017 changed 466 of the 510 stamp triggers. No row of `dms`, `edfi`, `auth` or `tracked_changes_edfi` changed, and identity and sequence positions are as in v81 |
+| Route | the published v81 backup restored on SQL Server 2025 Developer (17.0.1155.3, Windows) and migrated in place by `migrate-v81-to-main-c9c7e90a2.sql`, generated like its PostgreSQL twin: gated, every step guarded so that a second run is accepted (it reports the column `already json` and the same end state; the checks below were taken after it), the trigger and index statements verbatim from the `ddl emit` output of `c9c7e90a2`. Then `DatabaseDeploy` from that build for `dmscs`, `ddl re-stamp` (`Already stamped; no changes`) and `ddl provision` over the migrated database (exit 0). Checked before the backup was taken: `Compare-MssqlCatalog.ps1` against a database deployed the way the bootstrap deploys one -- catalog identical (11,542 lines), security differing only in `broker_enabled`; `dmscs` against a fresh Configuration Service deployment differing only in the position of `DataStore.Provider` and in the text of the claims hierarchy, which is equal as parsed JSON; per-table `COUNT` and `CHECKSUM_AGG` over every column both sides have with the same type, against an untouched restore of the v81 backup: 617 tables, 21,555,134 rows, 0 mismatches (`dms.MssqlPhysicalSchema` is new; `DocumentJson` changed type and has no rows), `dmscs` differing exactly where the five scripts write; `DBCC CHECKDB` clean. `BACKUP DATABASE … WITH COMPRESSION, CHECKSUM` on 2026-12-16, `RESTORE VERIFYONLY WITH CHECKSUM` valid; restored again, the backup matches the migrated database in all 618 tables (21,555,135 rows) and in `dmscs` (32 tables). Script, generator and outputs are on DMS-1735 in `migration/` |
+| DMS revision built | `c9c7e90a2b715eb4cb8c495bc016d4aff84ba206` |
+| `SourceIdentity` as shipped | `A7CB1F03-EEBB-47A5-A0C1-65FCBF6BE5E0` -- unchanged from v81; rotate it before writes: `UPDATE dms.DataStoreIdentity SET SourceIdentity = NEWID()` |
+| Logical files | `edfi_datamanagementservice` (19,528 MB allocated, about 9.3 GB in use) and `edfi_datamanagementservice_log` (1,160 MB), as in v81; restore `WITH CHECKSUM` and `MOVE` both files. Recovery model FULL as backed up (set SIMPLE for a scratch restore), compatibility level 170, read-committed snapshot off -- as a database the compose bootstrap deploys at this revision; a performance environment sets its own |
+| Restore target | SQL Server 2025 or later; `mcr.microsoft.com/mssql/server:2025-latest` from `eng/docker-compose/mssql.compose.yml` works, and the `.bak` is coupled to that image line. This backup carries the `v2` physical marker the 8.1.1 line reads (`dms.MssqlPhysicalSchema`) and is the one for `c9c7e90a2` and later; the v81 backup, which has neither the marker nor the `json` column, remains the one for 8.1.0 |
+| Restore verified | on 2026-12-16 in the compose stack at this revision (`mcr.microsoft.com/mssql/server:2025-latest`, SQL Server 17.0.5075.4 Developer), bootstrapped from a clean slate with a non-default SA password and Configuration Service keys (the SA password exported into the bootstrap's environment: over a `.env` that keeps the `.env.example` datastore settings, `-DatabaseEngine mssql` composes the tracked `.env.mssql` overlay, and the overlay sets `MSSQL_SA_PASSWORD`; the run stops unless the container holds the non-default value): the archive's and the extracted backup's sha256 as recorded; `RESTORE VERIFYONLY ... WITH CHECKSUM` valid, `RESTORE DATABASE ... WITH CHECKSUM, MOVE` beside the bootstrap database (1,185,826 pages); `Compare-MssqlCatalog.ps1` reported the catalog identical to the bootstrap deployment (11,542 lines) and, once Service Broker had been re-enabled (`SET ENABLE_BROKER`: a RESTORE leaves it off, a `CREATE DATABASE` deployment has it on; the owner was already `sa`, the login that restored), the security snapshot identical too (829 lines): PASS, with informational differences only in file paths and sizes and in identity and sequence positions; 40 one-line checks at their expected values; `Get-DmsResourceCount.ps1` count mode: 210 resources, 10,576,801 documents; `SourceIdentity` rotated, the database registered as a second DMS data store on that stack, DMS restarted and logged `Effective schema hash: a0d39468…` and `Relational mapping set ready` with no mismatch line, `GET /data/ed-fi/students?limit=1&totalCount=true` answered HTTP 200 with `Total-Count 21628`, and the write sequence described in the PostgreSQL Record met all 34 expectations |
+| Negative controls | a byte-flipped archive fails the sha256 check and `7z t`; a byte-flipped backup fails the sha256 check, `RESTORE VERIFYONLY` with and without CHECKSUM (Msg 3203) and `RESTORE DATABASE ... WITH CHECKSUM` (Msg 11801, the RESTORING database dropped); a second restore, given the owner of the validated one and Service Broker enabled (`SET NEW_BROKER`: SQL Server refuses `ENABLE_BROKER`, Msg 9772, on a second restore of one backup on one instance), compares identical to the deployment, and once it has a disabled trigger, a dropped index and NOCHECK constraints it fails the catalog compare naming exactly those objects (14 difference lines, none about anything else) |
+| Reconciliation evidence | on DMS-1735, together with the PostgreSQL set. Under `mssql/`: `bringup-transcript.txt` and `phase-transcript.txt`, `00-preconditions.txt`, `02-reference-facts.txt`, `06-restore.txt`, `resource-count.mssql.v811.csv`, `compare/`, `compare-after-authorization/` and `compare-after-broker/` (snapshots and diffs), `08-evidence-queries.txt`, `09-smoke-transcript.txt`, `10-dms-startup.log`, `11-smoke-headers.txt`, `11-smoke-body.json` and `write-smoke-transcript.txt`; at the top level the `mssql-*` files under `controls/`, the compare and smoke scripts themselves (`tools/`), the `migration/` set, the `baseline/` set (this artifact against `EdFi_DMS_Northridge_v81_20261104_MSSQL`: count reconciliation and document presence), and `superseded/` (a first run of this validation, half an hour earlier, which passed the same checks with the same figures and is not the run of record because its container had the repository-default SA password: the non-default value was only in `.env`) |
+
 ### Record for `EdFi_DMS_Northridge_v81_20261104_PG`
 
 | | |
@@ -1395,6 +1496,34 @@ byte-for-byte identical to the file that was uploaded rather than merely equal i
 `sha256sum -c` — and reported `EdFi_DMS_Northridge_v80_20260819_PG.7z: OK`.
 
 ### Recipe execution record
+
+**v811 text: executed end to end on 2026-12-16** (20:01:24Z to 20:08:06Z, exit 0), from a clean slate (no
+`.bootstrap/`, no compose volume, `.env` seeded from `.env.example`) with a non-default PostgreSQL password,
+a non-default `CONFIGURATION_SERVICE_DATABASE_ENCRYPTION_KEY` and a non-default
+`CONFIGURATION_SERVICE_IDENTITY_ENCRYPTION_KEY`, on a Windows 11 workstation (Docker Engine 29.5.3,
+pwsh 7.6.10, .NET SDK 10.0.401) from Git Bash with `MSYS_NO_PATHCONV=1` exported, against this checkout at
+`c9c7e90a2` (`src/` identical). One deviation from a bare clean slate: images tagged for other work on that
+machine were left in place and only the two `:latest` tags the compose files build were removed, so the
+bootstrap built both images from this checkout. The shell block above (sha256
+`e1abda4647faa34086ead1bef7c5812928383d8932a5587f88ba98c66099f8e1`) is the text that ran, steps 1 to 12 as
+one script in one pass, with three operator substitutions only: `DC`, `ART`, and -- the archive not being
+uploaded yet -- a local copy in place of step 1's `curl -O`, the checksum gate running verbatim. Every gate
+passed: step 5c `PASS`, step 6 `restore verified: all 22 published values and invariants match`, and step 12
+ended with `DMS served the restored dataset: HTTP 200, Total-Count 21628`. The block, the executed script,
+its diff against the block and the transcript are on DMS-1735 as `recipe-v811.readme-block.e1abda46.sh`,
+`recipe-v811.sh`, `recipe-v811.diff-vs-README.txt` and `transcript.recipe-v811.txt`. The prose around the
+block (the Records and this record) was written after the run.
+
+One comment in that block describes the previous revision, and was left alone so that the block stays the
+text that ran. Step 12's note on removing an earlier run's application says a plain
+`DELETE $CMS/v3/applications/<id>` answers 500 on the restored database (DMS-1690) and gives two requests
+instead. DMS-1690 was fixed in `7a683b665`, which `c9c7e90a2` includes and `efc9079a0` does not, so on the
+Configuration Service this recipe builds the plain `DELETE` is expected to answer 204. Neither form was
+exercised in this run, which registered its application once.
+
+The v81 and v80 paragraphs below are unchanged from commit `0fd5300f0`. In the v81 paragraphs "the shell
+block above", "this block" and "the block now" mean the v81 block of that commit, which the v811 block above
+replaced, and "this checkout" and "this revision" mean `efc9079a0`.
 
 **v81 text: executed end to end on 2026-11-05**, from a clean slate (no `.bootstrap/`, no compose volume,
 no locally built image, `.env` seeded from `.env.example`) with a non-default PostgreSQL password, a
