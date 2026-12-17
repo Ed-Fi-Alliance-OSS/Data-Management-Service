@@ -743,20 +743,24 @@ $packageDirectory = 'C:\path\to\packages'
    Pop-Location
    ```
 
-3. Move the package into the package directory, which must hold no
-   other template package, and delete the other build outputs (the `.sql` or `.bak` dump and
-   the `.csproj` are not git-ignored).
+3. Move the package this build wrote into the package directory, which must hold no other
+   `.nupkg`, and delete the other build outputs (the `.sql` or `.bak` dump and the `.csproj` are
+   not git-ignored). Name the package file exactly: `eng/DatabaseTemplates` can still hold an
+   older package of the same kind, and restore refuses a directory with more than one `.nupkg`.
+   The file name is the package id followed by the `-PackageVersion` from step 2; use `MsSql`
+   in place of `PostgreSql` for SQL Server, and your `-StandardVersion`.
 
    ```powershell
    $packages = New-Item -ItemType Directory -Path $packageDirectory -Force
-   Get-ChildItem ../DatabaseTemplates -File -Filter "EdFi.Api.$kind.Template.*" | ForEach-Object {
-       if ($_.Extension -eq '.nupkg') { Move-Item -LiteralPath $_.FullName -Destination $packages }
-       else { Remove-Item -LiteralPath $_.FullName }
-   }
+   $package = "EdFi.Api.$kind.Template.PostgreSql.5.2.0.1.0.999.nupkg"
+   Move-Item -LiteralPath "../DatabaseTemplates/$package" -Destination $packages
+   Get-ChildItem ../DatabaseTemplates -File -Filter "EdFi.Api.$kind.Template.*" |
+       Where-Object Extension -ne '.nupkg' | Remove-Item
    Remove-Item ../DatabaseTemplates/restore-manifest.json -ErrorAction SilentlyContinue
+   @(Get-ChildItem -LiteralPath $packages -File -Filter *.nupkg).Name
    ```
 
-   The directory then holds the template `.nupkg` and nothing else.
+   The last command must print only `$package`; remove any other `.nupkg` it lists.
 
 4. Stop the source stack (volumes are kept), then restore the same kind. Pass the same
    infrastructure flags to both commands.
