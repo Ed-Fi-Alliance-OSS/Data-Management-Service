@@ -88,11 +88,17 @@ These were raised during review and accepted. They are reflected in the code and
   replay runs as one transaction with `ON_ERROR_STOP`, so a failure between the grant and the revoke leaves
   nothing behind. After its existing refusals, the D-16 role block grants the login `SET`-only membership
   when it cannot `SET ROLE` to the role yet. A login that created the role holds the admin-only membership
-  that authorizes the grant, and a superuser or a login that already has `SET` skips it. When the role
-  already exists and the login has neither `SET` on it nor the authority to grant it, the block fails with
-  `42501`, which is reported as `AdminPrivilegeMissing` (`Permanent`) at `EnsureEnqueueOwner` before any
-  replay. Readiness no longer has the `Superuser` probe. `CreateDatabasePrivilege`,
-  `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, and `EnqueueOwnerRole` are unchanged. Packages built
+  that authorizes the grant, and a superuser or a login that already has `SET` skips it. Readiness no
+  longer has the `Superuser` probe. `CreateDatabasePrivilege`, `SignalBackendPrivilege` and
+  `ReadAllStatsPrivilege` are unchanged. `EnqueueOwnerRole` also refuses, as `AdminPrivilegeMissing`
+  (operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`), a non-superuser login when the role already exists
+  and the login can neither `SET ROLE` to it (`pg_has_role(…, 'SET')`) nor grant itself that membership. The
+  grant needs `ADMIN OPTION` held by the login or by a role whose privileges it uses
+  (`pg_has_role(…, 'USAGE')`), which is where `GRANT` looks for authority. `MEMBER WITH ADMIN OPTION` is not
+  enough because it also follows a membership without inheritance. Requests are then refused before any name
+  is reserved; the operator grants the membership once and restarts CMS. Readiness runs only at startup, so
+  a membership or admin option removed later still makes the block fail with `42501`, reported as
+  `AdminPrivilegeMissing` (`Permanent`) at `EnsureEnqueueOwner` before any replay. Packages built
   before the change (8.1.0) still need a superuser. With one pinned, a non-superuser login is `Ready`, but
   every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`. The target and relation trust
   rules are unchanged, so a target that a non-superuser login owns is trusted only while that login is

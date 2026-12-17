@@ -61,12 +61,15 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
         _mssql = mssql;
         _setup = setup;
         _adminLogin = nonSuperuserAdmin ? "dms1439_http_admin_" + Guid.NewGuid().ToString("N") : null;
+        // CMS picks its own maintenance database, but the fixture opens this string directly, and Npgsql
+        // defaults an omitted Database to the user name, which here is the generated login.
         _admin = _adminLogin is null
             ? admin
             : new NpgsqlConnectionStringBuilder(admin)
             {
                 Username = _adminLogin,
                 Password = AdminPassword,
+                Database = PostgresqlAdminConnection.MaintenanceDatabaseName,
             }.ConnectionString;
     }
 
@@ -109,7 +112,7 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
         var setup = new ManagedDataStoreExternalProvisioning(
             mssql,
             admin!,
-            string.IsNullOrWhiteSpace(setupConnection) ? admin! : setupConnection,
+            string.IsNullOrWhiteSpace(setupConnection) ? SetupFallback(mssql, admin!) : setupConnection,
             nonSuperuserAdmin
         );
         try
@@ -219,6 +222,25 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
 
     public DbConnection Connection(string value) =>
         _mssql ? new SqlConnection(value) : new NpgsqlConnection(value);
+
+    /// <summary>
+    /// The admin input used as the setup connection. A PostgreSQL input without <c>Database</c> gets the
+    /// maintenance database, as CMS gives it, because Npgsql would otherwise connect to a database named after
+    /// the user; a configured database is kept.
+    /// </summary>
+    private static string SetupFallback(bool mssql, string admin)
+    {
+        if (mssql)
+        {
+            return admin;
+        }
+        var builder = new NpgsqlConnectionStringBuilder(admin);
+        if (string.IsNullOrEmpty(builder.Database))
+        {
+            builder.Database = PostgresqlAdminConnection.MaintenanceDatabaseName;
+        }
+        return builder.ConnectionString;
+    }
 
     public async Task<bool> TargetExistsAsync(string name)
     {

@@ -21,7 +21,8 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 /// <c>CREATE</c> on <c>dms</c>: the D-16 block grants the login <c>SET</c>-only membership when it may, and the
 /// artifact grants the role <c>CREATE</c> only around the transfer. A login that already holds the membership,
 /// one that creates the role on first use, and one with neither the membership nor the authority to grant it
-/// are each covered; the last is refused at the role block before any replay. An artifact that fails while the
+/// are each covered; readiness reports the last <c>NotReady</c>, and a create that runs anyway is refused at the
+/// role block before any replay. An artifact that fails while the
 /// temporary grant is in effect leaves nothing behind, and a retry with a good artifact creates the target.
 /// An artifact finalized without the temporary grant, as the 8.1.0 packages are, fails at the replay itself.
 /// </summary>
@@ -477,14 +478,17 @@ public class PostgresqlNonSuperuserCreateTests
     }
 
     /// <summary>
-    /// A login with neither <c>SET</c> on the existing enqueue owner nor the authority to grant it: the D-16 block
-    /// fails with <c>42501</c> after staging was created, the replay never starts, and cleanup removes staging.
+    /// A login with neither <c>SET</c> on the existing enqueue owner nor the authority to grant it: readiness is
+    /// <c>NotReady</c> under the enqueue owner probe, so the service refuses requests before reserving names. The
+    /// create below calls the service directly, as a membership removed after startup would let it run: the D-16
+    /// block fails with <c>42501</c> after staging was created, the replay never starts, and cleanup removes staging.
     /// </summary>
     [TestFixture]
     public class Given_a_non_superuser_administrator_without_SET_or_grant_authority_on_the_enqueue_owner
     {
         private string? _role;
         private Lane? _lane;
+        private DmsEngineEnvironment? _environment;
         private DmsDataStoreCreateResult _result = null!;
         private (bool Exists, uint Oid, bool AllowsConnections) _target;
         private long _stagingLeft;
@@ -499,6 +503,8 @@ public class PostgresqlNonSuperuserCreateTests
             await EnsureEnqueueOwnerRoleAsync();
 
             _role = await CreateAdministratorAsync("nogrant");
+
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
 
             // The orchestrator passes this point once the engine's restore call has returned, whatever its outcome,
             // and before cleanup drops staging: the staging database is read there for anything a replay created.
@@ -540,6 +546,22 @@ public class PostgresqlNonSuperuserCreateTests
                 await DropRoleAsync(_role);
             }
         }
+
+        [Test]
+        public void It_is_not_ready_naming_the_enqueue_owner() =>
+            _environment
+                .Should()
+                .BeOfType<DmsEngineEnvironment.NotReady>()
+                .Which.Reasons.Should()
+                .Equal(
+                    new DmsReadinessReason(
+                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        DmsProvisioningDiagnostic.ForOperation(
+                            PostgresqlEnvironment.EnqueueOwnerSetRoleOperation
+                        )
+                    )
+                );
 
         [Test]
         public void It_reports_the_missing_privilege_at_the_role_block() =>

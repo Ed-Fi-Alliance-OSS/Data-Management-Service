@@ -267,6 +267,12 @@ public class PostgresqlEnvironmentTests
         private DmsReadinessReason[] _withoutCreateDatabase = [];
         private DmsReadinessReason[] _withoutReadAllStats = [];
 
+        /// <summary>Lets <paramref name="role"/> <c>SET ROLE</c> to the enqueue owner, so only the named privilege is missing.</summary>
+        private static Task GrantEnqueueOwnerSetAsync(string role) =>
+            ExecuteOnServerAsync(
+                $"GRANT {PostgresqlIdentifiers.Quote(DmsTargetValidator.EnqueueOwnerRoleName)} TO {PostgresqlIdentifiers.Quote(role)} WITH INHERIT FALSE, SET TRUE;"
+            );
+
         [OneTimeSetUp]
         public async Task Setup()
         {
@@ -276,6 +282,7 @@ public class PostgresqlEnvironmentTests
 
             string noCreateDatabase = await CreateLoginRoleAsync("nocreatedb", SignalRole, ReadStatsRole);
             _roles.Add(noCreateDatabase);
+            await GrantEnqueueOwnerSetAsync(noCreateDatabase);
             _withoutCreateDatabase =
             [
                 .. ServerReasonsOf(await EngineAs(noCreateDatabase).ValidateEnvironmentAsync(default)),
@@ -284,6 +291,7 @@ public class PostgresqlEnvironmentTests
             string noReadAllStats = await CreateLoginRoleAsync("nostats", SignalRole);
             _roles.Add(noReadAllStats);
             await ExecuteOnServerAsync($"ALTER ROLE {PostgresqlIdentifiers.Quote(noReadAllStats)} CREATEDB;");
+            await GrantEnqueueOwnerSetAsync(noReadAllStats);
             _withoutReadAllStats =
             [
                 .. ServerReasonsOf(await EngineAs(noReadAllStats).ValidateEnvironmentAsync(default)),

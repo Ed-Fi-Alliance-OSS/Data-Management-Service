@@ -42,13 +42,24 @@ internal sealed record PostgresqlEnvironmentFacts(
 /// inheritance), which is what the server checks when it signals a backend or shows another role's
 /// <c>backend_start</c>.
 /// </summary>
+/// <param name="CanSetEnqueueOwner">
+/// The admin may <c>SET ROLE</c> to an existing enqueue owner (<c>pg_has_role(…, 'SET')</c>), which the
+/// artifact's ownership transfers need; false when the role is absent.
+/// </param>
+/// <param name="CanGrantEnqueueOwner">
+/// The admin may grant itself membership in an existing enqueue owner: a role whose privileges it uses
+/// (<c>pg_has_role(…, 'USAGE')</c>, itself included) holds <c>ADMIN OPTION</c> on it, which is the authority
+/// <c>GRANT</c> looks for; false when the role is absent.
+/// </param>
 internal sealed record PostgresqlAdminPrivileges(
     bool IsSuperuser,
     bool CanCreateDatabase,
     bool CanCreateRole,
     bool HasSignalBackend,
     bool HasReadAllStats,
-    PostgresqlEnqueueOwnerState EnqueueOwner
+    PostgresqlEnqueueOwnerState EnqueueOwner,
+    bool CanSetEnqueueOwner,
+    bool CanGrantEnqueueOwner
 );
 
 /// <summary>
@@ -121,6 +132,7 @@ internal static class PostgresqlEnvironment
     public const string EnqueueOwnerMissingOperation = EnqueueOwnerProbe + ".MissingWithoutCreateRole";
     public const string EnqueueOwnerAttributesOperation = EnqueueOwnerProbe + ".Attributes";
     public const string EnqueueOwnerMembershipsOperation = EnqueueOwnerProbe + ".Memberships";
+    public const string EnqueueOwnerSetRoleOperation = EnqueueOwnerProbe + ".NoSetRoleOrGrantAuthority";
     public const string PsqlUnparsableOperation = PsqlVersionProbe.ProbeStep + ".Unparsable";
     public const string PsqlBelowFloorOperation = PsqlVersionProbe.ProbeStep + ".BelowFloor";
     public const string LockHeartbeatOperation = TargetLockProbe + ".Heartbeat";
@@ -140,7 +152,10 @@ internal static class PostgresqlEnvironment
     /// The admin role and the enqueue owner in one read. The owner predicates are the delivered DO block's
     /// (<see cref="PostgresqlStagingQueries.EnsureEnqueueOwner"/>), read rather than enforced, so readiness
     /// changes nothing on the server. The membership options exist from PostgreSQL 16, so this runs only on
-    /// a server that meets the floor.
+    /// a server that meets the floor. The last two columns are what the block's <c>SET</c>-only grant needs of
+    /// an existing role: <c>SET</c> already held, or <c>ADMIN OPTION</c> held by a role whose privileges the
+    /// admin uses, directly or through inheritance. <c>pg_has_role(…, 'MEMBER WITH ADMIN OPTION')</c> is not
+    /// used: it also follows a membership without inheritance, through which <c>GRANT</c> finds no authority.
     /// </summary>
     private const string PrivilegeQuery = """
         SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole,
@@ -153,6 +168,14 @@ internal static class PostgresqlEnvironment
                    FROM pg_catalog.pg_auth_members m
                    WHERE m.member = o.oid
                      AND (m.admin_option OR m.inherit_option OR m.set_option)
+               ),
+               COALESCE(pg_catalog.pg_has_role(r.oid, o.oid, 'SET'), false),
+               EXISTS (
+                   SELECT 1
+                   FROM pg_catalog.pg_auth_members a
+                   WHERE a.roleid = o.oid
+                     AND a.admin_option
+                     AND pg_catalog.pg_has_role(r.oid, a.member, 'USAGE')
                )
         FROM pg_catalog.pg_roles r
         LEFT JOIN pg_catalog.pg_roles o ON o.rolname = 'edfi_dms_enqueue_owner'
@@ -229,7 +252,9 @@ internal static class PostgresqlEnvironment
                 await privileges.GetFieldValueAsync<bool>(2, cancellationToken),
                 await privileges.GetFieldValueAsync<bool>(3, cancellationToken),
                 await privileges.GetFieldValueAsync<bool>(4, cancellationToken),
-                owner
+                owner,
+                await privileges.GetFieldValueAsync<bool>(8, cancellationToken),
+                await privileges.GetFieldValueAsync<bool>(9, cancellationToken)
             ),
             gssAuthenticated
         );
@@ -250,11 +275,13 @@ internal static class PostgresqlEnvironment
     /// operation privileges as <c>AdminPrivilegeMissing</c>, each satisfied by superuser and still named, so each
     /// operation's own need is visible; the enqueue owner missing without <c>CREATEROLE</c> as
     /// <c>AdminPrivilegeMissing</c>, present but not locked down as <c>RoleStateUnsafe</c> (D-16, which superuser
-    /// does not excuse, as the DO block does not); a session authenticated through GSSAPI as
+    /// does not excuse, as the DO block does not), and present and locked down for a non-superuser that can
+    /// neither <c>SET ROLE</c> to it nor grant itself that membership as <c>AdminPrivilegeMissing</c>; a session
+    /// authenticated through GSSAPI as
     /// <c>StartupValidationFailed</c> (<see cref="GssAuthenticationProbe"/>). Superuser itself is not required:
     /// the artifact's ownership transfers replay for a login that may <c>SET ROLE</c> to the enqueue owner, which
-    /// the D-16 block arranges when it may and otherwise refuses at <c>EnsureEnqueueOwner</c>, a condition
-    /// readiness does not read.
+    /// the D-16 block arranges when it may. Readiness runs at startup only, so a membership or admin option
+    /// removed afterwards still fails at <c>EnsureEnqueueOwner</c>.
     /// </summary>
     public static IReadOnlyList<DmsReadinessReason> Evaluate(PostgresqlEnvironmentFacts facts)
     {
@@ -299,7 +326,9 @@ internal static class PostgresqlEnvironment
 
     /// <summary>
     /// D-16: a missing role is fine when the admin may create it; a present one must be locked down whoever
-    /// the admin is.
+    /// the admin is, and a non-superuser must be able to <c>SET ROLE</c> to it or grant itself that membership.
+    /// A login that creates the role on first use holds its <c>ADMIN OPTION</c>, so an absent role needs only
+    /// <c>CREATEROLE</c>.
     /// </summary>
     private static DmsReadinessReason? EnqueueOwnerReason(PostgresqlAdminPrivileges privileges) =>
         privileges.EnqueueOwner switch
@@ -319,6 +348,14 @@ internal static class PostgresqlEnvironment
                 DmsProvisioningFailureCode.RoleStateUnsafe,
                 EnqueueOwnerProbe,
                 EnqueueOwnerMembershipsOperation
+            ),
+            PostgresqlEnqueueOwnerState.LockedDown
+                when !(
+                    privileges.IsSuperuser || privileges.CanSetEnqueueOwner || privileges.CanGrantEnqueueOwner
+                ) => Reason(
+                DmsProvisioningFailureCode.AdminPrivilegeMissing,
+                EnqueueOwnerProbe,
+                EnqueueOwnerSetRoleOperation
             ),
             _ => null,
         };

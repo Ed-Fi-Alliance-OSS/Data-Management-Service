@@ -1698,7 +1698,10 @@ names every missing one separately, so one startup shows all of them. A superuse
   itself be a member of another role with the admin, inherit, or set option (an outgoing membership);
   otherwise operations fail with `RoleStateUnsafe`. Memberships that other roles hold in
   `edfi_dms_enqueue_owner`, such as the administrative login's `SET` membership below, are allowed. This
-  rule applies to a superuser too.
+  rule applies to a superuser too. A non-superuser login must also be able to `SET ROLE` to the existing
+  role, or have the authority to grant itself that membership; otherwise startup reports
+  `AdminPrivilegeMissing` under `EnqueueOwnerRole` (operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`).
+  See the membership section below.
 
 **Membership in `edfi_dms_enqueue_owner`.** The PostgreSQL template ends by making `edfi_dms_enqueue_owner`
 the owner of its two enqueue functions. PostgreSQL lets a non-superuser make that transfer only when it can
@@ -1724,19 +1727,27 @@ GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADM
   GRANT "edfi_dms_enqueue_owner" TO "<administrative login>" WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
   ```
 
-Readiness does not check this membership. A create fails at operation `EnsureEnqueueOwner` when the role
-already exists and the administrative login has neither `SET` on it nor the authority to grant it; a
-superuser never fails this way. The failure is `AdminPrivilegeMissing` (`Permanent`), provider error
-`42501`. The staging database already exists at that point. The replay never starts and no target is
-created. The service then tries to drop the staging database with the bounded cleanup of any failed
+Startup checks this membership. When the role already exists and a non-superuser administrative login
+can neither `SET ROLE` to it nor grant itself the membership, provisioning is `NotReady` with
+`AdminPrivilegeMissing` under `EnqueueOwnerRole`, operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`.
+The authority to grant counts only when the login, or a role whose privileges it inherits, holds
+`ADMIN OPTION` on `edfi_dms_enqueue_owner`. Create and delete requests are then refused with `503` before
+any name is reserved (see [the readiness gate](./CMS-MANAGED-DATA-STORES.md)). Grant the membership once,
+as shown above, then restart the Configuration Service: readiness is checked only at startup, so a grant
+made while it runs does not reopen the gate.
+
+If the membership, or the admin option that would grant it, is removed after startup, the next create fails
+at operation `EnsureEnqueueOwner`; a superuser never fails this way. The failure is `AdminPrivilegeMissing`
+(`Permanent`), provider error `42501`. The staging database already exists at that point. The replay never
+starts and no target is created. The service then tries to drop the staging database with the bounded cleanup of any failed
 operation, and reports anything it cannot remove as described in
 [Leftovers after a crash](#leftovers-after-a-crash). A permanent failure is not retried: the create job ends
 in `Error` and the managed record in `CreateError`. That record keeps its name and its physical database
 name reserved.
 The managed API has no retry or reset endpoint, and `DELETE` accepts only a `Created` record (see
 [Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)).
-Grant the membership before the first create. After such a failure, grant it, then submit a new create
-whose name and template derive a different physical database name. The membership is in place when
+After such a failure, grant the membership, then submit a new create whose name and template derive a
+different physical database name. The membership is in place when
 `SELECT pg_has_role('<administrative login>', 'edfi_dms_enqueue_owner', 'SET');` returns `true`.
 
 **Shared clusters.** `edfi_dms_enqueue_owner` is one role for the whole cluster, and the membership stays in

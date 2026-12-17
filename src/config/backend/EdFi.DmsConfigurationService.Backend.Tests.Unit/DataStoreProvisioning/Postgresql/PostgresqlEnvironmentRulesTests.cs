@@ -25,8 +25,20 @@ public class PostgresqlEnvironmentRulesTests
         bool createRole = false,
         bool signalBackend = true,
         bool readAllStats = true,
-        PostgresqlEnqueueOwnerState owner = PostgresqlEnqueueOwnerState.LockedDown
-    ) => new(superuser, createDatabase, createRole, signalBackend, readAllStats, owner);
+        PostgresqlEnqueueOwnerState owner = PostgresqlEnqueueOwnerState.LockedDown,
+        bool canSetOwner = true,
+        bool canGrantOwner = false
+    ) =>
+        new(
+            superuser,
+            createDatabase,
+            createRole,
+            signalBackend,
+            readAllStats,
+            owner,
+            canSetOwner,
+            canGrantOwner
+        );
 
     private static PostgresqlEnvironmentFacts Facts(
         PostgresqlAdminPrivileges? privileges,
@@ -362,6 +374,95 @@ public class PostgresqlEnvironmentRulesTests
                 .ContainSingle()
                 .Which.Code.Should()
                 .Be(DmsProvisioningFailureCode.RoleStateUnsafe);
+    }
+
+    /// <summary>
+    /// An existing, locked-down enqueue owner: the artifact's ownership transfers need the login to
+    /// <c>SET ROLE</c> to it, which the D-16 block grants only when the login holds that membership already or
+    /// may grant it. A non-superuser with neither is refused at startup, before any request reserves names;
+    /// either one, or superuser, is enough. An absent role needs only <c>CREATEROLE</c>, whose creator holds the
+    /// admin option, and an unsafe role stays <c>RoleStateUnsafe</c> whatever the login's authority.
+    /// </summary>
+    [TestFixture]
+    public class Given_SET_ROLE_authority_over_an_existing_enqueue_owner
+    {
+        private IReadOnlyList<DmsReadinessReason> _neither = null!;
+        private IReadOnlyList<DmsReadinessReason> _setOnly = null!;
+        private IReadOnlyList<DmsReadinessReason> _grantOnly = null!;
+        private IReadOnlyList<DmsReadinessReason> _superuserWithNeither = null!;
+        private IReadOnlyList<DmsReadinessReason> _absentWithNeither = null!;
+        private IReadOnlyList<DmsReadinessReason> _unsafeWithNeither = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _neither = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: false, canGrantOwner: false))
+            );
+            _setOnly = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: true, canGrantOwner: false))
+            );
+            _grantOnly = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: false, canGrantOwner: true))
+            );
+            _superuserWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(superuser: true, canSetOwner: false, canGrantOwner: false))
+            );
+            _absentWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(
+                    Privileges(
+                        createRole: true,
+                        owner: PostgresqlEnqueueOwnerState.Absent,
+                        canSetOwner: false,
+                        canGrantOwner: false
+                    )
+                )
+            );
+            _unsafeWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(
+                    Privileges(
+                        owner: PostgresqlEnqueueOwnerState.UnsafeMemberships,
+                        canSetOwner: false,
+                        canGrantOwner: false
+                    )
+                )
+            );
+        }
+
+        [Test]
+        public void It_refuses_a_non_superuser_that_can_neither_SET_ROLE_nor_grant_it() =>
+            _neither
+                .Should()
+                .Equal(
+                    Reason(
+                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        PostgresqlEnvironment.EnqueueOwnerSetRoleOperation
+                    )
+                );
+
+        [Test]
+        public void It_accepts_SET_or_the_authority_to_grant_it() =>
+            _setOnly.Concat(_grantOnly).Should().BeEmpty();
+
+        [Test]
+        public void It_lets_superuser_stand_in_for_both() => _superuserWithNeither.Should().BeEmpty();
+
+        [Test]
+        public void It_does_not_judge_an_absent_role_the_admin_will_create() =>
+            _absentWithNeither.Should().BeEmpty();
+
+        [Test]
+        public void It_keeps_an_unsafe_role_a_role_state_refusal() =>
+            _unsafeWithNeither
+                .Should()
+                .Equal(
+                    Reason(
+                        DmsProvisioningFailureCode.RoleStateUnsafe,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        PostgresqlEnvironment.EnqueueOwnerMembershipsOperation
+                    )
+                );
     }
 
     [TestFixture]

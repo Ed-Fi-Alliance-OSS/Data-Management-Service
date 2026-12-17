@@ -2972,7 +2972,7 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
             elseif ($line.Contains(" rm -f ")) { $step = "rm" }
             elseif ($line.Contains("RESTORE FILELISTONLY")) { $step = "filelist" }
             elseif ($line.Contains("RESTORE DATABASE")) { $step = "restore" }
-            elseif ($line.Contains("ON_ERROR_STOP=1 -f ")) { $step = "replay" }
+            elseif ($line.Contains("ON_ERROR_STOP=1 --single-transaction -f ")) { $step = "replay" }
             elseif ($line.Contains("FROM pg_database WHERE") -or $line.Contains("SELECT CASE WHEN DB_ID")) { $step = "presence" }
             elseif ($line.Contains("CREATE DATABASE")) { $step = "create" }
             elseif ($line.Contains("pg_terminate_backend")) { $step = "terminate" }
@@ -3386,7 +3386,7 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
             }
             else {
                 @($calls | Where-Object { $_.Contains("CREATE DATABASE") }) | Should -Be @("exec dms-postgresql psql -U postgres -d postgres -tA -c CREATE DATABASE `"$database`";")
-                @($calls | Where-Object { $_.Contains("ON_ERROR_STOP") }) | Should -Be @("exec dms-postgresql psql -U postgres -d $database -v ON_ERROR_STOP=1 -f $($record.Cleanup.ContainerFile)")
+                @($calls | Where-Object { $_.Contains("ON_ERROR_STOP") }) | Should -Be @("exec dms-postgresql psql -U postgres -d $database -v ON_ERROR_STOP=1 --single-transaction -f $($record.Cleanup.ContainerFile)")
             }
         }
 
