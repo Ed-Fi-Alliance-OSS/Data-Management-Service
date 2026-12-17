@@ -26,8 +26,15 @@ namespace EdFi.DmsConfigurationService.Tests.E2E.ManagedDataStores;
 /// <summary>Operator setup for a real external host; no readiness or worker substitutions.</summary>
 internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
 {
+    /// <summary>
+    /// Optional PostgreSQL connection that only creates, grants and drops the runtime login, for a CMS admin
+    /// that may not grant <c>pg_read_all_data</c>. When absent, the admin connection does that work.
+    /// </summary>
+    public const string PostgresqlSetupConnectionVariable = "DMS_MANAGED_E2E_POSTGRESQL_SETUP_CONNECTION";
+
     private readonly bool _mssql;
     private readonly string _admin;
+    private readonly string _setup;
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
         "dms1439-http-provision-" + Guid.NewGuid().ToString("N")
@@ -39,10 +46,11 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
     public string SchemaHash { get; private set; } = "";
     public Dictionary<string, string> Configuration { get; } = [];
 
-    private ManagedDataStoreExternalProvisioning(bool mssql, string admin)
+    private ManagedDataStoreExternalProvisioning(bool mssql, string admin, string setup)
     {
         _mssql = mssql;
         _admin = admin;
+        _setup = setup;
     }
 
     public static async Task<ManagedDataStoreExternalProvisioning> CreateAsync(bool mssql)
@@ -55,6 +63,9 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
             "DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH"
         );
         string? psql = Environment.GetEnvironmentVariable("DMS_PROVISIONING_PSQL_PATH");
+        string? setupConnection = mssql
+            ? null
+            : Environment.GetEnvironmentVariable(PostgresqlSetupConnectionVariable);
         if (
             string.IsNullOrWhiteSpace(admin)
             || !RealTemplatePackage.IsConfigured
@@ -69,7 +80,11 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
                 "External lifecycle requires genuine packages, the provider admin, and its psql/shared staging settings."
             );
         }
-        var setup = new ManagedDataStoreExternalProvisioning(mssql, admin!);
+        var setup = new ManagedDataStoreExternalProvisioning(
+            mssql,
+            admin!,
+            string.IsNullOrWhiteSpace(setupConnection) ? admin! : setupConnection
+        );
         try
         {
             Directory.CreateDirectory(setup._directory);
@@ -113,7 +128,7 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
                     }
                 }
             }
-            await using var connection = setup.Connection(admin!);
+            await using var connection = setup.Connection(setup._setup);
             await connection.OpenAsync();
             // All interpolated names/passwords are generated above, never caller input.
             await connection.ExecuteAsync(
@@ -295,7 +310,7 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
         // unknown physical residue requires identity inspection, even with a generated name.
         if (_loginCreated)
         {
-            await using var connection = Connection(_admin);
+            await using var connection = Connection(_setup);
             await connection.OpenAsync();
             await connection.ExecuteAsync(_mssql ? $"DROP LOGIN [{Login}];" : $"DROP ROLE \"{Login}\";");
             _loginCreated = false;
