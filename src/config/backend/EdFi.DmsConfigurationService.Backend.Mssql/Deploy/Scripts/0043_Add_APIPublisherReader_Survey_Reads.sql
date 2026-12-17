@@ -436,8 +436,7 @@ BEGIN TRY
         StratJson NVARCHAR(MAX) NULL,
         StratCount INT NOT NULL DEFAULT 0,
         StratInvalid INT NOT NULL DEFAULT 0,
-        NameType INT NULL,
-        FirstStrat NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL
+        NameType INT NULL
     );
 
     INSERT INTO #DefActs (NodePath, ActIdx, ActType, ActValue)
@@ -488,10 +487,6 @@ BEGIN TRY
                 WHERE o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
                   AND DATALENGTH(o.[key]) = DATALENGTH(N'name') AND o.[type] = 1
             )
-        ),
-        FirstStrat = (
-            SELECT TOP (1) JSON_VALUE(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END, N'$.name') FROM OPENJSON(d.StratJson) s
-            ORDER BY CAST(s.[key] AS INT)
         )
     FROM #DefActs d
     WHERE d.StratType = 4;
@@ -572,7 +567,6 @@ BEGIN TRY
         OverridesJson NVARCHAR(MAX) NULL,
         OverridesCount INT NOT NULL DEFAULT 0,
         OverridesInvalid INT NOT NULL DEFAULT 0,
-        FirstOverride NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
         Added BIT NOT NULL DEFAULT 0
     );
 
@@ -624,10 +618,6 @@ BEGIN TRY
                 WHERE o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
                   AND DATALENGTH(o.[key]) = DATALENGTH(N'name') AND o.[type] = 1
             )
-        ),
-        FirstOverride = (
-            SELECT TOP (1) JSON_VALUE(CASE WHEN s.[type] = 5 THEN s.[value] ELSE N'{}' END, N'$.name') FROM OPENJSON(a.OverridesJson) s
-            ORDER BY CAST(s.[key] AS INT)
         )
     FROM #Actions a
     WHERE a.OverridesType = 4;
@@ -673,33 +663,6 @@ BEGIN TRY
     -- Only a root domain is patched; a custom placement is validated as it stands.
     IF @placement = N'root'
     BEGIN
-        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
-        DECLARE @requiredAction NVARCHAR(20);
-        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
-        OPEN required_actions;
-        FETCH NEXT FROM required_actions INTO @requiredAction;
-        WHILE @@FETCH_STATUS = 0
-        BEGIN
-            IF (SELECT COUNT(*) FROM #DefActs d
-                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
-               OR NOT EXISTS (
-                    SELECT 1 FROM #DefActs d
-                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
-                      AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
-                      AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
-               )
-            BEGIN
-                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
-                THROW 50000, @msg, 1;
-            END;
-
-            FETCH NEXT FROM required_actions INTO @requiredAction;
-        END;
-        CLOSE required_actions;
-        DEALLOCATE required_actions;
-
         DECLARE @readerIndex INT;
         DECLARE @domainClaimSetsType INT;
         DECLARE @readerActionsType INT;
@@ -727,8 +690,9 @@ BEGIN TRY
                 THROW 50000, @msg, 1;
             END;
 
-            SELECT TOP (1) @detail = a.ActName
+            SELECT TOP (1) @detail = m.Canonical
             FROM #Actions a
+            JOIN #SurveyActionNames m ON m.Name = a.ActName AND DATALENGTH(m.Name) = DATALENGTH(a.ActName)
             WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
             ORDER BY a.ActIdx;
             IF @detail IS NOT NULL
@@ -796,6 +760,37 @@ BEGIN TRY
             INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
             VALUES (@dp, -1, 0, 5, N'Read', 1), (@dp, -1, 1, 5, N'ReadChanges', 1);
         END;
+
+        -- Each newly added action needs a nonempty domain default containing only NamespaceBased.
+        DECLARE @requiredAction NVARCHAR(20);
+        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT DISTINCT ActName FROM #Actions WHERE Added = 1;
+        OPEN required_actions;
+        FETCH NEXT FROM required_actions INTO @requiredAction;
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            IF (SELECT COUNT(*) FROM #DefActs d
+                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
+               OR NOT EXISTS (
+                    SELECT 1 FROM #DefActs d
+                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
+                      AND d.StratCount > 0
+                      AND d.StratCount = (
+                          SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
+                          WHERE JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
+                            AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased')
+                      )
+               )
+            BEGIN
+                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            FETCH NEXT FROM required_actions INTO @requiredAction;
+        END;
+        CLOSE required_actions;
+        DEALLOCATE required_actions;
     END;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:
@@ -835,10 +830,10 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.FirstOverride, g.Added, g.IsSurvey
+    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.OverridesJson, g.Added, g.IsSurvey
     INTO #LeafGranted
     FROM (
-        SELECT li.LeafPath, li.IsSurvey, a.ActName, a.OverridesCount, a.FirstOverride, a.Added,
+        SELECT li.LeafPath, li.IsSurvey, a.ActName, a.OverridesCount, a.OverridesJson, a.Added,
                ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName, DATALENGTH(a.ActName) ORDER BY li.Rnk, a.ActIdx) AS rn
         FROM #Lineage li
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
@@ -846,10 +841,10 @@ BEGIN TRY
     ) g
     WHERE g.rn = 1;
 
-    SELECT d.LeafPath, d.ActName, d.StratCount, d.FirstStrat
+    SELECT d.LeafPath, d.ActName, d.StratJson
     INTO #LeafDefaults
     FROM (
-        SELECT li.LeafPath, a.ActName, a.StratCount, a.FirstStrat,
+        SELECT li.LeafPath, a.ActName, a.StratJson,
                ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName, DATALENGTH(a.ActName) ORDER BY li.Rnk, a.ActIdx) AS rn
         FROM #Lineage li
         JOIN #DefActs a ON a.NodePath = li.NodePath
@@ -881,24 +876,24 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Each effective strategy list is exactly NamespaceBased: an explicit override wins, otherwise
-    -- the nearest default of that action.
-    SELECT TOP (1) @loc = lg.LeafPath, @detail = lg.ActName
+    -- Resolve defaults using the original spelling, then combine DMS-equivalent actions.
+    -- Empty aliases contribute no strategies; every combined list must contain NamespaceBased
+    -- and no other strategy, even when another alias supplies the required strategy.
+    SELECT TOP (1) @loc = lg.LeafPath, @detail = m.Canonical
     FROM #LeafGranted lg
+    JOIN #SurveyActionNames m ON m.Name = lg.ActName AND DATALENGTH(m.Name) = DATALENGTH(lg.ActName)
     LEFT JOIN #LeafDefaults ld ON ld.LeafPath = lg.LeafPath AND ld.ActName = lg.ActName
                               AND DATALENGTH(ld.ActName) = DATALENGTH(lg.ActName)
-    WHERE lg.IsSurvey = 1 AND NOT (
-        CASE
-            WHEN lg.OverridesCount > 0 THEN
-                CASE WHEN lg.OverridesCount = 1 AND lg.FirstOverride = N'NamespaceBased'
-                          AND DATALENGTH(lg.FirstOverride) = DATALENGTH(N'NamespaceBased')
-                     THEN 1 ELSE 0 END
-            WHEN ld.StratCount = 1 AND ld.FirstStrat = N'NamespaceBased'
-                 AND DATALENGTH(ld.FirstStrat) = DATALENGTH(N'NamespaceBased') THEN 1
-            ELSE 0
-        END = 1
-    )
-    ORDER BY lg.LeafPath, lg.ActName;
+    OUTER APPLY OPENJSON(CASE WHEN lg.OverridesCount > 0 THEN lg.OverridesJson ELSE ld.StratJson END) s
+    WHERE lg.IsSurvey = 1
+    GROUP BY lg.LeafPath, m.Canonical
+    HAVING COUNT(s.[key]) = 0 OR MAX(
+        CASE WHEN s.[key] IS NULL THEN 0
+             WHEN JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
+                  AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased') THEN 0
+             ELSE 1 END
+    ) = 1
+    ORDER BY lg.LeafPath, m.Canonical;
     IF @loc IS NOT NULL
     BEGIN
         SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');

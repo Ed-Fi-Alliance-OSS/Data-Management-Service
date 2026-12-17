@@ -395,9 +395,12 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
                 ClaimSetsOf(domain).Add(Assignment(EdFiName, existing));
                 foreach (string action in existing.Where(a => a is not ("Read" or "ReadChanges")))
                 {
-                    domain["defaultAuthorization"]!["actions"]!
-                        .AsArray()
-                        .Add(DefaultFor(action, "NamespaceBased")["actions"]![0]!.DeepClone());
+                    JsonArray defaults = domain["defaultAuthorization"]!["actions"]!.AsArray();
+                    JsonNode canonicalDefault = defaults.Single(a =>
+                        NameOf(a) == SurveyReaderPolicy.CanonicalActionName(action)
+                    )!;
+                    defaults.Remove(canonicalDefault);
+                    defaults.Add(DefaultFor(action, "NamespaceBased")["actions"]![0]!.DeepClone());
                 }
             });
             JsonArray before = await catalog.RootsAsync();
@@ -414,7 +417,7 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
             names
                 .Select(SurveyReaderPolicy.CanonicalActionName)
                 .Should()
-                .BeEquivalentTo(["Read", "ReadChanges"]);
+                .BeEquivalentTo("Read", "ReadChanges");
             names
                 .Take(existing.Length)
                 .Should()
@@ -605,7 +608,7 @@ public class Given_PublisherReaderSurvey_case_variant_extension_access
                 .Select(a => a[0].ToUpperInvariant())
                 .Distinct()
                 .Should()
-                .BeEquivalentTo(["READ", "READCHANGES"]);
+                .BeEquivalentTo("READ", "READCHANGES");
             operations.Select(a => a[1]).Should().OnlyContain(s => s == "NamespaceBased");
             SurveyCatalog.State completed = await catalog.SnapshotAsync();
             await catalog.RunScriptDirectlyAsync();
@@ -2095,6 +2098,148 @@ public class Given_PublisherReaderSurvey_an_unused_long_policy_name
             }
             await catalog.RunScriptDirectlyAsync();
             (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after, "replay is a complete no-op");
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_combined_action_strategies
+{
+    [TestCase(false, "read", "", true)]
+    [TestCase(true, "read", "", true)]
+    [TestCase(false, "readChanges", "", true)]
+    [TestCase(true, "readChanges", "", true)]
+    [TestCase(false, "read", "NamespaceBased", true)]
+    [TestCase(true, "read", "NamespaceBased", true)]
+    [TestCase(false, "read", "NamespaceBased+NamespaceBased", true)]
+    [TestCase(true, "read", "NamespaceBased+NamespaceBased", true)]
+    [TestCase(false, "read", "NamespaceBased+NoFurtherAuthorizationRequired", false)]
+    [TestCase(true, "read", "NamespaceBased+NoFurtherAuthorizationRequired", false)]
+    [TestCase(false, "read", "NoFurtherAuthorizationRequired", false)]
+    [TestCase(true, "read", "NoFurtherAuthorizationRequired", false)]
+    [TestCase(false, "readChanges", "NamespaceBased ", false)]
+    [TestCase(true, "readChanges", "NamespaceBased ", false)]
+    public async Task It_validates_the_combined_policy_after_resolving_each_spelling(
+        bool alreadyCorrect,
+        string alias,
+        string strategy,
+        bool compatible
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: !alreadyCorrect);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject assignment = Assignment(Reader, alias);
+                if (strategy.Length > 0)
+                {
+                    assignment["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                        strategy.Split('+').Select(s => (JsonNode)new JsonObject { ["name"] = s }).ToArray()
+                    );
+                }
+                // No exact default exists for this alias. Canonical inherited actions still
+                // contribute NamespaceBased, unless the alias adds an incompatible strategy.
+                ClaimSetsOf(Claim(roots, Leaves("6.1")[0])).Add(assignment);
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            var auditBefore = await catalog.AuditAsync();
+
+            if (!compatible)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("reader-effective-policy");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            if (alreadyCorrect)
+            {
+                after.Hierarchy.Should().Equal(before.Hierarchy, "including token and audit values");
+            }
+            else
+            {
+                JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), rootsBefore).Should().BeTrue();
+                (await catalog.AuditAsync()).Token.Should().BeAfter(auditBefore.Token);
+            }
+            string expectedAlias = $"{alias}={strategy}";
+            (await catalog.EffectiveAsync(Reader))[Leaves("6.1")[0]]
+                .Should()
+                .Be($"Read=NamespaceBased;ReadChanges=NamespaceBased;{expectedAlias}");
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after, "replay is a complete no-op");
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_reports_canonical_actions_in_conflict_diagnostics(bool onLeaf)
+    {
+        const string alias = "re\u00adad";
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject assignment = Assignment(Reader, alias);
+                assignment["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                    new JsonObject { ["name"] = "NoFurtherAuthorizationRequired" }
+                );
+                ClaimSetsOf(onLeaf ? Claim(roots, Leaves("6.1")[0]) : Domain(roots)).Add(assignment);
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            string error = ErrorText(catalog.Deploy());
+
+            error
+                .Should()
+                .Contain(onLeaf ? "reader-effective-policy" : "reader-override")
+                .And.Contain("location ")
+                .And.Contain("action Read)")
+                .And.NotContain(alias);
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_still_requires_the_default_for_the_missing_action()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                ClaimSetsOf(domain).Add(Assignment(Reader, "read"));
+                domain["defaultAuthorization"] = DefaultFor("read", "NamespaceBased");
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            string error = ErrorText(catalog.Deploy());
+
+            error.Should().Contain("domain-default-incompatible").And.Contain("action ReadChanges)");
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
         }
         finally
         {

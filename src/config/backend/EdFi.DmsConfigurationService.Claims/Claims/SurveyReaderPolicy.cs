@@ -146,18 +146,22 @@ public static class SurveyReaderPolicy
         var targets = metadata.Claims.Where(c => CanonicalResourceName(c.Name) is not null).ToArray();
         return targets.Length == targetCount && Array.TrueForAll(targets, c =>
             {
-                var actions = metadata.Authorizations.Single(a => a.Id == c.AuthorizationId).Actions;
+                var actions = metadata
+                    .Authorizations.Single(a => a.Id == c.AuthorizationId)
+                    .Actions.GroupBy(a => a.Name, StringComparer.InvariantCultureIgnoreCase)
+                    .ToArray();
                 return actions
-                        .Select(a => a.Name)
-                        .Distinct(StringComparer.InvariantCultureIgnoreCase)
+                        .Select(a => a.Key)
                         .Order(StringComparer.InvariantCultureIgnoreCase)
                         .SequenceEqual(
                             new[] { "Read", "ReadChanges" },
                             StringComparer.InvariantCultureIgnoreCase
                         )
                     && Array.TrueForAll(actions, a =>
-                        a.AuthorizationStrategies.Length == 1
-                        && a.AuthorizationStrategies[0].Name == "NamespaceBased"
+                        a.SelectMany(x => x.AuthorizationStrategies)
+                            .Select(s => s.Name)
+                            .Distinct(StringComparer.Ordinal)
+                            .SequenceEqual(["NamespaceBased"])
                     );
             });
     }

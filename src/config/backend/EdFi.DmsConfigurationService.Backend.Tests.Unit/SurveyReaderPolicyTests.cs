@@ -57,6 +57,52 @@ public class Given_SurveyReaderPolicy
         SurveyReaderPolicy.HasRequiredAccess(hierarchy).Should().Be(expected);
     }
 
+    [TestCase("read", "", true)]
+    [TestCase("readChanges", "", true)]
+    [TestCase("re\u00adad", "", true)]
+    [TestCase("read", "NamespaceBased", true)]
+    [TestCase("read", "NamespaceBased+NamespaceBased", true)]
+    [TestCase("read", "NamespaceBased+NoFurtherAuthorizationRequired", false)]
+    [TestCase("read", "NoFurtherAuthorizationRequired", false)]
+    [TestCase("read", "NamespaceBased ", false)]
+    [TestCase("read", "namespacebased", false)]
+    [TestCase("Create", "", false)]
+    public void It_combines_resolved_strategies_for_DMS_equivalent_actions(
+        string alias,
+        string strategy,
+        bool expected
+    )
+    {
+        JsonObject assignment = Assignment(Reader, alias);
+        if (strategy.Length > 0)
+        {
+            assignment["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                strategy.Split('+').Select(s => (JsonNode)new JsonObject { ["name"] = s }).ToArray()
+            );
+        }
+        JsonArray hierarchy = new(
+            new JsonObject
+            {
+                ["name"] = SurveyDomain,
+                ["defaultAuthorization"] = new JsonObject
+                {
+                    ["actions"] = new JsonArray(
+                        DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                        DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                    ),
+                },
+                ["claimSets"] = new JsonArray(Assignment(Reader, "Read", "ReadChanges")),
+                ["claims"] = new JsonArray(
+                    new JsonObject { ["name"] = Leaves("6.1")[0], ["claimSets"] = new JsonArray(assignment) }
+                ),
+            }
+        );
+        string original = hierarchy.ToJsonString();
+
+        SurveyReaderPolicy.HasRequiredAccess(hierarchy).Should().Be(expected);
+        hierarchy.ToJsonString().Should().Be(original);
+    }
+
     [TestCase(false, false)]
     [TestCase(true, false)]
     [TestCase(false, true)]

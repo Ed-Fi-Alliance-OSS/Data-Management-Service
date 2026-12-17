@@ -773,8 +773,12 @@ conflicting identities under CMS or DMS name matching still stop a root-domain u
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
 Existing action spelling is retained; required actions are matched as DMS matches them, after
 resolving defaults against each original action name.
-A root edit requires compatible namespace defaults and no non-empty Reader override directly on the
-root survey domain, even one that specifies `NamespaceBased`. These edit prerequisites do not apply
+Strategies from action spellings that DMS treats as equivalent are combined: an empty alias is
+compatible when another spelling supplies `NamespaceBased`, but any incompatible strategy still
+stops deployment.
+A root edit requires compatible namespace defaults for the actions being added and no non-empty
+Reader override directly on the root survey domain, even one that specifies `NamespaceBased`.
+Defaults for retained actions are resolved using their original spelling. These edit prerequisites do not apply
 when every present survey leaf already has the required effective policy, using DMS's case-insensitive
 action matching; its hierarchy, token and audits remain unchanged. Overrides on descendant claims are
 accepted when the Reader's effective policy for each leaf is still exactly `NamespaceBased`.
