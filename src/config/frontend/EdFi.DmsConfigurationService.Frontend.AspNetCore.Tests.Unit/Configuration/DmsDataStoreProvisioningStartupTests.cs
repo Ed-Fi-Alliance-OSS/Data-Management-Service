@@ -26,8 +26,8 @@ namespace EdFi.DmsConfigurationService.Frontend.AspNetCore.Tests.Unit.Configurat
 
 /// <summary>
 /// Spec Step 1.3: the shipped settings leave DMS data store provisioning disabled; enabling it with invalid
-/// static configuration stops the host naming the setting; Step 2.4: the catalog probes run at startup (a
-/// valid policy over an empty artifact directory records <c>ArtifactMissing</c> per template); Step 3.9:
+/// static configuration stops the host naming the setting; Step 2.4: the catalog probes run at startup (an
+/// empty artifact directory records <c>ArtifactMissing</c> per template); Step 3.9:
 /// enabled for PostgreSQL under either catalog datastore with a server nothing listens on, the host runs, the
 /// real adapter records the server and <c>psql</c> reasons, and the orchestrator refuses before any engine
 /// call; an engine and a catalog that both report ready make readiness <c>Ready</c> with the protected set
