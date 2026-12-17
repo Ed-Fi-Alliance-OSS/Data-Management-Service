@@ -388,6 +388,38 @@ internal static class SharedReferenceSiblings
     }
 
     /// <summary>
+    /// Appends a <c>ParentTypeDescriptor_Id</c> descriptor column, binding, and semantic
+    /// identity member to <paramref name="parentsPlan"/>, after its
+    /// <c>ParentReference_DocumentId</c> member.
+    /// </summary>
+    public static TableWritePlan WithParentTypeDescriptorIdentityMember(TableWritePlan parentsPlan)
+    {
+        var descriptorPath = new JsonPathExpression(
+            DescriptorBackedNestedTopologyBuilders.ParentDescriptorPath,
+            []
+        );
+        var descriptorResource = DescriptorBackedNestedTopologyBuilders.ParentTypeDescriptorResource;
+
+        return WithIdentityMember(
+            parentsPlan,
+            new DbColumnModel(
+                ColumnName: new DbColumnName("ParentTypeDescriptor_Id"),
+                Kind: ColumnKind.DescriptorFk,
+                ScalarType: new RelationalScalarType(ScalarKind.Int32),
+                IsNullable: false,
+                SourceJsonPath: descriptorPath,
+                TargetResource: descriptorResource
+            ),
+            new JsonPathExpression(DescriptorBackedNestedTopologyBuilders.ParentDescriptorRelativePath, []),
+            new WriteValueSource.DescriptorReference(
+                descriptorResource,
+                descriptorPath,
+                DescriptorValuePath: null
+            )
+        );
+    }
+
+    /// <summary>
     /// Appends <paramref name="column"/>, its binding, and a semantic identity member at
     /// <paramref name="relativePath"/> to <paramref name="parentsPlan"/>, after its existing
     /// members.
@@ -756,10 +788,9 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
 /// the profile; neither has a collection-aligned extension row. The request omits V, so V's
 /// descriptor URI is absent from request resolution, and Core emits V's visible-absent aligned and
 /// <c>detail</c> scope states. The walker deletes V without dispatching its aligned instance, so
-/// those states must not be resolved apart from the collection planner, which resolves V's
-/// reference first: a descriptor fallback would compare V's raw reference natural key with stored
-/// document ids, and the hidden sibling rules out positional pairing. The merge must delete V and
-/// keep H.
+/// those states are not resolved. The hidden sibling rules out positional pairing, so V's
+/// descriptor can be resolved only by matching current rows on V's resolved reference, the way the
+/// collection planner resolves it. The merge must delete V and keep H.
 /// </summary>
 [TestFixture]
 public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descriptor_beside_a_hidden_sibling
@@ -781,7 +812,7 @@ public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descripto
     public void Setup()
     {
         var (plan, rootPlan, parentsPlan, alignedPlan) = SharedReferenceSiblings.BuildPlan(
-            WithParentTypeDescriptorIdentityMember
+            SharedReferenceSiblings.WithParentTypeDescriptorIdentityMember
         );
         _parentsPlan = parentsPlan;
         _alignedPlan = alignedPlan;
@@ -911,33 +942,6 @@ public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descripto
             ProfileVisibilityKind.VisibleAbsent,
             ImmutableArray<string>.Empty
         );
-
-    private static TableWritePlan WithParentTypeDescriptorIdentityMember(TableWritePlan parentsPlan)
-    {
-        var descriptorPath = new JsonPathExpression(
-            DescriptorBackedNestedTopologyBuilders.ParentDescriptorPath,
-            []
-        );
-        var descriptorResource = DescriptorBackedNestedTopologyBuilders.ParentTypeDescriptorResource;
-
-        return SharedReferenceSiblings.WithIdentityMember(
-            parentsPlan,
-            new DbColumnModel(
-                ColumnName: new DbColumnName("ParentTypeDescriptor_Id"),
-                Kind: ColumnKind.DescriptorFk,
-                ScalarType: new RelationalScalarType(ScalarKind.Int32),
-                IsNullable: false,
-                SourceJsonPath: descriptorPath,
-                TargetResource: descriptorResource
-            ),
-            new JsonPathExpression(DescriptorBackedNestedTopologyBuilders.ParentDescriptorRelativePath, []),
-            new WriteValueSource.DescriptorReference(
-                descriptorResource,
-                descriptorPath,
-                DescriptorValuePath: null
-            )
-        );
-    }
 }
 
 /// <summary>

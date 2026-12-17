@@ -122,6 +122,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
@@ -152,6 +153,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows: ImmutableArray<CurrentCollectionRowSnapshot>.Empty,
@@ -206,6 +208,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
@@ -256,6 +259,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_when_stored_cou
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
@@ -323,6 +327,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             scopeWideCurrent,
@@ -375,8 +380,10 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_a_uri_store
             AncestorDescriptorIdFixtures.StoredRow(partitionB, ("$.zoneDescriptor", JsonValue.Create(rural))),
         ];
 
+        var identity = AncestorDescriptorIdFixtures.Identity(("$.zoneDescriptor", JsonValue.Create(rural)));
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
-            AncestorDescriptorIdFixtures.Identity(("$.zoneDescriptor", JsonValue.Create(rural))),
+            identity,
+            rawIdentity: identity,
             descriptorIndices: [0],
             descriptorIdx: 0,
             [.. partitionACurrent, .. partitionBCurrent],
@@ -427,6 +434,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_mixed_ident
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [1],
             descriptorIdx: 1,
             currentRows,
@@ -492,6 +500,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_mixed_ident
 
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
             identity,
+            rawIdentity: identity,
             descriptorIndices: [1],
             descriptorIdx: 1,
             scopeWideCurrent,
@@ -524,6 +533,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_with_a_wide_doc
         ];
         var parent = AncestorDescriptorIdFixtures.RootParent;
         _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
+            identity,
             identity,
             [0],
             0,
