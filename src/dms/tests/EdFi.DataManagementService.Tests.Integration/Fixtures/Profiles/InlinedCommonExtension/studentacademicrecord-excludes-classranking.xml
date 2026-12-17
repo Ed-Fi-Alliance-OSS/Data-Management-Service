@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule that lists classRanking, so the object and its common extension are hidden.
+-->
+<Profile name="StudentAcademicRecord-Excludes-ClassRanking">
+    <Resource name="StudentAcademicRecord">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Object name="classRanking" memberSelection="IncludeAll" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Object name="classRanking" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

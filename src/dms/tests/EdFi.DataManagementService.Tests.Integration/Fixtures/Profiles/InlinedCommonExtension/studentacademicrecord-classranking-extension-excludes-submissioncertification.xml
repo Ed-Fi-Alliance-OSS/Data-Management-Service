@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The explicit classRanking rule leaves its common extension fully visible. -->
+<Profile name="StudentAcademicRecord-ClassRanking-Extension-Excludes-SubmissionCertification">
+    <Resource name="StudentAcademicRecord">
+        <ReadContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="IncludeAll" />
+            <Extension name="samplestudenttranscript" memberSelection="ExcludeOnly">
+                <Property name="submissionCertificationDescriptor" />
+            </Extension>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="IncludeAll" />
+            <Extension name="samplestudenttranscript" memberSelection="ExcludeOnly">
+                <Property name="submissionCertificationDescriptor" />
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>
