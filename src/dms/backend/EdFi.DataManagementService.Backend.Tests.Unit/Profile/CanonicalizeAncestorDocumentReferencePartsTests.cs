@@ -196,7 +196,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: _identity,
             storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentA
         );
@@ -225,7 +224,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: _identity,
             storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentB
         );
@@ -256,7 +254,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
                 currentRowsByJsonScopeAndParent: _partitionMap,
                 ancestorRequestOrdinalPath: default,
                 hasRequestOrdinalPath: false,
-                rawIdentity: _identity,
                 storedRowPositions: VisibleStoredRowPositions.Empty,
                 rawTargetParentAddress: unknownPartition
             );
@@ -309,7 +306,6 @@ public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNatural
             currentRowsByJsonScopeAndParent: partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: identity,
             storedRowPositions: new VisibleStoredRowPositions([
                 .. visibleStoredCodes.Select(SharedReferenceSiblings.StoredRow),
             ]),

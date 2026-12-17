@@ -1039,6 +1039,16 @@ public static partial class ParityScenarioCatalog
             "A PUT that sends no favorite books deletes them with their listed art media and keeps the visible petPreference.",
             "It_deletes_the_excluded_art_media_with_the_favorite_books_of_an_empty_collection"
         ),
+        ReferenceAndDescriptorKeyedItem(
+            "IncludeOnlyFilterHidesSibling",
+            "A PUT and a POST that updates, sending only item B of a holder whose items are keyed by a target reference and a kindDescriptor through a profile whose IncludeOnly filter on kindDescriptor hides item X, delete item A with its subItems, store B as sent and keep X with its subItems.",
+            "It_deletes_an_omitted_item_and_its_sub_items_beside_an_item_an_include_only_filter_hides"
+        ),
+        ReferenceAndDescriptorKeyedItem(
+            "ExcludeOnlyFilterHidesSibling",
+            "A PUT and a POST that updates, sending only item B of a holder whose items are keyed by a target reference and a kindDescriptor through a profile that excludes itemExtra and whose ExcludeOnly filter on kindDescriptor hides item X, delete item A with its subItems, store B as sent with its stored itemExtra and keep X with its subItems.",
+            "It_deletes_an_omitted_item_and_its_sub_items_beside_an_item_an_exclude_only_filter_hides"
+        ),
         Api(
             "Api/RejectedProfile/NamedRejectedProfileRefused",
             "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",
@@ -1186,6 +1196,24 @@ public static partial class ParityScenarioCatalog
             $"ExcludeOnlyNestedCollectionProfileScenario.{method}",
             method,
             fixtureSuffix: "ExcludeOnlyNestedCollectionProfile"
+        );
+
+    /// <summary>
+    /// A row for a profiled update that omits an item keyed by a document reference and a descriptor
+    /// beside an item the profile hides, covered by mirrored fixtures declared in the
+    /// <c>Given_{Engine}_ReferenceAndDescriptorKeyedItemProfile.cs</c> wrapper files.
+    /// </summary>
+    private static ParityScenario ReferenceAndDescriptorKeyedItem(
+        string name,
+        string contract,
+        string method
+    ) =>
+        Api(
+            $"Api/ReferenceAndDescriptorKeyedItemProfile/{name}",
+            contract,
+            $"ReferenceAndDescriptorKeyedItemProfileScenario.{method}",
+            method,
+            fixtureSuffix: "ReferenceAndDescriptorKeyedItemProfile"
         );
 
     private static ParityScenario Api(
