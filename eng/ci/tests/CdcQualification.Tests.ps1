@@ -822,6 +822,49 @@ Describe 'CDC qualification CI scheduling' {
             $env:GITHUB_ENV = $savedGithubEnv
         }
     }
+    Context 'smoke Connect image' {
+        BeforeAll {
+            $workflow = Get-Content (Join-Path $PSScriptRoot '../../../.github/workflows/on-dms-pullrequest.yml') -Raw
+            $script:smokeJob = [regex]::Match($workflow, '(?ms)^  run-backend-cdc-connector-template-smoke-tests:.*?(?=^  [a-z][a-z0-9-]+:|\z)').Value
+            $script:configureConnect = [regex]::Match($script:smokeJob, '(?ms)^      - name: Configure Connect image\r?\n        env:\r?\n          CANDIDATE_IMAGE: \$\{\{ inputs.cdc_connect_image \}\}\r?\n        run: \|\r?\n(?<run>(?:          [^\r\n]*\r?\n)+)').Groups['run'].Value
+            $script:savedGithubEnv = $env:GITHUB_ENV
+            $script:savedCandidate = $env:CANDIDATE_IMAGE
+            Push-Location (Join-Path $PSScriptRoot '../../..')
+        }
+        BeforeEach {
+            $env:GITHUB_ENV = Join-Path $TestDrive "connect-env-$([guid]::NewGuid().ToString('N'))"
+        }
+        AfterAll {
+            Pop-Location
+            $env:GITHUB_ENV = $script:savedGithubEnv
+            $env:CANDIDATE_IMAGE = $script:savedCandidate
+        }
+        It 'is configured before validation and never comes from a repository variable' {
+            $script:configureConnect | Should -Not -BeNullOrEmpty
+            $script:smokeJob | Should -Not -Match 'vars.CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE'
+            $script:smokeJob.IndexOf('Configure Connect image') | Should -BeLessThan $script:smokeJob.IndexOf('Validate CDC Connector Template Smoke Settings')
+        }
+        It 'defaults to the checked-out qualification record' {
+            $env:CANDIDATE_IMAGE = ''
+            $qualified = Get-Content 'src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcQualifiedWorkerImage.json' -Raw | ConvertFrom-Json
+            & ([scriptblock]::Create($script:configureConnect))
+            (Get-Content $env:GITHUB_ENV) | Should -Be "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE=$($qualified.image)"
+        }
+        It 'uses a candidate image when one is given' {
+            $env:CANDIDATE_IMAGE = 'example/candidate@sha256:' + ('a' * 64)
+            & ([scriptblock]::Create($script:configureConnect))
+            (Get-Content $env:GITHUB_ENV) | Should -Be "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE=$env:CANDIDATE_IMAGE"
+        }
+        It 'rejects <Case> without writing to the job environment' -ForEach @(
+            @{ Case = 'a tag without a digest'; Image = 'example/candidate:latest' },
+            @{ Case = 'a truncated digest'; Image = 'example/candidate@sha256:' + ('a' * 63) },
+            @{ Case = 'a second line'; Image = 'example/candidate@sha256:' + ('a' * 64) + "`nINJECTED=1" }
+        ) {
+            $env:CANDIDATE_IMAGE = $Image
+            { & ([scriptblock]::Create($script:configureConnect)) } | Should -Throw '*pinned by digest*'
+            Test-Path -LiteralPath $env:GITHUB_ENV | Should -BeFalse
+        }
+    }
     It 'configures the <Workflow> PostgreSQL image from the checked-in Compose pin' -ForEach @(
         @{ Workflow = 'nightly-cdc-qualification.yml'; JobId = 'run-cdc-qualification'; BeforeOperation = 'Start packaged-history PostgreSQL' },
         @{ Workflow = 'on-dms-pullrequest.yml'; JobId = 'run-backend-cdc-connector-template-smoke-tests'; BeforeOperation = 'Validate CDC Connector Template Smoke Settings' }
