@@ -812,6 +812,11 @@ and DMS are not started. Each cleanup step runs even when another fails, and the
 the run stays the error; a step that fails is reported as a warning naming what remains. The same
 cleanup runs for any failure after the database-only slice started, including a partial startup.
 
+That promise covers the restore's own steps: none of them touches the target before scratch validation passes.
+On PostgreSQL the package's own SQL runs earlier, during the scratch replay, as the configured PostgreSQL user inside the database container, and nothing confines it to the scratch database.
+What that SQL does is outside the promise, which is why a restore reads packages only from a feed or directory you trust (see [Package Integrity and Staging](../../reference/design/backend-redesign/epics/17-mssql-gap-closure/02-database-template-restore-workflow.md#package-integrity-and-staging)).
+On SQL Server the server restores the `.bak` itself and no package script runs.
+
 If that stop did not complete, the database container keeps running and the next restore attempt
 refuses at its first stop proof. On the local PostgreSQL stack the refusal reads as follows; the
 container is `dms-mssql` on SQL Server, and the project is `dms-published` for

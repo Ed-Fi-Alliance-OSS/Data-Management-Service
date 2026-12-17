@@ -126,6 +126,7 @@ The wrapper owns when restore happens. An engine-dispatched restore module owns 
 - Any failure through scratch validation is a preflight failure: transient candidate, preflight-database, and
   scratch state is removed, while the active `.bootstrap` tree and selected physical database remain
   unchanged. A target that did not exist before preflight remains absent.
+  This covers the consumer's own steps. On PostgreSQL the package's own SQL runs during the scratch replay and nothing confines it to the scratch database, so what that SQL does is outside this guarantee (see [Package Integrity and Staging](#package-integrity-and-staging)).
 - A legacy package without the external manifest is not eligible for target replacement. If legacy-package
   compatibility is later required, it must use a safe scratch restore followed by `dms.EffectiveSchema`
   validation before any destructive operation against the selected datastore.
@@ -210,6 +211,7 @@ state form one handoff and may still be bind-mounted.
   startup. Every preflight failure through scratch validation leaves the active workspace and selected target
   untouched, including on a fresh PostgreSQL volume where the selected target did not exist. Target selection
   or restore failures stop before CMS/DMS startup.
+  This covers the consumer's own steps; what a PostgreSQL package's own SQL does during the scratch replay is outside it (see [Package Integrity and Staging](#package-integrity-and-staging)).
 - Existing non-restore bootstrap behavior is unchanged.
 - A mismatched or incomplete workspace is replaced only after the complete stack is proven stopped; the whole
   `.bootstrap` tree is removed and schema, claims, and seed handoff state are regenerated together.
