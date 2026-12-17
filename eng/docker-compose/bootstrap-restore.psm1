@@ -164,7 +164,8 @@ function Find-RestoreTemplatePackage {
 
     Feed mode: DATABASE_TEMPLATE_FEED_URL (default: the Ed-Fi Azure Artifacts v3 index)
     supplies the feed: an https NuGet v3 service index, or a local directory path or file:// URL
-    (a directory feed). A remote feed, and the package endpoint it advertises, must be https. The exact
+    (a directory feed). A web feed, and the package endpoint it advertises, must be https; a directory
+    feed, including a network share, is read through the file system. The exact
     DATABASE_TEMPLATE_NUGET_VERSION is required - resolution never floats to latest. Only the
     template package itself is resolved.
 
@@ -260,7 +261,7 @@ function Find-RestoreTemplatePackage {
         }
     }
 
-    # Templates are trusted at the feed level, so a remote feed must be https: over plain http a
+    # Templates are trusted at the feed level, so a web feed must be https: over plain http a
     # network intermediary could swap the package and its manifest together.
     if (-not (Test-HttpsUrl -Url $feedUrl)) {
         throw "DATABASE_TEMPLATE_FEED_URL must be an https NuGet v3 service index URL, an existing directory, or a file:// URL; '$(Format-LogSafeText $feedUrl)' is none of these."
