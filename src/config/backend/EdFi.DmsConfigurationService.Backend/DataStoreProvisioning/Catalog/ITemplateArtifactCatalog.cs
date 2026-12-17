@@ -16,7 +16,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 /// </summary>
 public interface ITemplateArtifactCatalog
 {
-    /// <summary>Resolves and pins the allowlisted artifact for <paramref name="template"/>; nothing is extracted and nothing is left on disk.</summary>
+    /// <summary>Resolves and pins the allowlisted artifact for <paramref name="template"/> once its artifact hash matches the manifest; nothing is extracted and nothing is left on disk.</summary>
     Task<DmsArtifactResolution> ResolveAsync(
         DmsDatabaseTemplate template,
         CancellationToken cancellationToken

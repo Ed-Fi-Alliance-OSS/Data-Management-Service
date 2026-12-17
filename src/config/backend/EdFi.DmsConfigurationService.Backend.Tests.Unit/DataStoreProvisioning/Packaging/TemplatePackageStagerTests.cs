@@ -100,6 +100,44 @@ public class TemplatePackageStagerTests
     }
 
     [TestFixture]
+    public class Given_a_well_formed_package_whose_artifact_is_verified_before_extraction
+    {
+        private StagerWorkspace _workspace = null!;
+        private TestTemplatePackage _package = null!;
+        private StagedTemplatePackage _staged = null!;
+        private string[] _entriesAfterVerification = [];
+        private StagedArtifact _artifact = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new StagerWorkspace();
+            _package = _workspace.Build();
+            _staged = await _workspace.StageAsync(_package);
+            await _staged.VerifyArtifactAsync(CancellationToken.None);
+            _entriesAfterVerification = System.IO.Directory.GetFileSystemEntries(
+                _workspace.OperationDirectoryPath
+            );
+            _artifact = await _staged.ExtractArtifactAsync(CancellationToken.None);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _staged.Dispose();
+            _workspace.Dispose();
+        }
+
+        [Test]
+        public void It_writes_nothing_while_verifying() =>
+            _entriesAfterVerification.Should().Equal(_staged.PackageCopyPath);
+
+        [Test]
+        public void It_still_extracts_the_artifact_afterwards() =>
+            File.ReadAllBytes(_artifact.FilePath).Should().Equal(_package.ArtifactBytes);
+    }
+
+    [TestFixture]
     public class Given_a_well_formed_mssql_package
     {
         private StagerWorkspace _workspace = null!;
@@ -259,6 +297,8 @@ public class TemplatePackageStagerTests
     {
         private StagerWorkspace _workspace = null!;
         private StagedTemplatePackage _staged = null!;
+        private Exception? _verificationFailure;
+        private string[] _entriesAfterVerification = [];
         private Exception? _extractionFailure;
 
         [SetUp]
@@ -271,6 +311,12 @@ public class TemplatePackageStagerTests
                 )
             );
             _staged = await _workspace.StageAsync(package);
+            _verificationFailure = await Record.ExceptionAsync(() =>
+                _staged.VerifyArtifactAsync(CancellationToken.None)
+            );
+            _entriesAfterVerification = System.IO.Directory.GetFileSystemEntries(
+                _workspace.OperationDirectoryPath
+            );
             _extractionFailure = await Record.ExceptionAsync(() =>
                 _staged.ExtractArtifactAsync(CancellationToken.None)
             );
@@ -285,6 +331,14 @@ public class TemplatePackageStagerTests
 
         [Test]
         public void It_stages_without_reading_the_artifact() => _staged.Should().NotBeNull();
+
+        [Test]
+        public void It_refuses_the_verification_as_tampered() =>
+            Refusal(_verificationFailure).Defect.Should().Be(TemplatePackageDefect.ArtifactTampered);
+
+        [Test]
+        public void It_writes_nothing_while_verifying() =>
+            _entriesAfterVerification.Should().Equal(_staged.PackageCopyPath);
 
         [Test]
         public void It_refuses_the_extraction_as_tampered() =>

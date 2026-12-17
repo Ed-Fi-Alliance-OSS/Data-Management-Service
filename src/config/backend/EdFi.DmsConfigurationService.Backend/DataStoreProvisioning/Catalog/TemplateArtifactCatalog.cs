@@ -35,6 +35,9 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     public const string MatchConfigurationStep = "MatchConfiguration";
     public const string ExtractArtifactStep = "ExtractArtifact";
 
+    /// <summary>The step that hashes the artifact inside the private copy, without extracting it, before a resolution or a pin.</summary>
+    public const string VerifyArtifactStep = "VerifyArtifact";
+
     /// <summary>
     /// The startup step reported when a template resolved but the release of its probe's private
     /// directory left residue; what remains is logged by generated name, never reported here.
@@ -120,7 +123,23 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             case TemplateArtifactStaging.Failure failure:
                 return (new DmsArtifactResolution.Failure(failure.Detail, failure.Cleanup), null);
             case TemplateArtifactStaging.Staged staged:
-                // The pin is complete, nothing is extracted, and the private directory goes now.
+                // The artifact is hashed against the manifest without being extracted, so neither readiness
+                // nor a new pin accepts a package whose artifact disagrees with its manifest. The pin is then
+                // complete, and the private directory goes now.
+                DmsProvisioningFailure? artifactFailure = await staged.Artifact.VerifyArtifactAsync(
+                    cancellationToken
+                );
+                if (artifactFailure is not null)
+                {
+                    return (
+                        new DmsArtifactResolution.Failure(
+                            artifactFailure,
+                            new DmsCleanupReport(staged.Artifact.Release())
+                        ),
+                        null
+                    );
+                }
+
                 DmsTrustedArtifactPin pin = staged.Artifact.Pin;
                 string engineVersion = staged.Artifact.Manifest.EngineVersion;
                 IReadOnlyList<DmsCleanupResidue> residue = staged.Artifact.Release();
@@ -348,8 +367,14 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
         return new TemplateCatalogValidation(reasons, requirements);
     }
 
-    /// <summary>The failure code and fixed operation a stager or extraction refusal maps to.</summary>
-    internal static DmsProvisioningFailure FailureFor(TemplatePackageException exception)
+    /// <summary>
+    /// The failure code and fixed operation a stager, verification, or extraction refusal maps to; an artifact
+    /// refusal carries <paramref name="artifactStep"/>.
+    /// </summary>
+    internal static DmsProvisioningFailure FailureFor(
+        TemplatePackageException exception,
+        string artifactStep = ExtractArtifactStep
+    )
     {
         ArgumentNullException.ThrowIfNull(exception);
         return exception.Defect switch
@@ -371,7 +396,7 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             ),
             TemplatePackageDefect.ArtifactTampered => Failure(
                 DmsProvisioningFailureCode.ArtifactTampered,
-                ExtractArtifactStep,
+                artifactStep,
                 exception
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(exception), "Unknown template package defect."),

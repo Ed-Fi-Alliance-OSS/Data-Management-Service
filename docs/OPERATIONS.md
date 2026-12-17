@@ -1601,7 +1601,7 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | Probe | What it checks | Usual fix |
 | --- | --- | --- |
 | `SecretResolution` | `${secret:...}` references in `AdminConnectionString` resolve. | Fix the secret provider or the reference. |
-| `Catalog.Minimal`, `Catalog.Sample` | Each allowlisted package is present and is copied into a private operation directory; the copy holds exactly one valid restore manifest, one `.nuspec`, and the one artifact the manifest declares, with no other `.sql` or `.bak`; the manifest and the `.nuspec` name the allowlisted package; the manifest matches `Compatibility`; and the probe's operation directory is removed afterwards (`StagingFailed` at `ReleaseOperationDirectory` when it is not). The probe neither extracts nor hashes the artifact, and it compares the package hash it computes with nothing: every create checks the package against the pin the request carries (`ArtifactChangedSinceCreate`) and the extracted artifact against the manifest's `artifactSha256` (`ArtifactTampered`). | Place the exact package in `ArtifactDirectory`, or correct the allowlist or `Compatibility`. For `ReleaseOperationDirectory`, remove the leftover named in the `1438_21`/`1438_22` log entries (see [Leftovers after a crash](#leftovers-after-a-crash)) and fix what prevented its removal. |
+| `Catalog.Minimal`, `Catalog.Sample` | Each allowlisted package is present and is copied into a private operation directory; the copy holds exactly one valid restore manifest, one `.nuspec`, and the one artifact the manifest declares, with no other `.sql` or `.bak`; the manifest and the `.nuspec` name the allowlisted package; the manifest matches `Compatibility`; and the probe's operation directory is removed afterwards (`StagingFailed` at `ReleaseOperationDirectory` when it is not). The probe also hashes the artifact inside the copy against the manifest's `artifactSha256` without extracting it (`ArtifactTampered` at `VerifyArtifact`), as a create does before it pins a package. It compares the package hash it computes with nothing: every create checks the package against the pin the request carries (`ArtifactChangedSinceCreate`) and hashes the extracted artifact again (`ArtifactTampered` at `ExtractArtifact`). | Place the exact package in `ArtifactDirectory`, or correct the allowlist or `Compatibility`. For `ReleaseOperationDirectory`, remove the leftover named in the `1438_21`/`1438_22` log entries (see [Leftovers after a crash](#leftovers-after-a-crash)) and fix what prevented its removal. |
 | `TargetServer` | The server can be reached and its facts read. | Network, credentials, TLS settings. |
 | `ServerVersion`, `EngineCompatibility.<template>` | PostgreSQL 18 or later. SQL Server 2025 (17) or later with a physical-v2 template package. The server's major version must also be at least the version used to build each package. | Upgrade the server or select a compatible package. |
 | `Template0Encoding` | PostgreSQL: `template0`, from which every staging database is created, uses `UTF8`. `template1` is not checked or used. | Initialize the cluster again with UTF-8 encoding; see [PostgreSQL](#postgresql). |
@@ -1840,7 +1840,13 @@ only mean the login lacks a privilege. **If ownership remains uncertain, stop an
   no session holds its lock, reopen it: PostgreSQL `ALTER DATABASE "<name>" ALLOW_CONNECTIONS true`;
   SQL Server `ALTER DATABASE [<name>] SET MULTI_USER`.
 - **`ArtifactChangedSinceCreate`**: the package now in `ArtifactDirectory` is not the one the data store was
-  first created from. Put the original package back, or create a new data store.
+  first created from. The failed data store stays terminal and keeps its name, and putting the original
+  package back does not resume it; create a new data store under another name, which pins the package now
+  in place.
+- **`ArtifactTampered`**: the package's artifact does not match its manifest's `artifactSha256`. Readiness
+  reports it at `VerifyArtifact`, and a create refuses it before pinning it. Replace the package with a good
+  copy from the feed. A data store whose create failed this way stays terminal and keeps its name; create a
+  new one under another name.
 - **`CompensationFailed`, `OutcomeUnknown`, `InstanceChanged`, `ExclusiveAccessNotEstablished`,
   `StagingIntegrityViolation`, `LockLost`**: inspect the database the failure names, confirm that no session
   holds its lock, then apply the matching step above.

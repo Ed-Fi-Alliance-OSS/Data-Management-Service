@@ -580,7 +580,7 @@ server cannot see) do not stop the service. They make provisioning `NotReady`, a
 
 These checks run during startup, before the Configuration Service starts listening for HTTP, so no
 endpoint answers while they run, `/health` included. They resolve the administrative secret, copy and
-hash each allowlisted package (so their duration grows with package size), and probe the target server,
+hash each allowlisted package and the artifact inside it (so their duration grows with package size), and probe the target server,
 each bounded by the settings below (`CommandTimeout`, `LockAcquireTimeout`, `SessionTerminationTimeout`).
 Give the container a startup allowance (for example a Kubernetes `startupProbe`, or a longer initial
 delay) that covers those bounds and the time to copy and hash your packages, so a liveness check does not

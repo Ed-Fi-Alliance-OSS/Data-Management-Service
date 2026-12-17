@@ -52,6 +52,32 @@ public sealed class TrustedTemplateArtifact : IDisposable
     public bool IsReleased => _residue is not null;
 
     /// <summary>
+    /// Hashes the declared artifact against the manifest's <c>artifactSha256</c> without writing it; null when it
+    /// matches. A mismatch is <c>ArtifactTampered</c> at <see cref="TemplateArtifactCatalog.VerifyArtifactStep"/>, an
+    /// unreadable entry <c>ManifestInvalid</c> as for extraction, and a file system failure reading the package copy
+    /// <c>StagingFailed</c> with only its type chain. Cancellation passes through.
+    /// </summary>
+    public async Task<DmsProvisioningFailure?> VerifyArtifactAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _staged.VerifyArtifactAsync(cancellationToken);
+            return null;
+        }
+        catch (TemplatePackageException exception)
+        {
+            return TemplateArtifactCatalog.FailureFor(exception, TemplateArtifactCatalog.VerifyArtifactStep);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return DmsProvisioningFailure.Create(
+                DmsProvisioningFailureCode.StagingFailed,
+                DmsProvisioningDiagnostic.From(exception, TemplateArtifactCatalog.VerifyArtifactStep)
+            );
+        }
+    }
+
+    /// <summary>
     /// Extracts the declared artifact once into the operation directory while verifying its hash.
     /// A refusal is raised as <see cref="DmsProvisioningFailedException"/> carrying <c>ArtifactTampered</c> or
     /// <c>ManifestInvalid</c> for the operation boundary, and a file system failure writing the artifact (a full

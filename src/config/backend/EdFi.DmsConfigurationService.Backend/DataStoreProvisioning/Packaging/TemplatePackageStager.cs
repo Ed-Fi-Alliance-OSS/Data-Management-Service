@@ -19,7 +19,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 /// satisfies the version-1 contract and names the resolved package identity, exactly one <c>.nuspec</c> that
 /// names the same identity, exactly one entry named by the manifest's <c>artifactFileName</c>, and no other
 /// <c>.sql</c> or <c>.bak</c> entry. No artifact content is read here: <see cref="StagedTemplatePackage"/>
-/// extracts and hashes it on the create path only. Every failure closes the stager's handles before the exception
+/// hashes it for readiness and a new pin, and extracts and hashes it on the create path. Every failure closes the stager's handles before the exception
 /// leaves and leaves the directory to its owner. Refusals are <see cref="TemplatePackageException"/>, including every malformed
 /// container the zip reader reports (<see cref="InvalidDataException"/>) at any of its boundaries: opening the
 /// archive, enumerating the central directory, which the reader defers until the entries are first asked for,

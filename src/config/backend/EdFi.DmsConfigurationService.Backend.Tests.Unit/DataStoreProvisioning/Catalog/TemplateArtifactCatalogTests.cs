@@ -277,6 +277,61 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
+    public class Given_a_package_whose_artifact_disagrees_with_its_manifest
+    {
+        private CatalogWorkspace _workspace = null!;
+        private DmsArtifactResolution _resolution = null!;
+        private IReadOnlyList<DmsReadinessReason> _reasons = [];
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new CatalogWorkspace();
+            _workspace.BuildBoth();
+            _workspace.Build(
+                CatalogWorkspace
+                    .MinimalBuilder()
+                    .WithManifest(manifest =>
+                        manifest["artifactSha256"] = TestTemplatePackageBuilder.Sha256Hex(
+                            Encoding.UTF8.GetBytes("-- another dump\n")
+                        )
+                    )
+            );
+            TemplateArtifactCatalog catalog = _workspace.Catalog();
+            _resolution = await catalog.ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None);
+            _reasons = (await catalog.ValidateAsync(CancellationToken.None)).Reasons;
+        }
+
+        [TearDown]
+        public void TearDown() => _workspace.Dispose();
+
+        [Test]
+        public void It_refuses_the_package_before_returning_a_pin()
+        {
+            DmsProvisioningFailure failure = FailureOf(_resolution);
+            (failure.Code, failure.Diagnostic.Operation)
+                .Should()
+                .Be(
+                    (DmsProvisioningFailureCode.ArtifactTampered, TemplateArtifactCatalog.VerifyArtifactStep)
+                );
+        }
+
+        [Test]
+        public void It_reports_the_template_as_not_ready() =>
+            _reasons
+                .Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<DmsReadinessReason>(reason =>
+                    reason.Code == DmsProvisioningFailureCode.ArtifactTampered
+                    && reason.Probe == TemplateArtifactCatalog.CatalogProbeFor(DmsDatabaseTemplate.Minimal)
+                );
+
+        [Test]
+        public void It_releases_every_private_directory() => _workspace.OperationEntries.Should().BeEmpty();
+    }
+
+    [TestFixture]
     public class Given_packages_for_both_templates_and_no_trust_policy
     {
         private CatalogWorkspace _workspace = null!;
