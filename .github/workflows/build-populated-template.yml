@@ -575,6 +575,8 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($packageBaseAddress)) {
             throw "The feed's service index advertises no PackageBaseAddress/3.0.0 resource; cannot check for packages already published at this version."
           }
+          # The resource URL may or may not end in a slash; the package path is appended after one.
+          $packageBaseAddress = $packageBaseAddress.TrimEnd('/') + '/'
           $packageId = "${{ inputs.package_name }}"
           $lowerId = $packageId.ToLowerInvariant()
 

@@ -318,6 +318,7 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
         $global:TemplatePublishCalls = [System.Collections.Generic.List[string]]::new()
         $global:TemplatePublishProbeStatus = 0
         $global:TemplatePublishFeedReadHeaders = [System.Collections.Generic.List[object]]::new()
+        $global:TemplatePublishBaseAddress = "https://feed.test/flat/"
         $script:savedEnvironment = @{}
         foreach ($name in @("ARTIFACTS_FEED_URL", "ARTIFACTS_API_KEY", "RUNNER_TEMP")) {
             $script:savedEnvironment[$name] = [System.Environment]::GetEnvironmentVariable($name)
@@ -330,7 +331,7 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
             param($Uri, $Headers)
             if ($null -ne $Headers) { $global:TemplatePublishFeedReadHeaders.Add($Headers) }
             $global:TemplatePublishCalls.Add("index $Uri")
-            [pscustomobject]@{ resources = @([pscustomobject]@{ '@id' = "https://feed.test/flat/"; '@type' = "PackageBaseAddress/3.0.0" }) }
+            [pscustomobject]@{ resources = @([pscustomobject]@{ '@id' = $global:TemplatePublishBaseAddress; '@type' = "PackageBaseAddress/3.0.0" }) }
         }
         Set-Item function:global:Invoke-WebRequest {
             param($Uri, $Headers, $OutFile, [switch]$SkipHttpErrorCheck, [switch]$PassThru)
@@ -384,7 +385,7 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
                 [System.Environment]::SetEnvironmentVariable($name, $script:savedEnvironment[$name])
             }
         }
-        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls, TemplatePublishProbeStatus, TemplatePublishFeedReadHeaders -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls, TemplatePublishProbeStatus, TemplatePublishFeedReadHeaders, TemplatePublishBaseAddress -Scope Global -ErrorAction SilentlyContinue
     }
 
     It "reads the feed anonymously and keeps the publishing token for the push" {
@@ -415,6 +416,14 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
         Invoke-PushStep
         @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "a rerun of the same build has nothing to push"
         $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] | Should -Be ([byte[]](1, 1, 1))
+    }
+
+    It "probes the same package URL when the feed advertises its package base without a trailing slash" {
+        $global:TemplatePublishBaseAddress = "https://feed.test/flat"
+        $global:TemplatePublishFeed[$script:templateFile.ToLowerInvariant()] = [byte[]](1, 1, 1)
+
+        Invoke-PushStep
+        @($global:TemplatePublishCalls) | Should -Be $script:feedChecks -Because "an identical rerun skips the push whichever form the feed advertises"
     }
 
     It "pushes nothing when the feed check answers HTTP 500" {
