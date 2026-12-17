@@ -1685,9 +1685,12 @@ names every missing one separately, so one startup shows all of them. A superuse
 - the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target. A
   non-superuser login with these privileges ends ordinary sessions only: PostgreSQL never lets it end a
   superuser's session. While a superuser session stays connected to a target, a delete cannot establish
-  exclusive access: it reopens the target and fails with `ExclusiveAccessNotEstablished` at operation
-  `Fence.Exclusivity`. Close that superuser session, then retry; a managed delete in `DeleteFailed` is
-  retried automatically;
+  exclusive access, and the service tries to reopen the target. When it confirms that the target reopened,
+  the delete fails with `ExclusiveAccessNotEstablished` at operation `Fence.Exclusivity` and the managed
+  record becomes `DeleteFailed`. Close the superuser session and let the existing job retry while it has
+  attempts left; another `DELETE` request is refused for that record and does not retry it. If the service
+  cannot confirm that the target reopened, or the record reaches `DeleteError`, follow
+  [Recovery](#recovery);
 - the privileges of `pg_read_all_stats` (`ReadAllStatsPrivilege`) to identify those sessions;
 - `CREATEROLE` while `edfi_dms_enqueue_owner` does not exist yet (`EnqueueOwnerRole`). Once it exists it
   must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, and must not
@@ -1921,8 +1924,11 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
 - **Changing the password in place:** update the secret and the login together, then restart the
   Configuration Service or wait out the cache window. Operations in between fail as described above, and so
   can an operation already running with the old password when it opens its next connection.
-- **After a failure:** correct the credential, wait until the Configuration Service resolves the updated value
-  (the cache window, or a restart), then rerun the failed job.
+- **After a failure:** correct the credential, and wait until the Configuration Service resolves the updated
+  value (the cache window, or a restart). The refused job is not retried and its record stays in
+  `CreateError` or `DeleteError`; follow
+  [Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)
+  for those records.
 
 ### Recovery
 
