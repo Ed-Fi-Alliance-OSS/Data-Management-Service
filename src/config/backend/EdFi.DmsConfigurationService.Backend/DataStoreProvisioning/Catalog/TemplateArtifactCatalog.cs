@@ -93,6 +93,9 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     /// <summary>Test seam: runs immediately before an operation directory is released, where a test can make its deletion fail.</summary>
     internal Action<PrivateOperationDirectory>? BeforeRelease { get; set; }
 
+    /// <summary>Test seam: runs after a resolution staged its package and before the artifact is verified, where a test can cancel it.</summary>
+    internal Action? BeforeVerifyArtifact { get; set; }
+
     /// <summary><c>OperationDirectory</c> when configured, else the process temp path, without a trailing separator.</summary>
     public static string OperationRootDirectoryFor(DmsDataStoreProvisioningOptions options)
     {
@@ -126,9 +129,20 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
                 // The artifact is hashed against the manifest without being extracted, so neither readiness
                 // nor a new pin accepts a package whose artifact disagrees with its manifest. The pin is then
                 // complete, and the private directory goes now.
-                DmsProvisioningFailure? artifactFailure = await staged.Artifact.VerifyArtifactAsync(
-                    cancellationToken
-                );
+                DmsProvisioningFailure? artifactFailure;
+                try
+                {
+                    BeforeVerifyArtifact?.Invoke();
+                    artifactFailure = await staged.Artifact.VerifyArtifactAsync(cancellationToken);
+                }
+                catch (Exception)
+                {
+                    // Cancellation, or anything else verification does not classify, still closes the
+                    // package handle and deletes the private directory; the release logs what remains.
+                    staged.Artifact.Release();
+                    throw;
+                }
+
                 if (artifactFailure is not null)
                 {
                     return (

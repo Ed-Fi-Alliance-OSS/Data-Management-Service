@@ -332,6 +332,47 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
+    public class Given_the_resolution_is_cancelled_while_the_artifact_is_verified
+    {
+        private CatalogWorkspace _workspace = null!;
+        private CancellationTokenSource _cancellation = null!;
+        private Exception? _failure;
+        private int _releases;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _releases = 0;
+            _workspace = new CatalogWorkspace();
+            _workspace.BuildBoth();
+            _cancellation = new CancellationTokenSource();
+            TemplateArtifactCatalog catalog = _workspace.Catalog();
+            catalog.BeforeVerifyArtifact = _cancellation.Cancel;
+            catalog.BeforeRelease = _ => _releases++;
+            _failure = await Record.ExceptionAsync(() =>
+                catalog.ResolveAsync(DmsDatabaseTemplate.Minimal, _cancellation.Token)
+            );
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _cancellation.Dispose();
+            _workspace.Dispose();
+        }
+
+        [Test]
+        public void It_passes_the_cancellation_through() =>
+            _failure.Should().BeAssignableTo<OperationCanceledException>();
+
+        [Test]
+        public void It_releases_the_staged_package_once() => _releases.Should().Be(1);
+
+        [Test]
+        public void It_leaves_no_operation_directory() => _workspace.OperationEntries.Should().BeEmpty();
+    }
+
+    [TestFixture]
     public class Given_packages_for_both_templates_and_no_trust_policy
     {
         private CatalogWorkspace _workspace = null!;
