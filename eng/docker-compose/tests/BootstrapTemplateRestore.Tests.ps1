@@ -465,6 +465,43 @@ Describe "Find-RestoreTemplatePackage (HTTP v3 feed)" {
 
         Should -Invoke Invoke-WebRequest -ModuleName bootstrap-package-resolver -Times 0 -Exactly
     }
+
+    It "refuses a template feed that is <Case> before any feed request" -ForEach @(
+        @{ Case = "plain http"; FeedUrl = "http://feed.example/index.json" }
+        @{ Case = "another scheme"; FeedUrl = "ftp://feed.example/index.json" }
+        @{ Case = "a directory that does not exist"; FeedUrl = (Join-Path ([System.IO.Path]::GetTempPath()) "dms-missing-feed-$([Guid]::NewGuid().ToString('N'))") }
+    ) {
+        Set-HttpFeedMock -PackageFilesById @{} -VersionsById @{}
+        $downloadRoot = New-TestWorkspace
+
+        { Find-RestoreTemplatePackage `
+                -EnvironmentValues (New-TestEnvironmentValues -FeedUrl $FeedUrl) `
+                -RestoreTemplate Minimal -DatabaseEngine postgresql `
+                -DownloadRoot $downloadRoot } |
+            Should -Throw "*DATABASE_TEMPLATE_FEED_URL must be an https NuGet v3 service index URL, an existing directory, or a file:// URL*"
+
+        Should -Invoke Invoke-WebRequest -ModuleName bootstrap-package-resolver -Times 0 -Exactly
+        @(Get-ChildItem -LiteralPath $downloadRoot).Count | Should -Be 0
+    }
+
+    It "refuses an https feed whose service index advertises a plain-http package endpoint, before downloading" {
+        Mock Invoke-WebRequest -ModuleName bootstrap-package-resolver {
+            if ([string]$Uri -eq "https://feed.example/index.json") {
+                return [pscustomobject]@{ Content = '{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"http://feed.example/flat/"}]}' }
+            }
+            throw "Unexpected request in HTTP feed mock: $Uri"
+        }
+        $downloadRoot = New-TestWorkspace
+
+        { Find-RestoreTemplatePackage `
+                -EnvironmentValues (New-TestEnvironmentValues -FeedUrl "https://feed.example/index.json") `
+                -RestoreTemplate Minimal -DatabaseEngine postgresql `
+                -DownloadRoot $downloadRoot } |
+            Should -Throw "*advertises a package endpoint that is not https*"
+
+        Should -Invoke Invoke-WebRequest -ModuleName bootstrap-package-resolver -Times 1 -Exactly
+        @(Get-ChildItem -LiteralPath $downloadRoot).Count | Should -Be 0
+    }
 }
 
 Describe "Initialize-RestorePackageStage" {

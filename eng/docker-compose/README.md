@@ -600,7 +600,10 @@ fresh, or migrate the Configuration Service data yourself.
 `-RestoreTemplate Minimal|Populated` on either bootstrap wrapper replaces the DMS datastore
 from a database-template package instead of provisioning an empty schema. DMS does not
 authenticate who produced a template package: templates are trusted at the feed level, like ODS
-templates and every other Ed-Fi package and image. The flow still checks integrity
+templates and every other Ed-Fi package and image. A remote feed must therefore use https, and so
+must the package endpoint it advertises: over plain http a network intermediary could swap the
+package and its manifest together. Restore refuses an http feed before contacting it, and an http
+package endpoint before downloading. The flow still checks integrity
 deliberately: the package's restore manifest, nuspec identity and single declared artifact are
 verified, the artifact's SHA-256 is checked against the manifest, the package is hashed once and
 the staged bytes are re-checked against that hash, and the package is staged privately, all before

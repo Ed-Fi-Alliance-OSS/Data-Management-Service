@@ -41,8 +41,8 @@ $script:RestorePostgresqlMinimumServerVersionNum = 180000
 
 # Default NuGet v3 service index for template packages, matching the feed the template CI
 # workflows publish to (and the feed .env.example's SCHEMA_PACKAGES entries use). Overridden
-# by the DATABASE_TEMPLATE_FEED_URL environment key, which also accepts a local directory
-# path or file:// URL (a "directory feed") so the feed path is testable without Azure.
+# by the DATABASE_TEMPLATE_FEED_URL environment key, which must be an https URL or a local
+# directory path or file:// URL (a "directory feed", so the feed path is testable without Azure).
 $script:DefaultTemplateFeedUrl = "https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json"
 
 function Get-RestoreWorkspaceRoot {
@@ -163,7 +163,8 @@ function Find-RestoreTemplatePackage {
     file, and its file name must match the environment-derived package id.
 
     Feed mode: DATABASE_TEMPLATE_FEED_URL (default: the Ed-Fi Azure Artifacts v3 index)
-    supplies the feed; a local directory path or file:// URL is a directory feed. The exact
+    supplies the feed: an https NuGet v3 service index, or a local directory path or file:// URL
+    (a directory feed). A remote feed, and the package endpoint it advertises, must be https. The exact
     DATABASE_TEMPLATE_NUGET_VERSION is required - resolution never floats to latest. Only the
     template package itself is resolved.
 
@@ -259,6 +260,12 @@ function Find-RestoreTemplatePackage {
         }
     }
 
+    # Templates are trusted at the feed level, so a remote feed must be https: over plain http a
+    # network intermediary could swap the package and its manifest together.
+    if (-not (Test-HttpsUrl -Url $feedUrl)) {
+        throw "DATABASE_TEMPLATE_FEED_URL must be an https NuGet v3 service index URL, an existing directory, or a file:// URL; '$(Format-LogSafeText $feedUrl)' is none of these."
+    }
+
     # HTTP v3 feed: download the template package into a transient download directory inside
     # the restore workspace. Downloading writes only into this module's own private
     # directory; nothing is extracted yet.
@@ -270,7 +277,8 @@ function Find-RestoreTemplatePackage {
             -ServiceIndexUrl $feedUrl `
             -PackageId $identity.PackageId `
             -Version $identity.PackageVersion `
-            -DownloadDirectory $downloadDirectory
+            -DownloadDirectory $downloadDirectory `
+            -RequireHttps
 
         return [pscustomobject]@{
             PackageId           = $identity.PackageId
