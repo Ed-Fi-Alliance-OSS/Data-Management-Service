@@ -1685,10 +1685,11 @@ names every missing one separately, so one startup shows all of them. A superuse
 - the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target. A
   non-superuser login with these privileges ends ordinary sessions only: PostgreSQL never lets it end a
   superuser's session. While a superuser session stays connected to a target, a delete cannot establish
-  exclusive access, and the service tries to reopen the target. When it confirms that the target reopened,
-  the delete fails with `ExclusiveAccessNotEstablished` at operation `Fence.Exclusivity` and the managed
-  record becomes `DeleteFailed`. Close the superuser session and let the existing job retry while it has
-  attempts left; another `DELETE` request is refused for that record and does not retry it. If the service
+  exclusive access, and the service tries to reopen the target. When CMS confirms that the target reopened,
+  it reports `ExclusiveAccessNotEstablished` at `Fence.Exclusivity`. The managed record becomes
+  `DeleteFailed` if attempts remain, or `DeleteError` if they are exhausted. Close the superuser session and
+  let the existing job retry while it has attempts left; another `DELETE` request is refused for that
+  record and does not retry it. If the service
   cannot confirm that the target reopened, or the record reaches `DeleteError`, follow
   [Recovery](#recovery);
 - the privileges of `pg_read_all_stats` (`ReadAllStatsPrivilege`) to identify those sessions;
