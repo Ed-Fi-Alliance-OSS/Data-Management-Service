@@ -1682,7 +1682,12 @@ The administrative login can be a superuser or a non-superuser. Startup checks e
 names every missing one separately, so one startup shows all of them. A superuser holds the first three:
 
 - `CREATEDB` (`CreateDatabasePrivilege`) to create, rename, and drop databases;
-- the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target;
+- the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target. A
+  non-superuser login with these privileges ends ordinary sessions only: PostgreSQL never lets it end a
+  superuser's session. While a superuser session stays connected to a target, a delete cannot establish
+  exclusive access: it reopens the target and fails with `ExclusiveAccessNotEstablished` at operation
+  `Fence.Exclusivity`. Close that superuser session, then retry; a managed delete in `DeleteFailed` is
+  retried automatically;
 - the privileges of `pg_read_all_stats` (`ReadAllStatsPrivilege`) to identify those sessions;
 - `CREATEROLE` while `edfi_dms_enqueue_owner` does not exist yet (`EnqueueOwnerRole`). Once it exists it
   must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, and must not
@@ -1749,6 +1754,8 @@ Readiness does not inspect the replay script, so a qualified non-superuser login
 package pinned, such as 8.1.0, is still `Ready`. However, every create then fails with
 `AdminPrivilegeMissing` at operation `RestoreIntoStaging` and leaves no target. Superuser deployments can
 keep using 8.1.0 packages.
+
+#### `template0` encoding
 
 `template0` must use `UTF8` encoding; `template1` is not used. Every staging database is created with
 `CREATE DATABASE ... TEMPLATE template0 ENCODING 'UTF8'`, so objects added to `template1` never reach it and

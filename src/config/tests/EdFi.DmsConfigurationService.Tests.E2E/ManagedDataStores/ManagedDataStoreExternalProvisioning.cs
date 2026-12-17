@@ -27,8 +27,10 @@ namespace EdFi.DmsConfigurationService.Tests.E2E.ManagedDataStores;
 internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
 {
     /// <summary>
-    /// Optional PostgreSQL connection that only creates, grants and drops the runtime login, for a CMS admin
-    /// that may not grant <c>pg_read_all_data</c>. When absent, the admin connection does that work.
+    /// Optional PostgreSQL connection that only creates, grants and drops the runtime login and, in the
+    /// non-superuser case, the generated CMS provisioning administrator, for an admin connection that may
+    /// not grant their roles, such as <c>pg_read_all_data</c>. When absent, the admin connection does that
+    /// work.
     /// </summary>
     public const string PostgresqlSetupConnectionVariable = "DMS_MANAGED_E2E_POSTGRESQL_SETUP_CONNECTION";
 
