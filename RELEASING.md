@@ -193,6 +193,20 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
 
 [When a publishing run fails](./docs/CI-PUBLISHING-CREDENTIALS.md#when-a-publishing-run-fails) covers approvals, and a tag whose commit predates the credential changes.
 
+### When a template workflow fails
+
+A template workflow builds its package once, and its later jobs use that build.
+Before pushing, it compares the package with the copy the feed holds at the same version.
+Identical bytes are not pushed again, and the run continues.
+Different bytes fail the push, because the feed copy would no longer match this run's SBOM and provenance.
+
+A template build does not produce the same bytes twice.
+So once a template package is on the feed, retry its workflow only with **Re-run failed jobs** in the original run, which reuses the package that run built.
+The workflow keeps that package for 30 days, the same as the rerun limit above.
+Do not use **Re-run all jobs**, and do not dispatch the workflow again.
+Either one builds the package again, and the push fails on the different bytes.
+The readiness check then reads that failed run as the latest run of the builder for the tag's commit.
+
 ### What a rerun of On Release does to what already succeeded
 
 - **Packages other than templates.**
