@@ -207,6 +207,16 @@ Do not use **Re-run all jobs**, and do not dispatch the workflow again.
 Either one builds the package again, and the push fails on the different bytes.
 The readiness check then reads that failed run as the latest run of the builder for the tag's commit.
 
+On the tag's run, the attach job of a template workflow attaches two assets to the GitHub Release: the SBOM, `<package>-SBOM.zip`, then the provenance file, `<name>.intoto.jsonl`.
+It uploads each one as a new asset, and GitHub refuses an asset whose name the release already has.
+So if that job failed after one of its uploads, delete what it attached before you rerun it, or the rerun fails on the same upload.
+List the release's assets, then delete the ones named for that template:
+
+```shell
+gh release view vX.Y.Z --json assets --jq '.assets[].name'
+gh release delete-asset vX.Y.Z <asset-name> --yes
+```
+
 ### What a rerun of On Release does to what already succeeded
 
 - **Packages other than templates.**
