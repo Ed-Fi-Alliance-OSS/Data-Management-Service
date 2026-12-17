@@ -166,6 +166,46 @@ public static class PublisherReaderSurveyPolicy
         return host;
     }
 
+    public static void AddSurveyResourceAlias(JsonArray roots, string suffix, string action, string strategy)
+    {
+        JsonObject alias = new() { ["name"] = $"http://ed-fi.org/identity/claims/ed-fi/{suffix}" };
+        if (action.Length > 0)
+        {
+            JsonObject grant = Assignment(Reader, action);
+            grant["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                strategy.Length == 0 ? [] : [new JsonObject { ["name"] = strategy }]
+            );
+            alias["claimSets"] = new JsonArray(grant);
+        }
+        roots.Add(alias);
+    }
+
+    public static void AddEquivalentExtensionGrant(
+        JsonArray roots,
+        bool equivalentResource,
+        string actions,
+        string strategy
+    )
+    {
+        AddCustomDomainLeaf(roots);
+        JsonObject grant = Assignment(Reader, actions.Split(','));
+        foreach (JsonObject action in grant["actions"]!.AsArray().OfType<JsonObject>())
+        {
+            action["authorizationStrategyOverrides"] = new JsonArray(
+                strategy.Length == 0 ? [] : [new JsonObject { ["name"] = strategy }]
+            );
+        }
+        roots.Add(
+            new JsonObject
+            {
+                ["name"] = equivalentResource
+                    ? CustomDomainLeaf.ToUpperInvariant()
+                    : CustomDomainLeaf + "Other",
+                ["claimSets"] = new JsonArray(grant),
+            }
+        );
+    }
+
     public static IEnumerable<PolicyConflictCase> CommonConflicts() =>
         [
             new(
@@ -197,11 +237,6 @@ public static class PublisherReaderSurveyPolicy
                 "malformed-policy"
             ),
             new(
-                "survey_resource_duplicated_without_a_grant",
-                roots => roots.Add(Claim(roots, Leaf("survey")).DeepClone()),
-                "reader-leaf-not-granted"
-            ),
-            new(
                 "ds61_domain_nested_without_a_parent_grant",
                 roots =>
                 {
@@ -222,11 +257,6 @@ public static class PublisherReaderSurveyPolicy
                 "domain_custom_leaf_with_a_partial_reader_grant",
                 roots => ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(Assignment(Reader, "Read")),
                 "reader-nonsurvey-leaf-gains-access"
-            ),
-            new(
-                "survey_resource_ignorable_character_alias_without_a_grant",
-                roots => roots.Add(new JsonObject { ["name"] = Leaf("sur\u200Bvey") }),
-                "reader-leaf-not-granted"
             ),
             new(
                 "numeric_default_action_name",

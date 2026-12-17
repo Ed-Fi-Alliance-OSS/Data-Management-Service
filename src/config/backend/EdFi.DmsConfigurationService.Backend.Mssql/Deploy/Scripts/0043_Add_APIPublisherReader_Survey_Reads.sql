@@ -17,9 +17,9 @@
 --     and that identity must be system-reserved; a custom identity is left unchanged.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
---   * Nested domain: DS 6.1-only survey claims identify a custom placement. Otherwise a tpdm
---     survey association identifies the DS 5.2 no-op. Without either discriminator, existing
---     access must already be correct or the reduced catalog is reported as ambiguous.
+--   * A tpdm survey association identifies the DS 5.2 no-op at any domain placement unless
+--     DS 6.1-only survey claims are also present. For a nested domain without either discriminator,
+--     existing access must already be correct or the reduced catalog is reported as ambiguous.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, every shipped survey resource that exists (including custom
 --     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
@@ -284,31 +284,40 @@ BEGIN TRY
     ELSE
         SET @placement = N'custom';
 
-    -- DS 6.1-only survey resources identify a customized placement. Without them, a tpdm
-    -- survey association identifies the DS 5.2 layout. A reduced catalog without either
-    -- discriminator can be skipped safely only when its Reader access is already correct.
-    IF @placement = N'nested'
+    -- DS 6.1-only resources take precedence in mixed catalogs. Otherwise, TPDM survey
+    -- claims identify DS 5.2 independently of placement. A reduced nested catalog needs
+    -- already-correct access because its Data Standard cannot be identified.
+    IF EXISTS (
+        SELECT 1 FROM #Nodes n
+        WHERE n.SurveyResourceName IN (
+            N'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
+            N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
+            N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse')
+    )
     BEGIN
-        IF EXISTS (
-                SELECT 1 FROM #Nodes n
-                WHERE n.SurveyResourceName IN (
-                    N'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
-                    N'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
-                    N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse')
-            )
+        IF @placement = N'nested'
             SET @placement = N'custom';
-        ELSE IF EXISTS (
-            SELECT 1 FROM #Nodes n
-            CROSS JOIN (VALUES
-                (N'http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation'),
-                (N'http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation')
-            ) r(Name)
-            WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
-              AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
-              AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name COLLATE Latin1_General_100_BIN2)
-        ) OR EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
+    END
+    ELSE IF EXISTS (
+        SELECT 1 FROM #Nodes n
+        CROSS JOIN (VALUES
+            (N'http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation'),
+            (N'http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation')
+        ) r(Name)
+        WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+          AND DATALENGTH(n.NameValue) = DATALENGTH(r.Name)
+          AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(r.Name COLLATE Latin1_General_100_BIN2)
+    )
+    BEGIN
+        PRINT CONCAT(@script, N': DS 5.2 survey claims; catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
+    END
+    ELSE IF @placement = N'nested'
+    BEGIN
+        IF EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
         BEGIN
-            PRINT CONCAT(@script, N': nested survey domain; DS 5.2 layout or already-correct reduced policy, catalog unchanged.');
+            PRINT CONCAT(@script, N': nested survey domain; already-correct reduced policy, catalog unchanged.');
             COMMIT TRANSACTION;
             RETURN;
         END
@@ -817,11 +826,15 @@ BEGIN TRY
     SELECT LeafPath, NodePath, Rnk, ParentPath, IsSurvey FROM Walk;
 
     SELECT TOP (1) @loc = leaf.LeafPath
-    FROM (SELECT DISTINCT LeafPath FROM #Lineage WHERE IsSurvey = 1) leaf
+    FROM (
+        SELECT DISTINCT li.LeafPath, n.SurveyResourceName
+        FROM #Lineage li JOIN #Nodes n ON n.Path = li.LeafPath WHERE li.IsSurvey = 1
+    ) leaf
     WHERE NOT EXISTS (
         SELECT 1 FROM #Lineage li
+        JOIN #Nodes n ON n.Path = li.LeafPath
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
-        WHERE li.LeafPath = leaf.LeafPath
+        WHERE n.SurveyResourceName = leaf.SurveyResourceName
     )
     ORDER BY leaf.LeafPath;
     IF @loc IS NOT NULL
@@ -830,7 +843,7 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.OverridesJson, g.Added, g.IsSurvey
+    SELECT g.LeafPath, n.SurveyResourceName, g.ActName, g.OverridesCount, g.OverridesJson, g.Added, g.IsSurvey
     INTO #LeafGranted
     FROM (
         SELECT li.LeafPath, li.IsSurvey, a.ActName, a.OverridesCount, a.OverridesJson, a.Added,
@@ -839,6 +852,7 @@ BEGIN TRY
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
         JOIN #Actions a ON a.NodePath = g.NodePath AND a.GrantIdx = g.GrantIdx
     ) g
+    JOIN #Nodes n ON n.Path = g.LeafPath
     WHERE g.rn = 1;
 
     SELECT d.LeafPath, d.ActName, d.StratJson
@@ -851,7 +865,7 @@ BEGIN TRY
     ) d
     WHERE d.rn = 1;
 
-    -- Exactly Read and ReadChanges are granted.
+    -- Exactly Read and ReadChanges are granted across all DMS-equivalent resource URIs.
     SELECT TOP (1) @loc = x.LeafPath, @detail = x.ActName
     FROM (
         SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg
@@ -861,12 +875,15 @@ BEGIN TRY
         )
         UNION ALL
         SELECT lf.LeafPath, r.ActName
-        FROM (SELECT DISTINCT LeafPath FROM #Lineage WHERE IsSurvey = 1) lf
+        FROM (
+            SELECT DISTINCT li.LeafPath, n.SurveyResourceName
+            FROM #Lineage li JOIN #Nodes n ON n.Path = li.LeafPath WHERE li.IsSurvey = 1
+        ) lf
         CROSS JOIN (VALUES (N'Read'), (N'ReadChanges')) r(ActName)
         WHERE NOT EXISTS (
             SELECT 1 FROM #LeafGranted lg
             JOIN #SurveyActionNames m ON m.Name = lg.ActName AND DATALENGTH(m.Name) = DATALENGTH(lg.ActName)
-            WHERE lg.LeafPath = lf.LeafPath AND m.Canonical = r.ActName
+            WHERE lg.SurveyResourceName = lf.SurveyResourceName AND m.Canonical = r.ActName
         )
     ) x
     ORDER BY x.LeafPath, x.ActName;
@@ -876,24 +893,25 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Resolve defaults using the original spelling, then combine DMS-equivalent actions.
+    -- Resolve defaults per occurrence using the original spelling, then combine equivalent
+    -- resource URIs and action names as DMS does.
     -- Empty aliases contribute no strategies; every combined list must contain NamespaceBased
     -- and no other strategy, even when another alias supplies the required strategy.
-    SELECT TOP (1) @loc = lg.LeafPath, @detail = m.Canonical
+    SELECT TOP (1) @loc = MIN(lg.LeafPath), @detail = m.Canonical
     FROM #LeafGranted lg
     JOIN #SurveyActionNames m ON m.Name = lg.ActName AND DATALENGTH(m.Name) = DATALENGTH(lg.ActName)
     LEFT JOIN #LeafDefaults ld ON ld.LeafPath = lg.LeafPath AND ld.ActName = lg.ActName
                               AND DATALENGTH(ld.ActName) = DATALENGTH(lg.ActName)
     OUTER APPLY OPENJSON(CASE WHEN lg.OverridesCount > 0 THEN lg.OverridesJson ELSE ld.StratJson END) s
     WHERE lg.IsSurvey = 1
-    GROUP BY lg.LeafPath, m.Canonical
+    GROUP BY lg.SurveyResourceName, m.Canonical
     HAVING COUNT(s.[key]) = 0 OR MAX(
         CASE WHEN s.[key] IS NULL THEN 0
              WHEN JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
                   AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased') THEN 0
              ELSE 1 END
     ) = 1
-    ORDER BY lg.LeafPath, m.Canonical;
+    ORDER BY MIN(lg.LeafPath), m.Canonical;
     IF @loc IS NOT NULL
     BEGIN
         SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');

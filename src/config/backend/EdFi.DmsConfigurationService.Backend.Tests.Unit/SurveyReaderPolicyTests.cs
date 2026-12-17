@@ -103,6 +103,61 @@ public class Given_SurveyReaderPolicy
         hierarchy.ToJsonString().Should().Be(original);
     }
 
+    [TestCase("ReadChanges", "NamespaceBased", true)]
+    [TestCase("ReadChanges", "NoFurtherAuthorizationRequired", false)]
+    [TestCase("Create", "NamespaceBased", false)]
+    [TestCase("Read", "NamespaceBased", false)]
+    public void It_combines_actions_from_DMS_equivalent_resource_claims(
+        string aliasAction,
+        string aliasStrategy,
+        bool expected
+    )
+    {
+        string resource = Leaves("6.1")[0];
+        JsonArray hierarchy = new(
+            new JsonObject
+            {
+                ["name"] = resource,
+                ["defaultAuthorization"] = DefaultFor("Read", "NamespaceBased"),
+                ["claimSets"] = new JsonArray(Assignment(Reader, "Read")),
+            },
+            new JsonObject
+            {
+                ["name"] = resource.ToUpperInvariant(),
+                ["defaultAuthorization"] = DefaultFor(aliasAction, aliasStrategy),
+                ["claimSets"] = new JsonArray(Assignment(Reader, aliasAction)),
+            }
+        );
+        string original = hierarchy.ToJsonString();
+
+        SurveyReaderPolicy.HasRequiredAccess(hierarchy).Should().Be(expected);
+        hierarchy.ToJsonString().Should().Be(original);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void It_requires_access_for_each_distinct_DMS_resource(bool equivalentResource)
+    {
+        string resource = Leaves("6.1")[0];
+        JsonArray hierarchy = new(
+            new JsonObject
+            {
+                ["name"] = resource,
+                ["defaultAuthorization"] = new JsonObject
+                {
+                    ["actions"] = new JsonArray(
+                        DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                        DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                    ),
+                },
+                ["claimSets"] = new JsonArray(Assignment(Reader, "Read", "ReadChanges")),
+            },
+            new JsonObject { ["name"] = equivalentResource ? resource.ToUpperInvariant() : Leaves("6.1")[1] }
+        );
+
+        SurveyReaderPolicy.HasRequiredAccess(hierarchy).Should().Be(equivalentResource);
+    }
+
     [TestCase(false, false)]
     [TestCase(true, false)]
     [TestCase(false, true)]
@@ -169,6 +224,31 @@ public class Given_SurveyReaderPolicy
 
         changes.Should().NotBeNull();
         changes!.Should().ContainSingle().Which.Should().Equal("0");
+    }
+
+    [TestCase(true, "Read,ReadChanges", "NamespaceBased", false)]
+    [TestCase(true, "Read", "NamespaceBased", true)]
+    [TestCase(true, "Read,ReadChanges", "NoFurtherAuthorizationRequired", true)]
+    [TestCase(true, "Read,ReadChanges", "", true)]
+    [TestCase(false, "Read,ReadChanges", "NamespaceBased", true)]
+    public void It_compares_extension_access_across_equivalent_resource_claims(
+        bool equivalentResource,
+        string actions,
+        string strategy,
+        bool changesPolicy
+    )
+    {
+        JsonArray hierarchy = WithoutReader(
+            BundledClaimsProvider.Load("6.1").Nodes!.ClaimsHierarchyNode.AsArray()
+        );
+        AddEquivalentExtensionGrant(hierarchy, equivalentResource, actions, strategy);
+        string original = hierarchy.ToJsonString();
+
+        var changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+
+        changes.Should().NotBeNull();
+        changes!.Count.Should().Be(changesPolicy ? 1 : 0);
+        hierarchy.ToJsonString().Should().Be(original);
     }
 
     [Test]

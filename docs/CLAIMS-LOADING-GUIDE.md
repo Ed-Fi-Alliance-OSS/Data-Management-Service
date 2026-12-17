@@ -773,9 +773,12 @@ conflicting identities under CMS or DMS name matching still stop a root-domain u
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
 Existing action spelling is retained; required actions are matched as DMS matches them, after
 resolving defaults against each original action name.
-Strategies from action spellings that DMS treats as equivalent are combined: an empty alias is
-compatible when another spelling supplies `NamespaceBased`, but any incompatible strategy still
-stops deployment.
+Resolved actions from resource URIs that DMS treats as equivalent are combined, using its
+`InvariantCultureIgnoreCase` comparison. Strategies from equivalent action spellings are also
+combined. An empty alias is compatible when another spelling supplies `NamespaceBased`, but any
+incompatible strategy still stops deployment.
+This resource matching also applies after completing the domain grant and when comparing extension
+access before and after the correction.
 A root edit requires compatible namespace defaults for the actions being added and no non-empty
 Reader override directly on the root survey domain, even one that specifies `NamespaceBased`.
 Defaults for retained actions are resolved using their original spelling. These edit prerequisites do not apply
@@ -795,14 +798,15 @@ gain `Read`, `ReadChanges`, or a different effective strategy by inheritance, de
 Move the claim out of the survey domain, or give it its own Reader grant of that action so its access
 is explicit, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
-empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
-domains, are left unchanged with a diagnostic. A nested domain is validated like a custom placement
-when the catalog holds one of the three survey claims that only DS 6.1 ships under `ed-fi` (the two
-person-target associations and `surveySectionAggregateResponse`). Otherwise, a `tpdm` survey
-person-target association identifies the DS 5.2 layout. Without either identifying claim, the reduced
-catalog is left unchanged only if the Reader already has the required effective namespace access.
-Otherwise deployment stops with `survey-standard-ambiguous`: review the Reader's intended namespace
-policy or restore the appropriate identifying survey claims before retrying. On PostgreSQL
+empty hierarchy, without the survey domain or without the Reader identity, and recognizable DS 5.2
+policies, are left unchanged with a diagnostic. The three survey claims that only DS 6.1 ships under
+`ed-fi` (the two person-target associations and `surveySectionAggregateResponse`) take precedence
+when identifying the standard. A nested survey domain in such a catalog is validated like a custom
+placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy, which is
+preserved at any domain placement. A nested domain without either identifying claim is left unchanged
+only if the Reader already has the required effective namespace access. Otherwise deployment stops
+with `survey-standard-ambiguous`. Review the Reader's intended namespace policy or restore the
+appropriate identifying survey claims before retrying. On PostgreSQL
 the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
 records.
 
@@ -849,15 +853,11 @@ from the configured source after an upload. Verify the persisted Reader policy w
 resources with their effective actions and strategies, and those are what to verify: every shipped
 survey leaf present in the shipped policy (nine on DS 6.1, eight on DS 5.2) should have exactly `Read`
 and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves policies recognized
-as the nested DS 5.2 layout described above, including a Reader policy with only `Read`; verify those
-against the deployment's intended policy rather than expecting the upgrade to add `ReadChanges`.
-A customized DS 5.2 catalog with `surveyDomain` moved to the root is instead eligible for the root
-edit: it can gain missing actions or stop deployment if those actions would newly reach TPDM or
-other non-survey leaves. Where the grant sits is a separate
-matter. In the shipped DS 6.1 claims it is assigned directly on the survey domain; in the shipped DS 5.2
-claims it is
-inherited from `relationshipBasedData`. A compatible custom catalog may place grants elsewhere, and
-the endpoint does not show where.
+as DS 5.2 by the identifying claims described above, including a Reader policy with only `Read` and
+a `surveyDomain` moved to the root. Verify those against the deployment's intended policy.
+In the shipped DS 6.1 claims the grant is assigned directly on the survey domain; in the shipped DS 5.2
+claims it is inherited from `relationshipBasedData`. A compatible custom catalog may place grants
+elsewhere, and the endpoint does not show where.
 Reconcile any downloaded document before uploading it; a database upgrade does not update it.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data

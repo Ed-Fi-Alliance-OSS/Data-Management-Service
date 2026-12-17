@@ -218,6 +218,56 @@ public class Given_Hybrid_survey_extension_claims
     }
 
     [Test]
+    public async Task It_accepts_an_equivalent_claim_with_existing_namespace_access_on_initialization_and_reload()
+    {
+        const string Assessment = "http://ed-fi.org/identity/claims/ed-fi/assessment";
+        await File.WriteAllTextAsync(
+            Path.Combine(_directory, "001-assessment-alias-claims.json"),
+            new JsonObject
+            {
+                ["resourceClaims"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["name"] = DomainLookup,
+                        ["isParent"] = true,
+                        ["children"] = new JsonArray(new JsonObject { ["name"] = Assessment }),
+                    }
+                ),
+            }.ToJsonString()
+        );
+        ClaimsProvider provider = Provider();
+
+        ClaimsDocument initialized = provider.GetClaimsDocumentNodes();
+
+        ReaderOf(Domain(initialized.ClaimsHierarchyNode.AsArray())).Should().NotBeNull();
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], initialized.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        metadata.Claims.Where(c => c.Name == Assessment).Should().HaveCount(2);
+        metadata
+            .Claims.Where(c => c.Name == Assessment)
+            .SelectMany(c => metadata.Authorizations.Single(a => a.Id == c.AuthorizationId).Actions)
+            .SelectMany(a => a.AuthorizationStrategies)
+            .Select(s => s.Name)
+            .Distinct()
+            .Should()
+            .Equal("NamespaceBased");
+
+        IClaimsDataLoader loader = A.Fake<IClaimsDataLoader>();
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._))
+            .Returns(new ClaimsDataLoadResult.Success(0, true));
+        ClaimsUploadService uploads = new(
+            NullLogger<ClaimsUploadService>.Instance,
+            provider,
+            loader,
+            new ClaimsValidator(NullLogger<ClaimsValidator>.Instance)
+        );
+
+        (await uploads.ReloadClaimsAsync()).Success.Should().BeTrue();
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._)).MustHaveHappenedOnceExactly();
+    }
+
+    [Test]
     public void It_keeps_filesystem_domain_inheritance_under_operator_control()
     {
         ClaimsDocument document = BundledClaimsProvider.Load("6.1").Nodes!;

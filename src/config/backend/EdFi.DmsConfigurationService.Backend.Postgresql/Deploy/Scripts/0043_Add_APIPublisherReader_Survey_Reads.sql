@@ -19,9 +19,9 @@
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
---   * Nested domain: DS 6.1-only survey claims identify a custom placement. Otherwise a tpdm
---     survey association identifies the DS 5.2 no-op. Without either discriminator, existing
---     access must already be correct or the reduced catalog is reported as ambiguous.
+--   * A tpdm survey association identifies the DS 5.2 no-op at any domain placement unless
+--     DS 6.1-only survey claims are also present. For a nested domain without either discriminator,
+--     existing access must already be correct or the reduced catalog is reported as ambiguous.
 --   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, the resulting effective Reader policy of every shipped survey
@@ -240,25 +240,31 @@ BEGIN
     JOIN pg_temp."dms1677_resource_names" r
       ON (n.node ->> 'name') COLLATE "C" = r.name COLLATE "C";
 
-    -- DS 6.1-only survey resources identify a customized placement. Without them, a tpdm
-    -- survey association identifies the DS 5.2 layout. A reduced catalog without either
-    -- discriminator can be skipped safely only when its Reader access is already correct.
-    IF placement = 'nested' THEN
-        IF EXISTS (
-            SELECT 1 FROM pg_temp."dms1677_names" s
-            WHERE s.canonical = ANY (c_ds61_only)
-        ) THEN
+    -- DS 6.1-only resources take precedence in mixed catalogs. Otherwise, TPDM survey
+    -- claims identify DS 5.2 independently of placement. A reduced nested catalog needs
+    -- already-correct access because its Data Standard cannot be identified.
+    IF EXISTS (
+        SELECT 1 FROM pg_temp."dms1677_names" s
+        WHERE s.canonical = ANY (c_ds61_only)
+    ) THEN
+        IF placement = 'nested' THEN
             placement := 'custom';
-        ELSIF EXISTS (
-            SELECT 1 FROM pg_temp."dms1677_nodes" n
-            WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-              AND upper((n.node ->> 'name') COLLATE "C") IN (
-                  upper('http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation' COLLATE "C"),
-                  upper('http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation' COLLATE "C")
-              )
-        ) OR (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
+        END IF;
+    ELSIF EXISTS (
+        SELECT 1 FROM pg_temp."dms1677_nodes" n
+        WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+          AND upper((n.node ->> 'name') COLLATE "C") IN (
+              upper('http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation' COLLATE "C"),
+              upper('http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation' COLLATE "C")
+          )
+    ) THEN
+        INSERT INTO pg_temp."dms1677_outcome" (reason)
+        VALUES (format('%s: DS 5.2 survey claims; catalog unchanged.', c_script));
+        RETURN;
+    ELSIF placement = 'nested' THEN
+        IF (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
             INSERT INTO pg_temp."dms1677_outcome" (reason)
-            VALUES (format('%s: nested survey domain; DS 5.2 layout or already-correct reduced policy, catalog unchanged.', c_script));
+            VALUES (format('%s: nested survey domain; already-correct reduced policy, catalog unchanged.', c_script));
             RETURN;
         ELSE
             RAISE EXCEPTION '%: survey-standard-ambiguous (hierarchy %, location %); no Data Standard-specific survey claims identify this reduced catalog. Review the Reader namespace policy or restore the identifying survey claims before retrying.',
@@ -510,7 +516,14 @@ BEGIN
     TRUNCATE pg_temp."dms1677_nodes";
     EXECUTE load_sql USING patched;
 
-    -- The resulting effective Reader policy of every survey leaf, as the resolver computes it.
+    -- Resolve each occurrence's defaults before combining DMS-equivalent resource URIs.
+    DROP TABLE IF EXISTS pg_temp."dms1677_effective";
+    CREATE TEMP TABLE "dms1677_effective" (
+        path text[] PRIMARY KEY,
+        canonical text NOT NULL,
+        included boolean NOT NULL,
+        granted jsonb NOT NULL
+    ) ON COMMIT DROP;
     FOR leaf IN
         SELECT t.path, t.survey FROM pg_temp."dms1677_targets" t ORDER BY t.path::text
     LOOP
@@ -586,22 +599,7 @@ BEGIN
             CONTINUE;
         END IF;
 
-        IF NOT included THEN
-            RAISE EXCEPTION '%: reader-leaf-not-granted (hierarchy %, location %)',
-                c_script, hierarchy_id, '/' || array_to_string(leaf.path, '/');
-        END IF;
-
-        -- Resolve defaults using the original spelling before grouping as DMS matches actions.
-        SELECT array_agg(k ORDER BY k) INTO names FROM jsonb_object_keys(granted) k;
-        SELECT array_agg(DISTINCT coalesce(m.canonical, k) ORDER BY coalesce(m.canonical, k))
-        INTO canonical_names
-        FROM jsonb_object_keys(granted) k
-        LEFT JOIN pg_temp."dms1677_action_names" m ON m.name COLLATE "C" = k COLLATE "C";
-        IF canonical_names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
-            RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %)',
-                c_script, hierarchy_id, '/' || array_to_string(leaf.path, '/');
-        END IF;
-
+        SELECT coalesce(array_agg(k ORDER BY k), ARRAY[]::text[]) INTO names FROM jsonb_object_keys(granted) k;
         FOREACH expected_name IN ARRAY names LOOP
             IF jsonb_array_length(granted -> expected_name) = 0
                AND jsonb_exists(defaults, expected_name)
@@ -610,14 +608,43 @@ BEGIN
             END IF;
         END LOOP;
 
-        -- An empty alias contributes no strategies. The combined list must be nonempty and
-        -- contain only NamespaceBased; an incompatible strategy in any alias still conflicts.
+        INSERT INTO pg_temp."dms1677_effective" (path, canonical, included, granted)
+        SELECT leaf.path, n.canonical, included, granted
+        FROM pg_temp."dms1677_names" n WHERE n.path = leaf.path;
+    END LOOP;
+
+    FOR leaf IN
+        SELECT DISTINCT ON (e.canonical) e.canonical, e.path
+        FROM pg_temp."dms1677_effective" e ORDER BY e.canonical, e.path::text
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_temp."dms1677_effective" e
+            WHERE e.canonical = leaf.canonical AND e.included
+        ) THEN
+            RAISE EXCEPTION '%: reader-leaf-not-granted (hierarchy %, location %)',
+                c_script, hierarchy_id, '/' || array_to_string(leaf.path, '/');
+        END IF;
+
+        SELECT array_agg(DISTINCT coalesce(m.canonical, g.key) ORDER BY coalesce(m.canonical, g.key))
+        INTO canonical_names
+        FROM pg_temp."dms1677_effective" e
+        CROSS JOIN LATERAL jsonb_each(e.granted) g
+        LEFT JOIN pg_temp."dms1677_action_names" m ON m.name COLLATE "C" = g.key COLLATE "C"
+        WHERE e.canonical = leaf.canonical;
+        IF canonical_names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
+            RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %)',
+                c_script, hierarchy_id, '/' || array_to_string(leaf.path, '/');
+        END IF;
+
+        -- Empty aliases contribute no strategies. Across all equivalent resources and actions,
+        -- each required action must have a nonempty list containing only NamespaceBased.
         FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
             IF NOT EXISTS (
-                SELECT 1 FROM jsonb_each(granted) g
+                SELECT 1 FROM pg_temp."dms1677_effective" e
+                CROSS JOIN LATERAL jsonb_each(e.granted) g
                 JOIN pg_temp."dms1677_action_names" m ON m.name COLLATE "C" = g.key COLLATE "C"
                 CROSS JOIN LATERAL jsonb_array_elements(g.value) s(value)
-                WHERE m.canonical = expected_name
+                WHERE e.canonical = leaf.canonical AND m.canonical = expected_name
                 HAVING count(*) > 0 AND bool_and(s.value ->> 'name' = 'NamespaceBased')
             ) THEN
                 RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %, action %)',

@@ -130,7 +130,8 @@ public static class SurveyReaderPolicy
             );
 
     /// <summary>
-    /// True only when every present survey resource already has the required effective policy.
+    /// True only when every present survey resource already has the required effective policy,
+    /// combining resolved claims with DMS's resource-name comparison.
     /// SQL still validates the stored structure and ambiguity before using this no-edit result.
     /// </summary>
     public static bool HasRequiredAccess(JsonNode hierarchy)
@@ -142,13 +143,20 @@ public static class SurveyReaderPolicy
         }
 
         ClaimSetMetadata metadata = Resolve(claims);
-        int targetCount = Descendants(claims).Count(c => CanonicalResourceName(c.Name) is not null);
-        var targets = metadata.Claims.Where(c => CanonicalResourceName(c.Name) is not null).ToArray();
-        return targets.Length == targetCount && Array.TrueForAll(targets, c =>
+        int targetCount = Descendants(claims)
+            .Where(c => CanonicalResourceName(c.Name) is not null)
+            .Select(c => c.Name)
+            .Distinct(StringComparer.InvariantCultureIgnoreCase)
+            .Count();
+        var targets = metadata
+            .Claims.Where(c => CanonicalResourceName(c.Name) is not null)
+            .GroupBy(c => c.Name, StringComparer.InvariantCultureIgnoreCase)
+            .ToArray();
+        return targets.Length == targetCount && Array.TrueForAll(targets, resource =>
             {
-                var actions = metadata
-                    .Authorizations.Single(a => a.Id == c.AuthorizationId)
-                    .Actions.GroupBy(a => a.Name, StringComparer.InvariantCultureIgnoreCase)
+                var actions = resource
+                    .SelectMany(c => metadata.Authorizations.Single(a => a.Id == c.AuthorizationId).Actions)
+                    .GroupBy(a => a.Name, StringComparer.InvariantCultureIgnoreCase)
                     .ToArray();
                 return actions
                         .Select(a => a.Key)
@@ -167,9 +175,9 @@ public static class SurveyReaderPolicy
     }
 
     /// <summary>
-    /// Locates extension leaves whose resolved Reader policy would change when the root grant
-    /// is completed. Paths identify occurrences, including repeated resource names. Resolving
-    /// defaults precedes DMS action matching; the supplied document is never mutated.
+    /// Locates extension leaves whose combined Reader policy would change when the root grant
+    /// is completed, including equivalent claims elsewhere in the hierarchy. Paths identify
+    /// occurrences. Defaults are resolved before DMS matching; the document is never mutated.
     /// </summary>
     public static IReadOnlyList<string[]>? ExtensionPolicyChanges(JsonNode hierarchy)
     {
@@ -179,7 +187,8 @@ public static class SurveyReaderPolicy
             return null; // SQL retains its conservative guard; source validation reports malformed policy.
         }
 
-        List<string[]> changes = [];
+        ClaimSetMetadata before = Resolve(claims);
+        List<(Claim Claim, string[] Path)> leaves = [];
         for (int index = 0; index < claims.Count; index++)
         {
             Claim domain = claims[index];
@@ -199,8 +208,7 @@ public static class SurveyReaderPolicy
             // A childless domain is itself the leaf that inherits the added grant.
             IEnumerable<(Claim Claim, string[] Path)> candidates =
                 domain.Claims.Count == 0 ? [(domain, domainPath)] : LeafPaths(domain.Claims, domainPath);
-            var leaves = candidates.Where(l => CanonicalResourceName(l.Claim.Name) is null).ToArray();
-            var before = leaves.Select(l => EffectivePolicy(l.Claim)).ToArray();
+            leaves.AddRange(candidates.Where(l => CanonicalResourceName(l.Claim.Name) is null));
             foreach (string action in _requiredActions)
             {
                 if (!reader.Actions.Exists(a => CanonicalActionName(a.Name) == action))
@@ -208,29 +216,38 @@ public static class SurveyReaderPolicy
                     reader.Actions.Add(new ClaimSetAction { Name = action });
                 }
             }
-            for (int leafIndex = 0; leafIndex < leaves.Length; leafIndex++)
-            {
-                var after = EffectivePolicy(leaves[leafIndex].Claim);
-                var original = before[leafIndex];
-                if (
-                    after.Count != original.Count
-                    || after.Any(a =>
-                        !original.TryGetValue(a.Key, out var strategies) || !strategies.SetEquals(a.Value)
-                    )
+        }
+        ClaimSetMetadata after = Resolve(claims);
+        List<string[]> changes = [];
+        foreach (var leaf in leaves)
+        {
+            var original = EffectivePolicy(before, leaf.Claim.Name);
+            var completed = EffectivePolicy(after, leaf.Claim.Name);
+            if (
+                completed.Count != original.Count
+                || completed.Any(a =>
+                    !original.TryGetValue(a.Key, out var strategies) || !strategies.SetEquals(a.Value)
                 )
-                {
-                    changes.Add(leaves[leafIndex].Path);
-                }
+            )
+            {
+                changes.Add(leaf.Path);
             }
         }
         return changes;
     }
 
-    private static Dictionary<string, HashSet<string>> EffectivePolicy(Claim leaf)
+    private static Dictionary<string, HashSet<string>> EffectivePolicy(
+        ClaimSetMetadata metadata,
+        string resourceName
+    )
     {
-        ClaimSetMetadata metadata = Resolve([leaf]);
         Dictionary<string, HashSet<string>> policy = new(StringComparer.InvariantCultureIgnoreCase);
-        foreach (var action in metadata.Authorizations.SelectMany(a => a.Actions))
+        var actions = metadata
+            .Claims.Where(c =>
+                string.Equals(c.Name, resourceName, StringComparison.InvariantCultureIgnoreCase)
+            )
+            .SelectMany(c => metadata.Authorizations.Single(a => a.Id == c.AuthorizationId).Actions);
+        foreach (var action in actions)
         {
             if (!policy.TryGetValue(action.Name, out var strategies))
             {

@@ -505,6 +505,72 @@ public class Given_PublisherReaderSurvey_an_already_correct_catalog
         (await _catalog.SnapshotAsync()).Hierarchy.Should().Equal(_before.Hierarchy);
     }
 
+    [TestCase(false, "NamespaceBased", true)]
+    [TestCase(true, "NamespaceBased", true)]
+    [TestCase(false, "NoFurtherAuthorizationRequired", false)]
+    [TestCase(true, "NoFurtherAuthorizationRequired", false)]
+    public async Task It_evaluates_actions_across_DMS_equivalent_resource_claims(
+        bool reparented,
+        string aliasStrategy,
+        bool compatible
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            string resource = Leaves("6.1")[0];
+            string alias = resource.ToUpperInvariant();
+            await catalog.MutateAsync(roots =>
+            {
+                foreach (string name in Leaves("6.1"))
+                {
+                    ClaimSetsOf(Claim(roots, name)).Add(Assignment(Reader, "Read", "ReadChanges"));
+                }
+                if (reparented)
+                {
+                    ReparentSurveyResource(roots, resource);
+                }
+                JsonObject primary = Claim(roots, resource);
+                ReaderOf(primary)!["actions"] = Assignment(Reader, "Read")["actions"]!.DeepClone();
+                JsonObject duplicate = primary.DeepClone().AsObject();
+                duplicate["name"] = alias;
+                ReaderOf(duplicate)!["actions"] = Assignment(Reader, "ReadChanges")["actions"]!.DeepClone();
+                duplicate["defaultAuthorization"] = DefaultFor("ReadChanges", aliasStrategy);
+                primary.Parent!.AsArray().Add(duplicate);
+            });
+            var policyBefore = await catalog.EffectiveAsync(Reader);
+            policyBefore[resource].Should().Be("Read=NamespaceBased");
+            policyBefore[alias].Should().Be($"ReadChanges={aliasStrategy}");
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            var auditBefore = await catalog.AuditAsync();
+
+            if (!compatible)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("reader-effective-policy");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.AuditAsync()).Should().Be(auditBefore);
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
+            catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [Test]
     public async Task It_retains_a_case_variant_spelling_without_a_change()
     {
@@ -723,6 +789,55 @@ public class Given_PublisherReaderSurvey_a_reduced_nested_catalog
 [TestFixture]
 public class Given_PublisherReaderSurvey_a_ds52_catalog
 {
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_identifiable_ds52_policy_with_a_root_domain(bool explicitTpdmGrants)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("5.2", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                domain.Parent!.AsArray().Remove(domain);
+                roots.Add(domain);
+                ClaimSetsOf(domain).Add(Assignment(Reader, "Read"));
+                if (explicitTpdmGrants)
+                {
+                    foreach (string name in Leaves("5.2").Where(n => n.Contains("/tpdm/")))
+                    {
+                        ClaimSetsOf(Claim(roots, name)).Add(Assignment(Reader, "Read", "ReadChanges"));
+                    }
+                }
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            var policyBefore = await catalog.EffectiveAsync(Reader);
+            foreach (string name in Leaves("5.2").Where(n => !n.Contains("/tpdm/")))
+            {
+                policyBefore[name].Should().Be("Read=NamespaceBased");
+            }
+            var auditBefore = await catalog.AuditAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.AuditAsync()).Should().Be(auditBefore);
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
+            catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [Test]
     public async Task It_leaves_ds52_without_a_Reader_catalog_identity_unchanged()
     {
@@ -1093,6 +1208,105 @@ public class Given_PublisherReaderSurvey_a_populated_catalog_without_a_survey_po
 [TestFixture]
 public class Given_PublisherReaderSurvey_a_compatible_custom_catalog
 {
+    [TestCase("survey", "", "", true)]
+    [TestCase("SURVEY", "", "", true)]
+    [TestCase("sur\u200Bvey", "", "", true)]
+    [TestCase("SURVEY", "Read", "", true)]
+    [TestCase("SURVEY", "Create", "NamespaceBased", false)]
+    [TestCase("SURVEY", "Read", "NoFurtherAuthorizationRequired", false)]
+    public async Task It_validates_the_completed_policy_across_equivalent_survey_claims(
+        string suffix,
+        string action,
+        string strategy,
+        bool compatible
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots => AddSurveyResourceAlias(roots, suffix, action, strategy));
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            if (!compatible)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("reader-effective-policy");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), rootsBefore).Should().BeTrue();
+            var policy = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                policy[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+            }
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            await catalog.RunScriptDirectlyAsync();
+            catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [TestCase(true, "Read,ReadChanges", "NamespaceBased", true)]
+    [TestCase(true, "Read", "NamespaceBased", false)]
+    [TestCase(true, "Read,ReadChanges", "NoFurtherAuthorizationRequired", false)]
+    [TestCase(true, "Read,ReadChanges", "", false)]
+    [TestCase(false, "Read,ReadChanges", "NamespaceBased", false)]
+    public async Task It_compares_combined_extension_access_before_completing_the_domain(
+        bool equivalentResource,
+        string actions,
+        string strategy,
+        bool compatible
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+                AddEquivalentExtensionGrant(roots, equivalentResource, actions, strategy)
+            );
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            if (!compatible)
+            {
+                ErrorText(catalog.Deploy()).Should().Contain("reader-nonsurvey-leaf-gains-access");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), rootsBefore).Should().BeTrue();
+            (await catalog.EffectiveAsync(Reader))[CustomDomainLeaf]
+                .Should()
+                .Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            await catalog.RunScriptDirectlyAsync();
+            catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [Test]
     public async Task It_keeps_an_intentionally_omitted_survey_resource_omitted()
     {
@@ -1204,25 +1418,31 @@ public class Given_PublisherReaderSurvey_a_compatible_custom_catalog
         }
     }
 
-    [Test]
-    public async Task It_keeps_the_Reader_policy_of_a_custom_domain_leaf_that_has_its_own_grant()
+    [TestCase(CustomDomainLeaf)]
+    [TestCase("http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation")]
+    public async Task It_keeps_the_Reader_policy_of_a_custom_domain_leaf_that_has_its_own_grant(
+        string leafName
+    )
     {
         SurveyCatalog catalog = new();
         try
         {
             await catalog.PrepareAsync("6.1", oldCatalog: true);
             await catalog.MutateAsync(roots =>
-                ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(Assignment(Reader, "Read", "ReadChanges"))
-            );
+            {
+                JsonObject leaf = AddCustomDomainLeaf(roots);
+                leaf["name"] = leafName;
+                ClaimSetsOf(leaf).Add(Assignment(Reader, "Read", "ReadChanges"));
+            });
             JsonArray before = await catalog.RootsAsync();
             SortedDictionary<string, string> readerBefore = await catalog.EffectiveAsync(Reader);
-            readerBefore[CustomDomainLeaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
+            readerBefore[leafName].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased");
 
             catalog.DeployOk();
 
             JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), before).Should().BeTrue();
             SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
-            reader[CustomDomainLeaf].Should().Be(readerBefore[CustomDomainLeaf]);
+            reader[leafName].Should().Be(readerBefore[leafName]);
             foreach (string resource in Leaves("6.1"))
             {
                 reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);

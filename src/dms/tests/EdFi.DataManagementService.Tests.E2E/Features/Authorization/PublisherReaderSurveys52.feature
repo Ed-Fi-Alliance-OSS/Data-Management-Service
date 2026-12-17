@@ -3,7 +3,8 @@ Feature: The shipped API Publisher Reader inherits namespace-authorized survey r
 
     The DS 5.2 hierarchy already grants the shipped EdFiAPIPublisherReader claim set the survey domain by
     inheritance; this feature proves it unchanged. The six core survey routes and the two TPDM person-target
-    association routes are used. DS 5.2 has no survey section aggregate response and no evaluation chain.
+    association routes are used. DS 5.2 has no survey section aggregate response, so this fixture does
+    not need the TPDM evaluation chain.
     Fixture rows are written through the API by the shipped SeedLoader and EdFiSandbox claim sets in an
     authorized namespace (uri://ed-fi.org/DMS1677/Allowed) and an excluded one (uri://ns2.org/DMS1677/Denied).
 
