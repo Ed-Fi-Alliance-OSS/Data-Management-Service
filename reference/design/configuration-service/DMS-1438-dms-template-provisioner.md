@@ -96,8 +96,9 @@ These were raised during review and accepted. They are reflected in the code and
   grant needs `ADMIN OPTION` held by the login or by a role whose privileges it uses
   (`pg_has_role(…, 'USAGE')`), which is where `GRANT` looks for authority. `MEMBER WITH ADMIN OPTION` is not
   enough because it also follows a membership without inheritance. Requests are then refused before any name
-  is reserved; the operator grants the membership once and restarts CMS. Readiness runs only at startup, so
-  a membership or admin option removed later still makes the block fail with `42501`, reported as
+  is reserved; the operator grants the membership once and restarts CMS. Readiness runs only at startup.
+  After it, the block skips the grant while the login holds `SET`, grants it again while usable
+  `ADMIN OPTION` remains, and fails with `42501` only when both are gone, reported as
   `AdminPrivilegeMissing` (`Permanent`) at `EnsureEnqueueOwner` before any replay. Packages built
   before the change (8.1.0) still need a superuser. With one pinned, a non-superuser login is `Ready`, but
   every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`. The target and relation trust

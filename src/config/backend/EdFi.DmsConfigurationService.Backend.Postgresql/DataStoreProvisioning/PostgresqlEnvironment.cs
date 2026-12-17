@@ -280,8 +280,9 @@ internal static class PostgresqlEnvironment
     /// authenticated through GSSAPI as
     /// <c>StartupValidationFailed</c> (<see cref="GssAuthenticationProbe"/>). Superuser itself is not required:
     /// the artifact's ownership transfers replay for a login that may <c>SET ROLE</c> to the enqueue owner, which
-    /// the D-16 block arranges when it may. Readiness runs at startup only, so a membership or admin option
-    /// removed afterwards still fails at <c>EnsureEnqueueOwner</c>.
+    /// the D-16 block arranges when it may. Readiness runs at startup only. After it, the block skips the grant
+    /// while the login holds <c>SET</c>, grants it again while usable <c>ADMIN OPTION</c> remains, and fails at
+    /// <c>EnsureEnqueueOwner</c> with <c>42501</c> only when both are gone.
     /// </summary>
     public static IReadOnlyList<DmsReadinessReason> Evaluate(PostgresqlEnvironmentFacts facts)
     {

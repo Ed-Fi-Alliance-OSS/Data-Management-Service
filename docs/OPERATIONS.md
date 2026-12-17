@@ -1736,8 +1736,10 @@ any name is reserved (see [the readiness gate](./CMS-MANAGED-DATA-STORES.md)). G
 as shown above, then restart the Configuration Service: readiness is checked only at startup, so a grant
 made while it runs does not reopen the gate.
 
-If the membership, or the admin option that would grant it, is removed after startup, the next create fails
-at operation `EnsureEnqueueOwner`; a superuser never fails this way. The failure is `AdminPrivilegeMissing`
+After startup, every create runs the role block again. It skips the grant while the login can `SET ROLE` to
+the role, and grants the membership again while the login, or a role whose privileges it inherits, still
+holds `ADMIN OPTION` on it. Only when both are gone does the create fail at operation `EnsureEnqueueOwner`; a
+superuser never fails this way. The failure is `AdminPrivilegeMissing`
 (`Permanent`), provider error `42501`. The staging database already exists at that point. The replay never
 starts and no target is created. The service then tries to drop the staging database with the bounded cleanup of any failed
 operation, and reports anything it cannot remove as described in

@@ -22,7 +22,9 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 /// artifact grants the role <c>CREATE</c> only around the transfer. A login that already holds the membership,
 /// one that creates the role on first use, and one with neither the membership nor the authority to grant it
 /// are each covered; readiness reports the last <c>NotReady</c>, and a create that runs anyway is refused at the
-/// role block before any replay. An artifact that fails while the
+/// role block before any replay. Against an existing owner, a login holding only its <c>ADMIN OPTION</c> is ready
+/// and creates, and a login that reaches that option only through a membership without inheritance or
+/// <c>SET</c> is not ready. An artifact that fails while the
 /// temporary grant is in effect leaves nothing behind, and a retry with a good artifact creates the target.
 /// An artifact finalized without the temporary grant, as the 8.1.0 packages are, fails at the replay itself.
 /// </summary>
@@ -581,6 +583,178 @@ public class PostgresqlNonSuperuserCreateTests
         [Test]
         public void It_leaves_no_target_and_no_staging_database() =>
             (_target.Exists, _stagingLeft).Should().Be((false, 0L));
+    }
+
+    /// <summary>
+    /// An existing, locked-down enqueue owner and a login whose only membership in it carries <c>ADMIN OPTION</c>,
+    /// without <c>SET</c> or inheritance: readiness accepts the authority to grant, and the D-16 block uses it to
+    /// grant the login a separate <c>SET</c>-only membership, recorded with the login as grantor, before the
+    /// replay creates the target.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_administrator_holding_only_ADMIN_OPTION_on_an_existing_enqueue_owner
+    {
+        private string? _role;
+        private Lane? _lane;
+        private DmsEngineEnvironment? _environment;
+        private DmsDataStoreCreateResult _result = null!;
+        private (bool Exists, uint Oid, bool AllowsConnections) _target;
+        private long _stagingLeft;
+        private string _grantByLogin = string.Empty;
+        private string? _functionOwner;
+        private bool? _ownerCanCreate;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _role = await CreateAdministratorAsync("adminonly");
+            await ExecuteOnServerAsync(
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_role)} WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;"
+            );
+
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
+
+            _lane = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
+            _result = await _lane.WithEngine(EngineAs(_role)).Service.CreateAsync(_lane.Request, default);
+            _target = await _lane.TargetCatalogAsync();
+            _stagingLeft = await StagingLeftAsync(_lane);
+            _grantByLogin = await OwnerMembershipsAsync(grantor: _role);
+            if (_target.Exists)
+            {
+                (_functionOwner, _ownerCanCreate) = await EnqueueOwnerStateAsync(_lane);
+            }
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            if (_lane is not null)
+            {
+                await _lane.DisposeAsync();
+            }
+
+            if (_role is not null)
+            {
+                await DropRoleAsync(_role);
+            }
+        }
+
+        [Test]
+        public void It_is_ready_with_a_real_psql() =>
+            _environment.Should().BeOfType<DmsEngineEnvironment.Ready>();
+
+        [Test]
+        public void It_creates_the_target() =>
+            (_result, _target.Exists, _target.AllowsConnections, _stagingLeft)
+                .Should()
+                .Match<(DmsDataStoreCreateResult, bool, bool, long)>(state =>
+                    state.Item1 is DmsDataStoreCreateResult.Created
+                    && state.Item2
+                    && state.Item3
+                    && state.Item4 == 0
+                );
+
+        [Test]
+        public void It_records_the_login_as_grantor_of_a_SET_only_membership() =>
+            _grantByLogin.Should().Be($"{_role}:{_role}:false:false:true");
+
+        [Test]
+        public void It_leaves_the_enqueue_function_owned_by_the_enqueue_owner() =>
+            _functionOwner.Should().Be(DmsTargetValidator.EnqueueOwnerRoleName);
+
+        [Test]
+        public void It_leaves_the_enqueue_owner_without_CREATE_on_dms() => _ownerCanCreate.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// An existing, locked-down enqueue owner whose <c>ADMIN OPTION</c> only an intermediate role holds, and a
+    /// login that is a member of that role without inheritance or <c>SET</c>. <c>GRANT</c> finds no authority
+    /// through such a membership, so readiness reports the login <c>NotReady</c> under the enqueue owner probe,
+    /// although <c>pg_has_role(…, 'MEMBER WITH ADMIN OPTION')</c> follows it.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_administrator_reaching_ADMIN_OPTION_only_through_a_non_inherited_membership
+    {
+        private string? _intermediate;
+        private string? _role;
+        private DmsEngineEnvironment? _environment;
+        private (bool MemberWithAdmin, bool Usage) _reach;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _intermediate = await CreateRoleAsync("grantholder");
+            await ExecuteOnServerAsync(
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_intermediate)} WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;"
+            );
+            _role = await CreateAdministratorAsync("noinherit");
+            await ExecuteOnServerAsync(
+                $"GRANT {PostgresqlIdentifiers.Quote(_intermediate)} TO {PostgresqlIdentifiers.Quote(_role)} WITH INHERIT FALSE, SET FALSE;"
+            );
+
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
+            _reach = (
+                await ScalarOnServerAsync<bool>(
+                    "SELECT pg_catalog.pg_has_role(@login::name, @owner::name, 'MEMBER WITH ADMIN OPTION');",
+                    ("login", _role),
+                    ("owner", DmsTargetValidator.EnqueueOwnerRoleName)
+                ),
+                await ScalarOnServerAsync<bool>(
+                    "SELECT pg_catalog.pg_has_role(@login::name, @holder::name, 'USAGE');",
+                    ("login", _role),
+                    ("holder", _intermediate)
+                )
+            );
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            try
+            {
+                if (_role is not null)
+                {
+                    await DropRoleAsync(_role);
+                }
+            }
+            finally
+            {
+                if (_intermediate is not null)
+                {
+                    await DropRoleAsync(_intermediate);
+                }
+            }
+        }
+
+        [Test]
+        public void It_reaches_the_ADMIN_OPTION_as_a_member_but_not_through_inheritance() =>
+            _reach.Should().Be((true, false));
+
+        [Test]
+        public void It_is_not_ready_naming_the_enqueue_owner() =>
+            _environment
+                .Should()
+                .BeOfType<DmsEngineEnvironment.NotReady>()
+                .Which.Reasons.Should()
+                .Equal(
+                    new DmsReadinessReason(
+                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        DmsProvisioningDiagnostic.ForOperation(
+                            PostgresqlEnvironment.EnqueueOwnerSetRoleOperation
+                        )
+                    )
+                );
     }
 
     /// <summary>

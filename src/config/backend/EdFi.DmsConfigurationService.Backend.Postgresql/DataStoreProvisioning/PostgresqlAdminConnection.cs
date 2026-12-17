@@ -34,7 +34,7 @@ public sealed class PostgresqlAdminConnection
     /// precedence over a <c>search_path</c> set on the database or the role, so no statement of the session, the
     /// first one included, resolves an unqualified operator, function or type in a schema another role may create
     /// objects in. An unqualified <c>nspname !~ '^pg_'</c> would otherwise run a <c>!~(name, name)</c> such a role
-    /// planted as this superuser login, before inspection could refuse it. Application objects are always
+    /// planted as the administrative login, before inspection could refuse it. Application objects are always
     /// schema-qualified, so nothing the provisioner reads or writes needs another schema on the path.
     /// </summary>
     internal const string TrustedSearchPath = "pg_catalog";
