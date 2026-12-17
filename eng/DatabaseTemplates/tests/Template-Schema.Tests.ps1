@@ -92,7 +92,7 @@ Describe 'Template restore verification ordering' {
         }
         # The packaged restore manifest is verified against the restored database between the
         # catalog assertions and API setup; its own contract is covered by the restore-core tests.
-        Mock Get-ChildItem -ParameterFilter { $Filter -eq '*.nupkg' } { [pscustomobject]@{ Name = 'Combined.nupkg'; FullName = 'Combined.nupkg' } }
+        Mock Get-TemplatePackageArchive { [pscustomobject]@{ Name = 'Combined.nupkg'; FullName = 'Combined.nupkg' } }
         Mock Get-ChildItem -ParameterFilter { $Path -like '*template-manifest-verify-*' } { [pscustomobject]@{ Name = 'entry'; FullName = 'entry' } }
         Mock Copy-Item {}
         Mock Expand-Archive {}
@@ -130,6 +130,22 @@ Describe 'Template restore verification ordering' {
         Should -Invoke docker -Times 0 -Exactly -ParameterFilter { $args -notcontains '-i' }
         if ($Rejected -eq 'source') { Should -Invoke Restore-TemplatePackage -Times 0 -Exactly }
         else { Should -Invoke Restore-TemplatePackage -Times 1 -Exactly }
+    }
+
+    It 'Refuses a package directory holding more than one package before the manifest check' {
+        $packageDirectory = Join-Path $TestDrive 'two-packages'
+        New-Item -ItemType Directory -Path $packageDirectory | Out-Null
+        'not a template package' | Set-Content (Join-Path $packageDirectory 'A.Template.Attestation.1.0.1.nupkg')
+        'template package' | Set-Content (Join-Path $packageDirectory 'Combined.nupkg')
+        # The restore is stubbed, so only the manifest check reads the package directory here,
+        # through the real single-package check run inside its module.
+        Mock Get-TemplatePackageArchive { & (Get-Module Template-Management) { param($directory) Get-TemplatePackageArchive -PackageDirectory $directory } $PackageDirectory }
+        $state.Engine = 'postgresql'
+
+        { & $verify -SourceDatabaseName source -VerificationDatabaseName restored -PackageDirectory $packageDirectory -ExpectedTemplateKind Populated -ExpectedModelManifestPath $manifest -DatabaseEngine postgresql } |
+            Should -Throw '*exactly one template .nupkg*found 2*'
+        $events | Should -Not -Contain 'manifest'
+        Should -Invoke Get-CmsToken -Times 0 -Exactly
     }
 
     It 'Rejects empty expected manifests before database work' {

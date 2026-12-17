@@ -194,11 +194,7 @@ try {
     # canonical inventory, projects, and the DMS-only content gate.
     $manifestExtractDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "template-manifest-verify-$([Guid]::NewGuid().ToString('N'))"
     try {
-        $manifestPackage = Get-ChildItem -Path $PackageDirectory -Filter *.nupkg |
-            Select-Object -First 1
-        if ($null -eq $manifestPackage) {
-            throw "No template .nupkg found in '$PackageDirectory' for manifest verification."
-        }
+        $manifestPackage = Get-TemplatePackageArchive -PackageDirectory $PackageDirectory
 
         New-Item -ItemType Directory -Path $manifestExtractDirectory -Force | Out-Null
         $manifestZipPath = Join-Path $manifestExtractDirectory "package.zip"

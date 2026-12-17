@@ -183,7 +183,7 @@ Describe "verify-template-restore.ps1 dms.Document shape checks" -ForEach $scrip
         Mock Restore-TemplatePackage { $callLog.Add('Restore-TemplatePackage'); 'Fake.nupkg' }
         # The packaged restore manifest is verified against the restored database before the
         # API probe; its own contract and ordering are pinned in Template-Schema.Tests.ps1.
-        Mock Get-ChildItem -ParameterFilter { $Filter -eq '*.nupkg' } { [pscustomobject]@{ Name = 'Fake.nupkg'; FullName = 'Fake.nupkg' } }
+        Mock Get-TemplatePackageArchive { [pscustomobject]@{ Name = 'Fake.nupkg'; FullName = 'Fake.nupkg' } }
         Mock Get-ChildItem -ParameterFilter { $Path -like '*template-manifest-verify-*' } { [pscustomobject]@{ Name = 'entry'; FullName = 'entry' } }
         Mock Copy-Item {}
         Mock Expand-Archive {}

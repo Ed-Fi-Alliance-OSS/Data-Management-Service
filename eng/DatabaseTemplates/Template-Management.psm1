@@ -981,6 +981,39 @@ function Assert-DocumentTableShape {
 
 <#
 .SYNOPSIS
+    Returns the one template package archive in a package directory.
+
+.DESCRIPTION
+    The directory must hold exactly one .nupkg file. With two or more, nothing tells the
+    template apart from the others (a second template, or a companion package an older
+    local signing setup left beside it), so the directory is refused before any archive
+    is opened, with every archive named.
+
+.PARAMETER PackageDirectory
+    The directory that holds the template package.
+#>
+function Get-TemplatePackageArchive {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$PackageDirectory
+    )
+
+    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter *.nupkg -File)
+
+    if ($packages.Count -eq 0) {
+        throw "No .nupkg found in '$PackageDirectory'."
+    }
+
+    if ($packages.Count -gt 1) {
+        $names = ($packages.Name | Sort-Object) -join "', '"
+        throw "Expected exactly one template .nupkg in '$PackageDirectory', found $($packages.Count): '$names'. Leave only the template package there, and remove any companion package an older local signing setup left."
+    }
+
+    return $packages[0]
+}
+
+<#
+.SYNOPSIS
     Restores a database template package into a freshly created database.
 
 .DESCRIPTION
@@ -1036,11 +1069,7 @@ function Restore-TemplatePackage {
         throw "Database name '$DatabaseName' contains unsupported characters."
     }
 
-    $package = Get-ChildItem -Path $PackageDirectory -Filter *.nupkg | Select-Object -First 1
-
-    if ($null -eq $package) {
-        throw "No .nupkg found in '$PackageDirectory'."
-    }
+    $package = Get-TemplatePackageArchive -PackageDirectory $PackageDirectory
 
     Write-Host "Restoring template package '$($package.Name)' into database '$DatabaseName'" -ForegroundColor Cyan
 
@@ -2201,4 +2230,4 @@ function Build-Template {
     Build-TemplateNuGetPackage -ConfigFilePath $ConfigFilePath -StandardVersion $StandardVersion -PackageVersion $PackageVersion -TemplateKind ([string]$TemplateType) -DatabaseName $DataStoreDatabaseName -DumpAllUserSchemas:$DumpAllUserSchemas -DatabaseEngine $DatabaseEngine -MssqlPassword $MssqlPassword -SchemaFilePath $SchemaFilePath
 }
 
-Export-ModuleMember -Function Build-Template, Build-TemplateNuGetPackage, Get-TemplatePackageConfig, Get-UserSchemaNames, Assert-DocumentTableShape, Restore-TemplatePackage, Get-TemplateSourceCatalogFacts, Get-EducatorPreparationSampleFileName, Get-EducationOrganizationIdsFromSampleData, Get-TemplateBulkLoadTuning
+Export-ModuleMember -Function Build-Template, Build-TemplateNuGetPackage, Get-TemplatePackageConfig, Get-TemplatePackageArchive, Get-UserSchemaNames, Assert-DocumentTableShape, Restore-TemplatePackage, Get-TemplateSourceCatalogFacts, Get-EducatorPreparationSampleFileName, Get-EducationOrganizationIdsFromSampleData, Get-TemplateBulkLoadTuning
