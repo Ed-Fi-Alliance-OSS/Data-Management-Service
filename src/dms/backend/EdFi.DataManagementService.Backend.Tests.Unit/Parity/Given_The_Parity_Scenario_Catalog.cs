@@ -223,6 +223,8 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyNestedCollectionProfile/MatchedItemKeepsListedCollection",
         "Api/ExcludeOnlyNestedCollectionProfile/OmittedExtensionDeletesListedCollection",
         "Api/ExcludeOnlyNestedCollectionProfile/EmptyCollectionDeletesListedCollection",
+        "Api/ReferenceAndDescriptorKeyedItemProfile/IncludeOnlyFilterHidesSibling",
+        "Api/ReferenceAndDescriptorKeyedItemProfile/ExcludeOnlyFilterHidesSibling",
         "Api/RejectedProfile/NamedRejectedProfileRefused",
     ];
 

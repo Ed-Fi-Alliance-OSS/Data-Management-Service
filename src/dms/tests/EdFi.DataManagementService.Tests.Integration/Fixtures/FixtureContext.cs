@@ -43,6 +43,7 @@ public enum FixtureKey
     ProfileNestedAndRootExtensionChildren,
     ProfileCollectionAlignedExtension,
     ProfileCollectionAlignedExtensionHiddenDescendant,
+    ProfileCollectionReferenceAndDescriptorKeyed,
     InlinedCommonExtension,
     AuthorizationQuery,
     AuthoritativeDs52,

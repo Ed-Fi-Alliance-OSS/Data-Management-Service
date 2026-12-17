@@ -38,6 +38,8 @@ internal static class FixtureRepositoryPaths
             "src/dms/backend/EdFi.DataManagementService.Backend.IntegrationFixtures/profile-collection-aligned-extension",
         [FixtureKey.ProfileCollectionAlignedExtensionHiddenDescendant] =
             "src/dms/backend/EdFi.DataManagementService.Backend.IntegrationFixtures/profile-collection-aligned-extension-hidden-descendant",
+        [FixtureKey.ProfileCollectionReferenceAndDescriptorKeyed] =
+            "src/dms/backend/EdFi.DataManagementService.Backend.IntegrationFixtures/profile-collection-reference-and-descriptor-keyed",
         [FixtureKey.InlinedCommonExtension] =
             "src/dms/backend/EdFi.DataManagementService.Backend.IntegrationFixtures/inlined-common-extension",
         [FixtureKey.AuthorizationQuery] = "src/dms/backend/Fixtures/synthetic/authorization-query",
