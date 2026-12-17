@@ -38,6 +38,10 @@ on:
         description: "Optional MSSQL generated-DDL full provisioning concurrency limit. Defaults to the CI rollout value."
         required: false
         default: "2"
+      cdc_connect_image:
+        description: "Optional candidate Kafka Connect image for the CDC connector template smoke tests, pinned by digest (name@sha256:...). Defaults to the image in CdcQualifiedWorkerImage.json."
+        required: false
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -1812,7 +1816,6 @@ jobs:
       TEST_ASSEMBLY: ./TestArtifacts/integration-test-assemblies/backend-cdc/EdFi.DataManagementService.Backend.Cdc.Tests.Integration.dll
       CDC_CONNECTOR_TEMPLATE_FAIL_FAST: "true"
       CDC_CONNECTOR_TEMPLATE_KEEP_CONTAINERS: "false"
-      CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE: ${{ vars.CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE }}
       CDC_CONNECTOR_TEMPLATE_SQLSERVER_2025_IMAGE: ${{ vars.CDC_CONNECTOR_TEMPLATE_SQLSERVER_2025_IMAGE }}
     steps:
       - name: Checkout the Repo
@@ -1839,6 +1842,19 @@ jobs:
           $image = ./eng/ci/Get-CdcQualificationKafkaImage.ps1
           "CDC_CONNECTOR_TEMPLATE_KAFKA_IMAGE=$image" >> $env:GITHUB_ENV
 
+      - name: Configure Connect image
+        env:
+          CANDIDATE_IMAGE: ${{ inputs.cdc_connect_image }}
+        run: |
+          $image = $env:CANDIDATE_IMAGE
+          if ([string]::IsNullOrWhiteSpace($image)) {
+            $image = (Get-Content 'src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcQualifiedWorkerImage.json' -Raw | ConvertFrom-Json).image
+          }
+          if ($image -cnotmatch '\A[a-zA-Z0-9][a-zA-Z0-9._/:-]*@sha256:[0-9a-f]{64}\z') {
+            throw "The Connect image must be a single reference pinned by digest (name@sha256:<64 lowercase hex characters>)."
+          }
+          "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE=$image" >> $env:GITHUB_ENV
+
       - name: Validate CDC Connector Template Smoke Settings
         run: |
           $requiredImageVariables = @(
@@ -1852,10 +1868,6 @@ jobs:
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($variableName))) {
               throw "$variableName must be set for the required CDC connector template smoke lane."
             }
-          }
-
-          if (-not $env:CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE.Contains("@sha256:")) {
-            throw "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE must be an immutable digest reference containing '@sha256:'."
           }
 
       - name: Run Backend CDC Connector Template Smoke Tests
