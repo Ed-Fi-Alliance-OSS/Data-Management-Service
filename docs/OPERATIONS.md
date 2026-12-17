@@ -1684,9 +1684,11 @@ names every missing one separately, so one startup shows all of them. A superuse
 - the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target;
 - the privileges of `pg_read_all_stats` (`ReadAllStatsPrivilege`) to identify those sessions;
 - `CREATEROLE` while `edfi_dms_enqueue_owner` does not exist yet (`EnqueueOwnerRole`). Once it exists it
-  must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, with no
-  membership that carries the admin, inherit, or set option; otherwise operations fail with
-  `RoleStateUnsafe`. This rule applies to a superuser too.
+  must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, and must not
+  itself be a member of another role with the admin, inherit, or set option (an outgoing membership);
+  otherwise operations fail with `RoleStateUnsafe`. Memberships that other roles hold in
+  `edfi_dms_enqueue_owner`, such as the administrative login's `SET` membership below, are allowed. This
+  rule applies to a superuser too.
 
 **Membership in `edfi_dms_enqueue_owner`.** The PostgreSQL template ends by making `edfi_dms_enqueue_owner`
 the owner of its two enqueue functions. PostgreSQL lets a non-superuser make that transfer only when it can
@@ -1703,18 +1705,25 @@ GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADM
 - A login that creates the role on first use receives the admin-only membership PostgreSQL gives the
   creator of a role. That membership authorizes the grant, so nothing else is needed.
 - A superuser, and a login that can already `SET ROLE` to the role, skip the grant.
-- A login cannot grant itself membership in a role another login created. Before its first create, have
-  a superuser, or a role with `ADMIN OPTION` on `edfi_dms_enqueue_owner` (such as the login that created
-  it), grant the membership once. The administrative login needs `SET` only, not `ADMIN OPTION`:
+- When another login created the role, the administrative login can grant itself the membership only if
+  it holds `ADMIN OPTION` on the role. Otherwise, before its first create, have a superuser, or a role
+  with `ADMIN OPTION` on `edfi_dms_enqueue_owner` (such as the login that created it), grant the
+  membership once. The administrative login needs `SET` only, not `ADMIN OPTION`:
 
   ```sql
   GRANT "edfi_dms_enqueue_owner" TO "<administrative login>" WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
   ```
 
-Readiness does not check this membership. Without it, every create fails with `AdminPrivilegeMissing`
-(`Permanent`) at operation `EnsureEnqueueOwner`, provider error `42501`. The staging database already
-exists at that point. The replay never starts, the staging database is dropped, and no target is left.
-Grant the membership, then run the failed job again. The membership is in place when
+Readiness does not check this membership. A create fails at operation `EnsureEnqueueOwner` when the role
+already exists and the administrative login has neither `SET` on it nor the authority to grant it; a
+superuser never fails this way. The failure is `AdminPrivilegeMissing` (`Permanent`), provider error
+`42501`. The staging database already exists at that point. The replay never starts, the staging database
+is dropped, and no target is left. A permanent failure is not retried: the create job ends in `Error` and
+the managed record in `CreateError`. That record keeps its name and its physical database name reserved.
+The managed API has no retry or reset endpoint, and `DELETE` accepts only a `Created` record (see
+[Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)).
+Grant the membership before the first create. After such a failure, grant it, then submit a new create
+whose name and template derive a different physical database name. The membership is in place when
 `SELECT pg_has_role('<administrative login>', 'edfi_dms_enqueue_owner', 'SET');` returns `true`.
 
 #### Template packages for a non-superuser login

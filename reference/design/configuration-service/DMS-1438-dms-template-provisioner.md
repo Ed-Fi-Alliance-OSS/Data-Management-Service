@@ -88,9 +88,10 @@ These were raised during review and accepted. They are reflected in the code and
   replay runs as one transaction with `ON_ERROR_STOP`, so a failure between the grant and the revoke leaves
   nothing behind. After its existing refusals, the D-16 role block grants the login `SET`-only membership
   when it cannot `SET ROLE` to the role yet. A login that created the role holds the admin-only membership
-  that authorizes the grant, and a superuser or a login that already has `SET` skips it. A login with
-  neither fails with `42501`, which is reported as `AdminPrivilegeMissing` at `EnsureEnqueueOwner` before
-  any replay. Readiness no longer has the `Superuser` probe. `CreateDatabasePrivilege`,
+  that authorizes the grant, and a superuser or a login that already has `SET` skips it. When the role
+  already exists and the login has neither `SET` on it nor the authority to grant it, the block fails with
+  `42501`, which is reported as `AdminPrivilegeMissing` (`Permanent`) at `EnsureEnqueueOwner` before any
+  replay. Readiness no longer has the `Superuser` probe. `CreateDatabasePrivilege`,
   `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, and `EnqueueOwnerRole` are unchanged. Packages built
   before the change (8.1.0) still need a superuser. With one pinned, a non-superuser login is `Ready`, but
   every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`. The target and relation trust
