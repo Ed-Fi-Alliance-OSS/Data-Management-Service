@@ -27,7 +27,7 @@ or identity-state backup.
 ## Dependencies
 
 - Delivered prerequisite: `DMS-1255` supplies the published template packages and `-DbOnly` startup slice.
-- Active completion blocker: `DMS-1270` supplies the separate-CMS topology contract required by target-safety
+- Delivered prerequisite: `DMS-1270` supplies the separate-CMS topology contract required by target-safety
   and topology-matrix acceptance coverage.
 
 ## Restore Sequence
