@@ -159,7 +159,11 @@ The integrity checks stay:
 - Copy the package into a private restore workspace, extract exactly one declared artifact, verify its manifest hash, and prevent replacement of the staged package or artifact.
   Scratch and target restore consume those same immutable bytes so validation cannot be separated from execution by a file replacement race.
 - Artifact and inventory hashes remain required for deterministic identity and corruption detection.
-- Package-resolution, manifest, hash, staging, or immutability failure occurs before Docker startup and leaves the active workspace and every database untouched.
+- The initial package checks run before Docker startup: package resolution, the package hash and its re-check against the staged bytes, the manifest, the packaged artifact's hash, staging, and immutability.
+  Their failure leaves the active workspace and every database untouched.
+- Each replay or restore copies the artifact into the database container, hashing the bytes it sends and then the copy inside the container, before anything runs it.
+  The scratch copy is checked before the active workspace is replaced, so its failure leaves the active workspace and the selected target untouched.
+  The target copy is checked after the active workspace is replaced and before the target is changed, so its failure leaves the target untouched, but the active workspace already holds the new candidate.
 
 ## Topology and Target Safety
 
@@ -207,10 +211,11 @@ state form one handoff and may still be bind-mounted.
   `dmscs`, CMS/OpenIddict state, unexpected principals, lookalike companion schemas, or objects outside the
   manifest's exact DMS-only inventory before replacing the target, including packages supplied through
   `-PackageDirectory`.
-- Package resolution, hash, staging, or external-manifest validation failures occur before Docker
+- Package resolution, initial hash, staging, or external-manifest validation failures occur before Docker
   startup. Every preflight failure through scratch validation leaves the active workspace and selected target
   untouched, including on a fresh PostgreSQL volume where the selected target did not exist. Target selection
   or restore failures stop before CMS/DMS startup.
+  A failed hash check of the target's copy inside the container is such a restore failure: the target is untouched, but the active workspace was already replaced (see [Package Integrity and Staging](#package-integrity-and-staging)).
   This covers the consumer's own steps; what a PostgreSQL package's own SQL does during the scratch replay is outside it (see [Package Integrity and Staging](#package-integrity-and-staging)).
 - Existing non-restore bootstrap behavior is unchanged.
 - A mismatched or incomplete workspace is replaced only after the complete stack is proven stopped; the whole
