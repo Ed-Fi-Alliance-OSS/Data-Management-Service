@@ -317,6 +317,7 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
         $global:TemplatePublishFeed = @{}
         $global:TemplatePublishCalls = [System.Collections.Generic.List[string]]::new()
         $global:TemplatePublishProbeStatus = 0
+        $global:TemplatePublishFeedReadHeaders = [System.Collections.Generic.List[object]]::new()
         $script:savedEnvironment = @{}
         foreach ($name in @("ARTIFACTS_FEED_URL", "ARTIFACTS_API_KEY", "RUNNER_TEMP")) {
             $script:savedEnvironment[$name] = [System.Environment]::GetEnvironmentVariable($name)
@@ -327,11 +328,13 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
 
         Set-Item function:global:Invoke-RestMethod {
             param($Uri, $Headers)
+            if ($null -ne $Headers) { $global:TemplatePublishFeedReadHeaders.Add($Headers) }
             $global:TemplatePublishCalls.Add("index $Uri")
             [pscustomobject]@{ resources = @([pscustomobject]@{ '@id' = "https://feed.test/flat/"; '@type' = "PackageBaseAddress/3.0.0" }) }
         }
         Set-Item function:global:Invoke-WebRequest {
             param($Uri, $Headers, $OutFile, [switch]$SkipHttpErrorCheck, [switch]$PassThru)
+            if ($null -ne $Headers) { $global:TemplatePublishFeedReadHeaders.Add($Headers) }
             $global:TemplatePublishCalls.Add("probe $Uri")
             if ($global:TemplatePublishProbeStatus -ne 0) {
                 return [pscustomobject]@{ StatusCode = $global:TemplatePublishProbeStatus }
@@ -381,7 +384,14 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
                 [System.Environment]::SetEnvironmentVariable($name, $script:savedEnvironment[$name])
             }
         }
-        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls, TemplatePublishProbeStatus -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name TemplatePublishFeed, TemplatePublishCalls, TemplatePublishProbeStatus, TemplatePublishFeedReadHeaders -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It "reads the feed anonymously and keeps the publishing token for the push" {
+        Invoke-PushStep
+
+        $global:TemplatePublishFeedReadHeaders.Count | Should -Be 0 -Because "the feed is public; the token is only for the push"
+        @($global:TemplatePublishCalls)[-1] | Should -Be $script:push
     }
 
     It "pushes a version the feed lacks without --skip-duplicate" {

@@ -548,9 +548,9 @@ jobs:
           # A version the feed already holds must be this run's exact bytes, checked before any
           # push. A rerun of the same build then skips the push, and a rebuild of that version
           # fails instead of keeping the earlier package. A version the feed lacks is pushed
-          # without --skip-duplicate, so a racing push fails too.
-          $feedHeaders = @{ Authorization = "Basic " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(":$env:ARTIFACTS_API_KEY")) }
-          $packageBaseAddress = @((Invoke-RestMethod -Uri $env:ARTIFACTS_FEED_URL -Headers $feedHeaders).resources |
+          # without --skip-duplicate, so a racing push fails too. The feed is public, so it is read
+          # anonymously and the publishing token goes only to the push.
+          $packageBaseAddress = @((Invoke-RestMethod -Uri $env:ARTIFACTS_FEED_URL).resources |
               Where-Object { $_.'@type' -like 'PackageBaseAddress/3.0.0*' } | ForEach-Object { $_.'@id' })[0]
           if ([string]::IsNullOrWhiteSpace($packageBaseAddress)) {
             throw "The feed's service index advertises no PackageBaseAddress/3.0.0 resource; cannot check for packages already published at this version."
@@ -564,7 +564,7 @@ jobs:
               }
               $lowerVersion = $_.Substring($packageId.Length + 1, $_.Length - $packageId.Length - 7).ToLowerInvariant()
               $feedCopy = Join-Path $env:RUNNER_TEMP "feed-copy-$lowerId.$lowerVersion.nupkg"
-              $response = Invoke-WebRequest -Uri "$packageBaseAddress$lowerId/$lowerVersion/$lowerId.$lowerVersion.nupkg" -Headers $feedHeaders -OutFile $feedCopy -SkipHttpErrorCheck -PassThru
+              $response = Invoke-WebRequest -Uri "$packageBaseAddress$lowerId/$lowerVersion/$lowerId.$lowerVersion.nupkg" -OutFile $feedCopy -SkipHttpErrorCheck -PassThru
               if ($response.StatusCode -eq 200) {
                 if ((Get-FileHash -LiteralPath $feedCopy -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash) {
                   throw "The feed already holds $packageId $lowerVersion with different bytes than this run's package; refusing to publish, because its SBOM and provenance describe this run's bytes."
