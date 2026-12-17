@@ -110,7 +110,10 @@ database command with a fresh results directory.
 
 Start in [ShapeCatalog.cs](Corpus/ShapeCatalog.cs) to vary a resource or profile and
 [CaseGenerator.cs](Corpus/CaseGenerator.cs) to vary stored data or updates. The same model
-drives schema, profile and document generation. Keep expectations independent of production
-merge logic. Run the database-free checks and inspect a focused sample on both engines.
-Keep generated inputs and reports local. Put regressions for confirmed defects in the
-normal test suite with their fixes.
+drives schema, profile and document generation. Append new shapes after the existing 48
+to preserve probe IDs, include new shapes and profiles only in a new `CorpusVersion`, and
+never change the pinned hashes for versions 1 and 2.
+
+Keep expectations independent of production merge logic. Run the database-free checks
+and inspect a focused sample on both engines. Keep generated inputs and reports local.
+Put regressions for confirmed defects in the normal test suite with their fixes.
