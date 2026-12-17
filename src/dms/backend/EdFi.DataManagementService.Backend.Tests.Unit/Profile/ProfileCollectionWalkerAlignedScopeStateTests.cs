@@ -488,11 +488,19 @@ internal static class SharedReferenceSiblings
 /// A's stored <c>detail</c> state hides <c>someField</c>, so A keeps its stored value while B and
 /// C take the request's. Without extension data, Core still emits visible-absent aligned and
 /// <c>detail</c> states on both sides; main merged that case.</para>
+/// <para>DMS-1753: with a hidden sibling, stored item H also references the same document and
+/// sits between A and B, but the profile hides it, so Core reports only A and B as visible
+/// stored rows. Positional pairing no longer holds, and every current row the reference natural
+/// key matches supplies the same document id, so the stored references must resolve to it. The
+/// merge keeps H and its stored aligned row unchanged.</para>
 /// </summary>
-[TestFixture(true)]
-[TestFixture(false)]
+[TestFixture(true, false)]
+[TestFixture(false, false)]
+[TestFixture(true, true)]
+[TestFixture(false, true)]
 public class Given_sibling_collection_items_sharing_a_referenced_document_with_a_collection_aligned_extension(
-    bool withExtensionData
+    bool withExtensionData,
+    bool withHiddenSibling
 )
 {
     private const string ParentsScope = SharedReferenceSiblings.ParentsScope;
@@ -500,6 +508,9 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
     private const string DetailScope = SharedReferenceSiblings.DetailScope;
     private const long DocumentId = 345L;
     private const long ParentReferenceDocumentId = 999L;
+    private const long ItemIdA = 100L;
+    private const long ItemIdB = 200L;
+    private const long HiddenItemId = 300L;
 
     private static readonly (string Code, string FavoriteColor, string SomeField)[] _requestItems =
     [
@@ -510,6 +521,7 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
 
     private TableWritePlan _parentsPlan = null!;
     private TableWritePlan _alignedPlan = null!;
+    private FlattenedWriteValue.UnresolvedCollectionItemId _insertedItemKey = null!;
     private ProfileMergeOutcome _outcome;
 
     [SetUp]
@@ -562,6 +574,29 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
         );
 
         var naturalKey = DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey;
+        List<object?[]> parentRows =
+        [
+            [ItemIdA, DocumentId, 1, ParentReferenceDocumentId, naturalKey, "A"],
+        ];
+        List<object?[]> alignedRows =
+        [
+            [ItemIdA, "Red", "stored A"],
+        ];
+        if (withHiddenSibling)
+        {
+            parentRows.Add([HiddenItemId, DocumentId, 2, ParentReferenceDocumentId, naturalKey, "H"]);
+            alignedRows.Add([HiddenItemId, "Orange", "stored H"]);
+        }
+        parentRows.Add([
+            ItemIdB,
+            DocumentId,
+            parentRows.Count + 1,
+            ParentReferenceDocumentId,
+            naturalKey,
+            "B",
+        ]);
+        alignedRows.Add([ItemIdB, "Yellow", "stored B"]);
+
         var currentState = new RelationalWriteCurrentState(
             new DocumentMetadataRow(
                 DocumentId: DocumentId,
@@ -577,32 +612,24 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
                         [DocumentId],
                     ]
                 ),
-                new HydratedTableRows(
-                    parentsPlan.TableModel,
-                    [
-                        [100L, DocumentId, 1, ParentReferenceDocumentId, naturalKey, "A"],
-                        [200L, DocumentId, 2, ParentReferenceDocumentId, naturalKey, "B"],
-                    ]
-                ),
-                new HydratedTableRows(
-                    alignedPlan.TableModel,
-                    withExtensionData
-                        ?
-                        [
-                            [100L, "Red", "stored A"],
-                            [200L, "Yellow", "stored B"],
-                        ]
-                        : []
-                ),
+                new HydratedTableRows(parentsPlan.TableModel, parentRows),
+                new HydratedTableRows(alignedPlan.TableModel, withExtensionData ? alignedRows : []),
             ],
             []
         );
+
+        CollectionWriteCandidate[] candidates =
+        [
+            .. _requestItems.Select((item, index) => Candidate(item, index)),
+        ];
+        // C, the third request item, is new, so the merge keeps its candidate's unresolved key.
+        _insertedItemKey = (FlattenedWriteValue.UnresolvedCollectionItemId)candidates[2].Values[0];
 
         var flattened = new FlattenedWriteSet(
             new RootWriteRowBuffer(
                 rootPlan,
                 [new FlattenedWriteValue.Literal(DocumentId)],
-                collectionCandidates: [.. _requestItems.Select((item, index) => Candidate(item, index))]
+                collectionCandidates: [.. candidates]
             )
         );
 
@@ -624,23 +651,45 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
     public void It_merges_without_a_rejection() => _outcome.IsRejection.Should().BeFalse();
 
     [Test]
-    public void It_matches_both_stored_siblings_and_inserts_the_third() =>
+    public void It_keeps_each_stored_sibling_on_its_own_row_in_its_stored_position_and_appends_the_new_one()
+    {
+        List<(FlattenedWriteValue, object?, object?)> expected = [(StoredKey(ItemIdA), 0, "A")];
+        if (withHiddenSibling)
+        {
+            expected.Add((StoredKey(HiddenItemId), 1, "H"));
+        }
+        expected.Add((StoredKey(ItemIdB), expected.Count, "B"));
+        expected.Add((_insertedItemKey, expected.Count, "C"));
+
+        // Equal compares the keys with record equality, so C must keep its candidate's token.
         MergedRows(_parentsPlan)
-            .Select(row => row.Values[0] is FlattenedWriteValue.Literal key ? key.Value : "inserted")
+            .OrderBy(row => (int)Value(row, 2)!)
+            .Select(row => (row.Values[0], Value(row, 2), Value(row, 5)))
             .Should()
-            .BeEquivalentTo(new object[] { 100L, 200L, "inserted" });
+            .Equal(expected);
+    }
 
     [Test]
     public void It_writes_each_aligned_row_under_its_own_items_scope_states()
     {
-        (object?, object?)[] expected = withExtensionData
-            ? [("Blue", "stored A"), ("Green", "request B"), ("Purple", "request C")]
-            : [];
+        List<(FlattenedWriteValue, object?, object?)> expected = [];
+        if (withExtensionData)
+        {
+            expected.Add((StoredKey(ItemIdA), "Blue", "stored A"));
+            if (withHiddenSibling)
+            {
+                expected.Add((StoredKey(HiddenItemId), "Orange", "stored H"));
+            }
+            expected.Add((StoredKey(ItemIdB), "Green", "request B"));
+            expected.Add((_insertedItemKey, "Purple", "request C"));
+        }
 
+        // Equal compares the keys with record equality, so C's aligned row must carry the token
+        // of C's item.
         MergedRows(_alignedPlan)
-            .Select(row => (Value(row, 1), Value(row, 2)))
+            .Select(row => (row.Values[0], Value(row, 1), Value(row, 2)))
             .Should()
-            .BeEquivalentTo(expected, options => options.WithStrictOrdering());
+            .Equal(expected);
     }
 
     private RelationalWriteMergedTableRow[] MergedRows(TableWritePlan tablePlan) =>
@@ -653,6 +702,13 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
 
     private static object? Value(RelationalWriteMergedTableRow row, int bindingIndex) =>
         ((FlattenedWriteValue.Literal)row.Values[bindingIndex]).Value;
+
+    /// <summary>
+    /// The key of a merged row that keeps the stored collection item id
+    /// <paramref name="collectionItemId"/>.
+    /// </summary>
+    private static FlattenedWriteValue StoredKey(long collectionItemId) =>
+        new FlattenedWriteValue.Literal(collectionItemId);
 
     private JsonObject RequestBodyItem((string Code, string FavoriteColor, string SomeField) item)
     {
