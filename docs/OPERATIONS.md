@@ -1599,7 +1599,7 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | `TargetServer` | The server can be reached and its facts read. | Network, credentials, TLS settings. |
 | `ServerVersion`, `EngineCompatibility.<template>` | PostgreSQL 18 or later. SQL Server 2025 (17) or later with a physical-v2 template package. The server's major version must also be at least the version used to build each package. | Upgrade the server or select a compatible package. |
 | `Template0Encoding` | PostgreSQL: `template0`, from which every staging database is created, uses `UTF8`. `template1` is not checked or used. | Initialize the cluster again with UTF-8 encoding; see [PostgreSQL](#postgresql). |
-| `Superuser`, `CreateDatabasePrivilege`, `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, `EnqueueOwnerRole` | PostgreSQL privileges; see [PostgreSQL](#postgresql). | Grant them to the administrative login. |
+| `CreateDatabasePrivilege`, `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, `EnqueueOwnerRole` | PostgreSQL privileges; see [PostgreSQL](#postgresql). | Grant them to the administrative login. |
 | `CreateDatabasePrivilege`, `AlterAnyDatabasePrivilege`, `AlterAnyConnectionPrivilege`, `ViewServerStatePrivilege`, `FileCatalogVisibility`, `DefaultDataPath`, `DefaultLogPath` | SQL Server privileges and default file locations; see [SQL Server](#sql-server). | Grant them, or set the instance default paths. |
 | `PsqlVersion` | `Postgresql:PsqlPath` runs and reports major version 18 or later. | Install `psql` 18, or correct the path. |
 | `ClientCertificate` | The Configuration Service's own PostgreSQL connections would send no client certificate: `PGSSLCERT` is unset and the home directory holds no `.postgresql/postgresql.crt` (`%APPDATA%\postgresql\postgresql.crt` on Windows), unless `SSL Mode` is `Disable`. `psql` never sends one. | Remove the variable or the file; client-certificate authentication of the administrative login is not supported. |
@@ -1642,7 +1642,9 @@ is not valid. At startup the same defects make provisioning `NotReady` (`Startup
 | --- | --- |
 | The Configuration Service (container or host) with `psql` 18 or later, reaching the server over TCP. The published Configuration Service image includes `psql` 18 at `/usr/bin/psql`. | Yes |
 | No `psql` in the Configuration Service runtime | No (`NotReady`, `PsqlVersion`) |
-| A non-superuser administrative login | No (`NotReady`, `Superuser`) |
+| A superuser administrative login | Yes |
+| A non-superuser administrative login with the privileges and the `edfi_dms_enqueue_owner` membership below, with a PostgreSQL template package that supports it (see [Template packages](#template-packages-for-a-non-superuser-login)). Managed services that withhold `SUPERUSER`, such as Azure Database for PostgreSQL, Amazon RDS, and Cloud SQL, need this setup. | Yes. Restores on those managed services have not been verified yet. |
+| A non-superuser administrative login with an 8.1.0 PostgreSQL template package | No (`Ready`, but every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`) |
 | The Configuration Service reaching the server directly, or through a pooler in session mode (one server backend per client connection for the connection's whole life) | Yes |
 | A pooler in transaction or statement mode between the Configuration Service and the server | No (not detected) |
 
@@ -1662,7 +1664,9 @@ document tables are read only when each is a table owned by such a role with bui
 otherwise the identity read is `TargetUnverifiable` and the facts read `SecurityStateViolation`
 (operation `RelationTrust`). Reading an object another role created could run that role's code with the
 administrator's privileges. A target created under an earlier superuser login stays readable after the
-secret is switched to another superuser login, as long as that earlier login remains a superuser.
+secret is switched to another superuser login, as long as that earlier login remains a superuser. A target
+created by a non-superuser administrative login is trusted only while that same login is configured; see
+[rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
 The database and the objects in it keep the earlier login as their owner; nothing transfers ownership. A
 retry of the create therefore reconciles such a target only while the server still reports the earlier login
@@ -1673,10 +1677,8 @@ their ownership. Objects owned by any other role that is not a superuser are sti
 `SecurityStateViolation` at `Ownership`, and a newly restored database must still be owned entirely by the login
 that restored it.
 
-The administrative login must be a **superuser**. The PostgreSQL template ends by making
-`edfi_dms_enqueue_owner` the owner of its enqueue functions. PostgreSQL allows that for a non-superuser only
-when the new owner may create objects in the `dms` schema, which the template's own security rules forbid.
-The narrower privileges are still checked and named individually, so one startup shows all of them:
+The administrative login can be a superuser or a non-superuser. Startup checks each of these privileges and
+names every missing one separately, so one startup shows all of them. A superuser holds the first three:
 
 - `CREATEDB` (`CreateDatabasePrivilege`) to create, rename, and drop databases;
 - the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target;
@@ -1684,7 +1686,45 @@ The narrower privileges are still checked and named individually, so one startup
 - `CREATEROLE` while `edfi_dms_enqueue_owner` does not exist yet (`EnqueueOwnerRole`). Once it exists it
   must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, with no
   membership that carries the admin, inherit, or set option; otherwise operations fail with
-  `RoleStateUnsafe`.
+  `RoleStateUnsafe`. This rule applies to a superuser too.
+
+**Membership in `edfi_dms_enqueue_owner`.** The PostgreSQL template ends by making `edfi_dms_enqueue_owner`
+the owner of its two enqueue functions. PostgreSQL lets a non-superuser make that transfer only when it can
+`SET ROLE` to the new owner and the new owner may create objects in the `dms` schema. The template grants
+the role `CREATE` on `dms` immediately before the transfers and revokes it immediately after them. The
+whole replay is one transaction, so the role never keeps `CREATE` on `dms`. Before each replay, the check
+that creates or validates the role also gives the administrative login `SET`-only membership in it, when
+the login cannot `SET ROLE` to it yet:
+
+```sql
+GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+```
+
+- A login that creates the role on first use receives the admin-only membership PostgreSQL gives the
+  creator of a role. That membership authorizes the grant, so nothing else is needed.
+- A superuser, and a login that can already `SET ROLE` to the role, skip the grant.
+- A login cannot grant itself membership in a role another login created. Before its first create, have
+  a superuser, or a role with `ADMIN OPTION` on `edfi_dms_enqueue_owner` (such as the login that created
+  it), grant the membership once. The administrative login needs `SET` only, not `ADMIN OPTION`:
+
+  ```sql
+  GRANT "edfi_dms_enqueue_owner" TO "<administrative login>" WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+  ```
+
+Readiness does not check this membership. Without it, every create fails with `AdminPrivilegeMissing`
+(`Permanent`) at operation `EnsureEnqueueOwner`, provider error `42501`. The staging database already
+exists at that point. The replay never starts, the staging database is dropped, and no target is left.
+Grant the membership, then run the failed job again. The membership is in place when
+`SELECT pg_has_role('<administrative login>', 'edfi_dms_enqueue_owner', 'SET');` returns `true`.
+
+#### Template packages for a non-superuser login
+
+Only PostgreSQL template packages built with the temporary `CREATE` grant above (DMS-1715) restore for a
+non-superuser login. The release notes list the first versions that include it. The 8.1.0 packages transfer
+the functions without the grant, so they need a superuser administrative login. Readiness does not
+inspect the replay script, so a qualified non-superuser login with an 8.1.0 package pinned is still `Ready`.
+However, every create then fails with `AdminPrivilegeMissing` at operation `RestoreIntoStaging` and leaves
+no target. Superuser deployments can keep using 8.1.0 packages.
 
 `template0` must use `UTF8` encoding; `template1` is not used. Every staging database is created with
 `CREATE DATABASE ... TEMPLATE template0 ENCODING 'UTF8'`, so objects added to `template1` never reach it and
@@ -1823,7 +1863,8 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
 
 - **Without failed operations:** neither PostgreSQL nor SQL Server keeps an old and a new password for one
   login, so switch logins instead. The second login must be a supported administrative login too: a superuser
-  on PostgreSQL, a member of `sysadmin` on SQL Server. Point the secret at it, and disable the first login only
+  on PostgreSQL (for a non-superuser login, see the next item), a member of `sysadmin` on SQL Server. Point the
+  secret at it, and disable the first login only
   once both hold: the cache window has passed (or the Configuration Service was restarted, which clears its
   cache), and every create or delete that started before the switch has finished. Each operation keeps the
   credential it resolved when it started for its whole run, cleanup and recovery included, so disabling the
@@ -1835,6 +1876,16 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
   `ALTER ANY CONNECTION`, and `VIEW SERVER STATE` let a login alter and drop a database, but not open one it
   does not own, so the target's identity could not be verified
   ([server-level roles](https://learn.microsoft.com/en-us/sql/relational-databases/security/authentication-access/server-level-roles)).
+- **PostgreSQL with a non-superuser login:** switching to or from a non-superuser login leaves the existing
+  targets owned by the previous login, so decide separately how they will be owned. Do not treat the switch
+  as a routine rotation. The trust rule under [PostgreSQL](#postgresql) reads a target only when a superuser
+  or the configured login owns it. The new login therefore refuses targets that a previous non-superuser
+  login owns, with `TargetUnverifiable` at `InspectTarget`. Once it holds the privileges and the
+  `edfi_dms_enqueue_owner` membership, a new
+  non-superuser login can provision new databases, which it owns. Only a database's owner or a superuser can
+  fence and drop it, so deleting the databases a previous login owns still needs that ownership authority,
+  whether or not that login was a superuser. To rotate the password of a non-superuser login without that
+  ownership decision, change it in place.
 - **Changing the password in place:** update the secret and the login together, then restart the
   Configuration Service or wait out the cache window. Operations in between fail as described above, and so
   can an operation already running with the old password when it opens its next connection.
