@@ -14,9 +14,10 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 
 /// <summary>
 /// A non-superuser PostgreSQL administrator (<c>CREATEDB</c>, <c>CREATEROLE</c>, <c>pg_signal_backend</c>,
-/// <c>pg_read_all_stats</c>) creating a database through the service from an artifact finalized as the template
-/// build now finalizes it (<see cref="Lane.FinalizedShapedSql"/>). The artifact's ownership transfer to
-/// <c>edfi_dms_enqueue_owner</c> needs the login to be able to <c>SET ROLE</c> to that role and the role to hold
+/// <c>pg_read_all_stats</c>), which readiness accepts, creating a database through the service from an artifact
+/// finalized as the template build now finalizes it (<see cref="Lane.FinalizedShapedSql"/>). The artifact's
+/// ownership transfer to <c>edfi_dms_enqueue_owner</c> needs the login to be able to <c>SET ROLE</c> to that
+/// role and the role to hold
 /// <c>CREATE</c> on <c>dms</c>: the D-16 block grants the login <c>SET</c>-only membership when it may, and the
 /// artifact grants the role <c>CREATE</c> only around the transfer. A login that already holds the membership,
 /// one that creates the role on first use, and one with neither the membership nor the authority to grant it
@@ -80,7 +81,7 @@ public class PostgresqlNonSuperuserCreateTests
     {
         private string? _role;
         private Lane? _lane;
-        private DmsReadinessReason[] _readiness = [];
+        private DmsEngineEnvironment? _environment;
         private DmsDataStoreCreateResult _result = null!;
         private (bool Exists, uint Oid, bool AllowsConnections) _target;
         private long _stagingLeft;
@@ -102,13 +103,7 @@ public class PostgresqlNonSuperuserCreateTests
                 $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_role)} WITH INHERIT FALSE, SET TRUE;"
             );
 
-            _readiness =
-            [
-                .. (await EngineAs(_role).ValidateEnvironmentAsync(default))
-                    is DmsEngineEnvironment.NotReady notReady
-                    ? notReady.Reasons
-                    : [],
-            ];
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
 
             _membershipsBefore = await OwnerMembershipsAsync();
             _lane = await Lane.BuildAsync(Lane.FinalizedShapedSql(), new LaneHooks());
@@ -137,18 +132,8 @@ public class PostgresqlNonSuperuserCreateTests
         }
 
         [Test]
-        public void It_is_refused_by_readiness_as_not_a_superuser() =>
-            _readiness
-                .Should()
-                .Equal(
-                    new DmsReadinessReason(
-                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
-                        PostgresqlEnvironment.SuperuserProbe,
-                        DmsProvisioningDiagnostic.ForOperation(
-                            PostgresqlEnvironment.ArtifactOwnershipOperation
-                        )
-                    )
-                );
+        public void It_is_ready_with_a_real_psql() =>
+            _environment.Should().BeOfType<DmsEngineEnvironment.Ready>();
 
         [Test]
         public void It_creates_the_target() =>
