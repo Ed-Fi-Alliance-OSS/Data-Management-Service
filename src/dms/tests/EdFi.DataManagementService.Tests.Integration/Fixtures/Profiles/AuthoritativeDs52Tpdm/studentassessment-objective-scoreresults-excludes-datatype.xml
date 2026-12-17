@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A StudentAssessment profile whose rule for the scoreResults of each student objective assessment is
+    ExcludeOnly and lists the required resultDatatypeTypeDescriptor, so a matched score result may be
+    updated without it while a new one is not creatable.
+-->
+<Profile name="StudentAssessment-Objective-ScoreResults-Excludes-Datatype">
+    <Resource name="StudentAssessment">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="studentObjectiveAssessments" memberSelection="IncludeAll">
+                <Collection name="scoreResults" memberSelection="ExcludeOnly">
+                    <Property name="resultDatatypeTypeDescriptor" />
+                </Collection>
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="studentObjectiveAssessments" memberSelection="IncludeAll">
+                <Collection name="scoreResults" memberSelection="ExcludeOnly">
+                    <Property name="resultDatatypeTypeDescriptor" />
+                </Collection>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

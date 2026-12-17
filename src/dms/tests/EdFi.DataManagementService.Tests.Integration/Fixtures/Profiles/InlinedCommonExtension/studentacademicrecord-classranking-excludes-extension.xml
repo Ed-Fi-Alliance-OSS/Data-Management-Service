@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A classRanking rule that is ExcludeOnly and lists the SampleStudentTranscript common extension, so
+    the extension stored in its own table is hidden while the inlined classRanking members stay visible.
+-->
+<Profile name="StudentAcademicRecord-ClassRanking-Excludes-Extension">
+    <Resource name="StudentAcademicRecord">
+        <ReadContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="ExcludeOnly">
+                <Extension name="samplestudenttranscript" memberSelection="IncludeAll" />
+            </Object>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Object name="classRanking" memberSelection="ExcludeOnly">
+                <Extension name="samplestudenttranscript" memberSelection="IncludeAll" />
+            </Object>
+        </WriteContentType>
+    </Resource>
+</Profile>

@@ -2509,6 +2509,61 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             );
     }
 
+    /// <summary>
+    /// A PUT, or a POST that updates, through the internationalAddresses rule that excludes the required
+    /// countryDescriptor is refused when it adds an item without it, and changes nothing: neither the
+    /// matched item's addressLine1 nor the nameOfInstitution it also changes (profiles.md, creatability
+    /// decision table: new collection item).
+    /// </summary>
+    public static async Task It_refuses_a_new_item_without_the_excluded_required_descriptor_and_changes_nothing(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        foreach (
+            (HttpMethod method, long schoolId) in new[]
+            {
+                (HttpMethod.Put, 593152L),
+                (HttpMethod.Post, 593153L),
+            }
+        )
+        {
+            string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+
+            JsonObject update = SchoolWithCollections(schoolId);
+            update["nameOfInstitution"] = "Changed Name";
+            JsonArray addresses = update["internationalAddresses"]!.AsArray();
+            addresses[0]!.AsObject().Remove("countryDescriptor");
+            addresses[0]!["addressLine1"] = "2 Rue Changed";
+            addresses.Add(
+                new JsonObject
+                {
+                    ["addressTypeDescriptor"] = Descriptor("AddressTypeDescriptor", "Mailing"),
+                    ["addressLine1"] = "3 Rue Nouvelle",
+                }
+            );
+
+            await ProfiledWriteSupport.UpdateExpectingProblemAsync(
+                harness,
+                method,
+                SchoolsEndpoint,
+                location,
+                update,
+                InternationalAddressCountryExcludedWritable,
+                HttpStatusCode.BadRequest,
+                DataPolicyEnforcedType
+            );
+
+            await ProfiledWriteSupport.AssertStoredAsync(
+                harness,
+                location,
+                SchoolWithCollections(schoolId),
+                $"{method}: the refused update changes nothing"
+            );
+        }
+    }
+
     public static Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
         ApiIntegrationHarness harness
     ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Put, 593147);
@@ -2727,6 +2782,53 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 .GetValue<string>()
                 .Should()
                 .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
+        }
+    }
+
+    /// <summary>
+    /// A PUT, or a POST that updates, through the profile that hides the assessmentReportingMethodDescriptor
+    /// a performanceLevel object requires, and that omits the performanceLevel of a matched
+    /// requiredAssessments item, keeps the object for its hidden descriptor. The object keeps the
+    /// performanceLevelDescriptor it requires and clears the visible minimumScore, and the item keeps the
+    /// scores the IncludeOnly rule leaves out (profiles.md, inlined scope VisibleAbsent kept by hidden data
+    /// in a matched collection item; DMS-1745).
+    /// </summary>
+    public static async Task It_keeps_the_required_members_of_a_performance_level_an_update_omits_when_the_profile_hides_its_reporting_method(
+        ApiIntegrationHarness harness
+    )
+    {
+        foreach (
+            (HttpMethod method, long schoolId) in new[]
+            {
+                (HttpMethod.Put, 593154L),
+                (HttpMethod.Post, 593155L),
+            }
+        )
+        {
+            await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, schoolId);
+            string location = await CreateAsync(
+                harness,
+                GraduationPlansEndpoint,
+                ScoredPlan(schoolId, 24, ScoredItem("LISTED-MEMBERS-B", "10", "20"))
+            );
+
+            await ProfiledWriteSupport.UpdateExpectingSuccessAsync(
+                harness,
+                method,
+                GraduationPlansEndpoint,
+                location,
+                AssessmentKeyedPlan(schoolId, 25, "LISTED-MEMBERS-B"),
+                PerformanceLevelReportingMethodExcludedWritable
+            );
+
+            JsonObject keptItem = ScoredItem("LISTED-MEMBERS-B", "10", "20");
+            keptItem["performanceLevel"]!.AsObject().Remove("minimumScore");
+            await ProfiledWriteSupport.AssertStoredAsync(
+                harness,
+                location,
+                ScoredPlan(schoolId, 25, keptItem),
+                $"{method}: the omitted performanceLevel keeps its required and hidden descriptors"
+            );
         }
     }
 

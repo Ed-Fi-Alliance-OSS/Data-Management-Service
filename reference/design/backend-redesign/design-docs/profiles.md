@@ -998,7 +998,7 @@ Request siblings: [M2(room=updated), M4(room=new)]
 Visible subset:   [id=101]
 Match mode:       SemanticKey
 Result:           update visible id=101 in place, insert M4 with new id=110
-Stored order:     [M1(hidden,id=100), M2(visible,id=101), M3(hidden,id=102), M4(visible,id=110)]
+Stored order:     [M1(hidden,id=100), M2(visible,id=101), M4(visible,id=110), M3(hidden,id=102)]
 ```
 
 5. Extension child collections use the same rule per stable parent instance.
@@ -1010,7 +1010,7 @@ Request siblings: [S2(code=updated), S4(code=new)]
 Visible subset:   [id=402]
 Match mode:       SemanticKey
 Result:           update visible id=402 in place, insert S4 with new id=450
-Stored order:     [S1(hidden,id=401), S2(visible,id=402), S3(hidden,id=403), S4(visible,id=450)]
+Stored order:     [S1(hidden,id=401), S2(visible,id=402), S4(visible,id=450), S3(hidden,id=403)]
 ```
 
 ## Non-Collection Scope Rules Under Profiles

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- DMS-1761 spike: generated profile cases. Not part of any solution or CI lane. Every test is
+       [Explicit], so run it directly, for example
+       `dotnet test reference/spikes/DMS-1761/experiments/ProfileSpike` with a Given_ class filter.
+       It reuses the API integration harness from EdFi.DataManagementService.Tests.Integration
+       through public extension points only, so the same sources compile at older revisions. Package
+       versions are pinned to the versions src/Directory.Packages.props pins. -->
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>true</IsTestProject>
+        <!-- Standalone: pins its own versions instead of inheriting a central package file. -->
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="FluentAssertions" Version="6.12.1" />
+        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.1" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+        <PackageReference Include="NUnit" Version="4.2.2" />
+        <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+        <PackageReference Include="Serilog" Version="4.2.0" />
+        <PackageReference Include="Serilog.Extensions.Logging" Version="8.0.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\..\..\src\dms\tests\EdFi.DataManagementService.Tests.Integration\EdFi.DataManagementService.Tests.Integration.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Using Include="NUnit.Framework" />
+    </ItemGroup>
+</Project>
