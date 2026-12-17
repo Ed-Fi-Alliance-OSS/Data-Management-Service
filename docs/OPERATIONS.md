@@ -1729,11 +1729,14 @@ whose name and template derive a different physical database name. The membershi
 #### Template packages for a non-superuser login
 
 Only PostgreSQL template packages built with the temporary `CREATE` grant above (DMS-1715) restore for a
-non-superuser login. The release notes list the first versions that include it. The 8.1.0 packages transfer
-the functions without the grant, so they need a superuser administrative login. Readiness does not
-inspect the replay script, so a qualified non-superuser login with an 8.1.0 package pinned is still `Ready`.
-However, every create then fails with `AdminPrivilegeMissing` at operation `RestoreIntoStaging` and leaves
-no target. Superuser deployments can keep using 8.1.0 packages.
+non-superuser login. Packages built without it, including the published 8.1.0 packages, transfer the
+functions without the grant, so they need a superuser administrative login. To check a package, look in its
+`.sql` artifact: a compatible package has `GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";` before
+its `ALTER FUNCTION ... OWNER TO "edfi_dms_enqueue_owner";` statements, and the matching `REVOKE` after them.
+Readiness does not inspect the replay script, so a qualified non-superuser login with an incompatible
+package pinned, such as 8.1.0, is still `Ready`. However, every create then fails with
+`AdminPrivilegeMissing` at operation `RestoreIntoStaging` and leaves no target. Superuser deployments can
+keep using 8.1.0 packages.
 
 `template0` must use `UTF8` encoding; `template1` is not used. Every staging database is created with
 `CREATE DATABASE ... TEMPLATE template0 ENCODING 'UTF8'`, so objects added to `template1` never reach it and

@@ -9,6 +9,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Tests.E2E.ManagedDataStores;
 
@@ -18,14 +19,21 @@ namespace EdFi.DmsConfigurationService.Tests.E2E.ManagedDataStores;
 )]
 public class Given_external_managed_data_store_lifecycle
 {
-    [TestCase(false), TestCase(true)]
-    public async Task It_provisions_and_deletes_through_external_http_and_the_real_worker(bool mssql)
+    [TestCase(false), TestCase(true), TestCase(false, true)]
+    public async Task It_provisions_and_deletes_through_external_http_and_the_real_worker(
+        bool mssql,
+        bool nonSuperuserAdmin = false
+    )
     {
-        await using var provisioning = await ManagedDataStoreExternalProvisioning.CreateAsync(mssql);
+        await using var provisioning = await ManagedDataStoreExternalProvisioning.CreateAsync(
+            mssql,
+            nonSuperuserAdmin
+        );
         // Reverse disposal order stops the owned child before releasing its provisioning resources.
         await using var deployment = await ManagedDataStoreExternalDeployment.CreateAsync(mssql);
         deployment.ConfigureProvisioning(provisioning.Configuration);
         deployment.RememberSecret(provisioning.Password);
+        deployment.RememberSecret(provisioning.AdminPassword);
         deployment.RememberSecret(provisioning.RuntimeConnection);
         try
         {
@@ -207,6 +215,32 @@ public class Given_external_managed_data_store_lifecycle
                     )
                         .Should()
                         .BeFalse();
+                    if (nonSuperuserAdmin)
+                    {
+                        // A restored target is owned by the login that restored it: the CMS provisioning
+                        // administrator, which must not be a superuser here.
+                        (
+                            await runtimeConnection.QuerySingleAsync<(string Owner, bool Superuser)>(
+                                """
+                                SELECT pg_catalog.pg_get_userbyid(d.datdba), r.rolsuper
+                                FROM pg_catalog.pg_database d
+                                JOIN pg_catalog.pg_roles r ON r.oid = d.datdba
+                                WHERE d.datname = pg_catalog.current_database();
+                                """
+                            )
+                        )
+                            .Should()
+                            .Be(
+                                (
+                                    new NpgsqlConnectionStringBuilder(
+                                        provisioning.Configuration[
+                                            "DmsDataStoreProvisioning__AdminConnectionString"
+                                        ]
+                                    ).Username!,
+                                    false
+                                )
+                            );
+                    }
                 }
             }
             foreach (var (name, id) in new[] { (ordinaryName, ordinaryId), (managedName, catalogId) })
