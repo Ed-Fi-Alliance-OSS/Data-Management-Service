@@ -261,11 +261,13 @@ GO
             finally { Invoke-TestDocumentStampMutation $false 'CreatedAt' }
         }
         Context 'Unedited builder artifact replayed without a superuser' -Skip:($Engine -ne 'postgresql') {
-            # The source DDL created edfi_dms_enqueue_owner as the container superuser, so the
-            # restoring login below holds neither SET on it nor the authority to grant itself SET.
+            # The source DDL created edfi_dms_enqueue_owner as the container superuser, so neither
+            # login below holds SET on it or the authority to grant itself SET. The refusal tests use
+            # a login that is never granted membership; the restore test grants its own login.
             BeforeAll {
                 $suffix = [Guid]::NewGuid().ToString('N')
-                $script:restorer = 't17_restorer_' + $suffix
+                $script:nonMember = 't17_nonmember_login_' + $suffix
+                $script:member = 't17_member_login_' + $suffix
                 $script:nonMemberTarget = 't17_nonmember_' + $suffix
                 $script:restorerTarget = 't17_nonsuperuser_' + $suffix
                 $script:superuserTarget = 't17_superuser_' + $suffix
@@ -282,7 +284,7 @@ GO
                 $script:revokeLine = [Array]::IndexOf($lines, 'REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";') + 1
                 & docker cp $artifact "$($Container):$script:remoteArtifact"
                 if ($LASTEXITCODE -ne 0) { throw 'Could not copy the template artifact' }
-                Invoke-TestSql postgres "CREATE ROLE $script:restorer LOGIN CREATEDB CREATEROLE;" | Out-Null
+                Invoke-TestSql postgres "CREATE ROLE $script:nonMember LOGIN CREATEDB CREATEROLE; CREATE ROLE $script:member LOGIN CREATEDB CREATEROLE;" | Out-Null
 
                 function Invoke-TestPsqlAsUser([string]$User, [string]$Database, [string]$Sql, [string[]]$Arguments) {
                     $global:LASTEXITCODE = 0
@@ -302,8 +304,8 @@ GO
                     if ($created.ExitCode -ne 0) { throw "Could not create $Database as $User" }
                     Invoke-TestPsqlAsUser -User $User -Database $Database -Arguments @('--single-transaction', '-f', $script:remoteArtifact)
                 }
-                function Get-TestRestorerMembership {
-                    @(Invoke-TestSql postgres "SELECT m.admin_option || '|' || m.inherit_option || '|' || m.set_option || '|' || pg_catalog.pg_get_userbyid(m.grantor) FROM pg_catalog.pg_auth_members m WHERE m.roleid = pg_catalog.to_regrole('edfi_dms_enqueue_owner') AND m.member = pg_catalog.to_regrole('$script:restorer');")
+                function Get-TestEnqueueOwnerMembership([string]$Login) {
+                    @(Invoke-TestSql postgres "SELECT m.admin_option || '|' || m.inherit_option || '|' || m.set_option || '|' || pg_catalog.pg_get_userbyid(m.grantor) FROM pg_catalog.pg_auth_members m WHERE m.roleid = pg_catalog.to_regrole('edfi_dms_enqueue_owner') AND m.member = pg_catalog.to_regrole('$Login');")
                 }
                 # Function owners and ACLs, then the enqueue owner's effective privileges on dms.
                 function Get-TestEnqueueOwnershipState([string]$Database) {
@@ -324,20 +326,21 @@ SELECT 'dms|USAGE=' || pg_catalog.has_schema_privilege('edfi_dms_enqueue_owner',
                 }
             }
             AfterAll {
-                Invoke-TestSql postgres "DROP DATABASE IF EXISTS $script:nonMemberTarget WITH (FORCE); DROP DATABASE IF EXISTS $script:restorerTarget WITH (FORCE); DROP DATABASE IF EXISTS $script:superuserTarget WITH (FORCE); DROP ROLE IF EXISTS $script:restorer;" | Out-Null
+                Invoke-TestSql postgres "DROP DATABASE IF EXISTS $script:nonMemberTarget WITH (FORCE); DROP DATABASE IF EXISTS $script:restorerTarget WITH (FORCE); DROP DATABASE IF EXISTS $script:superuserTarget WITH (FORCE); DROP ROLE IF EXISTS $script:nonMember; DROP ROLE IF EXISTS $script:member;" | Out-Null
                 & docker exec $Container rm -f $script:remoteArtifact
             }
 
             It 'Refuses the role block with 42501 for a login without SET or grant authority' {
-                $result = Invoke-TestRoleBlockAsUser $script:restorer
+                $result = Invoke-TestRoleBlockAsUser $script:nonMember
                 $result.ExitCode | Should -Not -Be 0
                 $result.Output | Should -Match 'ERROR:  42501: permission denied to grant role "edfi_dms_enqueue_owner"'
-                Get-TestRestorerMembership | Should -BeNullOrEmpty
+                Get-TestEnqueueOwnerMembership $script:nonMember | Should -BeNullOrEmpty
             }
             It 'Rolls back a non-member replay that fails after the temporary CREATE grant' {
                 $script:grantLine | Should -BeGreaterThan 0
                 $script:revokeLine | Should -BeGreaterThan $script:grantLine
-                $result = Invoke-TestReplayAsUser $script:restorer $script:nonMemberTarget
+                Get-TestEnqueueOwnerMembership $script:nonMember | Should -BeNullOrEmpty
+                $result = Invoke-TestReplayAsUser $script:nonMember $script:nonMemberTarget
                 $result.ExitCode | Should -Not -Be 0
                 $failure = [regex]::Match($result.Output, 'psql:' + [regex]::Escape($script:remoteArtifact) + ':(\d+): ERROR:  42501: must be able to SET ROLE "edfi_dms_enqueue_owner"')
                 $failure.Success | Should -BeTrue -Because $result.Output
@@ -346,25 +349,25 @@ SELECT 'dms|USAGE=' || pg_catalog.has_schema_privilege('edfi_dms_enqueue_owner',
                 [int]$failure.Groups[1].Value | Should -BeLessThan $script:revokeLine
                 Invoke-TestSql $script:nonMemberTarget "SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = 'dms';" | Should -Be '0'
             }
-            It 'Restores the artifact after a one-time grant, with the role block passing twice' {
-                Invoke-TestSql postgres "GRANT edfi_dms_enqueue_owner TO $script:restorer WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;" | Out-Null
-                Get-TestRestorerMembership | Should -Be 'false|false|true|postgres'
+            It 'Restores the artifact after a one-time grant to the same ownership and privileges as a superuser' {
+                Get-TestEnqueueOwnerMembership $script:member | Should -BeNullOrEmpty
+                Invoke-TestSql postgres "GRANT edfi_dms_enqueue_owner TO $script:member WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;" | Out-Null
+                Get-TestEnqueueOwnerMembership $script:member | Should -Be 'false|false|true|postgres'
                 foreach ($pass in 1..2) {
-                    (Invoke-TestRoleBlockAsUser $script:restorer).ExitCode | Should -Be 0 -Because "role block pass $pass"
-                    Get-TestRestorerMembership | Should -Be 'false|false|true|postgres'
+                    (Invoke-TestRoleBlockAsUser $script:member).ExitCode | Should -Be 0 -Because "role block pass $pass"
+                    Get-TestEnqueueOwnerMembership $script:member | Should -Be 'false|false|true|postgres'
                 }
-                $result = Invoke-TestReplayAsUser $script:restorer $script:restorerTarget
+                $result = Invoke-TestReplayAsUser $script:member $script:restorerTarget
                 $result.ExitCode | Should -Be 0 -Because $result.Output
-                $script:nonSuperuserState = Get-TestEnqueueOwnershipState $script:restorerTarget
-                Assert-TestEnqueueOwnershipState $script:nonSuperuserState
-            }
-            It 'Restores the same artifact as a superuser to the same ownership and privileges' {
+                $nonSuperuserState = Get-TestEnqueueOwnershipState $script:restorerTarget
+                Assert-TestEnqueueOwnershipState $nonSuperuserState
+
                 (Invoke-TestRoleBlockAsUser postgres).ExitCode | Should -Be 0
                 $result = Invoke-TestReplayAsUser postgres $script:superuserTarget
                 $result.ExitCode | Should -Be 0 -Because $result.Output
-                $state = Get-TestEnqueueOwnershipState $script:superuserTarget
-                Assert-TestEnqueueOwnershipState $state
-                $state | Should -Be $script:nonSuperuserState
+                $superuserState = Get-TestEnqueueOwnershipState $script:superuserTarget
+                Assert-TestEnqueueOwnershipState $superuserState
+                $superuserState | Should -Be $nonSuperuserState
             }
         }
     }
