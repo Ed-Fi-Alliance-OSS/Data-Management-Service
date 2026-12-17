@@ -921,21 +921,20 @@ function Build-SmokeSourceAndPackage {
                     -DatabaseEngine $DatabaseEngine `
                     -SchemaFilePath $sourceSchemaFiles
 
-                # Collect the outputs into the private work directory and clear the build artifacts
-                # out of the repo tree (including the transient restore-manifest.json the producer
-                # writes beside them).
+                # Collect the package this build wrote into the private work directory and clear the
+                # other build artifacts out of the repo tree (including the transient
+                # restore-manifest.json the producer writes beside them). Only that exact file moves:
+                # an older package of the same kind, or a companion an earlier signing build left,
+                # stays where it is, because restore requires the directory to hold one .nupkg.
                 $transientManifestPath = Join-Path $script:TemplatesRoot "restore-manifest.json"
                 if (Test-Path -LiteralPath $transientManifestPath) {
                     Remove-Item -LiteralPath $transientManifestPath -Force
                 }
+                $packageFileName = "$((Get-TemplatePackageConfig -ConfigFilePath $configFileName -StandardVersion $script:ResolvedStandardVersion -DatabaseEngine $DatabaseEngine).Id).$PackageVersion.nupkg"
+                Move-Item -LiteralPath (Join-Path $script:TemplatesRoot $packageFileName) -Destination (Join-Path $packageDirectory $packageFileName) -Force
                 foreach ($builtFile in @(Get-ChildItem -Path $script:TemplatesRoot -File |
-                            Where-Object { $_.Name -like "EdFi.Api.$TemplateKind.Template.*" })) {
-                    if ($builtFile.Extension -in @(".nupkg", ".json")) {
-                        Move-Item -LiteralPath $builtFile.FullName -Destination (Join-Path $packageDirectory $builtFile.Name) -Force
-                    }
-                    else {
-                        Remove-Item -LiteralPath $builtFile.FullName -Force
-                    }
+                            Where-Object { $_.Name -like "EdFi.Api.$TemplateKind.Template.*" -and $_.Extension -ne ".nupkg" })) {
+                    Remove-Item -LiteralPath $builtFile.FullName -Force
                 }
             }
             finally {

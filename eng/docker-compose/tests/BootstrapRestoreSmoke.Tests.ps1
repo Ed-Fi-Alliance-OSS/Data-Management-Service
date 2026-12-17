@@ -291,6 +291,13 @@ Describe "Invoke-BootstrapRestoreSmoke static contract" {
             $script:smokeContent | Should -Not -Match 'SourceIdentityReason'
         }
 
+        It "moves only the package this build wrote into the fixture's package directory" {
+            $buildBody = Get-SmokeFunctionBody -Name "Build-SmokeSourceAndPackage"
+            $buildBody.Contains('$packageFileName = "$((Get-TemplatePackageConfig -ConfigFilePath $configFileName -StandardVersion $script:ResolvedStandardVersion -DatabaseEngine $DatabaseEngine).Id).$PackageVersion.nupkg"') | Should -BeTrue
+            $buildBody.Contains('Move-Item -LiteralPath (Join-Path $script:TemplatesRoot $packageFileName) -Destination (Join-Path $packageDirectory $packageFileName) -Force') | Should -BeTrue
+            $buildBody | Should -Not -Match 'Extension -in @\("\.nupkg"' -Because "a wildcard move carries an older package or a leftover companion into the directory restore requires to hold one .nupkg"
+        }
+
         It "never issues or requests the reseed (<file>)" -ForEach @(
             @{ File = "Invoke-BootstrapRestoreSmoke.ps1" }
             @{ File = "RestoreSmokeProbes.psm1" }
