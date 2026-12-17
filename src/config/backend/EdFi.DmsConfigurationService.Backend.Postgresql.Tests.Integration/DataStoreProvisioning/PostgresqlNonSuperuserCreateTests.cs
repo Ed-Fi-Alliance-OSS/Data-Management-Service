@@ -23,6 +23,7 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 /// one that creates the role on first use, and one with neither the membership nor the authority to grant it
 /// are each covered; the last is refused at the role block before any replay. An artifact that fails while the
 /// temporary grant is in effect leaves nothing behind, and a retry with a good artifact creates the target.
+/// An artifact finalized without the temporary grant, as the 8.1.0 packages are, fails at the replay itself.
 /// </summary>
 [Category(Category)]
 public class PostgresqlNonSuperuserCreateTests
@@ -554,6 +555,78 @@ public class PostgresqlNonSuperuserCreateTests
 
         [Test]
         public void It_replays_nothing_into_staging() => _stagingObjectsAfterRestore.Should().Be(0);
+
+        [Test]
+        public void It_leaves_no_target_and_no_staging_database() =>
+            (_target.Exists, _stagingLeft).Should().Be((false, 0L));
+    }
+
+    /// <summary>
+    /// A login that already holds <c>SET</c> on the enqueue owner, so the role block passes, replays the committed
+    /// fixture unwrapped (<see cref="Lane.ShapedSql"/>): its ownership transfer has no temporary <c>CREATE</c> on
+    /// <c>dms</c>, as in a package built before the grant existed. Readiness accepts the login; the replay fails
+    /// with <c>42501</c> and cleanup leaves no target and no staging database.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_non_superuser_administrator_replaying_an_artifact_without_the_temporary_CREATE_grant
+    {
+        private string? _role;
+        private Lane? _lane;
+        private DmsEngineEnvironment? _environment;
+        private DmsDataStoreCreateResult _result = null!;
+        private (bool Exists, uint Oid, bool AllowsConnections) _target;
+        private long _stagingLeft;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _role = await CreateAdministratorAsync("legacy");
+            await ExecuteOnServerAsync(
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_role)} WITH INHERIT FALSE, SET TRUE;"
+            );
+
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
+
+            _lane = await Lane.BuildAsync(Lane.ShapedSql(), new LaneHooks());
+            _result = await _lane.WithEngine(EngineAs(_role)).Service.CreateAsync(_lane.Request, default);
+            _target = await _lane.TargetCatalogAsync();
+            _stagingLeft = await StagingLeftAsync(_lane);
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            if (_lane is not null)
+            {
+                await _lane.DisposeAsync();
+            }
+
+            if (_role is not null)
+            {
+                await DropRoleAsync(_role);
+            }
+        }
+
+        [Test]
+        public void It_is_ready_with_a_real_psql() =>
+            _environment.Should().BeOfType<DmsEngineEnvironment.Ready>();
+
+        [Test]
+        public void It_reports_the_missing_privilege_at_the_replay() =>
+            _result
+                .Should()
+                .BeOfType<DmsDataStoreCreateResult.Failure>()
+                .Which.Detail.Should()
+                .Match<DmsProvisioningFailure>(detail =>
+                    detail.Code == DmsProvisioningFailureCode.AdminPrivilegeMissing
+                    && detail.Diagnostic.Operation == PsqlRestoreRunner.RestoreStep
+                    && detail.Diagnostic.ProviderErrorCode == "42501"
+                );
 
         [Test]
         public void It_leaves_no_target_and_no_staging_database() =>

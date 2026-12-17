@@ -1663,14 +1663,16 @@ operation `InspectTarget`. Inside a database those roles own, the identity, effe
 document tables are read only when each is a table owned by such a role with built-in column types;
 otherwise the identity read is `TargetUnverifiable` and the facts read `SecurityStateViolation`
 (operation `RelationTrust`). Reading an object another role created could run that role's code with the
-administrator's privileges. A target created under an earlier superuser login stays readable after the
-secret is switched to another superuser login, as long as that earlier login remains a superuser. A target
-created by a non-superuser administrative login is trusted only while that same login is configured; see
+administrator's privileges. The configured administrative login, superuser or not, reads and reconciles the
+targets it owns. After the secret is switched to another login, the database and the objects in it keep the
+earlier login as their owner; nothing transfers ownership. Those targets are then trusted only while the
+server reports their owner as a superuser, whatever it was when it created them. A target created under an
+earlier superuser login therefore stays readable while that login remains a superuser, and a target created
+under an earlier non-superuser login is refused; see
 [rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
-The database and the objects in it keep the earlier login as their owner; nothing transfers ownership. A
-retry of the create therefore reconciles such a target only while the server still reports the earlier login
-as a superuser, which it reads from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is
+A retry of the create reconciles such a target under the same rule: the owner's superuser attribute is read
+from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is
 supported: it can no longer connect, but it stays trusted as an owner. Removing its `SUPERUSER` attribute is
 not: its targets are then refused with `TargetUnverifiable` at `InspectTarget` and need an operator to transfer
 their ownership. Objects owned by any other role that is not a superuser are still refused with
@@ -1717,14 +1719,25 @@ GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADM
 Readiness does not check this membership. A create fails at operation `EnsureEnqueueOwner` when the role
 already exists and the administrative login has neither `SET` on it nor the authority to grant it; a
 superuser never fails this way. The failure is `AdminPrivilegeMissing` (`Permanent`), provider error
-`42501`. The staging database already exists at that point. The replay never starts, the staging database
-is dropped, and no target is left. A permanent failure is not retried: the create job ends in `Error` and
-the managed record in `CreateError`. That record keeps its name and its physical database name reserved.
+`42501`. The staging database already exists at that point. The replay never starts and no target is
+created. The service then tries to drop the staging database with the bounded cleanup of any failed
+operation, and reports anything it cannot remove as described in
+[Leftovers after a crash](#leftovers-after-a-crash). A permanent failure is not retried: the create job ends
+in `Error` and the managed record in `CreateError`. That record keeps its name and its physical database
+name reserved.
 The managed API has no retry or reset endpoint, and `DELETE` accepts only a `Created` record (see
 [Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)).
 Grant the membership before the first create. After such a failure, grant it, then submit a new create
 whose name and template derive a different physical database name. The membership is in place when
 `SELECT pg_has_role('<administrative login>', 'edfi_dms_enqueue_owner', 'SET');` returns `true`.
+
+**Shared clusters.** `edfi_dms_enqueue_owner` is one role for the whole cluster, and the membership stays in
+place after a create, so later creates use it again without a new grant. A login that cannot grant itself the
+membership depends on that. Any role that can `SET ROLE` to `edfi_dms_enqueue_owner` has its owner's
+authority over the enqueue functions in every database it can connect to, including targets that another
+deployment's administrative login created on the same cluster. Deployments that share a cluster, and with it
+the role, must therefore trust one another's administrators. Where administrative isolation is required, give
+each deployment its own PostgreSQL cluster.
 
 #### Template packages for a non-superuser login
 
@@ -1891,8 +1904,9 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
 - **PostgreSQL with a non-superuser login:** switching to or from a non-superuser login leaves the existing
   targets owned by the previous login, so decide separately how they will be owned. Do not treat the switch
   as a routine rotation. The trust rule under [PostgreSQL](#postgresql) reads a target only when a superuser
-  or the configured login owns it. The new login therefore refuses targets that a previous non-superuser
-  login owns, with `TargetUnverifiable` at `InspectTarget`. Once it holds the privileges and the
+  or the configured login owns it, and checks the superuser attribute on every read. The new login therefore
+  refuses targets owned by a previous login that is not currently a superuser, with `TargetUnverifiable` at
+  `InspectTarget`. Once it holds the privileges and the
   `edfi_dms_enqueue_owner` membership, a new
   non-superuser login can provision new databases, which it owns. Only a database's owner or a superuser can
   fence and drop it, so deleting the databases a previous login owns still needs that ownership authority,
