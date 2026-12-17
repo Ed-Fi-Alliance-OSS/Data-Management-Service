@@ -1666,9 +1666,7 @@ otherwise the identity read is `TargetUnverifiable` and the facts read `Security
 administrator's privileges. The configured administrative login, superuser or not, reads and reconciles the
 targets it owns. After the secret is switched to another login, the database and the objects in it keep the
 earlier login as their owner; nothing transfers ownership. Those targets are then trusted only while the
-server reports their owner as a superuser, whatever it was when it created them. A target created under an
-earlier superuser login therefore stays readable while that login remains a superuser, and a target created
-under an earlier non-superuser login is refused; see
+server reports their owner as a superuser, whatever it was when it created them; see
 [rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
 A retry of the create reconciles such a target under the same rule: the owner's superuser attribute is read
