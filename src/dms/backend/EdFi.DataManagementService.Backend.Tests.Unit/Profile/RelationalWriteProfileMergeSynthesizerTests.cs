@@ -6891,9 +6891,9 @@ public class Given_reference_backed_top_level_collection_with_descriptor_in_natu
 /// Fixture: reference-backed top-level collection whose ProgramReference natural key
 /// contains a descriptor URI. One visible stored row whose descriptor URI is absent from
 /// the cache; the scalar programId part of the natural key matches MULTIPLE current rows
-/// (ambiguous), and the visible-stored row count differs from the current DB row count so
-/// positional fallback also cannot resolve. The synthesizer must throw with a deterministic
-/// diagnostic naming the unresolvable document reference.
+/// that carry different document ids (ambiguous), and the visible-stored row count differs
+/// from the current DB row count so positional fallback also cannot resolve. The synthesizer
+/// must throw with a deterministic diagnostic naming the unresolvable document reference.
 /// </summary>
 [TestFixture]
 public class Given_reference_backed_top_level_collection_with_descriptor_in_natural_key_throws_when_scalars_ambiguous_and_counts_differ
@@ -6937,9 +6937,9 @@ public class Given_reference_backed_top_level_collection_with_descriptor_in_natu
         );
 
         // Current DB state: TWO rows BOTH with programId=42 but different program-type
-        // descriptors. Strategy 2 (scalar match on programId) is ambiguous — both rows
-        // match. Counts differ (1 stored vs 2 current) so Strategy 3 positional fallback
-        // is also fenced out.
+        // descriptors and document ids. Strategy 2 (scalar match on programId) is
+        // ambiguous — both rows match and they disagree on the document id. Counts differ
+        // (1 stored vs 2 current) so Strategy 3 positional fallback is also fenced out.
         var currentState = new RelationalWriteCurrentState(
             new DocumentMetadataRow(
                 DocumentId: parentDocumentId,
@@ -7017,6 +7017,201 @@ public class Given_reference_backed_top_level_collection_with_descriptor_in_natu
     [Test]
     public void It_includes_stored_rows_count_in_message() =>
         _synthesizeAction.Should().Throw<InvalidOperationException>().WithMessage("*stored rows count: 1*");
+}
+
+/// <summary>
+/// DMS-1753: resolves the reference of one visible stored row, program 42 with the Career type,
+/// in the <see cref="ReferenceWithDescriptorIdentityBuilders"/> plan by calling
+/// <c>CanonicalizeDocumentReferenceStoredRows</c> against hand-built current rows. Several
+/// current rows can share the stored row's reference, as siblings that differ in a semantic
+/// identity member the reference resolution does not read. There are more current rows than
+/// visible stored rows, so positional pairing cannot resolve the reference.
+/// </summary>
+public abstract class CanonicalizeDocumentReferenceStoredRowsForSharedProgramReferences
+{
+    private const string Career = ReferenceWithDescriptorIdentityBuilders.CareerUri;
+
+    /// <summary>
+    /// Returns the stored row's resolved semantic identity. Each current row is a referenced
+    /// document id, which <c>null</c> leaves unreadable, a program id and a program type
+    /// descriptor id. When <paramref name="careerUriIsResolved"/> is false, the request did not
+    /// resolve the Career URI, so only the program id can match.
+    /// </summary>
+    protected static ImmutableArray<SemanticIdentityPart> ResolveStoredReference(
+        bool careerUriIsResolved,
+        params (long? DocumentId, string ProgramId, int ProgramTypeDescriptorId)[] currentRows
+    )
+    {
+        var (plan, collectionPlan, _) = ReferenceWithDescriptorIdentityBuilders.BuildPlan();
+        var resolvedReferences = careerUriIsResolved
+            ? ResolvedReferenceSets.Create(
+                successfulDescriptorReferencesByPath: new Dictionary<JsonPath, ResolvedDescriptorReference>
+                {
+                    [new JsonPath("$.programs[0].programReference.programTypeDescriptor")] = new(
+                        Reference: new DescriptorReference(
+                            ResourceInfo: new BaseResourceInfo(
+                                new ProjectName("Ed-Fi"),
+                                new ResourceName("ProgramTypeDescriptor"),
+                                true
+                            ),
+                            DocumentIdentity: new DocumentIdentity([
+                                new DocumentIdentityElement(new JsonPath("$.descriptor"), Career),
+                            ]),
+                            Path: new JsonPath("$.programs[0].programReference.programTypeDescriptor")
+                        ),
+                        DescriptorId: ReferenceWithDescriptorIdentityBuilders.CareerDescriptorId,
+                        DocumentId: 5000000000L + ReferenceWithDescriptorIdentityBuilders.CareerDescriptorId,
+                        ResourceKeyId: 1
+                    ),
+                }
+            )
+            : ResolvedReferenceSets.Create();
+
+        return RelationalWriteProfileMergeSynthesizer
+            .CanonicalizeDocumentReferenceStoredRows(
+                [
+                    ReferenceWithDescriptorIdentityBuilders.BuildStoredRow(
+                        ReferenceWithDescriptorIdentityBuilders.ProgramAId,
+                        Career
+                    ),
+                ],
+                RelationalWriteProfileMergeSynthesizer.ResolveDocumentReferenceIdentityParts(
+                    plan,
+                    collectionPlan
+                ),
+                collectionPlan,
+                FlatteningResolvedReferenceLookupSet.Create(plan, resolvedReferences),
+                [.. currentRows.Select((row, index) => CurrentRow(index, row))]
+            )
+            .Single()
+            .Address.SemanticIdentityInOrder;
+    }
+
+    private static CurrentCollectionRowSnapshot CurrentRow(
+        int index,
+        (long? DocumentId, string ProgramId, int ProgramTypeDescriptorId) row
+    ) =>
+        new(
+            StableRowIdentity: index + 1,
+            SemanticIdentityInOrder:
+            [
+                new SemanticIdentityPart(
+                    ReferenceWithDescriptorIdentityBuilders.ProgramIdRelativePath,
+                    JsonValue.Create(row.DocumentId),
+                    IsPresent: true
+                ),
+                new SemanticIdentityPart(
+                    ReferenceWithDescriptorIdentityBuilders.ProgramTypeDescriptorRelativePath,
+                    JsonValue.Create(row.DocumentId),
+                    IsPresent: true
+                ),
+            ],
+            StoredOrdinal: index + 1,
+            new RelationalWriteMergedTableRow(
+                ImmutableArray<FlattenedWriteValue>.Empty,
+                ImmutableArray<FlattenedWriteValue>.Empty
+            ),
+            new Dictionary<DbColumnName, object?>
+            {
+                [new DbColumnName("ProgramReference_DocumentId")] = row.DocumentId,
+                [new DbColumnName("ProgramReference_ProgramId")] = row.ProgramId,
+                [new DbColumnName("ProgramReference_ProgramTypeDescriptor_Id")] = row.ProgramTypeDescriptorId,
+            }
+        );
+}
+
+/// <summary>
+/// DMS-1753: the request resolved the Career URI, so the full reference natural key matches two
+/// current rows, which agree on the document id. The program id alone also matches a row with
+/// the Athletic type and another document, so only the full natural-key match can resolve it.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeDocumentReferenceStoredRows_for_full_natural_key_matches_that_share_a_document_id
+    : CanonicalizeDocumentReferenceStoredRowsForSharedProgramReferences
+{
+    [Test]
+    public void It_resolves_the_reference_to_the_shared_document_id() =>
+        ResolveStoredReference(
+            careerUriIsResolved: true,
+            (ReferenceWithDescriptorIdentityBuilders.ProgramADocumentId, "42", 10),
+            (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20),
+            (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20)
+        )[0]
+            .Value!.GetValue<long>()
+            .Should()
+            .Be(ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId);
+}
+
+/// <summary>
+/// DMS-1753: the request did not resolve the Career URI, so only the program id can match. It
+/// matches two current rows, which agree on the document id. A row for another program does not
+/// match.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeDocumentReferenceStoredRows_for_scalar_part_matches_that_share_a_document_id
+    : CanonicalizeDocumentReferenceStoredRowsForSharedProgramReferences
+{
+    [Test]
+    public void It_resolves_the_reference_to_the_shared_document_id() =>
+        ResolveStoredReference(
+            careerUriIsResolved: false,
+            (ReferenceWithDescriptorIdentityBuilders.ProgramADocumentId, "99", 10),
+            (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20),
+            (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20)
+        )[0]
+            .Value!.GetValue<long>()
+            .Should()
+            .Be(ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId);
+}
+
+/// <summary>
+/// DMS-1753: the full reference natural key matches three current rows. The first two agree on
+/// the document id, and the last carries another, so the reference is ambiguous and the
+/// resolution fails closed.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeDocumentReferenceStoredRows_for_full_natural_key_matches_whose_last_row_carries_another_document_id
+    : CanonicalizeDocumentReferenceStoredRowsForSharedProgramReferences
+{
+    [Test]
+    public void It_fails_closed()
+    {
+        var act = () =>
+            ResolveStoredReference(
+                careerUriIsResolved: true,
+                (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20),
+                (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20),
+                (ReferenceWithDescriptorIdentityBuilders.ProgramADocumentId, "42", 20)
+            );
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*document reference not resolvable at merge boundary*");
+    }
+}
+
+/// <summary>
+/// DMS-1753: the full reference natural key matches two current rows, and one of them has no
+/// readable document id, so the rows do not agree on one and the resolution fails closed.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeDocumentReferenceStoredRows_for_full_natural_key_matches_where_one_row_has_no_document_id
+    : CanonicalizeDocumentReferenceStoredRowsForSharedProgramReferences
+{
+    [Test]
+    public void It_fails_closed()
+    {
+        var act = () =>
+            ResolveStoredReference(
+                careerUriIsResolved: true,
+                (ReferenceWithDescriptorIdentityBuilders.ProgramBDocumentId, "42", 20),
+                (null, "42", 20)
+            );
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*document reference not resolvable at merge boundary*");
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────

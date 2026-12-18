@@ -409,7 +409,7 @@ public class Given_CanonicalizeAddressAncestors_for_an_ancestor_keyed_by_a_docum
 
         act.Should()
             .Throw<InvalidOperationException>()
-            .WithMessage("*count-equal positional pairing cannot resolve*");
+            .WithMessage("Cannot canonicalize descriptor-URI ancestor identity*");
     }
 
     private static string?[] CanonicalizeSharedReferenceSibling(string descriptorUri) =>

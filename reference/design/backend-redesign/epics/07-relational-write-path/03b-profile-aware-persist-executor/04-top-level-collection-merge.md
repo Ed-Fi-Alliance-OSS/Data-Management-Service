@@ -58,13 +58,19 @@ current-row count differs from stored-row count so positional correspondence
 does not hold (hidden rows interleaved). The same fence shape applies to
 reference-backed top-level collection identity whose referenced document's
 natural key contains a descriptor URI part — when that URI is absent from the
-cache and the remaining scalar parts of the reference natural-key cannot
-uniquely identify the current row, the same scalar-then-positional fallback
-chain runs, and the same counts-differ + scalar-ambiguous condition fences out
-to a runtime throw. The common descriptor cases — URI in cache, mixed
-scalar+descriptor identity with disambiguating scalars (whether the descriptor
-is part of the row identity directly or part of a referenced document's natural
-key), duplicate-scalar/different-descriptor identity without hidden rows, and
+cache and the current rows matching the remaining scalar parts of the reference
+natural key do not all carry one readable referenced document id (the natural
+key has no scalar parts, no row matches, a matching row's id is unreadable, or
+the matching rows disagree on the id), the same positional fallback runs, and
+the same counts-differ condition fences out to a runtime throw. Matching rows
+that agree on the referenced document id resolve to it whatever the counts: a
+reference natural key identifies one document, so sibling items that reference
+the same document all match it. The common descriptor cases — URI in cache,
+mixed scalar+descriptor identity with disambiguating scalars (whether the
+descriptor is part of the row identity directly or part of a referenced
+document's natural key, where scalars whose matching rows share one document id
+also disambiguate), duplicate-scalar/different-descriptor identity without
+hidden rows, and
 descriptor-only identity without hidden rows — remain supported via
 scalar-parts matching and count-equal positional fallback. The narrow case is
 structurally ambiguous and is converted to a deterministic throw at the merge
