@@ -205,7 +205,9 @@ So once a template package is on the feed, retry its workflow only with **Re-run
 The workflow keeps that package for 30 days, the same as the rerun limit above.
 Do not use **Re-run all jobs**, and do not dispatch the workflow again.
 Either one builds the package again, and the push fails on the different bytes.
-The readiness check then reads that failed run as the latest run of the builder for the tag's commit.
+**Re-run all jobs** reruns the original tag-push run itself, so that run fails, and the readiness check reports the failure.
+A dispatched run is not a tag push, so the readiness check never reads it.
+It keeps reporting the original run, so a failure there still needs **Re-run failed jobs** in that run.
 
 On the tag's run, the attach job of a template workflow attaches two assets to the GitHub Release: the SBOM, `<package>-SBOM.zip`, then the provenance file, `<name>.intoto.jsonl`.
 It uploads each one as a new asset, and GitHub refuses an asset whose name the release already has.
