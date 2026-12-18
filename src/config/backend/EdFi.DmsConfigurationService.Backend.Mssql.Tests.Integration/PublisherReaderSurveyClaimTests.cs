@@ -744,6 +744,71 @@ public class Given_PublisherReaderSurvey_an_extension_leaf_under_the_domain
         }
     }
 
+    // Survey-leaf grants take defaults from each leaf's lineage, so the domain's own defaults are
+    // checked only when the domain is edited. Without any namespace default, the upgrade still fails.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_checks_survey_leaf_defaults_instead_of_the_domain_default(bool leavesHaveDefaults)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                AddCustomDomainLeaf(roots);
+                JsonArray defaults = Domain(roots)["defaultAuthorization"]!["actions"]!.AsArray();
+                defaults.Remove(defaults.Single(a => NameOf(a) == "ReadChanges"));
+                if (leavesHaveDefaults)
+                {
+                    foreach (string leaf in Leaves("6.1"))
+                    {
+                        Claim(roots, leaf)["defaultAuthorization"] = new JsonObject
+                        {
+                            ["actions"] = new JsonArray(
+                                DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone(),
+                                DefaultFor("ReadChanges", "NamespaceBased")["actions"]![0]!.DeepClone()
+                            ),
+                        };
+                    }
+                }
+            });
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> readerBefore = await catalog.EffectiveAsync(Reader);
+
+            if (!leavesHaveDefaults)
+            {
+                string error = ErrorText(catalog.Deploy());
+                error
+                    .Should()
+                    .Contain("reader-effective-policy")
+                    .And.NotContain("domain-default-incompatible");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            AssertSurveyLeafGrants(
+                rootsBefore,
+                await catalog.RootsAsync(),
+                readerBefore,
+                await catalog.EffectiveAsync(Reader)
+            );
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task It_adds_only_the_missing_actions_to_existing_Reader_grants(bool domainGrant)
@@ -953,6 +1018,62 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
             (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
             await catalog.RunScriptDirectlyAsync();
             catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    // Without both optional tpdm survey claims, and with no DS 6.1-only survey claim, the catalog
+    // cannot be identified as DS 6.1. Wherever its domain is placed, its read-only policy is kept.
+    [TestCase("root")]
+    [TestCase("custom")]
+    public async Task It_preserves_an_unidentified_read_only_policy_at_any_placement(string placement)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("5.2", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                foreach (string name in Leaves("5.2").Where(n => n.Contains("/tpdm/")))
+                {
+                    JsonObject resource = Claim(roots, name);
+                    resource.Parent!.AsArray().Remove(resource);
+                }
+                JsonObject domain = Domain(roots);
+                domain.Parent!.AsArray().Remove(domain);
+                ClaimSetsOf(domain).Add(Assignment(Reader, "Read"));
+                roots.Add(
+                    placement == "root"
+                        ? domain
+                        : new JsonObject
+                        {
+                            ["name"] = "http://example.org/identity/claims/custom/container",
+                            ["claims"] = new JsonArray(domain),
+                        }
+                );
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            var policyBefore = await catalog.EffectiveAsync(Reader);
+            foreach (string name in Leaves("5.2").Where(n => !n.Contains("/tpdm/")))
+            {
+                policyBefore[name].Should().Be("Read=NamespaceBased");
+            }
+            var auditBefore = await catalog.AuditAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.AuditAsync()).Should().Be(auditBefore);
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
             (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
         }
         finally

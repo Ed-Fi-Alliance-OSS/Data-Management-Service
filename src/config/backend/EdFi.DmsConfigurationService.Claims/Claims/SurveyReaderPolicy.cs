@@ -266,7 +266,7 @@ public static class SurveyReaderPolicy
         }
 
         ClaimSetMetadata before = Resolve(claims);
-        List<(Claim Claim, string[] Path)> leaves = [];
+        List<(Claim Claim, string[] Path, Claim Domain, string[] Added)> leaves = [];
         for (int index = 0; index < claims.Count; index++)
         {
             Claim domain = claims[index];
@@ -286,14 +286,18 @@ public static class SurveyReaderPolicy
             // A childless domain is itself the leaf that inherits the added grant.
             IEnumerable<(Claim Claim, string[] Path)> candidates =
                 domain.Claims.Count == 0 ? [(domain, domainPath)] : LeafPaths(domain.Claims, domainPath);
-            leaves.AddRange(candidates.Where(l => CanonicalResourceName(l.Claim.Name) is null));
-            foreach (string action in _requiredActions)
-            {
-                if (!reader.Actions.Exists(a => CanonicalActionName(a.Name) == action))
-                {
-                    reader.Actions.Add(new ClaimSetAction { Name = action });
-                }
-            }
+            string[] added =
+            [
+                .. _requiredActions.Where(action =>
+                    !reader.Actions.Exists(a => CanonicalActionName(a.Name) == action)
+                ),
+            ];
+            leaves.AddRange(
+                candidates
+                    .Where(l => CanonicalResourceName(l.Claim.Name) is null)
+                    .Select(l => (l.Claim, l.Path, domain, added))
+            );
+            reader.Actions.AddRange(added.Select(action => new ClaimSetAction { Name = action }));
         }
         ClaimSetMetadata after = Resolve(claims);
         List<string[]> changes = [];
@@ -307,6 +311,10 @@ public static class SurveyReaderPolicy
                     !original.TryGetValue(a.Key, out var strategies)
                     || !strategies.SequenceEqual(a.Value, StringComparer.Ordinal)
                 )
+                || (
+                    OrderDependsOnCulture(after, leaf.Claim.Name, completed)
+                    && GainsAction(leaf.Claim, leaf.Domain, leaf.Added)
+                )
             )
             {
                 changes.Add(leaf.Path);
@@ -314,6 +322,48 @@ public static class SurveyReaderPolicy
         }
         return changes;
     }
+
+    /// <summary>
+    /// CMS orders resolved claims by name with the serving process's culture, and DMS combines the
+    /// strategies of DMS-equivalent claims in that order. When equivalent claims have different
+    /// spellings and an action combines more than one strategy, that order, and so which check DMS
+    /// reports first, can differ between this process and the serving CMS. A single spelling keeps
+    /// hierarchy order, and a single strategy per action has only one possible order.
+    /// </summary>
+    private static bool OrderDependsOnCulture(
+        ClaimSetMetadata metadata,
+        string resourceName,
+        Dictionary<string, List<string>> policy
+    ) =>
+        policy.Values.Any(strategies => strategies.Count > 1)
+        && metadata
+            .Claims.Where(c =>
+                string.Equals(c.Name, resourceName, StringComparison.InvariantCultureIgnoreCase)
+            )
+            .Select(c => c.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Skip(1)
+            .Any();
+
+    /// <summary>
+    /// True when the leaf's own resolved policy gains an action added to the domain: the resolver
+    /// takes the nearest grant of each exact action name, so a Reader grant between the leaf and
+    /// the domain that already names the action keeps the leaf unchanged.
+    /// </summary>
+    private static bool GainsAction(Claim leaf, Claim domain, string[] added) => Array.Exists(added, action =>
+        {
+            for (Claim? claim = leaf; claim is not null && claim != domain; claim = claim.Parent)
+            {
+                ClaimSet? own = claim.ClaimSets.Find(c =>
+                    c.Name.Equals(Reader, StringComparison.OrdinalIgnoreCase)
+                );
+                if (own is not null && own.Actions.Exists(a => a.Name == action))
+                {
+                    return false;
+                }
+            }
+            return true;
+        });
 
     /// <summary>
     /// Strategies per DMS-equivalent action, in the order DMS combines them across equivalent

@@ -266,6 +266,89 @@ public class Given_SurveyReaderPolicy
         hierarchy.ToJsonString().Should().Be(original);
     }
 
+    // "customi" and "customI" are DMS-equivalent but sort in opposite orders under these cultures.
+    // Under tr-TR the combined order happens to stay the same, under the invariant culture the
+    // inherited NamespaceBased check moves ahead of the custom one. The installer and the serving
+    // CMS can run under different cultures, so both must choose the survey-leaf grants.
+    [TestCase("")]
+    [TestCase("tr-TR")]
+    public void It_treats_a_culture_dependent_extension_strategy_order_as_a_change(string cultureName)
+    {
+        const string Extension = "http://example.org/identity/claims/custom/customi";
+        JsonArray hierarchy = WithoutReader(
+            BundledClaimsProvider.Load("6.1").Nodes!.ClaimsHierarchyNode.AsArray()
+        );
+        Domain(hierarchy)["claims"]!.AsArray().Add(new JsonObject { ["name"] = Extension });
+        JsonObject grant = Assignment(Reader, "Read", "ReadChanges");
+        foreach (JsonObject action in grant["actions"]!.AsArray().OfType<JsonObject>())
+        {
+            action["authorizationStrategyOverrides"] = new JsonArray(
+                new JsonObject { ["name"] = "CustomViewCheck" },
+                new JsonObject { ["name"] = "NamespaceBased" }
+            );
+        }
+        hierarchy.Add(
+            new JsonObject
+            {
+                ["name"] = "http://example.org/identity/claims/custom/customI",
+                ["claimSets"] = new JsonArray(grant),
+            }
+        );
+
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+        IReadOnlyList<string[]>? changes;
+        try
+        {
+            changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        changes.Should().NotBeNull();
+        changes!.Should().ContainSingle();
+    }
+
+    [Test]
+    public void It_keeps_the_domain_grant_for_a_case_variant_extension_that_gains_nothing()
+    {
+        // The extension under the domain already holds both exact actions, so the domain grant
+        // changes no occurrence and the strategy order cannot move, whatever the culture.
+        const string Extension = "http://example.org/identity/claims/custom/customi";
+        JsonArray hierarchy = WithoutReader(
+            BundledClaimsProvider.Load("6.1").Nodes!.ClaimsHierarchyNode.AsArray()
+        );
+        JsonObject own = Assignment(Reader, "Read", "ReadChanges");
+        foreach (JsonObject action in own["actions"]!.AsArray().OfType<JsonObject>())
+        {
+            action["authorizationStrategyOverrides"] = new JsonArray(
+                new JsonObject { ["name"] = "NamespaceBased" }
+            );
+        }
+        Domain(hierarchy)["claims"]!
+            .AsArray()
+            .Add(new JsonObject { ["name"] = Extension, ["claimSets"] = new JsonArray(own) });
+        JsonObject grant = Assignment(Reader, "Read", "ReadChanges");
+        foreach (JsonObject action in grant["actions"]!.AsArray().OfType<JsonObject>())
+        {
+            action["authorizationStrategyOverrides"] = new JsonArray(
+                new JsonObject { ["name"] = "CustomViewCheck" },
+                new JsonObject { ["name"] = "NamespaceBased" }
+            );
+        }
+        hierarchy.Add(
+            new JsonObject
+            {
+                ["name"] = "http://example.org/identity/claims/custom/customI",
+                ["claimSets"] = new JsonArray(grant),
+            }
+        );
+
+        SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy).Should().NotBeNull().And.BeEmpty();
+    }
+
     [Test]
     public void It_grants_survey_leaves_directly_when_the_domain_grant_would_change_an_extension()
     {

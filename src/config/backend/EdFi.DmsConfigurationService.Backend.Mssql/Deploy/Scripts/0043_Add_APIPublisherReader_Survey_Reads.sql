@@ -14,12 +14,13 @@
 --     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
 --     directly under relationshipBasedData (DS 5.2) or at a custom placement.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
---     and that identity must be system-reserved; a custom identity is left unchanged.
+--     and that identity must be system-reserved; a non-reserved identity is left unchanged.
+--     Claim sets defined by Hybrid fragments are registered as system-reserved.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
---   * A tpdm survey association identifies the DS 5.2 no-op at any domain placement unless
---     DS 6.1-only survey claims are also present. A nested domain without either discriminator
---     inherits its Reader policy from relationshipBasedData and is left unchanged with a diagnostic.
+--   * Only a catalog that holds a DS 6.1-only survey claim is edited or validated. Otherwise a
+--     tpdm survey association identifies the DS 5.2 no-op, and a catalog with neither
+--     discriminator is left unchanged with a diagnostic, at any domain placement.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, every shipped survey resource that exists (including custom
 --     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
@@ -286,9 +287,10 @@ BEGIN TRY
     ELSE
         SET @placement = N'custom';
 
-    -- DS 6.1-only resources take precedence in mixed catalogs. Otherwise, TPDM survey
-    -- claims identify DS 5.2 independently of placement. A reduced nested domain inherits its
-    -- Reader policy from relationshipBasedData and is never patched, so it is left as configured.
+    -- Only a catalog positively identified as DS 6.1 is edited or validated. DS 6.1-only
+    -- resources take precedence in mixed catalogs. Otherwise, TPDM survey claims identify DS 5.2
+    -- independently of placement. A catalog with neither discriminator, at any placement, could be
+    -- DS 5.2 and is left as configured: its existing policy may legitimately be read-only.
     IF EXISTS (
         SELECT 1 FROM #Nodes n
         WHERE n.SurveyResourceName IN (
@@ -315,9 +317,9 @@ BEGIN TRY
         COMMIT TRANSACTION;
         RETURN;
     END
-    ELSE IF @placement = N'nested'
+    ELSE
     BEGIN
-        PRINT CONCAT(@script, N': nested survey domain without Data Standard-specific survey claims; inherited Reader policy, catalog unchanged.');
+        PRINT CONCAT(@script, N': survey-standard-unidentified; no Data Standard-specific survey claims, Reader policy left as configured, catalog unchanged.');
         COMMIT TRANSACTION;
         RETURN;
     END;
@@ -763,40 +765,6 @@ BEGIN TRY
             VALUES (@dp, -1, 0, 5, N'Read', 1), (@dp, -1, 1, 5, N'ReadChanges', 1);
         END;
 
-        -- Each newly added action needs a domain default whose first exact entry, the one the
-        -- resolver uses, is nonempty and contains only NamespaceBased.
-        DECLARE @requiredAction NVARCHAR(20);
-        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT DISTINCT ActName FROM #Actions WHERE Added = 1;
-        OPEN required_actions;
-        FETCH NEXT FROM required_actions INTO @requiredAction;
-        WHILE @@FETCH_STATUS = 0
-        BEGIN
-            IF NOT EXISTS (
-                SELECT 1
-                FROM (
-                    SELECT TOP (1) d.StratCount, d.StratJson
-                    FROM #DefActs d
-                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
-                    ORDER BY d.ActIdx
-                ) d
-                WHERE d.StratCount > 0
-                  AND d.StratCount = (
-                      SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
-                      WHERE JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
-                        AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased')
-                  )
-            )
-            BEGIN
-                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
-                THROW 50000, @msg, 1;
-            END;
-
-            FETCH NEXT FROM required_actions INTO @requiredAction;
-        END;
-        CLOSE required_actions;
-        DEALLOCATE required_actions;
-
         -- When the domain grant would change an extension leaf's effective policy, grant the
         -- shipped survey leaves under the domain instead, so every other leaf keeps its policy.
         -- A survey leaf resolves defaults from its own lineage and takes the nearest grant of each
@@ -887,6 +855,43 @@ BEGIN TRY
             CLOSE survey_leaves;
             DEALLOCATE survey_leaves;
         END;
+
+        -- Only when the domain itself is edited: each action added to it needs a domain default
+        -- whose first exact entry, the one the resolver uses, is nonempty and contains only
+        -- NamespaceBased. Survey-leaf grants take defaults from each leaf's lineage instead, and
+        -- the effective-policy check below validates them.
+        DECLARE @requiredAction NVARCHAR(20);
+        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR
+            SELECT DISTINCT ActName FROM #Actions WHERE Added = 1 AND NodePath = @dp;
+        OPEN required_actions;
+        FETCH NEXT FROM required_actions INTO @requiredAction;
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM (
+                    SELECT TOP (1) d.StratCount, d.StratJson
+                    FROM #DefActs d
+                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
+                    ORDER BY d.ActIdx
+                ) d
+                WHERE d.StratCount > 0
+                  AND d.StratCount = (
+                      SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
+                      WHERE JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
+                        AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased')
+                  )
+            )
+            BEGIN
+                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            FETCH NEXT FROM required_actions INTO @requiredAction;
+        END;
+        CLOSE required_actions;
+        DEALLOCATE required_actions;
     END;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:

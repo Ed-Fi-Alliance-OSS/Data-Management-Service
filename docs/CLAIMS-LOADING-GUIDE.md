@@ -769,8 +769,11 @@ from which the Reader already inherits `Read` and `ReadChanges`, and it exposes 
 
 The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
 adds the missing actions to compatible root survey-domain policies in existing catalogs with one
-unambiguous, system-reserved Reader identity. A custom claim set with the same name is left unchanged;
-conflicting identities under CMS or DMS name matching still stop a root-domain upgrade. It preserves
+unambiguous, system-reserved Reader identity. A claim set with the same name that is not
+system-reserved is left unchanged. Claim sets defined by Hybrid claims fragments are registered as
+system-reserved, so a fragment-defined `EdFiAPIPublisherReader` is treated as the shipped identity
+and can receive the grant. Conflicting identities under CMS or DMS name matching still stop a
+root-domain upgrade. It preserves
 other grants and existing Reader action objects, and leaves already-correct policies unchanged.
 Existing action spelling is retained; required actions are matched as DMS matches them, after
 resolving defaults against each original action name.
@@ -798,20 +801,28 @@ Case variants of an existing namespace grant are accepted when the resulting pol
 If the domain grant would give such a leaf `Read`, `ReadChanges`, or a different effective strategy
 or strategy order by inheritance, the upgrade leaves the domain unchanged and adds the missing
 actions to each shipped survey leaf under the domain instead. A survey leaf that already has a
-Reader grant of an action below the domain keeps it. If the hierarchy contains policy that the
+Reader grant of an action below the domain keeps it. Because the domain is not edited in that case,
+its own defaults are not required; each survey leaf must still resolve both actions to
+`NamespaceBased` from the nearest defaults in its lineage. When equivalent claims with different
+spellings combine more than one strategy for an action, the order in which DMS combines them depends
+on the serving process's culture, so the leaf grants are used whenever the domain grant would change
+such a leaf's own policy. If the hierarchy contains policy that the
 runtime resolver cannot classify, such as a null strategy list, this comparison cannot run, and
 deployment stops with `reader-nonsurvey-leaf-gains-access` when the domain grant would give such a
 leaf `Read` or `ReadChanges`. Correct the malformed policy, or move the claim out of the survey
 domain or give it its own Reader grant of that action, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and recognizable DS 5.2
-policies, are left unchanged with a diagnostic. The three survey claims that only DS 6.1 ships under
-`ed-fi` (the two person-target associations and `surveySectionAggregateResponse`) take precedence
-when identifying the standard. A nested survey domain in such a catalog is validated like a custom
-placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy, which is
-preserved at any domain placement. A domain nested directly under `relationshipBasedData` without
-either identifying claim inherits its Reader policy from that parent and is left unchanged, whatever
-that policy is; verify it against the deployment's intended policy. On PostgreSQL
+policies, are left unchanged with a diagnostic. The upgrade edits or validates a catalog only when
+it is positively identified as DS 6.1 by one of the three survey claims that only DS 6.1 ships under
+`ed-fi` (the two person-target associations and `surveySectionAggregateResponse`); these take
+precedence when identifying the standard. A nested survey domain in such a catalog is validated like
+a custom placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy,
+which is preserved at any domain placement. A catalog with neither identifying claim could be either
+standard, so at any domain placement it is left unchanged with a `survey-standard-unidentified`
+diagnostic, whatever its Reader policy is. A DS 6.1 catalog that intentionally omits all three
+DS 6.1-only survey claims is therefore not upgraded: verify its Reader policy and, if needed, add
+`Read` and `ReadChanges` through its claims source. On PostgreSQL
 the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
 records.
 
@@ -856,8 +867,9 @@ from the configured source after an upload. Verify the persisted Reader policy w
 resources with their effective actions and strategies, and those are what to verify: every shipped
 survey leaf present in the shipped policy (nine on DS 6.1, eight on DS 5.2) should have exactly `Read`
 and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves policies recognized
-as DS 5.2 by the identifying claims described above, including a Reader policy with only `Read` and
-a `surveyDomain` moved to the root. Verify those against the deployment's intended policy.
+as DS 5.2 by the identifying claims described above, and policies it cannot identify, including a
+Reader policy with only `Read` and a `surveyDomain` moved to the root. Verify those against the
+deployment's intended policy.
 In the shipped DS 6.1 claims the grant is assigned directly on the survey domain; in the shipped DS 5.2
 claims it is inherited from `relationshipBasedData`. A compatible custom catalog may place grants
 elsewhere, and the endpoint does not show where.
