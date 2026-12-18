@@ -1670,7 +1670,11 @@ server reports their owner as a superuser, whatever it was when it created them;
 [rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
 A retry of the create reconciles such a target under the same rule: the owner's superuser attribute is read
-from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is supported: it disables the login's
+from `pg_roles` for every reconcile. An owner that is currently a superuser satisfies only this trust check; it
+gives the configured login no access. A non-superuser configured login still needs `CONNECT` on the database
+and read access to the `dms` schema and the tables a reconcile reads. Without it, the reconcile fails with
+`TargetUnverifiable` at operation `Reconcile.OpenSession` or `Reconcile.Identity`, provider error `42501`.
+Making the earlier login `NOLOGIN` is supported: it disables the login's
 connections and leaves this trust rule unchanged, so its targets stay trusted only while it keeps
 `SUPERUSER`. Removing its `SUPERUSER` attribute is
 not: its targets are then refused with `TargetUnverifiable` at `InspectTarget` and need an operator to transfer
@@ -1735,6 +1739,12 @@ The authority to grant counts only when the login, or a role whose privileges it
 any name is reserved (see [the readiness gate](./CMS-MANAGED-DATA-STORES.md)). Grant the membership once,
 as shown above, then restart the Configuration Service: readiness is checked only at startup, so a grant
 made while it runs does not reopen the gate.
+
+The membership is granted to `SESSION_USER`, the login, while the template's ownership transfers run as
+`current_user`. When a role setting such as `ALTER ROLE "<administrative login>" SET role = ...` makes them
+differ, startup reports `StartupValidationFailed` under `EnqueueOwnerRole`, operation
+`EnqueueOwnerRole.SessionUserIsNotCurrentUser`. Remove the setting
+(`ALTER ROLE "<administrative login>" RESET role;`) and restart the Configuration Service.
 
 After startup, every create runs the role block again. It skips the grant while the login can `SET ROLE` to
 the role, and grants the membership again while the login, or a role whose privileges it inherits, still
@@ -1929,7 +1939,12 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
   as a routine rotation. The trust rule under [PostgreSQL](#postgresql) reads a target only when a superuser
   or the configured login owns it, and checks the superuser attribute on every read. The new login therefore
   refuses targets owned by a previous login that is not currently a superuser, with `TargetUnverifiable` at
-  `InspectTarget`. Once it holds the privileges and the
+  `InspectTarget`. A previous owner that is still a superuser passes that check, but a non-superuser new
+  login reads its targets only with the database and relation access described there; a refused identity
+  read fails with `TargetUnverifiable` at `Reconcile.Identity`, provider error `42501`. Before switching to a
+  non-superuser login, plan how each existing target will be owned or made readable under these rules, and
+  verify, connected as the new login, that it can connect to each target and read its `dms` tables. Once it
+  holds the privileges and the
   `edfi_dms_enqueue_owner` membership, a new
   non-superuser login can provision new databases, which it owns. Only a database's owner or a superuser can
   fence and drop it, so deleting the databases a previous login owns still needs that ownership authority,

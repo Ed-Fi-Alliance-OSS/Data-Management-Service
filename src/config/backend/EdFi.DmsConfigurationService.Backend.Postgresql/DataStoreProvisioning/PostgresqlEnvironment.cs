@@ -51,6 +51,11 @@ internal sealed record PostgresqlEnvironmentFacts(
 /// (<c>pg_has_role(…, 'USAGE')</c>, itself included) holds <c>ADMIN OPTION</c> on it, which is the authority
 /// <c>GRANT</c> looks for; false when the role is absent.
 /// </param>
+/// <param name="SessionUserIsCurrentUser">
+/// <c>session_user = current_user</c>. A role setting such as <c>ALTER ROLE … SET role</c> makes them differ:
+/// the D-16 block grants <c>SET</c> to <c>SESSION_USER</c>, while the artifact's ownership transfers run as
+/// <c>current_user</c>.
+/// </param>
 internal sealed record PostgresqlAdminPrivileges(
     bool IsSuperuser,
     bool CanCreateDatabase,
@@ -59,7 +64,8 @@ internal sealed record PostgresqlAdminPrivileges(
     bool HasReadAllStats,
     PostgresqlEnqueueOwnerState EnqueueOwner,
     bool CanSetEnqueueOwner,
-    bool CanGrantEnqueueOwner
+    bool CanGrantEnqueueOwner,
+    bool SessionUserIsCurrentUser = true
 );
 
 /// <summary>
@@ -133,6 +139,7 @@ internal static class PostgresqlEnvironment
     public const string EnqueueOwnerAttributesOperation = EnqueueOwnerProbe + ".Attributes";
     public const string EnqueueOwnerMembershipsOperation = EnqueueOwnerProbe + ".Memberships";
     public const string EnqueueOwnerSetRoleOperation = EnqueueOwnerProbe + ".NoSetRoleOrGrantAuthority";
+    public const string EnqueueOwnerSessionUserOperation = EnqueueOwnerProbe + ".SessionUserIsNotCurrentUser";
     public const string PsqlUnparsableOperation = PsqlVersionProbe.ProbeStep + ".Unparsable";
     public const string PsqlBelowFloorOperation = PsqlVersionProbe.ProbeStep + ".BelowFloor";
     public const string LockHeartbeatOperation = TargetLockProbe + ".Heartbeat";
@@ -176,7 +183,8 @@ internal static class PostgresqlEnvironment
                    WHERE a.roleid = o.oid
                      AND a.admin_option
                      AND pg_catalog.pg_has_role(r.oid, a.member, 'USAGE')
-               )
+               ),
+               session_user = current_user
         FROM pg_catalog.pg_roles r
         LEFT JOIN pg_catalog.pg_roles o ON o.rolname = 'edfi_dms_enqueue_owner'
         WHERE r.rolname = current_user;
@@ -254,7 +262,8 @@ internal static class PostgresqlEnvironment
                 await privileges.GetFieldValueAsync<bool>(4, cancellationToken),
                 owner,
                 await privileges.GetFieldValueAsync<bool>(8, cancellationToken),
-                await privileges.GetFieldValueAsync<bool>(9, cancellationToken)
+                await privileges.GetFieldValueAsync<bool>(9, cancellationToken),
+                await privileges.GetFieldValueAsync<bool>(10, cancellationToken)
             ),
             gssAuthenticated
         );
@@ -277,7 +286,9 @@ internal static class PostgresqlEnvironment
     /// <c>AdminPrivilegeMissing</c>, present but not locked down as <c>RoleStateUnsafe</c> (D-16, which superuser
     /// does not excuse, as the DO block does not), and present and locked down for a non-superuser that can
     /// neither <c>SET ROLE</c> to it nor grant itself that membership as <c>AdminPrivilegeMissing</c>; a session
-    /// authenticated through GSSAPI as
+    /// whose <c>current_user</c> is not its <c>session_user</c> as <c>StartupValidationFailed</c> under the
+    /// enqueue owner probe, because the block's grant goes to <c>SESSION_USER</c>; a session authenticated
+    /// through GSSAPI as
     /// <c>StartupValidationFailed</c> (<see cref="GssAuthenticationProbe"/>). Superuser itself is not required:
     /// the artifact's ownership transfers replay for a login that may <c>SET ROLE</c> to the enqueue owner, which
     /// the D-16 block arranges when it may. Readiness runs at startup only. After it, the block skips the grant
@@ -320,6 +331,17 @@ internal static class PostgresqlEnvironment
         if (EnqueueOwnerReason(privileges) is { } ownerReason)
         {
             reasons.Add(ownerReason);
+        }
+
+        if (!privileges.SessionUserIsCurrentUser)
+        {
+            reasons.Add(
+                Reason(
+                    DmsProvisioningFailureCode.StartupValidationFailed,
+                    EnqueueOwnerProbe,
+                    EnqueueOwnerSessionUserOperation
+                )
+            );
         }
 
         return reasons;

@@ -24,7 +24,8 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.Data
 /// are each covered; readiness reports the last <c>NotReady</c>, and a create that runs anyway is refused at the
 /// role block before any replay. Against an existing owner, a login holding only its <c>ADMIN OPTION</c> is ready
 /// and creates, and a login that reaches that option only through a membership without inheritance or
-/// <c>SET</c> is not ready. An artifact that fails while the
+/// <c>SET</c> is not ready, nor is a login whose role setting runs its sessions as another role. An artifact
+/// that fails while the
 /// temporary grant is in effect leaves nothing behind, and a retry with a good artifact creates the target.
 /// An artifact finalized without the temporary grant, as the 8.1.0 packages are, fails at the replay itself.
 /// </summary>
@@ -752,6 +753,91 @@ public class PostgresqlNonSuperuserCreateTests
                         PostgresqlEnvironment.EnqueueOwnerProbe,
                         DmsProvisioningDiagnostic.ForOperation(
                             PostgresqlEnvironment.EnqueueOwnerSetRoleOperation
+                        )
+                    )
+                );
+    }
+
+    /// <summary>
+    /// A login whose role setting (<c>ALTER ROLE … SET role</c>) makes every session run as another role. That
+    /// effective role holds every other prerequisite, including <c>ADMIN OPTION</c> without <c>SET</c> on an
+    /// existing enqueue owner, so readiness judged on <c>current_user</c> alone would be ready. The D-16 block
+    /// grants <c>SET</c> to <c>SESSION_USER</c>, not to the role that runs the ownership transfers, so readiness
+    /// reports the session <c>NotReady</c> under the enqueue owner probe.
+    /// </summary>
+    [TestFixture]
+    public class Given_a_login_whose_role_setting_runs_its_sessions_as_another_role
+    {
+        private string? _effective;
+        private string? _role;
+        private DmsEngineEnvironment? _environment;
+        private (string SessionUser, string CurrentUser) _session;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            await RequireSuperuserOrSkipAsync();
+            await EnsureEnqueueOwnerRoleAsync();
+
+            _effective = await CreateAdministratorAsync("effective");
+            await ExecuteOnServerAsync(
+                $"GRANT {_ownerRole} TO {PostgresqlIdentifiers.Quote(_effective)} WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;"
+            );
+            _role = await CreateLoginRoleAsync("sessionrole");
+            await ExecuteOnServerAsync(
+                $"GRANT {PostgresqlIdentifiers.Quote(_effective)} TO {PostgresqlIdentifiers.Quote(_role)} WITH SET TRUE, INHERIT FALSE; ALTER ROLE {PostgresqlIdentifiers.Quote(_role)} SET role = {PostgresqlIdentifiers.Quote(_effective)};"
+            );
+
+            await using (
+                NpgsqlConnection connection = await AdminConnectionAs(_role).OpenMaintenanceAsync(default)
+            )
+            await using (NpgsqlCommand command = new("SELECT session_user, current_user;", connection))
+            await using (NpgsqlDataReader reader = await command.ExecuteReaderAsync())
+            {
+                await reader.ReadAsync();
+                _session = (reader.GetString(0), reader.GetString(1));
+            }
+
+            _environment = await EngineAs(_role).ValidateEnvironmentAsync(default);
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            try
+            {
+                if (_role is not null)
+                {
+                    await DropRoleAsync(_role);
+                }
+            }
+            finally
+            {
+                if (_effective is not null)
+                {
+                    await DropRoleAsync(_effective);
+                }
+            }
+        }
+
+        [Test]
+        public void It_runs_the_logins_sessions_as_the_other_role() =>
+            _session.Should().Be((_role!, _effective!));
+
+        [Test]
+        public void It_is_not_ready_naming_the_session_user() =>
+            _environment
+                .Should()
+                .BeOfType<DmsEngineEnvironment.NotReady>()
+                .Which.Reasons.Should()
+                .Equal(
+                    new DmsReadinessReason(
+                        DmsProvisioningFailureCode.StartupValidationFailed,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        DmsProvisioningDiagnostic.ForOperation(
+                            PostgresqlEnvironment.EnqueueOwnerSessionUserOperation
                         )
                     )
                 );
