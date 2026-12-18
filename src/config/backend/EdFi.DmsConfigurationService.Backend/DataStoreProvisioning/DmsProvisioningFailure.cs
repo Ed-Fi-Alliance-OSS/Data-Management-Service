@@ -227,7 +227,7 @@ public sealed record DmsProvisioningFailure
             ),
             [DmsProvisioningFailureCode.ArtifactTampered] = new(
                 [Inspection],
-                "The extracted artifact does not match the hash the manifest declares."
+                "The package's artifact does not match the hash its manifest declares."
             ),
             [DmsProvisioningFailureCode.ManifestInvalid] = new(
                 [Inspection],
