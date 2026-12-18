@@ -1553,7 +1553,7 @@ client row are unaffected.
 
 ## Configuration Service: DMS data store provisioning
 
-The Configuration Service can create and delete DMS data store databases from signed template packages
+The Configuration Service can create and delete DMS data store databases from template packages
 (`Minimal` and `Sample`) on a PostgreSQL or SQL Server server. The standalone provisioner is off by
 default and configured in the `DmsDataStoreProvisioning` section; see
 [DmsDataStoreProvisioning](./CONFIGURATION.md#dmsdatastoreprovisioning)
@@ -1564,8 +1564,15 @@ The provisioner itself adds no endpoint and does not change `/health`. The
 uses guarded provisioning jobs. Management defaults to **true** and requires provisioner and runtime
 configuration unless explicitly disabled; read its upgrade and credential prerequisites before deployment.
 
+DMS does not authenticate who produced a template package: templates are trusted at the feed level, like ODS templates and every other Ed-Fi package and image.
+Anyone who can publish to the feed or write to `ArtifactDirectory` therefore decides what a create restores.
+On PostgreSQL the Configuration Service runs `psql --file <artifact>` on its own host, as the account that runs the service, with the administrative superuser login.
+The package can run SQL as that superuser on the target server and, through `psql` meta-commands such as `\!`, operating-system commands on the Configuration Service host as that account; `--no-psqlrc` and `ON_ERROR_STOP` do not stop meta-commands.
+On SQL Server the server restores the `.bak` itself (`RESTORE DATABASE ... FROM DISK`), so no package-supplied script runs on the Configuration Service host, and the package decides the restored database's objects, permissions, and data.
+The Configuration Service still checks integrity: the manifest, the package and artifact SHA-256, and the compatibility settings.
+
 How a create works, in short: the allowlisted package is copied into a private operation directory, its
-attestation is checked against the trust policy, and its manifest is checked against the `Compatibility`
+manifest, package identity and SHA-256 are verified, and its manifest is checked against the `Compatibility`
 settings. The database is then restored under a generated staging name
 (`edfi_dms_provision_stage_<operation id>`, an id of 12 hex characters) and validated there: content
 profile, schema and inventory, and security state. Only then is it renamed to the requested name and marked
@@ -1594,8 +1601,7 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | Probe | What it checks | Usual fix |
 | --- | --- | --- |
 | `SecretResolution` | `${secret:...}` references in `AdminConnectionString` resolve. | Fix the secret provider or the reference. |
-| `TrustPolicy` | The trust policy file is readable, valid, and lists at least one `detached-attestation` producer with a valid P-256 key. | See [Trust](#template-package-trust). |
-| `Catalog.Minimal`, `Catalog.Sample` | Each allowlisted package and its attestation are present, the attestation verifies, the manifest matches `Compatibility`, and the probe's operation directory is removed afterwards (`StagingFailed` at `ReleaseOperationDirectory` when it is not). | Place the exact package and attestation in `ArtifactDirectory`, or correct the allowlist or `Compatibility`. For `ReleaseOperationDirectory`, remove the leftover named in the `1438_21`/`1438_22` log entries (see [Leftovers after a crash](#leftovers-after-a-crash)) and fix what prevented its removal. |
+| `Catalog.Minimal`, `Catalog.Sample` | Each allowlisted package is present and is copied into a private operation directory; the copy holds exactly one valid restore manifest, one `.nuspec`, and the one artifact the manifest declares, with no other `.sql` or `.bak`; the manifest and the `.nuspec` name the allowlisted package; the manifest matches `Compatibility`; and the probe's operation directory is removed afterwards (`StagingFailed` at `ReleaseOperationDirectory` when it is not). The probe also hashes the artifact inside the copy against the manifest's `artifactSha256` without extracting it (`ArtifactTampered` at `VerifyArtifact`), as a create does before it pins a package. It compares the package hash it computes with nothing: every create checks the package against the pin the request carries (`ArtifactChangedSinceCreate`) and hashes the extracted artifact again (`ArtifactTampered` at `ExtractArtifact`). | Place the exact package in `ArtifactDirectory`, or correct the allowlist or `Compatibility`. For `ReleaseOperationDirectory`, remove the leftover named in the `1438_21`/`1438_22` log entries (see [Leftovers after a crash](#leftovers-after-a-crash)) and fix what prevented its removal. |
 | `TargetServer` | The server can be reached and its facts read. | Network, credentials, TLS settings. |
 | `ServerVersion`, `EngineCompatibility.<template>` | PostgreSQL 18 or later. SQL Server 2025 (17) or later with a physical-v2 template package. The server's major version must also be at least the version used to build each package. | Upgrade the server or select a compatible package. |
 | `Template0Encoding` | PostgreSQL: `template0`, from which every staging database is created, uses `UTF8`. `template1` is not checked or used. | Initialize the cluster again with UTF-8 encoding; see [PostgreSQL](#postgresql). |
@@ -1607,34 +1613,6 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | `GssAuthentication` | The server did not authenticate the administrative login to `postgres` through GSSAPI (Kerberos). That login comes from the Configuration Service's Kerberos credentials, which `psql` does not receive. `pg_hba.conf` is matched per database, so this probe cannot see a GSSAPI rule for other databases: each create checks its staging database before `psql` starts and fails with a permanent `RestoreFailed`, operation `RestoreIntoStaging.GssAuthentication`, when that database is authenticated through GSSAPI. | Authenticate the administrative login with a password (or `trust`/`peer`) in `pg_hba.conf` for every database; GSSAPI authentication of it is not supported. |
 | `StagingDirectory`, `StagingVisibility` | The SQL Server staging directory exists; on Linux, it is owned by the Configuration Service user, is not group- or other-writable, and is neither a symbolic link nor under a directory another account could use to replace it; and SQL Server can read a probe file written into it. On Windows the owner and access control list are not checked. | See [SQL Server](#sql-server). |
 | `TargetLock` | A lock can be taken and released on the server. | Usually a server or privilege problem an earlier probe also reports. |
-
-### Template package trust
-
-Every package is authenticated before anything is extracted. `TrustPolicyPath` names one trust policy file
-in the template trust-policy format (`eng/docker-compose/template-trust-policy.json` is the tracked, empty
-example). The Configuration Service reads that one file; it does not merge the git-ignored
-`template-trust-policy.local.json` overlay the bootstrap scripts use. A policy with no
-`detached-attestation` producer makes provisioning `NotReady`. There is no unsigned mode.
-
-Until a CI-signed release publishes its producer key, sign the packages you deploy with your own key:
-
-1. Create a P-256 signer with `eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose Dev`, or keep an
-   equivalent key under your own key management.
-2. Attest each package's exact bytes with `Write-TemplatePackageAttestation` from
-   `eng/DatabaseTemplates/Template-Management.psm1`, and place the attestation next to the package as
-   `<PackageId>.<Version>.nupkg.attestation.json` in `ArtifactDirectory`.
-3. List that producer and its public key in the file `TrustPolicyPath` names.
-
-Any change to a package's bytes after signing makes it `ArtifactUntrusted`.
-
-Every operation reads the trust policy again; nothing is cached from startup, so a corrected or replaced
-policy takes effect without a restart. Replace the file atomically: write the new policy to a file in the
-same directory, then rename it over the file `TrustPolicyPath` names. An operation that meets a policy it
-cannot use fails with `TrustPolicyUnavailable` before anything on the target server is touched, and
-readiness does not change. The failure is `Transient` while another process holds the file open
-exclusively, and `OperatorInspectionRequired` for a policy that is missing, cannot be read, is too large, or
-is not valid. At startup the same defects make provisioning `NotReady` (`StartupValidationFailed`, probe
-`TrustPolicy`) until the service restarts.
 
 ### PostgreSQL
 
@@ -1795,10 +1773,10 @@ server message, or `psql` output. The category tells the caller whether to retry
 | `StagingFailed` | `Transient`; `OperatorInspectionRequired` when the operation directory root is unsafe on a Unix host (operation `StagePackage.OperationRootUnsafe.<reason>`; see `OperationDirectory` in [CONFIGURATION.md](./CONFIGURATION.md#dmsdatastoreprovisioning)) |
 | `RestoreFailed` | `Permanent`; `Transient` when the restore, or a request it needs before it starts (such as the SQL Server backup header read or the PostgreSQL enqueue-owner role check), is known to have rolled back or been rejected for a reason that can clear on its own: a lost connection, a PostgreSQL serialization failure, deadlock, unavailable lock, or temporary resource shortage, or a SQL Server deadlock victim (error 1205) or temporary memory shortage (error 701) |
 | `ExclusiveAccessNotEstablished`, `LockLost`, `DropFailed` | `Transient` before anything on the target changed, or when the operation proved afterwards that its uncertain rename or fence left nothing in place (the rename did not happen and nothing holds the target name; the target is ours and accepts connections); `OperatorInspectionRequired` otherwise |
-| `TrustPolicyUnavailable` | `OperatorInspectionRequired`; `Transient` while another process holds the trust policy file open exclusively. Only an operation reports it; at startup a policy that cannot be used is `StartupValidationFailed`. See [Template package trust](#template-package-trust) |
-| `ArtifactMissing` | `OperatorInspectionRequired`; `Transient` when an accepted managed create meets it, so a temporarily missing package or attestation retries within the job's attempts. Each retry repeats the trust, hash, manifest and pin checks; a file that stays missing exhausts the job. See [Managed data stores](./CMS-MANAGED-DATA-STORES.md) |
-| `ArtifactUntrusted`, `ArtifactTampered`, `ManifestInvalid`, `ManifestMismatch`, `BackupInvalid`, `PackageIdentityInvalid`, `ArtifactChangedSinceCreate` | `OperatorInspectionRequired` |
+| `ArtifactMissing` | `OperatorInspectionRequired`; `Transient` when an accepted managed create meets it, so a temporarily missing package retries within the job's attempts. Each retry repeats the hash, manifest and pin checks; a file that stays missing exhausts the job. See [Managed data stores](./CMS-MANAGED-DATA-STORES.md) |
+| `ArtifactTampered`, `ManifestInvalid`, `ManifestMismatch`, `BackupInvalid`, `PackageIdentityInvalid`, `ArtifactChangedSinceCreate` | `OperatorInspectionRequired` |
 | `ContentProfileViolation`, `TargetIncompatible`, `SecurityStateViolation`, `StagingIntegrityViolation`, `IdentityAssignmentFailed`, `TargetUnowned`, `TargetUnverifiable`, `TargetFenced`, `InstanceChanged`, `OutcomeUnknown`, `CompensationFailed` | `OperatorInspectionRequired` |
+| `ArtifactUntrusted`, `TrustPolicyUnavailable` | Retired: no current build raises them. A failure a prerelease build stored still loads with its recorded category: `OperatorInspectionRequired`, or `Transient` for a `TrustPolicyUnavailable` failure, whose queued retry still runs. |
 
 For SQL Server `TargetIncompatible` at `MssqlPhysicalSchemaVersion`, `DocumentJsonColumnType`, or
 `MssqlDocumentCacheObjectCheck`, verify the pinned physical-v2 package and matching restore tools.
@@ -1862,7 +1840,13 @@ only mean the login lacks a privilege. **If ownership remains uncertain, stop an
   no session holds its lock, reopen it: PostgreSQL `ALTER DATABASE "<name>" ALLOW_CONNECTIONS true`;
   SQL Server `ALTER DATABASE [<name>] SET MULTI_USER`.
 - **`ArtifactChangedSinceCreate`**: the package now in `ArtifactDirectory` is not the one the data store was
-  first created from. Put the original package back, or create a new data store.
+  first created from. The failed data store stays terminal and keeps its name, and putting the original
+  package back does not resume it; create a new data store under another name, which pins the package now
+  in place.
+- **`ArtifactTampered`**: the package's artifact does not match its manifest's `artifactSha256`. Readiness
+  reports it at `VerifyArtifact`, and a create refuses it before pinning it. Replace the package with a good
+  copy from the feed. A data store whose create failed this way stays terminal and keeps its name; create a
+  new one under another name.
 - **`CompensationFailed`, `OutcomeUnknown`, `InstanceChanged`, `ExclusiveAccessNotEstablished`,
   `StagingIntegrityViolation`, `LockLost`**: inspect the database the failure names, confirm that no session
   holds its lock, then apply the matching step above.

@@ -17,8 +17,10 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 public interface IDmsDataStoreProvisioner
 {
     /// <summary>
-    /// Authenticates the allowlisted package for the template and returns its pin with no server contact
-    /// and no files left behind. DMS-1439 persists the pin and presents it on create and every retry.
+    /// Copies the allowlisted package for the template into a private directory, hashes the copy, checks its
+    /// entries, identity, and manifest against the configuration, and returns its pin (the package SHA-256
+    /// among it) with no server contact and no files left behind. DMS-1439 persists the pin and presents it on
+    /// create and every retry.
     /// </summary>
     Task<DmsArtifactResolution> ResolveArtifactAsync(
         DmsDatabaseTemplate template,

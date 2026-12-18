@@ -12,7 +12,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 /// </summary>
 public abstract record DmsArtifactResolution
 {
-    /// <summary>The allowlisted package authenticated and matched configuration; persist the pin before creating.</summary>
+    /// <summary>The allowlisted package's manifest verified and matched configuration; persist the pin before creating.</summary>
     public sealed record Resolved(DmsTrustedArtifactPin Pin, DmsCleanupReport Cleanup)
         : DmsArtifactResolution;
 

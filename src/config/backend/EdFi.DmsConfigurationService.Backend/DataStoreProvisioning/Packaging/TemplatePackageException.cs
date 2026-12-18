@@ -3,8 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
-
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 
 /// <summary>
@@ -25,16 +23,5 @@ public sealed class TemplatePackageException : Exception
         Defect = defect;
     }
 
-    /// <summary>An untrusted verdict of <see cref="TemplateAttestationVerifier"/> over the private copy's hash.</summary>
-    public TemplatePackageException(TrustRefusalReason trustRefusal)
-        : base($"The package attestation did not verify against the private copy: {trustRefusal}.")
-    {
-        Defect = TemplatePackageDefect.Untrusted;
-        TrustRefusal = trustRefusal;
-    }
-
     public TemplatePackageDefect Defect { get; }
-
-    /// <summary>The first failing attestation check when <see cref="Defect"/> is <see cref="TemplatePackageDefect.Untrusted"/>; null otherwise.</summary>
-    public TrustRefusalReason? TrustRefusal { get; }
 }

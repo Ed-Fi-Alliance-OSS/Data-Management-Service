@@ -500,6 +500,7 @@ function Resolve-WrapperSmokeTestSummary {
     environment read, validation, or formatting. Throws a value-free contract error when the result
     carries no usable SmokeTestCredential.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ConfigureResult', Justification = 'ConfigureResult is read inside the $readProperty script block, which the analyzer does not track.')]
     param(
         [Parameter(Mandatory)]
         $ConfigureResult,
@@ -654,7 +655,7 @@ function Invoke-BootstrapWrapper {
         [ValidateSet("5.2", "6.1")]
         [string]$DataStandardVersion = "5.2",
 
-        # Restore mode: restore the DMS datastore from a trusted database-template package of
+        # Restore mode: restore the DMS datastore from a database-template package of
         # this kind (Minimal or Populated) before services start. Mutually exclusive with
         # -InfraOnly, -NoDataStore, and -SchoolYearRange (one invocation = one route-unqualified
         # physical target), and combining -LoadSeedData turns it into the explicit supplemental
@@ -665,13 +666,13 @@ function Invoke-BootstrapWrapper {
         [string]$RestoreTemplate,
 
         # Restore mode: explicit local package source - a directory holding exactly one matching
-        # template .nupkg and its sibling attestation document. Requires -RestoreTemplate.
+        # template .nupkg. Requires -RestoreTemplate.
         # Without it, restore mode resolves the package from the configured NuGet feed using
         # DATABASE_TEMPLATE_PACKAGE / DATABASE_TEMPLATE_NUGET_VERSION.
         [string]$PackageDirectory,
 
-        # Restore mode: an image build (build-dms.ps1's DockerBuild step) run once the package is
-        # authenticated, staged, and cross-checked, before the stop proof and any container
+        # Restore mode: an image build (build-dms.ps1's DockerBuild step) run once the package's manifest and
+        # hashes are verified, staged, and cross-checked, before the stop proof and any container
         # start, so a rejected package never triggers Docker activity. Requires -RestoreTemplate.
         [scriptblock]$RestoreImageBuild
     )
@@ -1033,7 +1034,7 @@ function Invoke-BootstrapWrapper {
             $stagedManifestPresent = Test-Path -LiteralPath $stagedManifestPath -PathType Leaf
 
             if ($restoreTemplateSupplied) {
-                # ---- Restore mode (D12): replace the datastore from a trusted template package. ----
+                # ---- Restore mode (D12): replace the datastore from a template package. ----
                 # The prepare phases still produce the workspace, but into a private CANDIDATE via the
                 # root override - never over a possibly bind-mounted active tree - and the whole-tree
                 # commit replaces .bootstrap only behind stop proofs. The DMS-1255 stale-workspace
@@ -1103,7 +1104,7 @@ function Invoke-BootstrapWrapper {
                 $restoreDbOnlyEnvironmentFile = ""
                 $restoreSucceeded = $false
                 try {
-                    # Acquisition -> exact-bytes authentication -> immutable private staging with
+                    # Acquisition -> package hash -> immutable private staging with
                     # manifest/artifact validation (D3/D4). No Docker activity yet.
                     $findArguments = @{
                         EnvironmentValues = $restoreEnvironmentValues
@@ -1112,11 +1113,10 @@ function Invoke-BootstrapWrapper {
                     }
                     if ($packageDirectorySupplied) { $findArguments.PackageDirectory = $PackageDirectory }
                     $restorePackage = Find-RestoreTemplatePackage @findArguments
-                    $restoreTrust = Assert-TrustedRestorePackage -Package $restorePackage
+                    $restorePackageSha256 = Get-RestorePackageSha256 -Package $restorePackage
                     $restoreStage = Initialize-RestorePackageStage `
                         -Package $restorePackage `
-                        -AuthenticatedPackageSha256 $restoreTrust.PackageSha256 `
-                        -Producer $restoreTrust.Producer `
+                        -PackageSha256 $restorePackageSha256 `
                         -DatabaseEngine $DatabaseEngine `
                         -RestoreTemplate $RestoreTemplate
 

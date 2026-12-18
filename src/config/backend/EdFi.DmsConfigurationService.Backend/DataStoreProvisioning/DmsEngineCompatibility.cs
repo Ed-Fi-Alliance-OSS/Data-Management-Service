@@ -61,7 +61,7 @@ public static class DmsEngineCompatibility
         TryParseRequiredMajor(engineVersion, out int major) && serverMajor >= major;
 
     /// <summary>
-    /// Readiness: one <c>EngineIncompatible</c> reason per authenticated template whose manifest requires a newer
+    /// Readiness: one <c>EngineIncompatible</c> reason per verified template whose manifest requires a newer
     /// engine than <paramref name="serverMajor"/>, in the order given.
     /// </summary>
     public static IReadOnlyList<DmsReadinessReason> Evaluate(

@@ -740,79 +740,40 @@ toolchain using the [established validation procedure](../reference/cdc-document
 and a representative managed lifecycle operation before replacing any component.
 Record the tool, worker and SQL Server versions with that release evidence.
 
-Before a SQL Server template cutover, build and verify Minimal and Populated packages for
-Data Standard `5.2.0` and `6.1.0` from the same reviewed release. Keep package publication
-disabled during qualification. Inspect the exact packages and require their
-contents to include a restore manifest reporting format 2, `documentJsonColumnType: "json"`, and
-`mssqlPhysicalSchemaVersion: "v2"`; verify source and restored catalogs and the authenticated
-descriptor probe for both template kinds, plus the populated schools probe. Use the matching
-SchemaTools and CMS restore consumers for every verification. The restore preflight rejects a
-selected SQL Server SchemaTools manifest without the physical-v2 discriminator before Docker
-work, and CMS rejects packages that do not satisfy the format-2 contract. Bootstrap reads
-`mssql_physical_schema_version` from the `mssql` entry in `ddl.manifest.json`, emitted by
-the selected SchemaTools with `ddl emit --ddl-manifest` and the staged schema inputs.
-The [DMS-1271](https://edfi.atlassian.net/browse/DMS-1271) prepared schema manifest
-supplies the logical fingerprint.
+SQL Server templates publish from `main` and version tags exactly like the PostgreSQL ones.
+A push to `main` publishes the latest prerelease packages, and a version-tag push publishes the tagged packages.
+Each publishing run builds and verifies its own package bytes, then pushes them through the protected publishing environment.
+Stable release events promote the already published tag version independently of main's current revision.
 
-For the first native-v2 publication, dispatch both MSSQL template workflows from the same
-reviewed commit with `publish_package` off and without a Data Standard filter. These runs
-produce unsigned packages. Their `verify-template-restore.ps1` results establish source and
-restored catalog checks and authenticated API probes for the exact package bytes, but do
-not exercise the guarded bootstrap or CMS package-restore consumers. The
-`run-dms-provisioning-integration-tests-mssql` job in `on-config-pullrequest.yml` separately
-builds Data Standard `5.2.0` packages and attests test copies with an ephemeral key; its
-results do not qualify the four dispatch artifacts or Data Standard `6.1.0`.
+Before a SQL Server template cutover, verify the Minimal and Populated packages for Data Standard `5.2.0` and `6.1.0` from the same reviewed release.
+Inspect the exact packages and require their contents to include a restore manifest reporting format 2, `documentJsonColumnType: "json"`, and `mssqlPhysicalSchemaVersion: "v2"`; verify source and restored catalogs and the authenticated descriptor probe for both template kinds, plus the populated schools probe.
+Use the matching SchemaTools and CMS restore consumers for every verification.
+The restore preflight rejects a selected SQL Server SchemaTools manifest without the physical-v2 discriminator before Docker work, and CMS rejects packages that do not satisfy the format-2 contract.
+Bootstrap reads `mssql_physical_schema_version` from the `mssql` entry in `ddl.manifest.json`, emitted by the selected SchemaTools with `ddl emit --ddl-manifest` and the staged schema inputs.
+The [DMS-1271](https://edfi.atlassian.net/browse/DMS-1271) prepared schema manifest supplies the logical fingerprint.
 
-Complete the restore-consumer gate against those four artifacts before ending the hold:
+The `verify-template-restore.ps1` results of each publishing run establish source and restored catalog checks and authenticated API probes for the exact package bytes, but do not exercise the guarded bootstrap or CMS package-restore consumers.
+The `run-dms-provisioning-integration-tests-mssql` job in `on-config-pullrequest.yml` separately builds Data Standard `5.2.0` packages for its own tests; its results do not qualify the four published packages or Data Standard `6.1.0`.
 
-1. Download each leg's `.nupkg` and verification evidence. Check its SHA-256 against that
-   leg's `verification.json`, and retain the reviewed commit, package ID/version and digest.
-2. For each artifact, add a detached development attestation with
-   `Write-TemplatePackageAttestation` from `eng/DatabaseTemplates/Template-Management.psm1`,
-   using a producer registered by `new-template-dev-trust.ps1 -Purpose Dev`. Preserve the
-   `.nupkg` bytes and recheck the digest after attesting. Follow
-   [bootstrap restore](../eng/docker-compose/README.md#restoring-the-datastore-from-a-database-template-bootstrap-restore)
-   with `-DatabaseEngine mssql`, the matching `-DataStandardVersion 5.2` or `6.1`,
-   `-RestoreTemplate Minimal` or `Populated`, and `-PackageDirectory` pointing to that
-   artifact and its sibling attestation. Use a disposable target and the matching reviewed
-   SchemaTools; retain the scratch-validation and completed restore results.
-3. For CMS, place the unchanged Minimal and Populated `.nupkg` pair for **one** Data Standard
-   in `DMS_TEMPLATE_PACKAGE_DIRECTORY`. Follow the
-   [SQL Server provisioning setup](RUNNING-LOCALLY.md#cms-dms-template-provisioning-integration-tests),
-   set `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` to that pair's reviewed hash, and run the MSSQL
-   integration project's `MssqlRealPackageTests` with
-   `--filter "FullyQualifiedName~MssqlRealPackageTests&Category!=DmsProvisioningCrossEngine"`.
-   These fixtures copy and attest the supplied bytes without repacking them, then exercise
-   the real CMS catalog and restore engine. Require no failures or skips. Repeat with the
-   other Data Standard's pair in a separate directory; placing both standards together is
-   ambiguous because package selection is by engine and template kind.
+Complete the restore-consumer gate against the four published packages before switching consumers:
 
-Record the run URLs, commit, package versions, SHA-256 digests, physical catalog checks,
-authenticated probe results and both restore-consumer results for all four packages in
-the release record. After all four packages pass these gates and the CDC release decision
-is recorded, release maintainers end the first-publication hold by setting
-`MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true` and enabling attestation signing with
-`TEMPLATE_ATTESTATION_SIGNING_ENABLED=true`. Main and version-tag pushes still build and
-verify packages during the hold. An explicit publication dispatch from main or a version
-tag reports a blocked request if either setting is disabled. Once the hold is lifted,
-pushes resume normal publishing through
-the protected signing and publishing environments. Stable release events promote the
-already published tag version with its companion attestation independently of main's
-current revision.
+1. Download each published `.nupkg` from the feed, and the verification evidence of the run that published it.
+   Check its SHA-256 against that leg's `verification.json`, and retain the reviewed commit, package ID/version and digest.
+2. For each package, follow [bootstrap restore](../eng/docker-compose/README.md#restoring-the-datastore-from-a-database-template-bootstrap-restore) with `-DatabaseEngine mssql`, the matching `-DataStandardVersion 5.2` or `6.1`, `-RestoreTemplate Minimal` or `Populated`, and `-PackageDirectory` pointing to a directory that holds only that `.nupkg`.
+   Use a disposable target and the matching reviewed SchemaTools; retain the scratch-validation and completed restore results.
+3. For CMS, place the unchanged Minimal and Populated `.nupkg` pair for **one** Data Standard in `DMS_TEMPLATE_PACKAGE_DIRECTORY`.
+   Follow the [SQL Server provisioning setup](RUNNING-LOCALLY.md#cms-dms-template-provisioning-integration-tests), set `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` to that pair's reviewed hash, and run the MSSQL integration project's `MssqlRealPackageTests` with `--filter "FullyQualifiedName~MssqlRealPackageTests&Category!=DmsProvisioningCrossEngine"`.
+   These fixtures copy the supplied bytes without repacking them, then exercise the real CMS catalog and restore engine.
+   Require no failures or skips.
+   Repeat with the other Data Standard's pair in a separate directory; placing both standards together is ambiguous because package selection is by engine and template kind.
 
-The publishing runs build and verify their own package bytes. Record those runs and the
-digests of the exact attested packages that reach the feed, then confirm the four published
-versions before switching consumers. Verify bootstrap restore with the release attestations
-and CMS restore with the release producer configured in its trust policy; the fixtures'
-ephemeral attestations establish package compatibility, not release-producer trust.
-Coordinate the restore-job package and
-allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
-Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool
-images that only support format 1. Outside the qualified 8.1.0 to 8.1.1 upgrade
-above, moving a legacy SQL Server database to `v2` requires fresh provisioning
-on SQL Server 2025 or later. Plan the data carry-forward and verify the physical
-catalog. Moving an established CDC feed to that replacement requires a separate
-cutover under the CDC state-continuity procedure.
+Record the publishing run URLs, commit, package versions, SHA-256 digests, physical catalog checks, authenticated probe results and both restore-consumer results for all four packages in the release record.
+Switch consumers only after all four packages pass these gates and the CDC release decision is recorded.
+Coordinate the restore-job package and allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
+Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool images that only support format 1.
+Outside the qualified 8.1.0 to 8.1.1 upgrade above, moving a legacy SQL Server database to `v2` requires fresh provisioning on SQL Server 2025 or later.
+Plan the data carry-forward and verify the physical catalog.
+Moving an established CDC feed to that replacement requires a separate cutover under the CDC state-continuity procedure.
 
 ### Cache-backed read acceleration
 

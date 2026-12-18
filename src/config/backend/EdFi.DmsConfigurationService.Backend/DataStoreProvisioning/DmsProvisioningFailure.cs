@@ -223,15 +223,11 @@ public sealed record DmsProvisioningFailure
             [DmsProvisioningFailureCode.ArtifactMissing] = new(
                 // Transient only where an accepted managed operation retries a temporary artifact outage.
                 [Inspection, Transient],
-                "The allowlisted package or its attestation is missing from the artifact directory."
-            ),
-            [DmsProvisioningFailureCode.ArtifactUntrusted] = new(
-                [Inspection],
-                "The package attestation did not verify against the trust policy."
+                "The allowlisted package is missing from the artifact directory."
             ),
             [DmsProvisioningFailureCode.ArtifactTampered] = new(
                 [Inspection],
-                "The extracted artifact does not match the hash the manifest declares."
+                "The package's artifact does not match the hash its manifest declares."
             ),
             [DmsProvisioningFailureCode.ManifestInvalid] = new(
                 [Inspection],
@@ -313,9 +309,14 @@ public sealed record DmsProvisioningFailure
                 [Transient, Inspection],
                 "The target database could not be dropped."
             ),
+            // Retired, never raised: kept so a failure a prerelease build stored still loads.
+            [DmsProvisioningFailureCode.ArtifactUntrusted] = new(
+                [Inspection],
+                "A prerelease build could not verify the package producer; that check is retired."
+            ),
             [DmsProvisioningFailureCode.TrustPolicyUnavailable] = new(
                 [Inspection, Transient],
-                "The trust policy could not be read or is not valid; packages cannot be authenticated."
+                "A prerelease build could not read its package verification settings; that check is retired."
             ),
         };
 

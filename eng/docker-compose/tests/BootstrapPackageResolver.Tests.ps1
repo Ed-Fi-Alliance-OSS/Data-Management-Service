@@ -1519,6 +1519,49 @@ Describe "DMS-1156 bootstrap package resolver" {
         }
     }
 
+    Context "Given_HttpV3Feed_RequireHttps" {
+        It "It_reports_<Url>_as_https_<Expected>" -ForEach @(
+            @{ Url = "https://example.test/v3/index.json"; Expected = $true }
+            @{ Url = "HTTPS://EXAMPLE.TEST/v3/index.json"; Expected = $true }
+            @{ Url = "http://example.test/v3/index.json"; Expected = $false }
+            @{ Url = "ftp://example.test/v3/index.json"; Expected = $false }
+            @{ Url = "/srv/packages"; Expected = $false }
+            @{ Url = "example.test/v3/index.json"; Expected = $false }
+            @{ Url = ""; Expected = $false }
+        ) {
+            Test-HttpsUrl -Url $Url | Should -Be $Expected
+        }
+
+        It "It_refuses_a_plain_http_service_index_only_when_https_is_required" {
+            Mock -ModuleName bootstrap-package-resolver Invoke-WebRequest {
+                if ($OutFile) {
+                    Set-Content -LiteralPath $OutFile -Value "package"
+                    return
+                }
+                if ($Uri -eq "http://example.test/v3/index.json") {
+                    return [pscustomobject]@{ Content = '{"resources":[{"@id":"http://example.test/flat/","@type":"PackageBaseAddress/3.0.0"}]}' }
+                }
+                if ($Uri -eq "http://example.test/flat/some.package/index.json") {
+                    return [pscustomobject]@{ Content = '{"versions":["1.0.0"]}' }
+                }
+                throw "Unexpected URI requested by the resolver: $Uri"
+            }
+            $download = script:New-TestDirectory
+
+            { Resolve-HttpV3Package -ServiceIndexUrl "http://example.test/v3/index.json" -PackageId "Some.Package" -Version "1.0.0" -DownloadDirectory $download -RequireHttps } |
+                Should -Throw -ExpectedMessage "*is not an https URL*"
+            Should -Invoke -ModuleName bootstrap-package-resolver Invoke-WebRequest -Times 0 -Exactly
+
+            # ApiSchema packages resolve through the same function without -RequireHttps; only
+            # template restore asks for it.
+            Resolve-HttpV3Package -ServiceIndexUrl "http://example.test/v3/index.json" -PackageId "Some.Package" -Version "1.0.0" -DownloadDirectory $download |
+                Should -Be (Join-Path $download "some.package.1.0.0.nupkg")
+            Should -Invoke -ModuleName bootstrap-package-resolver Invoke-WebRequest -Times 3 -Exactly
+
+            Remove-Item -LiteralPath $download -Recurse -Force
+        }
+    }
+
     Context "Given_HttpV3Feed_StrictModeHardening" {
         It "It_throws_clear_diagnostic_when_service_index_lacks_resources" {
             # A service index that parses as valid JSON but omits 'resources' must surface the

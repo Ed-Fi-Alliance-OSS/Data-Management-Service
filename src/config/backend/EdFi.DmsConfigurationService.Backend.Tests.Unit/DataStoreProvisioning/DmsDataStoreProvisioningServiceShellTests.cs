@@ -442,8 +442,8 @@ public class DmsDataStoreProvisioningServiceShellTests
         public async Task Setup()
         {
             _catalogFailure = DmsProvisioningFailure.Create(
-                DmsProvisioningFailureCode.ArtifactUntrusted,
-                DmsProvisioningDiagnostic.ForOperation("VerifyAttestation")
+                DmsProvisioningFailureCode.ManifestInvalid,
+                DmsProvisioningDiagnostic.ForOperation("ReadPackage")
             );
             _refusing = new Harness();
             _refusing.Catalog.OnResolve = _ => new DmsArtifactResolution.Failure(

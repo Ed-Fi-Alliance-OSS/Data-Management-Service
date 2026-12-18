@@ -463,7 +463,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The CMS provisioning fixtures sign test copies of both template kinds with an ephemeral key.
+  # The CMS provisioning fixtures copy both template kinds, unsigned, into their own catalog directories.
   run-dms-provisioning-integration-tests:
     name: Run DMS Provisioning Integration Tests (PostgreSQL)
     needs: detect-fresh-build-changes
@@ -525,7 +525,7 @@ jobs:
           sudo apt-get install --yes postgresql-client-18
           "$DMS_PROVISIONING_PSQL_PATH" --version
 
-      # Pinned by SHA-256: the tests sign whatever they find, so a changed package must fail here.
+      # Pinned by SHA-256: the tests take whatever package they find, so a changed package must fail here.
       - &download-postgresql-templates-dms-provisioning
         name: Download the Released PostgreSQL Template Packages
         run: |
@@ -653,7 +653,7 @@ jobs:
           pattern: cms-mssql-*-template
           path: ${{ runner.temp }}/cms-mssql-templates
 
-      # The fixtures sign a copy with an ephemeral key. Check it against the producing job first.
+      # The fixtures take whatever package they find. Check it against the producing job first.
       - &check-mssql-templates-dms-provisioning
         name: Check the Native MSSQL Template Inputs
         run: |

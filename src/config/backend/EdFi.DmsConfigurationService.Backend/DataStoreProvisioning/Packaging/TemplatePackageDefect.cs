@@ -11,9 +11,6 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 /// </summary>
 public enum TemplatePackageDefect
 {
-    /// <summary>The attestation did not prove the private copy trusted; <see cref="TemplatePackageException.TrustRefusal"/> names the first failing check (<c>ArtifactUntrusted</c>).</summary>
-    Untrusted,
-
     /// <summary>The archive violates an entry rule of the delivered contract, is not a readable zip archive at any boundary (opening, central directory, entry open or decompression), or an entry exceeds the size the contract allows (<c>ManifestInvalid</c>).</summary>
     PackageInvalid,
 

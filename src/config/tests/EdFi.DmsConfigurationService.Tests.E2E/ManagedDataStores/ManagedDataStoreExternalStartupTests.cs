@@ -128,7 +128,12 @@ public class Given_external_managed_data_store_startup
             (await connection.ExecuteScalarAsync<int>("""SELECT COUNT(*) FROM dmscs."DataStoreManage";"""))
                 .Should()
                 .Be(0);
-            (await connection.ExecuteScalarAsync<int>("""SELECT COUNT(*) FROM dmscs."Job";"""))
+            (
+                await connection.ExecuteScalarAsync<int>(
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
+                )
+            )
                 .Should()
                 .Be(0);
             deployment

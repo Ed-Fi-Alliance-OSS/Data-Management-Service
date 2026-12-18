@@ -4,17 +4,16 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
 /// <summary>
-/// Reads one <c>restore-manifest.json</c> document strictly: the text is parsed with the trust
-/// contract's document rules (duplicate member names rejected, every name and string decoded once, no
-/// comments or trailing commas), then validated by <see cref="RestoreManifestShapeValidator"/> against every
-/// rule of the delivered <c>Assert-RestoreManifestShape</c>, with unknown members rejected and numbers required
-/// to be JSON numbers. Any defect throws <see cref="RestoreManifestException"/>; the document text is never
-/// echoed.
+/// Reads one <c>restore-manifest.json</c> document strictly: the text is parsed with the
+/// <see cref="ManifestJsonContract"/> document rules (duplicate member names rejected, every name and
+/// string decoded once, no comments or trailing commas), then validated by
+/// <see cref="RestoreManifestShapeValidator"/> against every rule of the delivered
+/// <c>Assert-RestoreManifestShape</c>, with unknown members rejected and numbers required to be JSON numbers.
+/// Any defect throws <see cref="RestoreManifestException"/>; the document text is never echoed.
 /// </summary>
 public static class RestoreManifestReader
 {
@@ -27,7 +26,13 @@ public static class RestoreManifestReader
             throw new RestoreManifestException("The restore manifest is empty.");
         }
 
-        if (!TrustContract.TryParse(json, out JsonDocument? document, out TrustContract.ParseFailure failure))
+        if (
+            !ManifestJsonContract.TryParse(
+                json,
+                out JsonDocument? document,
+                out ManifestJsonContract.ParseFailure failure
+            )
+        )
         {
             throw ParseException(failure);
         }
@@ -52,10 +57,10 @@ public static class RestoreManifestReader
         }
 
         if (
-            !TrustContract.TryParse(
+            !ManifestJsonContract.TryParse(
                 utf8Json,
                 out JsonDocument? document,
-                out TrustContract.ParseFailure failure
+                out ManifestJsonContract.ParseFailure failure
             )
         )
         {
@@ -68,9 +73,9 @@ public static class RestoreManifestReader
         }
     }
 
-    private static RestoreManifestException ParseException(TrustContract.ParseFailure failure) =>
+    private static RestoreManifestException ParseException(ManifestJsonContract.ParseFailure failure) =>
         new(
-            failure == TrustContract.ParseFailure.MalformedText
+            failure == ManifestJsonContract.ParseFailure.MalformedText
                 ? "The restore manifest contains text that is not well-formed Unicode."
                 : "The restore manifest is not valid JSON."
         );

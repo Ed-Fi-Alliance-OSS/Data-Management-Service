@@ -598,10 +598,18 @@ fresh, or migrate the Configuration Service data yourself.
 ## Restoring the datastore from a database template (bootstrap restore)
 
 `-RestoreTemplate Minimal|Populated` on either bootstrap wrapper replaces the DMS datastore
-from a trusted database-template package instead of provisioning an empty schema. The flow is
-deliberately paranoid: the exact `.nupkg` bytes are authenticated against the template trust
-policy (fail-closed - there is no unsigned or local-origin bypass), the package's restore
-manifest is cross-checked against a freshly prepared candidate workspace, the artifact is first
+from a database-template package instead of provisioning an empty schema. DMS does not
+authenticate who produced a template package: templates are trusted at the feed level, like ODS
+templates and every other Ed-Fi package and image. A web feed (a NuGet v3 service index URL) must
+therefore use https, and so must the package endpoint it advertises: over plain http a network
+intermediary could swap the package and its manifest together. Restore refuses an http feed before
+contacting it, and an http package endpoint before downloading. A directory feed (a local path, a
+network share, or a `file://` URL) is read through the file system instead, so securing its storage
+and the path to it is up to the operator. The flow still checks integrity
+deliberately: the package's restore manifest, nuspec identity and single declared artifact are
+verified, the artifact's SHA-256 is checked against the manifest, the package is hashed once and
+the staged bytes are re-checked against that hash, and the package is staged privately, all before
+any Docker activity. The restore manifest is then cross-checked against a freshly prepared candidate workspace, the artifact is first
 replayed into a throwaway scratch database and validated (schema inventory, effective-schema
 facts, physical baseline, privileges), and only then is the target database replaced - behind
 stop proofs, with the `.bootstrap` workspace committed as a whole tree. The previous tree is
@@ -615,7 +623,7 @@ is skipped in restore mode: the restored artifact already carries the schema and
 ./bootstrap-local-dms.ps1 -RestoreTemplate Populated
 
 # Restore from a local directory holding exactly one matching template .nupkg
-# plus its sibling .nupkg.attestation.json (no NuGet version key needed)
+# (no NuGet version key needed)
 ./bootstrap-local-dms.ps1 -RestoreTemplate Minimal -PackageDirectory C:\path\to\packages
 
 # Same through the build script, which lives at the repository root
@@ -626,18 +634,20 @@ is skipped in restore mode: the restored artifact already carries the schema and
 ./bootstrap-local-dms.ps1 -RestoreTemplate Minimal -LoadSeedData -SeedTemplate Minimal
 ```
 
-The tracked `template-trust-policy.json` currently lists no trusted producers, so the feed
-example above refuses every package for now. That empty policy is intentional fail-closed
-behavior: a feed restore requires a package attested by a producer configured as a trust anchor
-in the tracked policy or the local overlay. Older packages that lack the restore manifest and
-attestation are not eligible for `-RestoreTemplate`. The database engine could still read their
-`.sql` or `.bak` artifact, but engine-level backup compatibility does not make a package eligible
-for the guarded bootstrap restore.
+`-PackageDirectory` reads every visible `.nupkg` in the directory and requires exactly one: the template package.
+Hidden files are skipped, such as the `._` files macOS can leave beside a file it copies to a network share or an exFAT drive.
+A directory used with an older local signing setup can still hold the companion package that setup produced next to the template; Ed-Fi never published companion packages.
+Restore counts it as a second package and stops with `Expected exactly one template .nupkg in '<directory>', found 2`.
+Keep the template `.nupkg` in a directory of its own, or delete the other `.nupkg` files from it.
 
-SQL Server bootstrap restore requires an attested package with restore-manifest format `2`,
+Older packages that lack the restore manifest are not eligible for `-RestoreTemplate`.
+The database engine could still read their `.sql` or `.bak` artifact, but engine-level
+backup compatibility does not make a package eligible for the guarded bootstrap restore.
+
+SQL Server bootstrap restore requires a package with restore-manifest format `2`,
 `documentJsonColumnType: "json"`, and `mssqlPhysicalSchemaVersion: "v2"`, plus a matching
 SchemaTools executable that emits `mssql_physical_schema_version: "v2"` in its MSSQL
-`ddl.manifest.json` entry. These checks run before Docker starts. An attested legacy SQL Server
+`ddl.manifest.json` entry. These checks run before Docker starts. A legacy SQL Server
 format-`1` package is rejected even when its backup can restore on SQL Server 2025. Rebuild the
 Minimal or Populated package from the native baseline and use the matching SchemaTools and
 bootstrap consumers. PostgreSQL continues to use restore-manifest format `1` with `jsonb`.
@@ -688,15 +698,13 @@ The package identity comes from the effective `DATABASE_TEMPLATE_PACKAGE`, with 
 The overlays do not set `DATABASE_TEMPLATE_NUGET_VERSION` or `DATABASE_TEMPLATE_FEED_URL`, so those
 come from the base env file (or the process environment). See `.env.example` for the three version
 concepts (package ID's Data Standard segment, the manifest's `dataStandardVersion`, and
-`DATABASE_TEMPLATE_NUGET_VERSION` - the package's own NuGet version). Trusted producers are declared in `template-trust-policy.json` plus the git-ignored
-`template-trust-policy.local.json` overlay; a locally built package must be attested by a
-development producer registered there (see the next section).
+`DATABASE_TEMPLATE_NUGET_VERSION` - the package's own NuGet version). A locally built package needs no registration; see the next
+section.
 
-### Building a dev-signed package locally
+### Building a package locally
 
-Restore never accepts an unattested package, so a package built on your machine must be signed
-by a producer the trust policy knows. These are the commands the
-`tests/Invoke-BootstrapRestoreSmoke.ps1` smoke runs. Run them in one PowerShell session, starting
+A package built on your machine restores like any other; no signing or registration is involved.
+These are the commands the `tests/Invoke-BootstrapRestoreSmoke.ps1` smoke runs. Run them in one PowerShell session, starting
 from `eng/docker-compose`, and choose the template kind and package directory once; every later
 step reads them.
 
@@ -705,16 +713,7 @@ $kind = 'Minimal'   # or 'Populated'; selects the seed, settings file, package, 
 $packageDirectory = 'C:\path\to\packages'
 ```
 
-1. Register a development signer, once per machine. The private key lands in the git-ignored
-   `eng/DatabaseTemplates/.dev-trust/` directory, and the public half is registered as the
-   `local-dev` producer in the git-ignored `template-trust-policy.local.json` overlay. An
-   existing key file or producer entry is never overwritten.
-
-   ```powershell
-   ../DatabaseTemplates/new-template-dev-trust.ps1 -Purpose Dev
-   ```
-
-2. Bring up a source stack seeded with the same template kind and a dedicated Configuration
+1. Bring up a source stack seeded with the same template kind and a dedicated Configuration
    Service database. The package build refuses a source database that also holds the
    Configuration Service `dmscs` schema or the OpenIddict stores, which is where the default
    shared topology puts them. Add the same `-DatabaseEngine`, `-DataStandardVersion`, and
@@ -724,7 +723,7 @@ $packageDirectory = 'C:\path\to\packages'
    ./bootstrap-local-dms.ps1 -SeparateConfigDatabase -LoadSeedData -SeedTemplate $kind
    ```
 
-3. Build and attest the package. `Template-Management.psm1` resolves its `../` module imports
+2. Build the package. `Template-Management.psm1` resolves its `../` module imports
    and `Build-TemplateNuGetPackage` writes its outputs relative to the current directory, so
    import and run both from `eng/DatabaseTemplates`. `-StandardVersion` is the Data Standard
    segment of the package id (`5.2.0` or `6.1.0`); `-PackageVersion` is the package's own NuGet
@@ -746,29 +745,30 @@ $packageDirectory = 'C:\path\to\packages'
        -PackageVersion 1.0.999 `
        -DumpAllUserSchemas `
        -DatabaseEngine postgresql `
-       -SchemaFilePath $schemaFiles `
-       -AttestationSignerKeyPath ./.dev-trust/local-dev.pem `
-       -AttestationProducer local-dev
+       -SchemaFilePath $schemaFiles
    Pop-Location
    ```
 
-4. Move the package and its sibling attestation into the package directory, which must hold no
-   other template package, and delete the other build outputs (the `.sql` or `.bak` dump and
-   the `.csproj` are not git-ignored).
+3. Move the package this build wrote into the package directory, which must hold no other
+   `.nupkg`, and delete the other build outputs (the `.sql` or `.bak` dump and the `.csproj` are
+   not git-ignored). Name the package file exactly: `eng/DatabaseTemplates` can still hold an
+   older package of the same kind, and restore refuses a directory with more than one `.nupkg`.
+   The file name is the package id followed by the `-PackageVersion` from step 2; use `MsSql`
+   in place of `PostgreSql` for SQL Server, and your `-StandardVersion`.
 
    ```powershell
    $packages = New-Item -ItemType Directory -Path $packageDirectory -Force
-   Get-ChildItem ../DatabaseTemplates -File -Filter "EdFi.Api.$kind.Template.*" | ForEach-Object {
-       if ($_.Extension -in '.nupkg', '.json') { Move-Item -LiteralPath $_.FullName -Destination $packages }
-       else { Remove-Item -LiteralPath $_.FullName }
-   }
+   $package = "EdFi.Api.$kind.Template.PostgreSql.5.2.0.1.0.999.nupkg"
+   Move-Item -LiteralPath "../DatabaseTemplates/$package" -Destination $packages
+   Get-ChildItem ../DatabaseTemplates -File -Filter "EdFi.Api.$kind.Template.*" |
+       Where-Object Extension -ne '.nupkg' | Remove-Item
    Remove-Item ../DatabaseTemplates/restore-manifest.json -ErrorAction SilentlyContinue
+   @(Get-ChildItem -LiteralPath $packages -File -Filter *.nupkg).Name
    ```
 
-   The directory then holds the template `.nupkg`, its `.nupkg.attestation.json`, and the
-   companion `.Attestation.` package, which restore ignores.
+   The last command must print only `$package`; remove any other `.nupkg` it lists.
 
-5. Stop the source stack (volumes are kept), then restore the same kind. Pass the same
+4. Stop the source stack (volumes are kept), then restore the same kind. Pass the same
    infrastructure flags to both commands.
 
    ```powershell
@@ -817,6 +817,11 @@ the target database and the active `.bootstrap` workspace as they were. The Conf
 and DMS are not started. Each cleanup step runs even when another fails, and the error that ended
 the run stays the error; a step that fails is reported as a warning naming what remains. The same
 cleanup runs for any failure after the database-only slice started, including a partial startup.
+
+That promise covers the restore's own steps: none of them touches the target before scratch validation passes.
+On PostgreSQL the package's own SQL runs earlier, during the scratch replay, as the configured PostgreSQL user inside the database container, and nothing confines it to the scratch database.
+What that SQL does is outside the promise, which is why a restore reads packages only from a feed or directory you trust (see [Package Integrity and Staging](../../reference/design/backend-redesign/epics/17-mssql-gap-closure/02-database-template-restore-workflow.md#package-integrity-and-staging)).
+On SQL Server the server restores the `.bak` itself and no package script runs.
 
 If that stop did not complete, the database container keeps running and the next restore attempt
 refuses at its first stop proof. On the local PostgreSQL stack the refusal reads as follows; the

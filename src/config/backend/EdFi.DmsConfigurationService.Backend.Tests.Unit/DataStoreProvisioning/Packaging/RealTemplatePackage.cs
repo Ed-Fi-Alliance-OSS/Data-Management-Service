@@ -5,18 +5,15 @@
 
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
-using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 
 /// <summary>
 /// A template package from the public feed or the current build, placed in <c>DMS_TEMPLATE_PACKAGE_DIRECTORY</c>.
-/// A lane signs its own copy with an ephemeral key and writes a trust policy listing that key:
-/// the path an operator takes with their own key, through
-/// the real catalog, with no product bypass. The deployment's <c>Compatibility</c> values come from the package's
+/// A lane copies the package into its own catalog directory under the name the catalog derives from the
+/// allowlist, the path an operator takes, through the real catalog, with no product bypass. The deployment's <c>Compatibility</c> values come from the package's
 /// manifest; when <c>DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH</c> is set, <see cref="Find"/> refuses a package whose manifest
 /// declares another hash, so a lane never runs against a package built for another schema.
 /// </summary>
@@ -25,8 +22,6 @@ public sealed class RealTemplatePackage
     public const string DirectoryVariable = "DMS_TEMPLATE_PACKAGE_DIRECTORY";
 
     public const string ExpectedEffectiveSchemaHashVariable = "DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH";
-
-    public const string ProducerName = "dms-template-lane";
 
     private RealTemplatePackage(string sourcePath, RestoreManifest manifest)
     {
@@ -121,12 +116,10 @@ public sealed class RealTemplatePackage
 
     /// <summary>
     /// Copies the package into <paramref name="catalogDirectory"/> under the name the catalog derives from the
-    /// allowlist, writes the sibling attestation <paramref name="signer"/> signs over the copy's SHA-256, and the trust
-    /// policy listing that key.
+    /// allowlist. Nothing else is written beside it.
     /// </summary>
-    public RealTemplatePublication PublishTo(string catalogDirectory, EphemeralAttestationSigner signer)
+    public RealTemplatePublication PublishTo(string catalogDirectory)
     {
-        ArgumentNullException.ThrowIfNull(signer);
         Directory.CreateDirectory(catalogDirectory);
         string packagePath = Path.Combine(catalogDirectory, $"{PackageId}.{PackageVersion}.nupkg");
         File.Copy(SourcePath, packagePath);
@@ -137,15 +130,7 @@ public sealed class RealTemplatePackage
             packageSha256 = Convert.ToHexStringLower(SHA256.HashData(package));
         }
 
-        UTF8Encoding utf8 = new(false);
-        File.WriteAllText(
-            packagePath + ".attestation.json",
-            signer.Attest(PackageId, PackageVersion, packageSha256),
-            utf8
-        );
-        string policyPath = Path.Combine(catalogDirectory, "template-trust-policy.json");
-        File.WriteAllText(policyPath, signer.PolicyJson(), utf8);
-        return new RealTemplatePublication(packagePath, policyPath, packageSha256);
+        return new RealTemplatePublication(packagePath, packageSha256);
     }
 
     /// <summary>Writes the package's artifact entry to <paramref name="path"/>.</summary>
@@ -159,7 +144,12 @@ public sealed class RealTemplatePackage
         entry.ExtractToFile(path);
     }
 
-    /// <summary>Inverts one byte in the middle of a published copy, so the attestation no longer covers it.</summary>
+    /// <summary>
+    /// Inverts one byte in the middle of a published copy, which in a real package falls inside the artifact entry's
+    /// compressed data. The archive still opens and its manifest still reads, but the package's SHA-256 changes, so
+    /// a create sees it first as a package that no longer matches its pin (<c>ArtifactChangedSinceCreate</c>),
+    /// before extraction would check the artifact against the manifest's hash.
+    /// </summary>
     public static void Tamper(string packagePath)
     {
         using FileStream package = new(packagePath, FileMode.Open, FileAccess.ReadWrite);
@@ -171,9 +161,5 @@ public sealed class RealTemplatePackage
     }
 }
 
-/// <summary>A signed copy in a catalog directory: the package, the trust policy listing its key, and the copy's hash.</summary>
-public sealed record RealTemplatePublication(
-    string PackagePath,
-    string TrustPolicyPath,
-    string PackageSha256
-);
+/// <summary>A copy in a catalog directory: the package and the copy's hash.</summary>
+public sealed record RealTemplatePublication(string PackagePath, string PackageSha256);

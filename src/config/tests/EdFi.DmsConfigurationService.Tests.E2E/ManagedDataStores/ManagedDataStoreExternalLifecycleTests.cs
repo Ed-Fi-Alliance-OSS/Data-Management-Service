@@ -279,13 +279,21 @@ public class Given_external_managed_data_store_lifecycle
             using var settlement = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             while (
                 await cms.ExecuteScalarAsync<int>(
-                    """SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed';"""
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed' AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
                 ) != 2
             )
             {
                 await Task.Delay(100, settlement.Token);
             }
-            (await cms.ExecuteScalarAsync<int>("""SELECT COUNT(*) FROM dmscs."Job";""")).Should().Be(2);
+            (
+                await cms.ExecuteScalarAsync<int>(
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
+                )
+            )
+                .Should()
+                .Be(2);
             // The returned identifiers are the two durable jobs, readable through the jobs API.
             foreach (string jobId in new[] { createJobId, deleteJobId })
             {
@@ -295,7 +303,8 @@ public class Given_external_managed_data_store_lifecycle
             }
             (
                 await cms.ExecuteScalarAsync<int>(
-                    """SELECT COUNT(*) FROM dmscs."Job" WHERE "AttemptCount" = 1 AND "FencingToken" > 0 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL AND "FinishedAt" IS NOT NULL;"""
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "AttemptCount" = 1 AND "FencingToken" > 0 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL AND "FinishedAt" IS NOT NULL AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
                 )
             )
                 .Should()

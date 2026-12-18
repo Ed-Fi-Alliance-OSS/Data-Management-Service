@@ -97,7 +97,7 @@
     also passed to the seed phase via `-SchoolYear`.
 
 .PARAMETER RestoreTemplate
-    Restore mode. Restores the DMS datastore from a trusted database-template package of this
+    Restore mode. Restores the DMS datastore from a database-template package of this
     kind (Minimal or Populated) before services start, instead of provisioning an empty schema.
     Mutually exclusive with -NoDataStore and -SchoolYearRange. Combining -LoadSeedData opts
     into the explicit supplemental seed and requires its own -SeedTemplate or -SeedDataPath.
@@ -108,7 +108,7 @@
 
 .PARAMETER PackageDirectory
     Restore mode. Explicit local package source: a directory holding exactly one matching
-    template .nupkg and its sibling attestation document. Requires -RestoreTemplate. Without
+    template .nupkg. Requires -RestoreTemplate. Without
     it, restore mode resolves the package from the configured NuGet feed using
     DATABASE_TEMPLATE_PACKAGE / DATABASE_TEMPLATE_NUGET_VERSION.
 

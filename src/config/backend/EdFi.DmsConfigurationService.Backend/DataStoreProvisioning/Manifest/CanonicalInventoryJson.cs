@@ -6,7 +6,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
@@ -194,7 +193,7 @@ public static class CanonicalInventoryJson
         );
 
         if (
-            !TrustContract.TryGetString(schemaElement, "schemaName", out string? schemaName)
+            !ManifestJsonContract.TryGetString(schemaElement, "schemaName", out string? schemaName)
             || string.IsNullOrWhiteSpace(schemaName)
         )
         {
@@ -247,9 +246,9 @@ public static class CanonicalInventoryJson
         RestoreManifestShapeValidator.RejectUnknownMembers(objectElement, _objectMembers, subject);
 
         if (
-            !TrustContract.TryGetString(objectElement, "name", out string? name)
+            !ManifestJsonContract.TryGetString(objectElement, "name", out string? name)
             || string.IsNullOrWhiteSpace(name)
-            || !TrustContract.TryGetString(objectElement, "type", out string? type)
+            || !ManifestJsonContract.TryGetString(objectElement, "type", out string? type)
             || string.IsNullOrWhiteSpace(type)
         )
         {

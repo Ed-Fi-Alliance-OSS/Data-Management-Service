@@ -125,6 +125,20 @@ internal static class RestoreManifestSample
         }
     }
 
+    /// <summary>Reads the manifest from bytes, as the package stager does, and returns the rejection message, or null when it is accepted.</summary>
+    public static string? RejectionOf(ReadOnlyMemory<byte> utf8Json)
+    {
+        try
+        {
+            RestoreManifestReader.Read(utf8Json);
+            return null;
+        }
+        catch (RestoreManifestException exception)
+        {
+            return exception.Message;
+        }
+    }
+
     public static JsonElement ParseStrictly(string json)
     {
         // The inventory reader requires a strictly parsed element; cloning keeps it usable after disposal.

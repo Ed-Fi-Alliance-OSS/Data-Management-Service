@@ -3,10 +3,8 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,11 +13,9 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 /// <summary>
 /// The local directory catalog (D-3) and the artifact resolution, with no server contact. For a
 /// template it takes the allowlist entry from configuration, locates <c>&lt;PackageId&gt;.&lt;Version&gt;.nupkg</c>
-/// and its sibling <c>.attestation.json</c> under <c>ArtifactDirectory</c> by those names alone, reads the trust
-/// policy from <c>TrustPolicyPath</c> for this operation, and hands the package to
+/// under <c>ArtifactDirectory</c> by those names alone and hands the package to
 /// <see cref="TemplatePackageStager"/>, which copies it into the operation's private directory, hashes the
-/// copy, verifies the attestation in the delivered order before opening the archive, and enforces the entry rules
-/// and the manifest contract. The catalog then performs the remaining configuration comparisons
+/// copy, opens the archive, and enforces the entry rules and the manifest contract. The catalog then performs the remaining configuration comparisons
 /// in that order (engine, template kind, Data Standard version, effective schema hash, project set, the
 /// optional format and mapping expectations, the <c>DocumentJson</c> baseline type) and builds the pin.
 /// Every refusal is one failure code with a fixed operation name that says which check failed and never a
@@ -31,39 +27,25 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
 {
     public const string PackageExtension = ".nupkg";
 
-    /// <summary>The detached attestation is the sibling <c>&lt;nupkg file name&gt;.attestation.json</c>.</summary>
-    public const string AttestationExtension = ".attestation.json";
-
-    /// <summary>The largest attestation document read; real documents are well under a kilobyte.</summary>
-    public const long MaxAttestationBytes = 1024 * 1024;
-
-    /// <summary>The largest trust policy read.</summary>
-    public const long MaxTrustPolicyBytes = 1024 * 1024;
-
     // Fixed step names carried in DmsProvisioningDiagnostic.Operation; a check name follows a dot.
     public const string LocateArtifactStep = "LocateArtifact";
-    public const string TrustPolicyStep = "TrustPolicy";
     public const string StagePackageStep = "StagePackage";
-    public const string VerifyAttestationStep = "VerifyAttestation";
     public const string ReadPackageStep = "ReadPackage";
     public const string MatchPackageIdentityStep = "MatchPackageIdentity";
     public const string MatchConfigurationStep = "MatchConfiguration";
     public const string ExtractArtifactStep = "ExtractArtifact";
 
+    /// <summary>The step that hashes the artifact inside the private copy, without extracting it, before a resolution or a pin.</summary>
+    public const string VerifyArtifactStep = "VerifyArtifact";
+
     /// <summary>
-    /// The startup step reported when a template authenticated but the release of its probe's private
+    /// The startup step reported when a template resolved but the release of its probe's private
     /// directory left residue; what remains is logged by generated name, never reported here.
     /// </summary>
     public const string ReleaseOperationDirectoryStep = "ReleaseOperationDirectory";
 
-    /// <summary>The check name reported when the trust policy names no detached-attestation producer.</summary>
-    public const string NoProducersCheck = "NoProducers";
-
     /// <summary>The check name reported, with the reason, when the operation root lets another identity replace the operation directory.</summary>
     public const string OperationRootUnsafeCheck = "OperationRootUnsafe";
-
-    /// <summary>The readiness probe name of the trust policy check.</summary>
-    public const string TrustPolicyProbe = "TrustPolicy";
 
     /// <summary>The readiness probe name for one template: <c>Catalog.&lt;wire value&gt;</c>.</summary>
     public static string CatalogProbeFor(DmsDatabaseTemplate template)
@@ -75,55 +57,6 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     internal static readonly EventId ArtifactRefused = new(1438_20, nameof(ArtifactRefused));
     internal static readonly EventId ResidueLeft = new(1438_21, nameof(ResidueLeft));
     internal static readonly EventId CredentialResidue = new(1438_22, nameof(CredentialResidue));
-
-    /// <summary>
-    /// Strict UTF-8: an invalid byte sequence is a decoding failure, never a replacement character, so text that
-    /// is not well-formed is refused before any of it is parsed, as an unpaired surrogate escape is.
-    /// </summary>
-    private static readonly UTF8Encoding _strictUtf8 = new(
-        encoderShouldEmitUTF8Identifier: false,
-        throwOnInvalidBytes: true
-    );
-
-    /// <summary>Why a bounded read produced no text.</summary>
-    internal enum BoundedTextDefect
-    {
-        None,
-
-        /// <summary>More bytes arrived than the limit allows.</summary>
-        TooLarge,
-
-        /// <summary>The bytes are not well-formed UTF-8.</summary>
-        MalformedUtf8,
-    }
-
-    /// <summary>
-    /// Who loads the trust policy (D-6): startup validation, where any defect is
-    /// <c>StartupValidationFailed</c> and readiness becomes <c>NotReady</c>, or an operation, where a defect is
-    /// <c>TrustPolicyUnavailable</c> and readiness is untouched.
-    /// </summary>
-    internal enum TrustPolicyLoadContext
-    {
-        Startup,
-        Operation,
-    }
-
-    // D-6b, pinned on .NET 10 by opening a policy another handle holds: Windows ERROR_SHARING_VIOLATION (an
-    // exclusive or writing holder) and ERROR_LOCK_VIOLATION (a byte-range lock over the read), and on Linux the
-    // raw EWOULDBLOCK that the FileShare emulation's flock reports for a FileShare.None holder.
-    private const int SharingViolationHResult = unchecked((int)0x80070020);
-    private const int LockViolationHResult = unchecked((int)0x80070021);
-    private const int LinuxWouldBlockHResult = 11;
-
-    /// <summary>
-    /// Whether <paramref name="exception"/> is temporary contention for the file, true only for the pinned
-    /// <c>HResult</c> values; any other I/O failure is not assumed to pass by itself.
-    /// </summary>
-    internal static bool IsTemporaryFileContention(IOException exception)
-    {
-        ArgumentNullException.ThrowIfNull(exception);
-        return exception.HResult is SharingViolationHResult or LockViolationHResult or LinuxWouldBlockHResult;
-    }
 
     private static readonly string[] _extractedArtifactFileNames =
     [
@@ -160,15 +93,8 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     /// <summary>Test seam: runs immediately before an operation directory is released, where a test can make its deletion fail.</summary>
     internal Action<PrivateOperationDirectory>? BeforeRelease { get; set; }
 
-    /// <summary>Reads a file of at most <paramref name="maxBytes"/> bytes into text, or the defect that left none.</summary>
-    internal delegate Task<(string? Text, BoundedTextDefect Defect)> BoundedTextReader(
-        string path,
-        long maxBytes,
-        CancellationToken cancellationToken
-    );
-
-    /// <summary>Test seam: reads the trust policy into text or a defect; production reads the file through one handle.</summary>
-    internal BoundedTextReader ReadTrustPolicyText { get; init; } = ReadBoundedTextAsync;
+    /// <summary>Test seam: runs after a resolution staged its package and before the artifact is verified, where a test can cancel it.</summary>
+    internal Action? BeforeVerifyArtifact { get; set; }
 
     /// <summary><c>OperationDirectory</c> when configured, else the process temp path, without a trailing separator.</summary>
     public static string OperationRootDirectoryFor(DmsDataStoreProvisioningOptions options)
@@ -183,33 +109,51 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     public async Task<DmsArtifactResolution> ResolveAsync(
         DmsDatabaseTemplate template,
         CancellationToken cancellationToken
-    ) =>
-        (
-            await ResolveWithManifestAsync(template, TrustPolicyLoadContext.Operation, cancellationToken)
-        ).Resolution;
+    ) => (await ResolveWithManifestAsync(template, cancellationToken)).Resolution;
 
     /// <summary>
-    /// The resolution, and on success the <c>engineVersion</c> of the manifest it authenticated, read before the
-    /// private directory is released. <paramref name="context"/> decides how a trust-policy defect is reported.
+    /// The resolution, and on success the <c>engineVersion</c> of the manifest it read, read before the
+    /// private directory is released.
     /// </summary>
     private async Task<(DmsArtifactResolution Resolution, string? EngineVersion)> ResolveWithManifestAsync(
         DmsDatabaseTemplate template,
-        TrustPolicyLoadContext context,
         CancellationToken cancellationToken
     )
     {
-        TemplateArtifactStaging staging = await StageAsync(
-            template,
-            DmsOperationId.New(),
-            context,
-            cancellationToken
-        );
+        TemplateArtifactStaging staging = await StageAsync(template, DmsOperationId.New(), cancellationToken);
         switch (staging)
         {
             case TemplateArtifactStaging.Failure failure:
                 return (new DmsArtifactResolution.Failure(failure.Detail, failure.Cleanup), null);
             case TemplateArtifactStaging.Staged staged:
-                // The pin is complete, nothing is extracted, and the private directory goes now.
+                // The artifact is hashed against the manifest without being extracted, so neither readiness
+                // nor a new pin accepts a package whose artifact disagrees with its manifest. The pin is then
+                // complete, and the private directory goes now.
+                DmsProvisioningFailure? artifactFailure;
+                try
+                {
+                    BeforeVerifyArtifact?.Invoke();
+                    artifactFailure = await staged.Artifact.VerifyArtifactAsync(cancellationToken);
+                }
+                catch (Exception)
+                {
+                    // Cancellation, or anything else verification does not classify, still closes the
+                    // package handle and deletes the private directory; the release logs what remains.
+                    staged.Artifact.Release();
+                    throw;
+                }
+
+                if (artifactFailure is not null)
+                {
+                    return (
+                        new DmsArtifactResolution.Failure(
+                            artifactFailure,
+                            new DmsCleanupReport(staged.Artifact.Release())
+                        ),
+                        null
+                    );
+                }
+
                 DmsTrustedArtifactPin pin = staged.Artifact.Pin;
                 string engineVersion = staged.Artifact.Manifest.EngineVersion;
                 IReadOnlyList<DmsCleanupResidue> residue = staged.Artifact.Release();
@@ -222,50 +166,23 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
         }
     }
 
-    public Task<TemplateArtifactStaging> StageAsync(
+    public async Task<TemplateArtifactStaging> StageAsync(
         DmsDatabaseTemplate template,
         DmsOperationId operationId,
-        CancellationToken cancellationToken
-    ) => StageAsync(template, operationId, TrustPolicyLoadContext.Operation, cancellationToken);
-
-    private async Task<TemplateArtifactStaging> StageAsync(
-        DmsDatabaseTemplate template,
-        DmsOperationId operationId,
-        TrustPolicyLoadContext context,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(template);
         (string packageId, string packageVersion) = AllowlistEntryFor(template);
 
-        // Both file names derive from the allowlist alone; the request contributes the template only.
+        // The file name derives from the allowlist alone; the request contributes the template only.
         string packagePath = Path.Combine(
             ArtifactDirectory,
             packageId + "." + packageVersion + PackageExtension
         );
-        string attestationPath = packagePath + AttestationExtension;
-        if (!File.Exists(packagePath) || !File.Exists(attestationPath))
+        if (!File.Exists(packagePath))
         {
             return Refused(template, Failure(DmsProvisioningFailureCode.ArtifactMissing, LocateArtifactStep));
-        }
-
-        (string? attestationJson, DmsProvisioningFailure? attestationFailure) = await ReadAttestationAsync(
-            attestationPath,
-            cancellationToken
-        );
-        if (attestationFailure is not null)
-        {
-            return Refused(template, attestationFailure);
-        }
-
-        // The policy is re-read for every operation; a defect is the operator's, never the package's.
-        (TemplateTrustPolicy? policy, DmsProvisioningFailure? policyFailure) = await LoadTrustPolicyAsync(
-            context,
-            cancellationToken
-        );
-        if (policyFailure is not null)
-        {
-            return Refused(template, policyFailure);
         }
 
         // D-5: the claim is this operation's ownership of the directory. A refused claim, whether an
@@ -329,15 +246,7 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             StagedTemplatePackage? staged,
             DmsProvisioningFailure? stagingFailure,
             IReadOnlyList<DmsCleanupResidue> stagingResidue
-        ) = await StagePrivatelyAsync(
-            directory,
-            packagePath,
-            attestationJson!,
-            packageId,
-            packageVersion,
-            policy!,
-            cancellationToken
-        );
+        ) = await StagePrivatelyAsync(directory, packagePath, packageId, packageVersion, cancellationToken);
         if (staged is null)
         {
             return Refused(template, stagingFailure!, new DmsCleanupReport(stagingResidue));
@@ -366,50 +275,6 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     }
 
     /// <summary>
-    /// The attestation document's text, or the refusal: a file that vanished is <c>ArtifactMissing</c>, one that
-    /// cannot be read is <c>StagingFailed</c>, and one larger than any version-1 document, or whose bytes are not
-    /// well-formed UTF-8, is refused as malformed before any byte is parsed.
-    /// </summary>
-    private static async Task<(string? Json, DmsProvisioningFailure? Failure)> ReadAttestationAsync(
-        string attestationPath,
-        CancellationToken cancellationToken
-    )
-    {
-        string? json;
-        BoundedTextDefect defect;
-        try
-        {
-            (json, defect) = await ReadBoundedTextAsync(
-                attestationPath,
-                MaxAttestationBytes,
-                cancellationToken
-            );
-        }
-        catch (FileNotFoundException exception)
-        {
-            return (null, Failure(DmsProvisioningFailureCode.ArtifactMissing, LocateArtifactStep, exception));
-        }
-        catch (IOException exception)
-        {
-            return (null, Failure(DmsProvisioningFailureCode.StagingFailed, LocateArtifactStep, exception));
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            return (null, Failure(DmsProvisioningFailureCode.StagingFailed, LocateArtifactStep, exception));
-        }
-
-        return defect == BoundedTextDefect.None
-            ? (json, null)
-            : (
-                null,
-                Failure(
-                    DmsProvisioningFailureCode.ArtifactUntrusted,
-                    VerifyAttestationStep + "." + TrustRefusalReason.Malformed
-                )
-            );
-    }
-
-    /// <summary>
     /// Through the stager, into a directory this catalog claimed: the staged package, or the
     /// classified refusal together with whatever the release of that directory could not delete, which is this
     /// operation's residue (reported in the result and, on cancellation, in the log alone).
@@ -421,10 +286,8 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     )> StagePrivatelyAsync(
         PrivateOperationDirectory directory,
         string packagePath,
-        string attestationJson,
         string packageId,
         string packageVersion,
-        TemplateTrustPolicy policy,
         CancellationToken cancellationToken
     )
     {
@@ -436,10 +299,8 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             staged = await TemplatePackageStager.StageAsync(
                 directory,
                 packagePath,
-                attestationJson,
                 packageId,
                 packageVersion,
-                policy,
                 cancellationToken
             );
         }
@@ -482,39 +343,12 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
 
     public async Task<TemplateCatalogValidation> ValidateAsync(CancellationToken cancellationToken)
     {
-        (TemplateTrustPolicy? policy, DmsProvisioningFailure? policyFailure) = await LoadTrustPolicyAsync(
-            TrustPolicyLoadContext.Startup,
-            cancellationToken
-        );
-        if (policyFailure is not null)
-        {
-            return new TemplateCatalogValidation(
-                [new DmsReadinessReason(policyFailure.Code, TrustPolicyProbe, policyFailure.Diagnostic)],
-                []
-            );
-        }
-
-        if (!policy!.DetachedAttestationProducers.Any())
-        {
-            return new TemplateCatalogValidation(
-                [
-                    new DmsReadinessReason(
-                        DmsProvisioningFailureCode.StartupValidationFailed,
-                        TrustPolicyProbe,
-                        DmsProvisioningDiagnostic.ForOperation(TrustPolicyStep + "." + NoProducersCheck)
-                    ),
-                ],
-                []
-            );
-        }
-
         List<DmsReadinessReason> reasons = [];
         List<TemplateEngineRequirement> requirements = [];
         foreach (DmsDatabaseTemplate template in DmsDatabaseTemplate.All)
         {
             (DmsArtifactResolution resolution, string? engineVersion) = await ResolveWithManifestAsync(
                 template,
-                TrustPolicyLoadContext.Startup,
                 cancellationToken
             );
             if (resolution is DmsArtifactResolution.Failure failure)
@@ -529,7 +363,7 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             }
             else if (engineVersion is not null)
             {
-                // The manifest authenticated, so its engine requirement stands even if the release left residue.
+                // The manifest was read, so its engine requirement stands even if the release left residue.
                 requirements.Add(new TemplateEngineRequirement(template, engineVersion));
                 if (resolution is DmsArtifactResolution.Resolved { Cleanup.HasResidue: true })
                 {
@@ -547,17 +381,18 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
         return new TemplateCatalogValidation(reasons, requirements);
     }
 
-    /// <summary>The failure code and fixed operation a stager or extraction refusal maps to.</summary>
-    internal static DmsProvisioningFailure FailureFor(TemplatePackageException exception)
+    /// <summary>
+    /// The failure code and fixed operation a stager, verification, or extraction refusal maps to; an artifact
+    /// refusal carries <paramref name="artifactStep"/>.
+    /// </summary>
+    internal static DmsProvisioningFailure FailureFor(
+        TemplatePackageException exception,
+        string artifactStep = ExtractArtifactStep
+    )
     {
         ArgumentNullException.ThrowIfNull(exception);
         return exception.Defect switch
         {
-            TemplatePackageDefect.Untrusted => Failure(
-                DmsProvisioningFailureCode.ArtifactUntrusted,
-                VerifyAttestationStep + "." + exception.TrustRefusal,
-                exception
-            ),
             TemplatePackageDefect.ManifestInvalid
                 when exception.InnerException is RestoreManifestException { IsLegacyMssqlTemplate: true } =>
                 DmsProvisioningFailure.ForLegacyMssqlTemplate(
@@ -575,7 +410,7 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
             ),
             TemplatePackageDefect.ArtifactTampered => Failure(
                 DmsProvisioningFailureCode.ArtifactTampered,
-                ExtractArtifactStep,
+                artifactStep,
                 exception
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(exception), "Unknown template package defect."),
@@ -687,147 +522,6 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
         );
     }
 
-    private async Task<(TemplateTrustPolicy? Policy, DmsProvisioningFailure? Failure)> LoadTrustPolicyAsync(
-        TrustPolicyLoadContext context,
-        CancellationToken cancellationToken
-    )
-    {
-        string path = _options.TrustPolicyPath
-            ?? throw new InvalidOperationException(
-                "DmsDataStoreProvisioning:TrustPolicyPath is not configured; static validation admits no such state."
-            );
-        string? json;
-        BoundedTextDefect defect;
-        try
-        {
-            (json, defect) = await ReadTrustPolicyText(path, MaxTrustPolicyBytes, cancellationToken);
-        }
-        catch (IOException exception)
-        {
-            return (null, PolicyFailure(context, exception, IsTemporaryFileContention(exception)));
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            return (null, PolicyFailure(context, exception, temporary: false));
-        }
-
-        try
-        {
-            string text = defect switch
-            {
-                BoundedTextDefect.None => json!,
-                BoundedTextDefect.TooLarge => throw new TemplateTrustPolicyException(
-                    "The trust policy is larger than the catalog reads."
-                ),
-                BoundedTextDefect.MalformedUtf8 => throw new TemplateTrustPolicyException(
-                    "The trust policy is not well-formed UTF-8."
-                ),
-                _ => throw new InvalidOperationException("Unknown bounded text defect."),
-            };
-            return (TemplateTrustPolicyReader.Read(text), null);
-        }
-        catch (TemplateTrustPolicyException exception)
-        {
-            return (null, PolicyFailure(context, exception, temporary: false));
-        }
-    }
-
-    /// <summary>
-    /// A trust-policy defect: at startup <c>StartupValidationFailed</c>; in an operation
-    /// <c>TrustPolicyUnavailable</c>, transient only for <paramref name="temporary"/> contention and for inspection
-    /// otherwise. The diagnostic carries the type chain only, never the path or the message.
-    /// </summary>
-    private static DmsProvisioningFailure PolicyFailure(
-        TrustPolicyLoadContext context,
-        Exception exception,
-        bool temporary
-    )
-    {
-        if (context == TrustPolicyLoadContext.Startup)
-        {
-            return Failure(DmsProvisioningFailureCode.StartupValidationFailed, TrustPolicyStep, exception);
-        }
-
-        DmsProvisioningFailureCategory category = temporary
-            ? DmsProvisioningFailureCategory.Transient
-            : DmsProvisioningFailureCategory.OperatorInspectionRequired;
-        return DmsProvisioningFailure.Create(
-            DmsProvisioningFailureCode.TrustPolicyUnavailable,
-            category,
-            DmsProvisioningDiagnostic.From(exception, TrustPolicyStep)
-        );
-    }
-
-    /// <summary>
-    /// The file's text read through one handle, or the defect that left no text; file system failures propagate.
-    /// </summary>
-    private static async Task<(string? Text, BoundedTextDefect Defect)> ReadBoundedTextAsync(
-        string path,
-        long maxBytes,
-        CancellationToken cancellationToken
-    )
-    {
-        FileStreamOptions options = new()
-        {
-            Mode = FileMode.Open,
-            Access = FileAccess.Read,
-            Share = FileShare.Read,
-            Options = FileOptions.SequentialScan,
-        };
-        await using FileStream file = new(path, options);
-        return await ReadBoundedTextAsync(file, maxBytes, cancellationToken);
-    }
-
-    /// <summary>
-    /// Reads <paramref name="source"/> to its end with the byte limit enforced while consuming it: a length the
-    /// source reports is never consulted, so a file that grows or is replaced after it was opened cannot exceed
-    /// the limit. Stops with <see cref="BoundedTextDefect.TooLarge"/> once more than <paramref name="maxBytes"/>
-    /// have arrived. The text must be well-formed UTF-8, as the delivered tooling writes it; an invalid byte
-    /// sequence is <see cref="BoundedTextDefect.MalformedUtf8"/>, never repaired; a leading byte order mark is skipped.
-    /// </summary>
-    internal static async Task<(string? Text, BoundedTextDefect Defect)> ReadBoundedTextAsync(
-        Stream source,
-        long maxBytes,
-        CancellationToken cancellationToken
-    )
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(chunk, cancellationToken)) > 0)
-        {
-            total += read;
-            if (total > maxBytes)
-            {
-                return (null, BoundedTextDefect.TooLarge);
-            }
-
-            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
-        }
-
-        return DecodeUtf8(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
-    }
-
-    private static (string? Text, BoundedTextDefect Defect) DecodeUtf8(ReadOnlyMemory<byte> bytes)
-    {
-        ReadOnlySpan<byte> span = bytes.Span;
-        if (span.StartsWith(Encoding.UTF8.Preamble))
-        {
-            span = span[Encoding.UTF8.Preamble.Length..];
-        }
-
-        try
-        {
-            return (_strictUtf8.GetString(span), BoundedTextDefect.None);
-        }
-        catch (DecoderFallbackException)
-        {
-            return (null, BoundedTextDefect.MalformedUtf8);
-        }
-    }
-
     /// <summary>The first configuration comparison the manifest fails, by name, or null when it passes every one.</summary>
     private string? FirstConfigurationMismatch(
         RestoreManifest manifest,
@@ -879,7 +573,7 @@ public sealed class TemplateArtifactCatalog : ITemplateArtifactCatalog
     private static bool MeetsOptional(string actual, string? expected) =>
         string.IsNullOrWhiteSpace(expected) || Same(actual, expected);
 
-    /// <summary>The pin: identity in the allowlist's spelling, hashes and versions from the verified copy and its manifest.</summary>
+    /// <summary>The pin: identity in the allowlist's spelling, hashes and versions from the private copy and its manifest.</summary>
     private static DmsTrustedArtifactPin PinFor(
         StagedTemplatePackage staged,
         string packageId,

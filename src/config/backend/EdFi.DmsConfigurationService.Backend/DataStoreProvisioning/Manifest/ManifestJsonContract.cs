@@ -7,10 +7,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
+namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
 /// <summary>
-/// The strict document reads the trust policy reader and the attestation parser share. Documents are parsed
+/// The strict JSON document reads shared by the restore manifest reader and its validators. Documents are parsed
 /// with duplicate member names rejected and without comments or trailing commas, and every member name and
 /// string value is decoded once at parse time: <see cref="JsonDocument"/> accepts an unpaired surrogate escape
 /// (<c>\uD800</c>) and invalid UTF-8 bytes inside strings and only fails when the text is later read, from
@@ -18,10 +18,11 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 /// duplicate-name detection, so <see cref="TryParse(string, out JsonDocument?, out ParseFailure)"/> walks the
 /// whole tree and reports <see cref="ParseFailure.MalformedText"/> instead of letting an
 /// <see cref="InvalidOperationException"/> escape a later read. A member is read only when it has exactly the
-/// expected JSON kind, so a string <c>"1"</c> never passes an integer gate and a number or null never passes a
-/// string gate (the delivered <c>Test-TrustJsonInteger</c> rule). Unknown members are ignored.
+/// expected JSON kind, so a string <c>"1"</c> never passes an integer gate (the delivered
+/// <c>Test-RestoreManifestInteger</c> rule) and a number or null never passes a string gate. Unknown members are
+/// ignored.
 /// </summary>
-internal static partial class TrustContract
+internal static partial class ManifestJsonContract
 {
     private static readonly JsonDocumentOptions _documentOptions = new() { AllowDuplicateProperties = false };
 
@@ -109,16 +110,6 @@ internal static partial class TrustContract
 
         document = null;
         return false;
-    }
-
-    /// <summary>True when the member is a JSON number that is an <see cref="int"/> with no fraction or exponent.</summary>
-    public static bool TryGetInteger(JsonElement element, string name, out int value)
-    {
-        value = 0;
-        return element.ValueKind == JsonValueKind.Object
-            && element.TryGetProperty(name, out JsonElement member)
-            && member.ValueKind == JsonValueKind.Number
-            && member.TryGetInt32(out value);
     }
 
     /// <summary>True when the member is a JSON string (empty allowed).</summary>

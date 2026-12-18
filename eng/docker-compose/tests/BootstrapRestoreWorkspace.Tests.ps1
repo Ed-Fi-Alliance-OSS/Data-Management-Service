@@ -22,7 +22,6 @@ BeforeAll {
     # Without -Force: bootstrap-restore's nested import already bound an instance, and a forced
     # re-import here would strip that binding (the documented nested-Force gotcha in reverse).
     Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreCore.psm1")
-    Import-Module (Join-Path $script:dockerComposeDir "../DatabaseTemplates/Template-RestoreTrust.psm1")
 
     function script:Import-ManifestModule {
         Import-Module $script:manifestModulePath -Force -Global
@@ -1913,7 +1912,7 @@ Describe "Invoke-RestoreScratchValidation" {
         }
 
         function script:New-ScratchStage {
-            # A staged-package stand-in: the retained authenticated package bytes (a real zip
+            # A staged-package stand-in: the retained hash-checked package bytes (a real zip
             # holding the artifact entry) the transfers stream from, a host-side record of the
             # artifact at ArtifactPath like staging leaves, plus the manifest fields scratch
             # validation consumes. The inventorySha256 is computed from the default facts
@@ -2289,7 +2288,7 @@ Describe "Invoke-RestoreScratchValidation" {
 
         # The host file really was replaced before the transfer ran...
         [System.IO.File]::ReadAllText($stage.ArtifactPath) | Should -BeExactly "replaced host staging bytes"
-        # ...yet the container received the authenticated bytes, the in-container hash passed,
+        # ...yet the container received the hash-checked bytes, the in-container hash passed,
         # and the consumer ran against that copy.
         @($global:TestContainerFiles.Values) | Should -HaveCount 1
         [System.Text.Encoding]::UTF8.GetString(@($global:TestContainerFiles.Values)[0]) | Should -BeExactly "scratch artifact bytes"
@@ -2306,7 +2305,7 @@ Describe "Invoke-RestoreScratchValidation" {
         $global:CorruptContainerCopy = $true
 
         { Invoke-RestoreScratchValidation -Stage $stage -CandidateFact $script:candidateFact -RestoreTemplate Minimal -DatabaseEngine $Engine } |
-            Should -Throw "*artifact copied into container '$Container' has SHA-256*not the authenticated manifest's artifactSha256 '$($stage.Manifest.artifactSha256)'*did not deliver the authenticated bytes*Refusing the scratch*"
+            Should -Throw "*artifact copied into container '$Container' has SHA-256*not the verified manifest's artifactSha256 '$($stage.Manifest.artifactSha256)'*did not deliver the hash-checked bytes*Refusing the scratch*"
 
         Should -Invoke docker -ModuleName bootstrap-restore -Times 1 -Exactly -ParameterFilter { ($args -join " ") -like "exec $Container sha256sum *" }
         Should -Invoke docker -ModuleName bootstrap-restore -Times 0 -Exactly -ParameterFilter { ($args -join " ") -like $Consumer }
@@ -2332,8 +2331,8 @@ Describe "Invoke-RestoreScratchValidation" {
     }
 
     It "a stage whose retained bytes are <Name> aborts before ANY docker activity" -ForEach @(
-        @{ Name = "not the authenticated package"; Mutate = { param($stage) $stage.PackageSha256 = ("ff" * 32) }; Expected = "*retained package bytes hash to*not the authenticated*aborting before any database activity.*" }
-        @{ Name = "absent"; Mutate = { param($stage) $stage.PSObject.Properties.Remove("PackageBytes") }; Expected = "*does not carry its retained authenticated package bytes; aborting before any database activity.*" }
+        @{ Name = "not the hash-checked package"; Mutate = { param($stage) $stage.PackageSha256 = ("ff" * 32) }; Expected = "*retained package bytes hash to*not the verified package hash*aborting before any database activity.*" }
+        @{ Name = "absent"; Mutate = { param($stage) $stage.PSObject.Properties.Remove("PackageBytes") }; Expected = "*does not carry its retained hash-checked package bytes; aborting before any database activity.*" }
     ) {
         $stage = New-ScratchStage -Directory $script:scratchRoot
         & $Mutate $stage
@@ -2508,7 +2507,7 @@ Describe "Invoke-RestoreScratchValidation" {
         @{ Engine = "mssql"; SchemaName = "dms"; AdminDatabase = "master"; ScratchDropPattern = "IF DB_ID(N'edfi_dms_restore_scratch_*DROP DATABASE*"; ScratchDropCount = 1; ArtifactRemovalPattern = "exec dms-mssql rm -f /var/opt/mssql/data/restore-scratch-*.bak" }
         @{ Engine = "mssql"; SchemaName = "edfi"; AdminDatabase = "master"; ScratchDropPattern = "IF DB_ID(N'edfi_dms_restore_scratch_*DROP DATABASE*"; ScratchDropCount = 1; ArtifactRemovalPattern = "exec dms-mssql rm -f /var/opt/mssql/data/restore-scratch-*.bak" }
     ) {
-        # The attack this closes: a signed package whose ARTIFACT carries an extra object and
+        # The attack this closes: a package whose ARTIFACT carries an extra object and
         # whose MANIFEST inventory declares that same object. Every manifest-versus-database
         # comparison is then satisfied, because the package is being checked against its own
         # claims.
@@ -3000,12 +2999,12 @@ Describe "Invoke-RestoreTargetReplacement" {
         Should -Invoke Invoke-RestoreCatalogQuery -ModuleName bootstrap-restore -Times 0 -Exactly -ParameterFilter { $Query -like "*SINGLE_USER*" }
     }
 
-    It "retained bytes that are not the authenticated package abort after the safety gate, before any destructive statement" {
+    It "retained bytes that are not the hash-checked package abort after the safety gate, before any destructive statement" {
         $stage = New-ScratchStage -Directory $script:targetRoot
         $stage.PackageSha256 = ("ff" * 32)
 
         { Invoke-RestoreTargetReplacement -Stage $stage -TargetDatabaseName "edfi_datamanagementservice" -PackageSourceIdentity $script:packageSourceIdentity -DatabaseEngine postgresql } |
-            Should -Throw "*retained package bytes hash to*not the authenticated*aborting before any destructive statement.*"
+            Should -Throw "*retained package bytes hash to*not the verified package hash*aborting before any destructive statement.*"
 
         $global:TargetCallSequence | Should -Be @("safety")
         Should -Invoke docker -ModuleName bootstrap-restore -Times 0 -Exactly
@@ -3091,7 +3090,7 @@ Describe "Invoke-RestoreTargetReplacement" {
         $global:CorruptContainerCopy = $true
 
         { Invoke-RestoreTargetReplacement -Stage $stage -TargetDatabaseName "edfi_datamanagementservice" -PackageSourceIdentity $script:packageSourceIdentity -DatabaseEngine $Engine } |
-            Should -Throw "*artifact copied into container '$Container' has SHA-256*not the authenticated manifest's artifactSha256 '$($stage.Manifest.artifactSha256)'*did not deliver the authenticated bytes*Refusing any change to target database 'edfi_datamanagementservice'*"
+            Should -Throw "*artifact copied into container '$Container' has SHA-256*not the verified manifest's artifactSha256 '$($stage.Manifest.artifactSha256)'*did not deliver the hash-checked bytes*Refusing any change to target database 'edfi_datamanagementservice'*"
 
         # Nothing that could change the target ran: no drop, no create, no replay, no restore.
         Should -Invoke Invoke-RestoreCatalogQuery -ModuleName bootstrap-restore -Times 0 -Exactly -ParameterFilter { $Query -like "*DROP DATABASE*" -or $Query -like "*CREATE DATABASE*" -or $Query -like "*UPDATE*" }

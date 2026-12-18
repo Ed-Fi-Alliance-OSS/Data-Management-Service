@@ -149,7 +149,7 @@
     This is a wrapper/configure-phase input; it is not forwarded to `start-local-dms.ps1`.
 
 .PARAMETER RestoreTemplate
-    Restore mode. Restores the DMS datastore from a trusted database-template package of this
+    Restore mode. Restores the DMS datastore from a database-template package of this
     kind (Minimal or Populated) before services start, instead of provisioning an empty schema.
     Mutually exclusive with -InfraOnly, -NoDataStore, and -SchoolYearRange. Combining
     -LoadSeedData opts into the explicit supplemental seed and requires its own -SeedTemplate
@@ -160,13 +160,13 @@
 
 .PARAMETER PackageDirectory
     Restore mode. Explicit local package source: a directory holding exactly one matching
-    template .nupkg and its sibling attestation document. Requires -RestoreTemplate. Without
+    template .nupkg. Requires -RestoreTemplate. Without
     it, restore mode resolves the package from the configured NuGet feed using
     DATABASE_TEMPLATE_PACKAGE / DATABASE_TEMPLATE_NUGET_VERSION.
 
 .PARAMETER RestoreImageBuild
-    Restore mode. An image build to run once the package is authenticated, staged, and
-    cross-checked against the candidate workspace, before any Docker activity. Requires
+    Restore mode. An image build to run once the package's manifest and hashes are
+    verified, staged, and cross-checked against the candidate workspace, before any Docker activity. Requires
     -RestoreTemplate. build-dms.ps1 StartEnvironment passes its DockerBuild step here so a
     rejected package never builds an image.
 

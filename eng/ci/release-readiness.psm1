@@ -16,13 +16,11 @@
 # and never throws for a failed external call: a call that throws becomes a failed row carrying
 # the message, so one unreachable system does not hide the other results.
 #
-# Row categories are Release, Builder, Image, Asset and Feed. A package whose publication is held
-# is checked like any other, because the flip promotes it whether or not the hold is still on: it
-# is ready only if it was published. A failed row of a held package names the hold.
+# Row categories are Release, Builder, Image, Asset and Feed.
 #
-# Invoke-ReleaseOutcome is the same check after the flip, over the same manifest and the same
-# held packages: the released images must carry the digest of the pre-release images they were
-# promoted from, and every package must be in the feed's Release view.
+# Invoke-ReleaseOutcome is the same check after the flip, over the same manifest: the released
+# images must carry the digest of the pre-release images they were promoted from, and every package
+# must be in the feed's Release view.
 #
 # The release facts, such as the version each contract package declares, come from SourceRoot. In
 # the Verify Release Readiness workflow SourceRoot is the tree this code runs from, the tag's, so
@@ -185,37 +183,6 @@ function Get-ImageIndexDigest {
     }
 
     return $digest
-}
-
-function Get-HeldPackage {
-    <#
-    .SYNOPSIS
-        Returns the packages whose publication is held under the given repository variables.
-    .DESCRIPTION
-        A package is held when its manifest entry lists publication variables and any of them is
-        not 'true'. The comparison ignores case, as the workflows' own `vars.X == 'true'`
-        expressions do, so a value both sides read alike decides the same way. A package with no
-        listed variables is never held.
-    .PARAMETER Package
-        Package entries from Get-ReleaseManifest.
-    .PARAMETER RepositoryVariables
-        Repository variable names and their values.
-    #>
-    [CmdletBinding()]
-    [OutputType([object[]])]
-    param(
-        [Parameter(Mandatory)]
-        [object[]]
-        $Package,
-
-        [hashtable]
-        $RepositoryVariables = @{}
-    )
-
-    return @($Package | Where-Object {
-            $hold = @($_.PublicationHold)
-            $hold.Count -gt 0 -and @($hold | Where-Object { $RepositoryVariables[$_] -ne 'true' }).Count -gt 0
-        })
 }
 
 function Test-ReleaseBuilder {
@@ -643,49 +610,13 @@ function Get-DefaultFeedLookup {
     }
 }
 
-function Get-HoldNote {
-    # Maps each item a held package produces, its feed names and its assets, to the sentence that
-    # says why it is likely absent.
-    [CmdletBinding()]
-    [OutputType([hashtable])]
-    param(
-        [Parameter(Mandatory)] [object[]] $Package,
-        [hashtable] $RepositoryVariables = @{}
-    )
-
-    $holdNote = @{}
-    foreach ($package in @(Get-HeldPackage -Package $Package -RepositoryVariables $RepositoryVariables)) {
-        $note = "publication held until $($package.PublicationHold -join ' and ') are 'true'"
-        foreach ($item in $package.Name, "$($package.Name).Attestation", $package.Sbom, $package.Provenance) {
-            if ($item) { $holdNote[$item] = $note }
-        }
-    }
-    return $holdNote
-}
-
-function Add-HoldNote {
-    # Appends the hold to a failed Asset or Feed row of a held package, and returns the row.
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)] [pscustomobject] $Row,
-        [Parameter(Mandatory)] [hashtable] $HoldNote
-    )
-
-    if (-not $Row.Passed -and $Row.Category -cin 'Asset', 'Feed' -and $HoldNote.ContainsKey($Row.Item)) {
-        $Row.Actual = "$($Row.Actual); $($HoldNote[$Row.Item])"
-    }
-    $Row
-}
-
 function Test-ManifestPackageFeed {
     <#
     .SYNOPSIS
-        Returns the Feed rows for every manifest package, and each attestation companion the
-        manifest requires, in one view of the feed.
+        Returns the Feed rows for every manifest package in one view of the feed.
     .DESCRIPTION
         A package whose expected version cannot be derived has a failed row of its own and the
-        others are still checked. A failed row of a held package names the hold.
+        others are still checked.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject[]])]
@@ -693,7 +624,6 @@ function Test-ManifestPackageFeed {
         [Parameter(Mandatory)] [object[]] $Package,
         [Parameter(Mandatory)] [string] $ReleaseVersion,
         [Parameter(Mandatory)] [string] $ViewName,
-        [Parameter(Mandatory)] [hashtable] $HoldNote,
         [Parameter(Mandatory)] [scriptblock] $TestPackageInView,
         [Parameter(Mandatory)] [scriptblock] $GetPackageVersion
     )
@@ -702,19 +632,14 @@ function Test-ManifestPackageFeed {
         try {
             $version = [string] (& $GetPackageVersion $package $ReleaseVersion)
             [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
-            if ($package.AttestationCompanion -ceq 'Required') {
-                [pscustomobject]@{ Name = "$($package.Name).Attestation"; Version = $version; Error = $null }
-            }
         }
         catch {
             [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
         }
     }
-    # Piped, not looped over, because a foreach statement waits for every lookup before its first row.
-    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView -ViewName $ViewName |
-        ForEach-Object { Add-HoldNote -Row $_ -HoldNote $HoldNote }
+    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView -ViewName $ViewName
     foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
-        Add-HoldNote -Row (New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false) -HoldNote $HoldNote
+        New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false
     }
 }
 
@@ -723,13 +648,7 @@ function Invoke-ReleaseReadiness {
     .SYNOPSIS
         Runs every readiness check for a release tag and returns the result rows.
     .DESCRIPTION
-        Reads what the release produces from Get-ReleaseManifest. A package whose manifest entry
-        requires an attestation companion is expected on the feed together with its .Attestation
-        companion package at the same version, because its promotion refuses to run without it.
-
-        A package whose publication is held under RepositoryVariables is expected like any other,
-        because the flip promotes it whether or not the hold is still on. Its failed feed and asset
-        rows name the variables that hold it, which is why it was likely never published.
+        Reads what the release produces from Get-ReleaseManifest.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER Commit
@@ -743,8 +662,6 @@ function Invoke-ReleaseReadiness {
         DefaultServiceIndexUrl.
     .PARAMETER DmsImage
         The DMS image repository. Default: the release manifest's.
-    .PARAMETER RepositoryVariables
-        Repository variable names and values, used to name the hold of a package that is missing.
     .PARAMETER InvokeGitHubApi
         Seam: param($Path) returns the parsed GitHub REST response. Default: Invoke-GitHubApiGet.
     .PARAMETER InspectImage
@@ -765,7 +682,6 @@ function Invoke-ReleaseReadiness {
         [string] $Repository = $script:DefaultRepository,
         [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
         [string] $DmsImage,
-        [hashtable] $RepositoryVariables = @{},
         [scriptblock] $InvokeGitHubApi,
         [scriptblock] $InspectImage,
         [scriptblock] $TestPackageInView,
@@ -795,18 +711,13 @@ function Invoke-ReleaseReadiness {
     Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Commit $Commit -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi
     Test-ReleaseImage -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
 
-    # A failed row of a held package says why it is likely absent.
-    $holdNote = Get-HoldNote -Package $manifest.Packages -RepositoryVariables $RepositoryVariables
-
     $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
 
     # Rows leave this function as each check produces them, so a caller that prints them as they
     # come keeps the checked rows visible when a later check stalls.
-    foreach ($row in @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)) {
-        Add-HoldNote -Row $row -HoldNote $holdNote
-    }
+    Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi
 
-    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:FeedViewName -HoldNote $holdNote -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
+    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:FeedViewName -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
 }
 
 function Invoke-ReleaseOutcome {
@@ -816,13 +727,9 @@ function Invoke-ReleaseOutcome {
     .DESCRIPTION
         The counterpart of Invoke-ReleaseReadiness for the end of a release. The image X.Y.Z, and X.Y
         while this is the newest full release of its line, must point at the digest of the
-        pre-release image they were promoted from, and every manifest package, with each attestation
-        companion the manifest requires, must be in the feed's Release view at the version it is
-        promoted at.
-
-        A package whose publication is held under RepositoryVariables is expected like any other,
-        exactly as in Invoke-ReleaseReadiness, so the two never disagree about the same release.
-        Its failed rows name the variables that hold it.
+        pre-release image they were promoted from, and every manifest package must be in the feed's
+        Release view at the version it is promoted at. It expects the same packages as
+        Invoke-ReleaseReadiness, so the two never disagree about the same release.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER SourceRoot
@@ -832,8 +739,6 @@ function Invoke-ReleaseOutcome {
         DefaultServiceIndexUrl.
     .PARAMETER DmsImage
         The DMS image repository. Default: the release manifest's.
-    .PARAMETER RepositoryVariables
-        Repository variable names and values, used to name the hold of a package that is missing.
     .PARAMETER InspectImage
         Seam: param($Reference) returns an image's top-level digest or $null. Default: Get-ImageIndexDigest.
     .PARAMETER TestPackageInView
@@ -854,7 +759,6 @@ function Invoke-ReleaseOutcome {
         [Parameter(Mandatory)] [string] $SourceRoot,
         [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
         [string] $DmsImage,
-        [hashtable] $RepositoryVariables = @{},
         [scriptblock] $InspectImage,
         [scriptblock] $TestPackageInView,
         [scriptblock] $GetPackageVersion,
@@ -887,8 +791,7 @@ function Invoke-ReleaseOutcome {
     $releasedVersion = [string[]] @(& $GetReleasedVersion)
     Test-ReleaseImageOutcome -Image $manifest.Images -ReleaseVersion $releaseVersion -ReleasedVersion $releasedVersion -InspectImage $InspectImage
 
-    $holdNote = Get-HoldNote -Package $manifest.Packages -RepositoryVariables $RepositoryVariables
-    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:ReleaseViewName -HoldNote $holdNote -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
+    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:ReleaseViewName -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
 }
 
 function ConvertTo-ReadinessChecklist {
@@ -924,4 +827,4 @@ function ConvertTo-ReadinessChecklist {
     return ($lines -join "`n") + "`n"
 }
 
-Export-ModuleMember -Function Invoke-ReleaseReadiness, Invoke-ReleaseOutcome, Test-ReleaseImageOutcome, Get-FullReleaseVersion, Get-NewerReleaseVersion, Get-ReleaseImageTag, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
+Export-ModuleMember -Function Invoke-ReleaseReadiness, Invoke-ReleaseOutcome, Test-ReleaseImageOutcome, Get-FullReleaseVersion, Get-NewerReleaseVersion, Get-ReleaseImageTag, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest

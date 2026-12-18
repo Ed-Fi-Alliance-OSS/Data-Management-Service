@@ -4,7 +4,6 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.Mssql.DataStoreProvisioning;
@@ -27,8 +26,8 @@ namespace EdFi.DmsConfigurationService.Frontend.AspNetCore.Tests.Unit.Configurat
 
 /// <summary>
 /// Spec Step 1.3: the shipped settings leave DMS data store provisioning disabled; enabling it with invalid
-/// static configuration stops the host naming the setting; Step 2.4: the catalog probes run at startup (a
-/// valid policy over an empty artifact directory records <c>ArtifactMissing</c> per template); Step 3.9:
+/// static configuration stops the host naming the setting; Step 2.4: the catalog probes run at startup (an
+/// empty artifact directory records <c>ArtifactMissing</c> per template); Step 3.9:
 /// enabled for PostgreSQL under either catalog datastore with a server nothing listens on, the host runs, the
 /// real adapter records the server and <c>psql</c> reasons, and the orchestrator refuses before any engine
 /// call; an engine and a catalog that both report ready make readiness <c>Ready</c> with the protected set
@@ -93,7 +92,6 @@ public partial class DmsDataStoreProvisioningStartupTests
                 provider == "postgresql"
                     ? "Host=127.0.0.1;Port=1;Username=none;Password=none"
                     : "Server=127.0.0.1,1;User Id=none;Password=none",
-            [$"{Section}:TrustPolicyPath"] = LocalPath("template-trust-policy.json"),
             [$"{Section}:ArtifactDirectory"] = LocalPath("templates"),
             [$"{Section}:Templates:Minimal:PackageId"] = $"EdFi.Api.Minimal.Template.{engine}.5.2.0",
             [$"{Section}:Templates:Minimal:PackageVersion"] = "1.0.335",
@@ -603,39 +601,23 @@ public partial class DmsDataStoreProvisioningStartupTests
     }
 
     [TestFixture]
-    public class Given_a_valid_trust_policy_over_an_empty_artifact_directory_with_a_ready_engine
+    public class Given_an_empty_artifact_directory_with_a_ready_engine
     {
         private string _root = null!;
         private WebApplicationFactory<Program> _factory = null!;
         private Exception? _exception;
         private DmsProvisionerReadiness _readiness = null!;
 
-        /// <summary>A policy in the delivered schema listing one ephemeral P-256 producer.</summary>
-        private static string PolicyJson()
-        {
-            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            byte[] subjectPublicKeyInfo = key.ExportSubjectPublicKeyInfo();
-            string keyId = Convert.ToHexStringLower(SHA256.HashData(subjectPublicKeyInfo));
-            string spki = Convert.ToBase64String(subjectPublicKeyInfo);
-            return $$"""
-                { "version": 1, "producers": [ { "name": "startup-test", "provider": "detached-attestation",
-                  "publicKeys": [ { "keyId": "{{keyId}}", "algorithm": "ECDSA_P256_SHA256", "publicKeySpkiB64": "{{spki}}" } ] } ] }
-                """;
-        }
-
         [SetUp]
         public void Act()
         {
             _root = LocalPath(Guid.NewGuid().ToString("N"));
             string artifactDirectory = Path.Combine(_root, "templates");
-            string policyPath = Path.Combine(_root, "template-trust-policy.json");
             Directory.CreateDirectory(artifactDirectory);
-            File.WriteAllText(policyPath, PolicyJson());
 
             IDmsTargetEngine engine = ReadyEngine();
 
             Dictionary<string, string> settings = EnabledSettings("postgresql", "postgresql");
-            settings[$"{Section}:TrustPolicyPath"] = policyPath;
             settings[$"{Section}:ArtifactDirectory"] = artifactDirectory;
             _factory = CreateFactory(settings, configureServices: services =>
             {
@@ -735,7 +717,7 @@ public partial class DmsDataStoreProvisioningStartupTests
     }
 
     /// <summary>
-    /// R001: a ready engine and a catalog whose templates authenticated but whose probe directory could not be
+    /// R001: a ready engine and a catalog whose templates verified but whose probe directory could not be
     /// released. The catalog's cleanup reason alone makes readiness <c>NotReady</c>.
     /// </summary>
     [TestFixture]
@@ -913,7 +895,7 @@ public partial class DmsDataStoreProvisioningStartupTests
 
     /// <summary>
     /// Step 4.9 review: an engine and a catalog that each report ready, for SQL Server, with templates whose
-    /// authenticated manifests name SQL Server 2025. A SQL Server 2022 server is <c>NotReady</c> with one
+    /// verified manifests name SQL Server 2025. A SQL Server 2022 server is <c>NotReady</c> with one
     /// <c>EngineIncompatible</c> reason per template and every create refused; the control, a server of the
     /// templates' major, is <c>Ready</c>.
     /// </summary>

@@ -92,9 +92,9 @@ public sealed class CreateManagedDataStoreHandler(
     }
 
     /// <summary>
-    /// An accepted create whose allowlisted package or attestation is absent retries within the job's attempts: the
-    /// absence is an outage of the artifact store, and every retry repeats the trust, hash, manifest, and persisted-pin
-    /// checks before any physical work. Every other failure, an untrusted, tampered, or changed artifact included,
+    /// An accepted create whose allowlisted package is absent retries within the job's attempts: the
+    /// absence is an outage of the artifact store, and every retry repeats the hash, manifest, and persisted-pin
+    /// checks before any physical work. Every other failure, a tampered or changed artifact included,
     /// keeps its own category.
     /// </summary>
     private static DmsProvisioningFailure ForAcceptedCreate(DmsProvisioningFailure failure) =>

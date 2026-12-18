@@ -79,15 +79,14 @@ services:
       DmsEducationOrganizationProjectionSettings__Credentials__ClientId: ${CONFIGURATION_SERVICE_DMS_EDORG_CLIENT_ID:-}
       DmsEducationOrganizationProjectionSettings__Credentials__ClientSecret: ${CONFIGURATION_SERVICE_DMS_EDORG_CLIENT_SECRET:-}
       # DMS data store provisioning (docs/CONFIGURATION.md, DmsDataStoreProvisioning). Off by default.
-      # When enabled, every line without a default must be set, and the trust policy, artifact
-      # directory and (SQL Server) staging directory must be mounted. Optional settings are not
+      # When enabled, every line without a default must be set, and the artifact directory
+      # and (SQL Server) staging directory must be mounted. Optional settings are not
       # passed here because an empty value is not the same as an omitted one; set them in an overlay.
       AppSettings__EnableDataStoreManagement: ${CONFIGURATION_SERVICE_DATA_STORE_MANAGEMENT_ENABLED:-false}
       DataStoreManagement__RuntimeConnectionString: ${CONFIGURATION_SERVICE_DATA_STORE_RUNTIME_CONNECTION_STRING:-}
       DmsDataStoreProvisioning__Enabled: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_ENABLED:-false}
       DmsDataStoreProvisioning__Provider: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_PROVIDER:-}
       DmsDataStoreProvisioning__AdminConnectionString: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_ADMIN_CONNECTION_STRING:-}
-      DmsDataStoreProvisioning__TrustPolicyPath: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_TRUST_POLICY_PATH:-}
       DmsDataStoreProvisioning__ArtifactDirectory: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_ARTIFACT_DIRECTORY:-}
       DmsDataStoreProvisioning__Templates__Minimal__PackageId: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_TEMPLATES_MINIMAL_PACKAGE_ID:-}
       DmsDataStoreProvisioning__Templates__Minimal__PackageVersion: ${CONFIGURATION_SERVICE_DMSDATASTOREPROVISIONING_TEMPLATES_MINIMAL_PACKAGE_VERSION:-}

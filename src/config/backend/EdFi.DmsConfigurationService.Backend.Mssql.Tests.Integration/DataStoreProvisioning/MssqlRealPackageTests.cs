@@ -7,7 +7,6 @@ using System.Security.Cryptography;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using EdFi.DmsConfigurationService.Backend.Mssql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 using FluentAssertions;
@@ -18,8 +17,8 @@ using static EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.DataSt
 namespace EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.DataStoreProvisioning;
 
 /// <summary>
-/// Live SQL Server restore uses the native templates in <c>DMS_TEMPLATE_PACKAGE_DIRECTORY</c>, signed with an ephemeral
-/// key and allowlisted through the real catalog, staged through the directory shared with the server and restored.
+/// Live SQL Server restore uses the native templates in <c>DMS_TEMPLATE_PACKAGE_DIRECTORY</c>, copied into a catalog directory
+/// and allowlisted through the real catalog, staged through the directory shared with the server and restored.
 /// Minimal and Sample each create a target that carries the expected identity, the manifest's effective schema and
 /// canonical inventory, and passes every validation gate including security; a second create reconciles without
 /// mutating; a delete drops it. A database restored out of band from the same backup (the same backup family, another
@@ -711,17 +710,15 @@ public class MssqlRealPackageTests
         }
 
         [Test]
-        public void It_refuses_the_package_as_untrusted()
+        public void It_refuses_the_package_as_no_longer_the_one_pinned()
         {
             DmsProvisioningFailure failure = FailureOf(_result);
             (failure.Code, failure.Diagnostic.Operation)
                 .Should()
                 .Be(
                     (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        TemplateArtifactCatalog.VerifyAttestationStep
-                            + "."
-                            + nameof(TrustRefusalReason.PackageHashMismatch)
+                        DmsProvisioningFailureCode.ArtifactChangedSinceCreate,
+                        DmsDataStoreProvisioningService.ResolveArtifactStep
                     )
                 );
         }

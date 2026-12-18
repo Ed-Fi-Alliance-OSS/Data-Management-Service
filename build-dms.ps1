@@ -150,7 +150,7 @@ param(
     [switch]
     $SeparateConfigDatabase,
 
-    # Restore mode, StartEnvironment only: restores the DMS datastore from a trusted
+    # Restore mode, StartEnvironment only: restores the DMS datastore from a
     # database-template package of this kind before services start. Forwarded unchanged to the
     # bootstrap wrapper, which owns every restore-mode preflight and exclusion. build-dms adds
     # one refusal of its own: -LoadSeedData, because restore mode's supplemental seed needs a
@@ -160,7 +160,7 @@ param(
     $RestoreTemplate,
 
     # Restore mode, StartEnvironment only: explicit local package source directory (must hold
-    # exactly one matching template .nupkg plus its sibling attestation document). Normalized
+    # exactly one matching template .nupkg). Normalized
     # against the caller's working directory before the wrapper is invoked from
     # eng/docker-compose, then forwarded unchanged; the wrapper enforces that it requires
     # -RestoreTemplate.
@@ -1435,7 +1435,7 @@ function Start-BootstrapDockerEnvironment {
         (-not [string]::IsNullOrWhiteSpace($PackageDirectory))
 
     # In restore mode the image build is handed to the wrapper, which runs it only after the
-    # package is authenticated, staged, and cross-checked against the candidate workspace, so a
+    # package's manifest and hashes are verified, staged, and cross-checked against the candidate workspace, so a
     # rejected package never triggers Docker activity. It runs from the caller's location, as
     # DockerBuild's relative src/dms path expects.
     $restoreImageBuild = $null
@@ -1459,7 +1459,7 @@ function Start-BootstrapDockerEnvironment {
 
     # A restore-SHAPED invocation must NOT be preceded by this teardown: Stop-DockerEnvironment
     # delegates to start-*-dms.ps1 -d -v, which deletes the database volumes before the restore
-    # package has been resolved, authenticated, staged, or cross-checked. Destroying data on the
+    # package has been resolved, verified, staged, or cross-checked. Destroying data on the
     # strength of an unproven package is exactly what the restore branch's fail-closed ordering
     # exists to prevent, so the wrapper's own stop-proof sequence owns that decision instead: it
     # refuses a running stack without deleting volumes or workspaces.
@@ -2795,6 +2795,7 @@ function Assert-DmsProjectionReaderKeycloakTrxResults {
         Keycloak fixture is present, under the project's Keycloak namespace, with outcome Passed. A run that
         selects the wrong category, or loses a case, cannot pass on a count alone.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Asserts over the test results one TRX file records; "results" names the TRX content, not a returned collection.')]
     param(
         [string]
         $TrxFile
@@ -2857,6 +2858,7 @@ function Assert-DmsProjectionReaderTrxResults {
         also fails if any result comes from the project's Keycloak namespace, whose fixture never belongs to an
         Instance run.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Asserts over the test results one TRX file records; "results" names the TRX content, not a returned collection.')]
     param(
         [string]
         $TrxFile,

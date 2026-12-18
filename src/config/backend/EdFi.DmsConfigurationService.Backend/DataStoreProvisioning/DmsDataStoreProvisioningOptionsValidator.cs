@@ -77,7 +77,6 @@ public sealed partial class DmsDataStoreProvisioningOptionsValidator(ISecretReso
         string? provider = ValidateProvider(failures, options.Provider);
         ValidateAdminConnectionString(failures, options.AdminConnectionString, provider);
         ValidateProtectedNames(failures, options.AdditionalProtectedDatabaseNames);
-        RequireLocalPath(failures, nameof(options.TrustPolicyPath), options.TrustPolicyPath);
         RequireLocalPath(failures, nameof(options.ArtifactDirectory), options.ArtifactDirectory);
         RequireOmittedOrLocalPath(failures, nameof(options.OperationDirectory), options.OperationDirectory);
         string? dataStandardVersion = ValidateCompatibility(failures, options.Compatibility);
