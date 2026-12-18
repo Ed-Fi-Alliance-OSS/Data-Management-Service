@@ -159,10 +159,12 @@ internal static class PostgresqlEnvironment
     /// The admin role and the enqueue owner in one read. The owner predicates are the delivered DO block's
     /// (<see cref="PostgresqlStagingQueries.EnsureEnqueueOwner"/>), read rather than enforced, so readiness
     /// changes nothing on the server. The membership options exist from PostgreSQL 16, so this runs only on
-    /// a server that meets the floor. The last two columns are what the block's <c>SET</c>-only grant needs of
-    /// an existing role: <c>SET</c> already held, or <c>ADMIN OPTION</c> held by a role whose privileges the
+    /// a server that meets the floor. The two columns before the last are what the block's <c>SET</c>-only grant
+    /// needs of an existing role: <c>SET</c> already held, or <c>ADMIN OPTION</c> held by a role whose privileges the
     /// admin uses, directly or through inheritance. <c>pg_has_role(…, 'MEMBER WITH ADMIN OPTION')</c> is not
     /// used: it also follows a membership without inheritance, through which <c>GRANT</c> finds no authority.
+    /// The last column compares <c>session_user</c> with <c>current_user</c>, because the grant goes to
+    /// <c>SESSION_USER</c>.
     /// </summary>
     private const string PrivilegeQuery = """
         SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole,

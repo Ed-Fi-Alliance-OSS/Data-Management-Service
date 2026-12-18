@@ -1673,7 +1673,8 @@ A retry of the create reconciles such a target under the same rule: the owner's 
 from `pg_roles` for every reconcile. An owner that is currently a superuser satisfies only this trust check; it
 gives the configured login no access. A non-superuser configured login still needs `CONNECT` on the database
 and read access to the `dms` schema and the tables a reconcile reads. Without it, the reconcile fails with
-`TargetUnverifiable` at operation `Reconcile.OpenSession` or `Reconcile.Identity`, provider error `42501`.
+`TargetUnverifiable` at operation `Reconcile.OpenSession`, `Reconcile.Identity`, or `Reconcile.ReadTargetFacts`,
+provider error `42501`.
 Making the earlier login `NOLOGIN` is supported: it disables the login's
 connections and leaves this trust rule unchanged, so its targets stay trusted only while it keeps
 `SUPERUSER`. Removing its `SUPERUSER` attribute is
