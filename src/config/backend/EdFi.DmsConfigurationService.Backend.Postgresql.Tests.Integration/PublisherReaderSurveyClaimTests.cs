@@ -1078,6 +1078,50 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
         }
     }
 
+    // Two survey domains no longer stop a DS 5.2 or unidentified catalog: only a DS 6.1-identified
+    // catalog must hold exactly one, and its duplicate-domain conflicts are covered elsewhere.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_a_non_ds61_catalog_with_duplicate_survey_domains(bool omitTpdmClaims)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("5.2", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                if (omitTpdmClaims)
+                {
+                    foreach (string name in Leaves("5.2").Where(n => n.Contains("/tpdm/")))
+                    {
+                        JsonObject resource = Claim(roots, name);
+                        resource.Parent!.AsArray().Remove(resource);
+                    }
+                }
+                roots.Add(Domain(roots).DeepClone());
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            var policyBefore = await catalog.EffectiveAsync(Reader);
+            var auditBefore = await catalog.AuditAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.AuditAsync()).Should().Be(auditBefore);
+            (await catalog.EffectiveAsync(Reader)).Should().Equal(policyBefore);
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [Test]
     public async Task It_leaves_ds52_without_a_Reader_catalog_identity_unchanged()
     {

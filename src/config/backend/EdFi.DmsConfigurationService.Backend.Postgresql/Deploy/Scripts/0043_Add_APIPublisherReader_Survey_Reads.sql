@@ -12,7 +12,7 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
---     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
+--     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain: at the root (DS 6.1),
 --     directly under relationshipBasedData (DS 5.2) or at a custom placement.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
 --     and that identity must be system-reserved; a non-reserved identity is left unchanged.
@@ -192,7 +192,7 @@ BEGIN
             c_script, hierarchy_id, loc;
     END IF;
 
-    -- Exactly one survey domain.
+    -- Survey domains. A DS 6.1 catalog must hold exactly one; that is checked after identification.
     SELECT count(*) INTO domain_rows
     FROM pg_temp."dms1677_nodes" n
     WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
@@ -210,9 +210,6 @@ BEGIN
     IF reader_rows = 0 THEN
         INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: reader-catalog-missing; not applicable, catalog unchanged.', c_script));
         RETURN;
-    END IF;
-    IF domain_rows > 1 THEN
-        RAISE EXCEPTION '%: survey-domain-duplicate (hierarchy %, % matches)', c_script, hierarchy_id, domain_rows;
     END IF;
 
     SELECT n.path, n.node INTO domain_path, domain_node
@@ -270,6 +267,12 @@ BEGIN
         INSERT INTO pg_temp."dms1677_outcome" (reason)
         VALUES (format('%s: survey-standard-unidentified; no Data Standard-specific survey claims, Reader policy left as configured, catalog unchanged.', c_script));
         RETURN;
+    END IF;
+
+    -- A DS 6.1 catalog must hold exactly one survey domain. Checked only after identification,
+    -- so a DS 5.2 or unidentified catalog is never rejected for its layout.
+    IF domain_rows > 1 THEN
+        RAISE EXCEPTION '%: survey-domain-duplicate (hierarchy %, % matches)', c_script, hierarchy_id, domain_rows;
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.

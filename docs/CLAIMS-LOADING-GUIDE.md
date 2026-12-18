@@ -820,7 +820,9 @@ precedence when identifying the standard. A nested survey domain in such a catal
 a custom placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy,
 which is preserved at any domain placement. A catalog with neither identifying claim could be either
 standard, so at any domain placement it is left unchanged with a `survey-standard-unidentified`
-diagnostic, whatever its Reader policy is. A DS 6.1 catalog that intentionally omits all three
+diagnostic, whatever its Reader policy is. Only a DS 6.1-identified catalog must hold exactly one
+survey domain; a second one stops deployment with `survey-domain-duplicate`. DS 5.2 and
+unidentified catalogs are left unchanged even with more than one. A DS 6.1 catalog that intentionally omits all three
 DS 6.1-only survey claims is therefore not upgraded: verify its Reader policy and, if needed, add
 `Read` and `ReadChanges` through its claims source. On PostgreSQL
 the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log

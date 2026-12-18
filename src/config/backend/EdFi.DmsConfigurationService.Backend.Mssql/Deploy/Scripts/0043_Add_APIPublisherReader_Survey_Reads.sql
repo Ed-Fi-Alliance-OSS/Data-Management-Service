@@ -11,7 +11,7 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
---     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
+--     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain: at the root (DS 6.1),
 --     directly under relationshipBasedData (DS 5.2) or at a custom placement.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
 --     and that identity must be system-reserved; a non-reserved identity is left unchanged.
@@ -229,7 +229,7 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Exactly one survey domain.
+    -- Survey domains. A DS 6.1 catalog must hold exactly one; that is checked after identification.
     DECLARE @domainRows INT;
     DECLARE @dp NVARCHAR(400);
     SELECT @domainRows = COUNT(*), @dp = MIN(Path)
@@ -259,12 +259,6 @@ BEGIN TRY
         PRINT CONCAT(@script, N': reader-catalog-missing; not applicable, catalog unchanged.');
         COMMIT TRANSACTION;
         RETURN;
-    END;
-
-    IF @domainRows > 1
-    BEGIN
-        SET @msg = CONCAT(@script, N': survey-domain-duplicate (hierarchy ', @hierarchyId, N', ', @domainRows, N' matches)');
-        THROW 50000, @msg, 1;
     END;
 
     -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
@@ -322,6 +316,14 @@ BEGIN TRY
         PRINT CONCAT(@script, N': survey-standard-unidentified; no Data Standard-specific survey claims, Reader policy left as configured, catalog unchanged.');
         COMMIT TRANSACTION;
         RETURN;
+    END;
+
+    -- A DS 6.1 catalog must hold exactly one survey domain. Checked only after identification,
+    -- so a DS 5.2 or unidentified catalog is never rejected for its layout.
+    IF @domainRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-domain-duplicate (hierarchy ', @hierarchyId, N', ', @domainRows, N' matches)');
+        THROW 50000, @msg, 1;
     END;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
