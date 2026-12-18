@@ -108,6 +108,7 @@ Focused validation on 2026-11-15 (local time): **4 passed, 0 failed, 0 skipped**
 **Later change (DMS-1769):** DMS-1769 later removed template signing.
 The G1b and G1c fixtures now copy both packages into their artifact directory unsigned.
 G1b's "ephemeral signer" and G1c's "signed Minimal package copy" describe the fixtures as they were approved, not as they run now.
+CMS no longer checks who produced a package: the Ed-Fi feed and the operator-controlled `ArtifactDirectory` decide what a create restores, as [D-3 of the DMS-1438 design](../configuration-service/DMS-1438-dms-template-provisioner.md#4-decisions-as-delivered) records.
 
 **Superseded 2026-11-16 (CAR-1439-002):** the terminalization recorded in G1d and matrix row 25 is no longer the intended behavior. Closed readiness now pauses managed claim/exhaustion, and `Given_external_managed_data_store_readiness_pause` replaces the fixture below. The G1d results remain historical evidence of the replaced behavior only. Likewise, G1b's bodyless 202/204 assertions describe the superseded Q1 contract.
 
