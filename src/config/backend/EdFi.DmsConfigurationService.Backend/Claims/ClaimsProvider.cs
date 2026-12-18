@@ -318,10 +318,30 @@ public class ClaimsProvider(
             if (baseClaimsResult.Nodes is not null)
             {
                 logger.LogInformation("Applying fragment composition to base claims");
-                ClaimsLoadResult compositionResult = claimsFragmentComposer.ComposeClaimsFromFragments(
-                    baseClaimsResult.Nodes,
-                    claimsDirectory
-                );
+                ClaimsLoadResult compositionResult =
+                    claimsOptions.Value.ClaimsSource == ClaimsSource.Hybrid
+                        ? SurveyReaderPolicy
+                            .ComposeBundledClaims(baseClaimsResult.Nodes, claimsDirectory, (document, path) =>
+                                new(claimsFragmentComposer.ComposeClaimsFromFragments(document, path), [])
+                            )
+                            .LoadResult
+                        : claimsFragmentComposer.ComposeClaimsFromFragments(
+                            baseClaimsResult.Nodes,
+                            claimsDirectory
+                        );
+
+                if (
+                    compositionResult.Failures.Exists(f =>
+                        f.FailureType == SurveyReaderPolicy.ExtensionAccessExpansion
+                    )
+                )
+                {
+                    // This failure must not discard the fragments through the normal base fallback.
+                    logger.LogError(
+                        "SurveyExtensionAccessExpansion: the composed hierarchy could not be checked for extension access added by the bundled surveyDomain grant. Review the fragment policy before retrying."
+                    );
+                    return compositionResult;
+                }
 
                 if (compositionResult.Failures.Count > 0)
                 {
