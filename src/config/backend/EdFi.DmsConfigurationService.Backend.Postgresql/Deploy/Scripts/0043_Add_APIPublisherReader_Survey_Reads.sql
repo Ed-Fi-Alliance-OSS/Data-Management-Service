@@ -12,8 +12,8 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
---     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain: at the root (DS 6.1),
---     directly under relationshipBasedData (DS 5.2) or at a custom placement.
+--     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain, at the root or at a custom
+--     placement (a domain directly under relationshipBasedData counts as custom there).
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
 --     and that identity must be system-reserved; a non-reserved identity is left unchanged.
 --     Claim sets defined by Hybrid fragments are registered as system-reserved.
@@ -24,8 +24,8 @@
 --     tpdm survey association identifies the DS 5.2 no-op, and a catalog with neither
 --     discriminator is left unchanged with a diagnostic, at any domain placement.
 --   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
---   * Custom placement: nothing is patched; the existing policy must already pass the check below.
---   * For a root or custom domain, the resulting effective Reader policy of every shipped survey
+--   * DS 6.1 custom placement: nothing is patched; the existing policy must already pass the check below.
+--   * In a DS 6.1-identified catalog with a root or custom domain, the resulting effective Reader policy of every shipped survey
 --     resource that exists (including custom placements; an omitted resource is not an error) must
 --     be exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union
 --     and nearest-default rules. Any other state is a conflict: the script raises an exception
@@ -130,6 +130,7 @@ DECLARE
     expected_name text;
     added_actions text[] := ARRAY[]::text[];
     gained text;
+    root_override text;
 BEGIN
     SELECT count(*) INTO claim_set_rows FROM "dmscs"."ClaimSet";
     SELECT count(*) INTO hierarchy_rows FROM "dmscs"."ClaimsHierarchy";
@@ -212,13 +213,17 @@ BEGIN
         RETURN;
     END IF;
 
+    -- Several domains can reach this point; they are rejected only after identification. Take one
+    -- deterministically, so plpgsql.extra_errors = 'too_many_rows' cannot fail a catalog here.
     SELECT n.path, n.node INTO domain_path, domain_node
     FROM pg_temp."dms1677_nodes" n
     WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-      AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
+      AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C")
+    ORDER BY n.path::text LIMIT 1;
 
-    -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
-    -- custom placement whose existing policy is validated but never changed.
+    -- Placement: the root, directly beneath a root relationshipBasedData, or custom. Only a DS 6.1
+    -- catalog reaches the checks below, and there a nested domain is treated as custom: its
+    -- existing policy is validated but never changed.
     IF cardinality(domain_path) = 1 THEN
         placement := 'root';
     ELSIF cardinality(domain_path) = 3 AND EXISTS (
@@ -450,12 +455,12 @@ BEGIN
                     RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
                         c_script, hierarchy_id, '/' || array_to_string(domain_path, '/');
                 END IF;
-                IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
+                -- A Reader override on the domain is rejected only if the domain itself is edited.
+                IF root_override IS NULL
+                   AND jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
                    AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
-                    RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
-                        c_script, hierarchy_id, '/' || array_to_string(domain_path, '/'),
-                        (SELECT canonical FROM pg_temp."dms1677_action_names"
-                         WHERE name COLLATE "C" = (act.value ->> 'name') COLLATE "C");
+                    root_override := (SELECT canonical FROM pg_temp."dms1677_action_names"
+                                      WHERE name COLLATE "C" = (act.value ->> 'name') COLLATE "C");
                 END IF;
             END LOOP;
 
@@ -558,6 +563,9 @@ BEGIN
             END LOOP;
             -- The domain itself is unchanged, so no other leaf gains access from it.
             added_actions := ARRAY[]::text[];
+        ELSIF root_override IS NOT NULL THEN
+            RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
+                c_script, hierarchy_id, '/' || array_to_string(domain_path, '/'), root_override;
         END IF;
 
         -- Only when the domain itself is edited: each action added to it needs a domain default

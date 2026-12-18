@@ -789,11 +789,11 @@ Defaults for retained actions are resolved using their original spelling. These 
 when every present survey leaf already has the required effective policy, using DMS's case-insensitive
 action matching; its hierarchy, token and audits remain unchanged. Overrides on descendant claims are
 accepted when the Reader's effective policy for each leaf is still exactly `NamespaceBased`.
-Every shipped survey resource claim that
+In a DS 6.1-identified catalog, every shipped survey resource claim that
 exists must be a leaf and is checked even if a custom hierarchy places it outside `surveyDomain`; the
 upgrade stops if its effective Reader policy is missing, grants writes, or uses incompatible
-strategies. A resource a custom catalog intentionally omits is left omitted. A survey domain placed
-under a custom parent is never changed; it is accepted only when its effective Reader policy already
+strategies. A resource a custom catalog intentionally omits is left omitted. In such a catalog, a survey domain
+placed under a custom parent is never changed; it is accepted only when its effective Reader policy already
 passes that check. The upgrade does not move resources or add grants outside the root survey domain.
 Any other leaf under the root survey domain, such as a custom claim, is not checked as a survey
 resource, and its effective Reader actions and strategies, including their order, stay unchanged.

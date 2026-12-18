@@ -868,6 +868,75 @@ public class Given_PublisherReaderSurvey_an_extension_leaf_under_the_domain
             await catalog.Database.DropAsync();
         }
     }
+
+    // A Reader override on the domain blocks only an edit of the domain. When the survey leaves are
+    // granted instead, the domain keeps its override and the effective-policy check decides.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_rejects_a_domain_Reader_override_only_when_the_domain_is_edited(
+        bool namespaceOverride
+    )
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                AddCustomDomainLeaf(roots);
+                JsonObject assignment = Assignment(Reader, "Read");
+                assignment["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["name"] = namespaceOverride ? "NamespaceBased" : "NoFurtherAuthorizationRequired",
+                    }
+                );
+                ClaimSetsOf(Domain(roots)).Add(assignment);
+            });
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> readerBefore = await catalog.EffectiveAsync(Reader);
+
+            if (!namespaceOverride)
+            {
+                string error = ErrorText(catalog.Deploy());
+                error.Should().Contain("reader-effective-policy").And.NotContain("reader-override");
+                (await catalog.SnapshotAsync()).Should().BeEquivalentTo(before);
+                return;
+            }
+
+            catalog.DeployOk();
+
+            // The domain, with its override, is unchanged; each survey leaf gains only ReadChanges.
+            string[] leaves = Leaves("6.1");
+            JsonArray expected = JsonNode.Parse(rootsBefore.ToJsonString())!.AsArray();
+            foreach (string leaf in leaves)
+            {
+                ClaimSetsOf(Claim(expected, leaf)).Add(Assignment(Reader, "ReadChanges"));
+            }
+            JsonArray rootsAfter = await catalog.RootsAsync();
+            JsonNode.DeepEquals(rootsAfter, expected).Should().BeTrue(rootsAfter.ToJsonString());
+            SortedDictionary<string, string> readerAfter = await catalog.EffectiveAsync(Reader);
+            foreach (string leaf in leaves)
+            {
+                readerAfter[leaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", leaf);
+            }
+            readerAfter
+                .Where(p => !leaves.Contains(p.Key))
+                .Should()
+                .Equal(readerBefore.Where(p => !leaves.Contains(p.Key)));
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            await catalog.RunScriptDirectlyAsync();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
 }
 
 [TestFixture]

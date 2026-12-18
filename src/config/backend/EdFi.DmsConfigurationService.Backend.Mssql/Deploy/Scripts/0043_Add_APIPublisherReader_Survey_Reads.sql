@@ -11,8 +11,8 @@
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
---     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain: at the root (DS 6.1),
---     directly under relationshipBasedData (DS 5.2) or at a custom placement.
+--     diagnostic. A DS 6.1-identified catalog must hold exactly one survey domain, at the root or at a custom
+--     placement (a domain directly under relationshipBasedData counts as custom there).
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader,
 --     and that identity must be system-reserved; a non-reserved identity is left unchanged.
 --     Claim sets defined by Hybrid fragments are registered as system-reserved.
@@ -21,8 +21,8 @@
 --   * Only a catalog that holds a DS 6.1-only survey claim is edited or validated. Otherwise a
 --     tpdm survey association identifies the DS 5.2 no-op, and a catalog with neither
 --     discriminator is left unchanged with a diagnostic, at any domain placement.
---   * Custom placement: nothing is patched; the existing policy must already pass the check below.
---   * For a root or custom domain, every shipped survey resource that exists (including custom
+--   * DS 6.1 custom placement: nothing is patched; the existing policy must already pass the check below.
+--   * In a DS 6.1-identified catalog with a root or custom domain, every shipped survey resource that exists (including custom
 --     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
 --     NamespaceBased, by the resolver's leaf-to-root union and nearest-default rules. Anything
 --     else raises an error naming a stable reason and JSON location, writes nothing and is not
@@ -261,8 +261,9 @@ BEGIN TRY
         RETURN;
     END;
 
-    -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
-    -- custom placement whose existing policy is validated but never changed.
+    -- Placement: the root, directly beneath a root relationshipBasedData, or custom. Only a DS 6.1
+    -- catalog reaches the checks below, and there a nested domain is treated as custom: its
+    -- existing policy is validated but never changed.
     DECLARE @placement NVARCHAR(10);
     DECLARE @domainParent NVARCHAR(400);
     DECLARE @domainDepth INT;
@@ -676,6 +677,7 @@ BEGIN TRY
         DECLARE @hasReadChanges BIT = 0;
         DECLARE @readerPath NVARCHAR(400);
         DECLARE @assignment NVARCHAR(MAX);
+        DECLARE @rootOverride NVARCHAR(200);
 
         SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
         SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
@@ -696,16 +698,12 @@ BEGIN TRY
                 THROW 50000, @msg, 1;
             END;
 
-            SELECT TOP (1) @detail = m.Canonical
+            -- A Reader override on the domain is rejected only if the domain itself is edited.
+            SELECT TOP (1) @rootOverride = m.Canonical
             FROM #Actions a
             JOIN #SurveyActionNames m ON m.Name = a.ActName AND DATALENGTH(m.Name) = DATALENGTH(a.ActName)
             WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
             ORDER BY a.ActIdx;
-            IF @detail IS NOT NULL
-            BEGIN
-                SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
-                THROW 50000, @msg, 1;
-            END;
 
             IF EXISTS (
                 SELECT 1 FROM #Actions
@@ -856,6 +854,11 @@ BEGIN TRY
             END;
             CLOSE survey_leaves;
             DEALLOCATE survey_leaves;
+        END
+        ELSE IF @rootOverride IS NOT NULL
+        BEGIN
+            SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @rootOverride, N')');
+            THROW 50000, @msg, 1;
         END;
 
         -- Only when the domain itself is edited: each action added to it needs a domain default
