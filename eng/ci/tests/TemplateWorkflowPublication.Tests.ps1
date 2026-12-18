@@ -327,13 +327,18 @@ Describe "template publication never lets a duplicate version pass silently (<Wo
         $env:ARTIFACTS_API_KEY = "test-key"
         $env:RUNNER_TEMP = (New-Item -ItemType Directory -Path (Join-Path $TestDrive "runner-temp-$([Guid]::NewGuid().ToString('n'))")).FullName
 
+        # The stubs declare only what an anonymous feed read passes, plus -Headers so the test can
+        # see a header, and are advanced functions so that any other argument, such as -Credential,
+        # -Authentication or -UseDefaultCredentials, fails the call instead of landing in $args.
         Set-Item function:global:Invoke-RestMethod {
+            [CmdletBinding()]
             param($Uri, $Headers)
             if ($null -ne $Headers) { $global:TemplatePublishFeedReadHeaders.Add($Headers) }
             $global:TemplatePublishCalls.Add("index $Uri")
             [pscustomobject]@{ resources = @([pscustomobject]@{ '@id' = $global:TemplatePublishBaseAddress; '@type' = "PackageBaseAddress/3.0.0" }) }
         }
         Set-Item function:global:Invoke-WebRequest {
+            [CmdletBinding()]
             param($Uri, $Headers, $OutFile, [switch]$SkipHttpErrorCheck, [switch]$PassThru)
             if ($null -ne $Headers) { $global:TemplatePublishFeedReadHeaders.Add($Headers) }
             $global:TemplatePublishCalls.Add("probe $Uri")
