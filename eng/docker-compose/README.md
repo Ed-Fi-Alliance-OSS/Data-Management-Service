@@ -634,7 +634,8 @@ is skipped in restore mode: the restored artifact already carries the schema and
 ./bootstrap-local-dms.ps1 -RestoreTemplate Minimal -LoadSeedData -SeedTemplate Minimal
 ```
 
-`-PackageDirectory` reads every `.nupkg` in the directory and requires exactly one: the template package.
+`-PackageDirectory` reads every visible `.nupkg` in the directory and requires exactly one: the template package.
+Hidden files are skipped, such as the `._` files macOS can leave beside a file it copies to a network share or an exFAT drive.
 A directory used with an older local signing setup can still hold the companion package that setup produced next to the template; Ed-Fi never published companion packages.
 Restore counts it as a second package and stops with `Expected exactly one template .nupkg in '<directory>', found 2`.
 Keep the template `.nupkg` in a directory of its own, or delete the other `.nupkg` files from it.
