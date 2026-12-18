@@ -937,16 +937,15 @@ IF @@ROWCOUNT <> 1
     }
 
     Context "when locating the template package" {
-        It "refuses a companion package left beside the template before opening either" {
-            # An older local signing setup wrote "<Id>.Attestation.<version>.nupkg" beside the
-            # template; it sorts first here, so taking the first archive would pick it.
-            Set-Content -LiteralPath (Join-Path $script:packageDir "A.Template.Attestation.1.0.1.nupkg") -Value "not a template package"
+        It "refuses a second package left beside the template before opening either" {
+            # The other archive sorts first here, so taking the first archive would pick it.
+            Set-Content -LiteralPath (Join-Path $script:packageDir "A.Other.Template.1.0.1.nupkg") -Value "not a template package"
             New-FakeTemplatePackage -Directory $script:packageDir -ArtifactFileName "dump.sql" -PackageFileName "MyPgTemplate.nupkg" | Out-Null
 
             Mock docker -ModuleName Template-Management { $global:LASTEXITCODE = 0 }
 
             { Restore-TemplatePackage -PackageDirectory $script:packageDir -DatabaseName "testdb" -DatabaseEngine postgresql -ContainerName "dms-postgresql" } |
-                Should -Throw "*exactly one template .nupkg*found 2*A.Template.Attestation.1.0.1.nupkg*MyPgTemplate.nupkg*"
+                Should -Throw "*exactly one template .nupkg*found 2*A.Other.Template.1.0.1.nupkg*MyPgTemplate.nupkg*"
 
             Should -Invoke docker -ModuleName Template-Management -Times 0 -Exactly
         }

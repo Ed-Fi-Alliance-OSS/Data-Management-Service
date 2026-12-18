@@ -135,7 +135,7 @@ Describe 'Template restore verification ordering' {
     It 'Refuses a package directory holding more than one package before the manifest check' {
         $packageDirectory = Join-Path $TestDrive 'two-packages'
         New-Item -ItemType Directory -Path $packageDirectory | Out-Null
-        'not a template package' | Set-Content (Join-Path $packageDirectory 'A.Template.Attestation.1.0.1.nupkg')
+        'not a template package' | Set-Content (Join-Path $packageDirectory 'A.Other.Template.1.0.1.nupkg')
         'template package' | Set-Content (Join-Path $packageDirectory 'Combined.nupkg')
         # The restore is stubbed, so only the manifest check reads the package directory here,
         # through the real single-package check run inside its module.
