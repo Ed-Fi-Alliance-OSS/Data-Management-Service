@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Claims;
@@ -231,6 +232,8 @@ public class Given_SurveyReaderPolicy
     [TestCase(true, "Read,ReadChanges", "NoFurtherAuthorizationRequired", true)]
     [TestCase(true, "Read,ReadChanges", "", true)]
     [TestCase(false, "Read,ReadChanges", "NamespaceBased", true)]
+    // Same strategy set, but the inherited NamespaceBased check would move ahead of the custom one.
+    [TestCase(true, "Read,ReadChanges", "CustomViewCheck+NamespaceBased", true)]
     public void It_compares_extension_access_across_equivalent_resource_claims(
         bool equivalentResource,
         string actions,
@@ -244,11 +247,61 @@ public class Given_SurveyReaderPolicy
         AddEquivalentExtensionGrant(hierarchy, equivalentResource, actions, strategy);
         string original = hierarchy.ToJsonString();
 
-        var changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+        // Resolved claims are ordered by name with the current culture, which places the
+        // extension leaf ahead of its upper-case equivalent; pin it so the order case is stable.
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        IReadOnlyList<string[]>? changes;
+        try
+        {
+            changes = SurveyReaderPolicy.ExtensionPolicyChanges(hierarchy);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
 
         changes.Should().NotBeNull();
         changes!.Count.Should().Be(changesPolicy ? 1 : 0);
         hierarchy.ToJsonString().Should().Be(original);
+    }
+
+    [Test]
+    public void It_grants_survey_leaves_directly_when_the_domain_grant_would_change_an_extension()
+    {
+        ClaimsDocument bundled = BundledClaimsProvider.Load("6.1").Nodes!;
+
+        ClaimsCompositionResult result = SurveyReaderPolicy.ComposeBundledClaims(
+            bundled,
+            "unused",
+            (document, _) =>
+            {
+                JsonArray roots = document.ClaimsHierarchyNode.DeepClone().AsArray();
+                AddCustomDomainLeaf(roots);
+                // A case variant does not hide the exact action name the domain grant would add.
+                ClaimSetsOf(Claim(roots, Leaves("6.1")[0])).Add(Assignment(Reader, "read", "ReadChanges"));
+                return new(new ClaimsLoadResult(new(document.ClaimSetsNode.DeepClone(), roots), []), []);
+            }
+        );
+
+        result.LoadResult.Failures.Should().BeEmpty();
+        JsonArray composed = result.LoadResult.Nodes!.ClaimsHierarchyNode.AsArray();
+        ReaderOf(Domain(composed)).Should().BeNull();
+        ReaderOf(Claim(composed, Leaves("6.1")[0]))!["actions"]!
+            .AsArray()
+            .Select(NameOf)
+            .Should()
+            .Equal("read", "ReadChanges", "Read");
+        foreach (string leaf in Leaves("6.1").Skip(1))
+        {
+            ReaderOf(Claim(composed, leaf))!["actions"]!
+                .AsArray()
+                .Select(NameOf)
+                .Should()
+                .Equal("Read", "ReadChanges");
+        }
+        ClaimSetsOf(Claim(composed, CustomDomainLeaf)).Should().BeEmpty();
+        SurveyReaderPolicy.HasRequiredAccess(composed).Should().BeTrue();
     }
 
     [Test]

@@ -191,8 +191,11 @@ public static class PublisherReaderSurveyPolicy
         JsonObject grant = Assignment(Reader, actions.Split(','));
         foreach (JsonObject action in grant["actions"]!.AsArray().OfType<JsonObject>())
         {
+            // "A+B" lists several strategies in that order.
             action["authorizationStrategyOverrides"] = new JsonArray(
-                strategy.Length == 0 ? [] : [new JsonObject { ["name"] = strategy }]
+                strategy.Length == 0
+                    ? []
+                    : [.. strategy.Split('+').Select(s => (JsonNode)new JsonObject { ["name"] = s })]
             );
         }
         roots.Add(
@@ -204,6 +207,42 @@ public static class PublisherReaderSurveyPolicy
                 ["claimSets"] = new JsonArray(grant),
             }
         );
+    }
+
+    /// <summary>
+    /// Asserts the survey-leaf form of the DS 6.1 upgrade, used when the domain grant would change
+    /// another leaf: the document gains only a Reader assignment of Read and ReadChanges on each
+    /// shipped survey leaf under the domain, every survey leaf has namespace-based read access, and
+    /// every other Reader policy is unchanged.
+    /// </summary>
+    public static void AssertSurveyLeafGrants(
+        JsonArray before,
+        JsonArray after,
+        IDictionary<string, string> readerBefore,
+        IDictionary<string, string> readerAfter
+    )
+    {
+        string[] leaves = Leaves("6.1");
+        JsonArray expected = JsonNode.Parse(before.ToJsonString())!.AsArray();
+        foreach (
+            JsonObject leaf in Domain(expected)["claims"]!
+                .AsArray()
+                .OfType<JsonObject>()
+                .Where(c => leaves.Contains(NameOf(c) ?? ""))
+        )
+        {
+            ClaimSetsOf(leaf).Add(Assignment(Reader, "Read", "ReadChanges"));
+        }
+        JsonNode.DeepEquals(after, expected).Should().BeTrue(after.ToJsonString());
+
+        foreach (string leaf in leaves)
+        {
+            readerAfter[leaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", leaf);
+        }
+        readerAfter
+            .Where(p => !leaves.Contains(p.Key))
+            .Should()
+            .Equal(readerBefore.Where(p => !leaves.Contains(p.Key)));
     }
 
     public static IEnumerable<PolicyConflictCase> CommonConflicts() =>
@@ -247,16 +286,6 @@ public static class PublisherReaderSurveyPolicy
                     parent["claims"]!.AsArray().Add(domain);
                 },
                 "reader-leaf-not-granted"
-            ),
-            new(
-                "domain_custom_leaf_without_a_reader_grant",
-                roots => AddCustomDomainLeaf(roots),
-                "reader-nonsurvey-leaf-gains-access"
-            ),
-            new(
-                "domain_custom_leaf_with_a_partial_reader_grant",
-                roots => ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(Assignment(Reader, "Read")),
-                "reader-nonsurvey-leaf-gains-access"
             ),
             new(
                 "numeric_default_action_name",

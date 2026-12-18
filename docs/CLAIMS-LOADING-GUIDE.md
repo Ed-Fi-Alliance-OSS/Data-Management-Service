@@ -475,9 +475,10 @@ produces a complete document suitable for this workflow.
 
 For the bundled DS 6.1 survey policy, `merge` preserves an existing Reader assignment
 from a domain fragment, including its actions and overrides. When no fragment supplies
-that assignment, the bundled survey grant is applied only if it does not newly grant
-Reader actions to extension leaves. Hybrid loading uses the same check; a rejected
-merge leaves the output unchanged. Review the intended extension policy before retrying.
+that assignment, the bundled survey grant is added to the survey domain. If that grant
+would change the Reader's access to an extension leaf under the domain, it is added to each
+shipped survey leaf instead, so extension leaves keep their existing policy. Hybrid loading
+uses the same rule.
 
 All file-producing commands require an existing parent directory. Add `--force`
 only to permit replacement of an existing output. Validation and serialization
@@ -792,21 +793,25 @@ strategies. A resource a custom catalog intentionally omits is left omitted. A s
 under a custom parent is never changed; it is accepted only when its effective Reader policy already
 passes that check. The upgrade does not move resources or add grants outside the root survey domain.
 Any other leaf under the root survey domain, such as a custom claim, is not checked as a survey
-resource, but its effective Reader actions and strategies must remain unchanged. Case variants of an
-existing namespace grant are accepted when the resulting policy is equivalent. If such a leaf would
-gain `Read`, `ReadChanges`, or a different effective strategy by inheritance, deployment stops.
-Move the claim out of the survey domain, or give it its own Reader grant of that action so its access
-is explicit, then retry.
+resource, and its effective Reader actions and strategies, including their order, stay unchanged.
+Case variants of an existing namespace grant are accepted when the resulting policy is equivalent.
+If the domain grant would give such a leaf `Read`, `ReadChanges`, or a different effective strategy
+or strategy order by inheritance, the upgrade leaves the domain unchanged and adds the missing
+actions to each shipped survey leaf under the domain instead. A survey leaf that already has a
+Reader grant of an action below the domain keeps it. If the hierarchy contains policy that the
+runtime resolver cannot classify, such as a null strategy list, this comparison cannot run, and
+deployment stops with `reader-nonsurvey-leaf-gains-access` when the domain grant would give such a
+leaf `Read` or `ReadChanges`. Correct the malformed policy, or move the claim out of the survey
+domain or give it its own Reader grant of that action, then retry.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and recognizable DS 5.2
 policies, are left unchanged with a diagnostic. The three survey claims that only DS 6.1 ships under
 `ed-fi` (the two person-target associations and `surveySectionAggregateResponse`) take precedence
 when identifying the standard. A nested survey domain in such a catalog is validated like a custom
 placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy, which is
-preserved at any domain placement. A nested domain without either identifying claim is left unchanged
-only if the Reader already has the required effective namespace access. Otherwise deployment stops
-with `survey-standard-ambiguous`. Review the Reader's intended namespace policy or restore the
-appropriate identifying survey claims before retrying. On PostgreSQL
+preserved at any domain placement. A domain nested directly under `relationshipBasedData` without
+either identifying claim inherits its Reader policy from that parent and is left unchanged, whatever
+that policy is; verify it against the deployment's intended policy. On PostgreSQL
 the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
 records.
 
@@ -841,11 +846,9 @@ a `Read`-only fragment can remove `ReadChanges` added by the migration on the ne
 Reconcile Filesystem and uploaded sources and explicit Hybrid Reader assignments to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing.
 When no fragment supplies that assignment, the corrected embedded grant is applied. If a fragment adds
-an extension leaf under the DS 6.1 survey domain, initialization and reload reject the composition when
-the new embedded grant would implicitly
-give that leaf Reader access. Review the extension's intended access and either move it outside the
-domain or explicitly grant its intended Reader actions in the fragments before retrying. The offline
-`merge` command uses the same bundled-policy safeguard. Filesystem and uploaded
+an extension leaf under the DS 6.1 survey domain and the embedded domain grant would change that
+leaf's Reader access, the grant is added to each shipped survey leaf instead, so the extension keeps
+its existing policy. The offline `merge` command uses the same rule. Filesystem and uploaded
 documents remain under their owner's policy control. `GET /management/current-claims`
 returns the document held by the serving process, which may predate the database correction or differ
 from the configured source after an upload. Verify the persisted Reader policy with

@@ -20,8 +20,8 @@
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
 --   * A tpdm survey association identifies the DS 5.2 no-op at any domain placement unless
---     DS 6.1-only survey claims are also present. For a nested domain without either discriminator,
---     existing access must already be correct or the reduced catalog is reported as ambiguous.
+--     DS 6.1-only survey claims are also present. A nested domain without either discriminator
+--     inherits its Reader policy from relationshipBasedData and is left unchanged with a diagnostic.
 --   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, the resulting effective Reader policy of every shipped survey
@@ -29,10 +29,12 @@
 --     be exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union
 --     and nearest-default rules. Any other state is a conflict: the script raises an exception
 --     naming a stable reason and the JSON location, writes nothing and is not journaled.
---   * Any other leaf under a root domain is not a survey resource and is not validated, but the
---     grant this script adds to the domain must not newly reach it: a leaf that would gain Read or
---     ReadChanges through inheritance is a conflict (reader-nonsurvey-leaf-gains-access). Such a
---     leaf keeps its policy when it carries its own Reader grant of that action.
+--   * Any other leaf under a root domain is not a survey resource and is not validated, but its
+--     effective Reader policy must not change. When the domain grant would change it, the missing
+--     actions are added to each shipped survey leaf under the domain instead, except an action the
+--     leaf already receives from a Reader grant below the domain. If the runtime resolver cannot
+--     classify the policy, a leaf that would gain Read or ReadChanges through inheritance is a
+--     conflict (reader-nonsurvey-leaf-gains-access).
 --
 -- Claim-set names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names
 -- that is "equal after ASCII upper-casing"; the "C" collation keeps upper() ASCII-only and
@@ -73,7 +75,8 @@ DECLARE
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
     ];
-    -- Resources that only the DS 6.1 standard ships under ed-fi (DS 5.2 ships them under tpdm).
+    -- Resources that only the DS 6.1 standard ships under ed-fi. DS 5.2 ships the two
+    -- person-target associations under tpdm; surveySectionAggregateResponse is new in DS 6.1.
     c_ds61_only constant text[] := ARRAY[
         'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
@@ -241,8 +244,8 @@ BEGIN
       ON (n.node ->> 'name') COLLATE "C" = r.name COLLATE "C";
 
     -- DS 6.1-only resources take precedence in mixed catalogs. Otherwise, TPDM survey
-    -- claims identify DS 5.2 independently of placement. A reduced nested catalog needs
-    -- already-correct access because its Data Standard cannot be identified.
+    -- claims identify DS 5.2 independently of placement. A reduced nested domain inherits its
+    -- Reader policy from relationshipBasedData and is never patched, so it is left as configured.
     IF EXISTS (
         SELECT 1 FROM pg_temp."dms1677_names" s
         WHERE s.canonical = ANY (c_ds61_only)
@@ -262,14 +265,9 @@ BEGIN
         VALUES (format('%s: DS 5.2 survey claims; catalog unchanged.', c_script));
         RETURN;
     ELSIF placement = 'nested' THEN
-        IF (SELECT already_correct FROM pg_temp."dms1677_policy") THEN
-            INSERT INTO pg_temp."dms1677_outcome" (reason)
-            VALUES (format('%s: nested survey domain; already-correct reduced policy, catalog unchanged.', c_script));
-            RETURN;
-        ELSE
-            RAISE EXCEPTION '%: survey-standard-ambiguous (hierarchy %, location %); no Data Standard-specific survey claims identify this reduced catalog. Review the Reader namespace policy or restore the identifying survey claims before retrying.',
-                c_script, hierarchy_id, '/' || array_to_string(domain_path, '/');
-        END IF;
+        INSERT INTO pg_temp."dms1677_outcome" (reason)
+        VALUES (format('%s: nested survey domain without Data Standard-specific survey claims; inherited Reader policy, catalog unchanged.', c_script));
+        RETURN;
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
@@ -488,22 +486,22 @@ BEGIN
             );
         END IF;
 
-        -- Each newly added action needs a nonempty domain default containing only NamespaceBased.
+        -- Each newly added action needs a domain default whose first exact entry, the one the
+        -- resolver uses, is nonempty and contains only NamespaceBased.
         FOREACH expected_name IN ARRAY added_actions LOOP
-            IF (
-                SELECT count(*) FROM jsonb_array_elements(
-                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-                WHERE a.value ->> 'name' = expected_name
-            ) <> 1 OR NOT EXISTS (
-                SELECT 1 FROM jsonb_array_elements(
-                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-                WHERE a.value ->> 'name' = expected_name
-                  AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
-                  AND jsonb_array_length(a.value -> 'authorizationStrategies') > 0
+            IF NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT a.value FROM jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                             THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END
+                    ) WITH ORDINALITY a(value, o)
+                    WHERE a.value ->> 'name' = expected_name
+                    ORDER BY a.o LIMIT 1
+                ) d
+                WHERE jsonb_typeof(d.value -> 'authorizationStrategies') = 'array'
+                  AND jsonb_array_length(d.value -> 'authorizationStrategies') > 0
                   AND NOT EXISTS (
-                      SELECT 1 FROM jsonb_array_elements(a.value -> 'authorizationStrategies') s(value)
+                      SELECT 1 FROM jsonb_array_elements(d.value -> 'authorizationStrategies') s(value)
                       WHERE s.value ->> 'name' IS DISTINCT FROM 'NamespaceBased'
                   )
             ) THEN
@@ -511,6 +509,75 @@ BEGIN
                     c_script, hierarchy_id, '/' || array_to_string(domain_path, '/'), expected_name;
             END IF;
         END LOOP;
+
+        -- When the domain grant would change an extension leaf's effective policy, grant the
+        -- shipped survey leaves under the domain instead, so every other leaf keeps its policy.
+        -- A survey leaf resolves defaults from its own lineage and takes the nearest grant of each
+        -- exact action name, so it gets the policy the domain grant would give it. An action name
+        -- the leaf already receives from a Reader grant below the domain is not added again.
+        IF cardinality(added_actions) > 0
+           AND (SELECT extension_policy_checked FROM pg_temp."dms1677_policy")
+           AND EXISTS (SELECT 1 FROM pg_temp."dms1677_extension_changes") THEN
+            patched := doc;
+            FOR leaf IN
+                SELECT t.path FROM pg_temp."dms1677_targets" t
+                WHERE t.survey
+                  AND cardinality(t.path) > cardinality(domain_path)
+                  AND t.path[1:cardinality(domain_path)] = domain_path
+                ORDER BY t.path::text
+            LOOP
+                SELECT coalesce(array_agg(r.name ORDER BY r.ord), ARRAY[]::text[]) INTO names
+                FROM unnest(added_actions) WITH ORDINALITY r(name, ord)
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM pg_temp."dms1677_nodes" n
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(n.node -> 'claimSets') = 'array' THEN n.node -> 'claimSets' ELSE '[]'::jsonb END
+                    ) g(value)
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(g.value -> 'actions') = 'array' THEN g.value -> 'actions' ELSE '[]'::jsonb END
+                    ) a(value)
+                    WHERE cardinality(n.path) > cardinality(domain_path)
+                      AND leaf.path[1:cardinality(n.path)] = n.path
+                      AND ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+                      AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C")
+                      AND (a.value ->> 'name') COLLATE "C" = r.name COLLATE "C"
+                );
+                CONTINUE WHEN cardinality(names) = 0;
+
+                SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
+                FROM pg_temp."dms1677_nodes" n
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(n.node -> 'claimSets') = 'array' THEN n.node -> 'claimSets' ELSE '[]'::jsonb END
+                ) WITH ORDINALITY g(value, o)
+                WHERE n.path = leaf.path
+                  AND ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+                  AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
+
+                IF FOUND THEN
+                    patched := jsonb_set(
+                        patched,
+                        leaf.path || 'claimSets'::text || reader_index::text || 'actions'::text,
+                        coalesce(reader_actions, '[]'::jsonb)
+                        || (SELECT jsonb_agg(jsonb_build_object('name', u.x) ORDER BY u.o)
+                            FROM unnest(names) WITH ORDINALITY u(x, o))
+                    );
+                ELSE
+                    patched := jsonb_set(
+                        patched,
+                        leaf.path || 'claimSets'::text,
+                        coalesce(patched #> (leaf.path || 'claimSets'::text), '[]'::jsonb)
+                        || jsonb_build_array(jsonb_build_object(
+                            'name', reader_name,
+                            'actions', (SELECT jsonb_agg(jsonb_build_object('name', u.x) ORDER BY u.o)
+                                        FROM unnest(names) WITH ORDINALITY u(x, o))
+                        ))
+                    );
+                END IF;
+            END LOOP;
+            -- The domain itself is unchanged, so no other leaf gains access from it.
+            added_actions := ARRAY[]::text[];
+        END IF;
     END IF;
 
     TRUNCATE pg_temp."dms1677_nodes";

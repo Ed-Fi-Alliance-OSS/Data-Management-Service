@@ -7,6 +7,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EdFi.DmsConfigurationService.Backend.AuthorizationMetadata;
 using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Claims;
 using EdFi.DmsConfigurationService.Claims.AuthorizationMetadata;
@@ -840,22 +841,59 @@ public class Given_MergeCommand_survey_reader_compatibility : MergeCommandTests
         }
     }
 
-    [TestCase(false, false)]
-    [TestCase(false, true)]
-    [TestCase(true, false)]
-    [TestCase(true, true)]
-    public async Task It_rejects_new_extension_access_without_publishing(bool partial, bool existing)
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_grants_survey_leaves_directly_without_new_extension_access(bool partial)
     {
         WriteFragments(partial: partial);
-        if (existing)
-        {
-            await File.WriteAllTextAsync(Destination, Sentinel);
-        }
 
         await RunHost(["--data-standard-version", "6.1"]);
 
-        AssertNoOutput(existing);
-        Error.Should().Contain("SurveyExtensionAccessExpansion");
+        ExitCode.Should().Be(0, Error);
+        ClaimsDocument document = ReadDocument(Destination);
+        JsonObject domain = document
+            .ClaimsHierarchyNode.AsArray()
+            .OfType<JsonObject>()
+            .Single(c => c["name"]!.GetValue<string>() == Domain);
+        domain["claimSets"]!
+            .AsArray()
+            .Should()
+            .NotContain(c => c!["name"]!.GetValue<string>() == Reader, "the domain grant is not added");
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], document.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        string[] surveyLeaves =
+        [
+            .. domain["claims"]!
+                .AsArray()
+                .Select(c => c!["name"]!.GetValue<string>())
+                .Where(name => name != Extension),
+        ];
+        surveyLeaves.Should().HaveCount(9);
+        foreach (string leaf in surveyLeaves)
+        {
+            Policy(metadata, leaf)
+                .Should()
+                .Equal(new[] { "Read=NamespaceBased", "ReadChanges=NamespaceBased" }, leaf);
+        }
+        if (partial)
+        {
+            Policy(metadata, Extension).Should().Equal("Read=NamespaceBased");
+        }
+        else
+        {
+            metadata.Claims.Should().NotContain(c => c.Name == Extension);
+        }
+    }
+
+    private static IEnumerable<string> Policy(ClaimSetMetadata metadata, string resource)
+    {
+        int id = metadata.Claims.Single(c => c.Name == resource).AuthorizationId;
+        return metadata
+            .Authorizations.Single(a => a.Id == id)
+            .Actions.Select(a =>
+                $"{a.Name}={string.Join("+", a.AuthorizationStrategies.Select(s => s.Name))}"
+            );
     }
 
     [TestCase(false)]

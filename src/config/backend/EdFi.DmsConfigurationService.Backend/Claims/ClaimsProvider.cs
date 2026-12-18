@@ -338,7 +338,7 @@ public class ClaimsProvider(
                 {
                     // This failure must not discard the fragments through the normal base fallback.
                     logger.LogError(
-                        "SurveyExtensionAccessExpansion: the bundled surveyDomain grant would add Reader access to an extension leaf. Review the fragment policy and grant the intended actions explicitly before retrying."
+                        "SurveyExtensionAccessExpansion: the composed hierarchy could not be checked for extension access added by the bundled surveyDomain grant. Review the fragment policy before retrying."
                     );
                     return compositionResult;
                 }

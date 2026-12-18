@@ -5,10 +5,10 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EdFi.DmsConfigurationService.Backend.AuthorizationMetadata;
 using EdFi.DmsConfigurationService.Backend.Claims;
 using EdFi.DmsConfigurationService.Backend.Claims.Models;
 using EdFi.DmsConfigurationService.Backend.ClaimsDataLoader;
-using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Claims;
 using EdFi.DmsConfigurationService.Claims.AuthorizationMetadata;
 using FakeItEasy;
@@ -18,7 +18,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using static EdFi.DmsConfigurationService.Backend.Tests.Unit.Helpers.PublisherReaderSurveyPolicy;
 using HierarchyClaim = EdFi.DmsConfigurationService.Backend.Models.ClaimsHierarchy.Claim;
-using InitialClaimsLoader = EdFi.DmsConfigurationService.Backend.ClaimsDataLoader.ClaimsDataLoader;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit;
 
@@ -41,7 +40,11 @@ public class Given_Hybrid_survey_extension_claims
     [TearDown]
     public void Cleanup() => Directory.Delete(_directory, true);
 
-    private ClaimsProvider Provider(string standard = "6.1", ClaimsSource source = ClaimsSource.Hybrid) =>
+    private ClaimsProvider Provider(
+        string standard = "6.1",
+        ClaimsSource source = ClaimsSource.Hybrid,
+        IClaimsFragmentComposer? composer = null
+    ) =>
         new(
             _logger,
             Options.Create(
@@ -53,7 +56,7 @@ public class Given_Hybrid_survey_extension_claims
                 }
             ),
             new ClaimsValidator(NullLogger<ClaimsValidator>.Instance),
-            new ClaimsFragmentComposer(NullLogger<ClaimsFragmentComposer>.Instance)
+            composer ?? new ClaimsFragmentComposer(NullLogger<ClaimsFragmentComposer>.Instance)
         );
 
     private void WriteFragments(params string[] actions)
@@ -105,10 +108,93 @@ public class Given_Hybrid_survey_extension_claims
 
     [TestCase(false)]
     [TestCase(true)]
-    public async Task It_rejects_implicit_extension_access_before_initialization_or_reload(bool partialGrant)
+    public async Task It_grants_survey_leaves_directly_on_initialization_and_reload(bool partialGrant)
     {
         WriteFragments(partialGrant ? ["Read"] : []);
         ClaimsProvider provider = Provider();
+
+        ClaimsDocument initialized = provider.GetClaimsDocumentNodes();
+
+        // The domain grant would reach the extension, so each shipped survey leaf is granted instead.
+        JsonArray roots = initialized.ClaimsHierarchyNode.AsArray();
+        ReaderOf(Domain(roots)).Should().BeNull();
+        var metadata = AuthorizationMetadataResolver
+            .Resolve([Reader], initialized.ClaimsHierarchyNode.Deserialize<List<HierarchyClaim>>()!)
+            .ClaimSets.Single();
+        foreach (string leaf in Leaves("6.1"))
+        {
+            ReaderOf(Claim(roots, leaf))!["actions"]!
+                .AsArray()
+                .Select(NameOf)
+                .Should()
+                .Equal("Read", "ReadChanges");
+            Policy(metadata, leaf)
+                .Should()
+                .Equal(new[] { "Read=NamespaceBased", "ReadChanges=NamespaceBased" }, leaf);
+        }
+        if (partialGrant)
+        {
+            Policy(metadata, CustomDomainLeaf).Should().Equal("Read=NamespaceBased");
+        }
+        else
+        {
+            metadata.Claims.Should().NotContain(c => c.Name == CustomDomainLeaf);
+        }
+
+        IClaimsDataLoader loader = A.Fake<IClaimsDataLoader>();
+        ClaimsDocument? reloaded = null;
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._))
+            .Invokes((ClaimsDocument document) => reloaded = document)
+            .Returns(new ClaimsDataLoadResult.Success(0, true));
+        ClaimsUploadService uploads = new(
+            NullLogger<ClaimsUploadService>.Instance,
+            provider,
+            loader,
+            new ClaimsValidator(NullLogger<ClaimsValidator>.Instance)
+        );
+
+        (await uploads.ReloadClaimsAsync()).Success.Should().BeTrue();
+
+        A.CallTo(() => loader.UpdateClaimsAsync(A<ClaimsDocument>._)).MustHaveHappenedOnceExactly();
+        // Reload stores the same survey-leaf composition that initialization produced.
+        JsonNode
+            .DeepEquals(reloaded!.ClaimsHierarchyNode, initialized.ClaimsHierarchyNode)
+            .Should()
+            .BeTrue();
+    }
+
+    private static IEnumerable<string> Policy(ClaimSetMetadata metadata, string resource)
+    {
+        int id = metadata.Claims.Single(c => c.Name == resource).AuthorizationId;
+        return metadata
+            .Authorizations.Single(a => a.Id == id)
+            .Actions.Select(a =>
+                $"{a.Name}={string.Join("+", a.AuthorizationStrategies.Select(s => s.Name))}"
+            );
+    }
+
+    [Test]
+    public async Task It_fails_closed_on_initialization_and_reload_when_the_composition_cannot_be_checked()
+    {
+        // The composer returns policy that the runtime resolver cannot classify.
+        IClaimsFragmentComposer composer = A.Fake<IClaimsFragmentComposer>();
+        A.CallTo(() => composer.ComposeClaimsFromFragments(A<ClaimsDocument>._, A<string>._))
+            .ReturnsLazily(
+                (ClaimsDocument document, string _) =>
+                {
+                    JsonArray roots = document.ClaimsHierarchyNode.DeepClone().AsArray();
+                    JsonObject unreadable = Assignment("Custom", "Read");
+                    unreadable["actions"]![0]!["authorizationStrategyOverrides"] = null;
+                    ClaimSetsOf(AddCustomDomainLeaf(roots)).Add(unreadable);
+                    return new ClaimsLoadResult(
+                        new ClaimsDocument(document.ClaimSetsNode.DeepClone(), roots),
+                        []
+                    );
+                }
+            );
+        ClaimsProvider provider = Provider(composer: composer);
+
+        // The failure is returned as is; the provider must not fall back to base claims.
         ClaimsLoadResult result = provider.LoadClaimsFromSource();
         result.Nodes.Should().BeNull();
         result
@@ -118,29 +204,6 @@ public class Given_Hybrid_survey_extension_claims
             .Be("SurveyExtensionAccessExpansion");
         Action initialize = () => provider.GetClaimsDocumentNodes();
         initialize.Should().Throw<InvalidOperationException>();
-
-        IClaimsTableValidator tables = A.Fake<IClaimsTableValidator>();
-        A.CallTo(() => tables.AreClaimsTablesEmptyAsync()).Returns(true);
-        IClaimSetRepository claimSets = A.Fake<IClaimSetRepository>();
-        IClaimsHierarchyRepository hierarchy = A.Fake<IClaimsHierarchyRepository>();
-        IClaimsDocumentRepository documents = A.Fake<IClaimsDocumentRepository>();
-        IResourceClaimMetadataRepository resources = A.Fake<IResourceClaimMetadataRepository>();
-        InitialClaimsLoader initialLoader = new(
-            provider,
-            claimSets,
-            hierarchy,
-            tables,
-            documents,
-            NullLogger<InitialClaimsLoader>.Instance,
-            resources
-        );
-        (await initialLoader.LoadInitialClaimsAsync())
-            .Should()
-            .BeOfType<ClaimsDataLoadResult.ValidationFailure>();
-        Fake.GetCalls(claimSets).Should().BeEmpty();
-        Fake.GetCalls(hierarchy).Should().BeEmpty();
-        Fake.GetCalls(documents).Should().BeEmpty();
-        Fake.GetCalls(resources).Should().BeEmpty();
 
         IClaimsDataLoader loader = A.Fake<IClaimsDataLoader>();
         ClaimsUploadService uploads = new(

@@ -18,18 +18,20 @@
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
 --   * A tpdm survey association identifies the DS 5.2 no-op at any domain placement unless
---     DS 6.1-only survey claims are also present. For a nested domain without either discriminator,
---     existing access must already be correct or the reduced catalog is reported as ambiguous.
+--     DS 6.1-only survey claims are also present. A nested domain without either discriminator
+--     inherits its Reader policy from relationshipBasedData and is left unchanged with a diagnostic.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, every shipped survey resource that exists (including custom
 --     placements; an omitted resource is not an error) must have exactly Read and ReadChanges, each
 --     NamespaceBased, by the resolver's leaf-to-root union and nearest-default rules. Anything
 --     else raises an error naming a stable reason and JSON location, writes nothing and is not
 --     journaled.
---   * Any other leaf under a root domain is not validated, but the grant this script adds to the
---     domain must not newly reach it: a leaf that would gain Read or ReadChanges through
---     inheritance is a conflict (reader-nonsurvey-leaf-gains-access). Such a leaf keeps its policy
---     when it carries its own Reader grant of that action.
+--   * Any other leaf under a root domain is not validated, but its effective Reader policy must
+--     not change. When the domain grant would change it, the missing actions are added to each
+--     shipped survey leaf under the domain instead, except an action the leaf already receives
+--     from a Reader grant below the domain. If the runtime resolver cannot classify the policy, a
+--     leaf that would gain Read or ReadChanges through inheritance is a conflict
+--     (reader-nonsurvey-leaf-gains-access).
 --
 -- Claim-set and domain names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names that is an
 -- ASCII-only name of the same length that is equal after ASCII upper-casing. Comparisons use a
@@ -285,8 +287,8 @@ BEGIN TRY
         SET @placement = N'custom';
 
     -- DS 6.1-only resources take precedence in mixed catalogs. Otherwise, TPDM survey
-    -- claims identify DS 5.2 independently of placement. A reduced nested catalog needs
-    -- already-correct access because its Data Standard cannot be identified.
+    -- claims identify DS 5.2 independently of placement. A reduced nested domain inherits its
+    -- Reader policy from relationshipBasedData and is never patched, so it is left as configured.
     IF EXISTS (
         SELECT 1 FROM #Nodes n
         WHERE n.SurveyResourceName IN (
@@ -315,18 +317,9 @@ BEGIN TRY
     END
     ELSE IF @placement = N'nested'
     BEGIN
-        IF EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE AlreadyCorrect = 1)
-        BEGIN
-            PRINT CONCAT(@script, N': nested survey domain; already-correct reduced policy, catalog unchanged.');
-            COMMIT TRANSACTION;
-            RETURN;
-        END
-        ELSE
-        BEGIN
-            SET @msg = CONCAT(@script, N': survey-standard-ambiguous (hierarchy ', @hierarchyId, N', location ', @dp,
-                N'); no Data Standard-specific survey claims identify this reduced catalog. Review the Reader namespace policy or restore the identifying survey claims before retrying.');
-            THROW 50000, @msg, 1;
-        END;
+        PRINT CONCAT(@script, N': nested survey domain without Data Standard-specific survey claims; inherited Reader policy, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
     END;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
@@ -770,27 +763,30 @@ BEGIN TRY
             VALUES (@dp, -1, 0, 5, N'Read', 1), (@dp, -1, 1, 5, N'ReadChanges', 1);
         END;
 
-        -- Each newly added action needs a nonempty domain default containing only NamespaceBased.
+        -- Each newly added action needs a domain default whose first exact entry, the one the
+        -- resolver uses, is nonempty and contains only NamespaceBased.
         DECLARE @requiredAction NVARCHAR(20);
         DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT DISTINCT ActName FROM #Actions WHERE Added = 1;
         OPEN required_actions;
         FETCH NEXT FROM required_actions INTO @requiredAction;
         WHILE @@FETCH_STATUS = 0
         BEGIN
-            IF (SELECT COUNT(*) FROM #DefActs d
-                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
-               OR NOT EXISTS (
-                    SELECT 1 FROM #DefActs d
+            IF NOT EXISTS (
+                SELECT 1
+                FROM (
+                    SELECT TOP (1) d.StratCount, d.StratJson
+                    FROM #DefActs d
                     WHERE d.NodePath = @dp AND d.ActName = @requiredAction
                       AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
-                      AND d.StratCount > 0
-                      AND d.StratCount = (
-                          SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
-                          WHERE JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
-                            AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased')
-                      )
-               )
+                    ORDER BY d.ActIdx
+                ) d
+                WHERE d.StratCount > 0
+                  AND d.StratCount = (
+                      SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
+                      WHERE JSON_VALUE(s.[value], N'$.name') COLLATE Latin1_General_100_BIN2 = N'NamespaceBased'
+                        AND DATALENGTH(JSON_VALUE(s.[value], N'$.name')) = DATALENGTH(N'NamespaceBased')
+                  )
+            )
             BEGIN
                 SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
                 THROW 50000, @msg, 1;
@@ -800,6 +796,97 @@ BEGIN TRY
         END;
         CLOSE required_actions;
         DEALLOCATE required_actions;
+
+        -- When the domain grant would change an extension leaf's effective policy, grant the
+        -- shipped survey leaves under the domain instead, so every other leaf keeps its policy.
+        -- A survey leaf resolves defaults from its own lineage and takes the nearest grant of each
+        -- exact action name, so it gets the policy the domain grant would give it. An action name
+        -- the leaf already receives from a Reader grant below the domain is not added again.
+        IF EXISTS (SELECT 1 FROM #Actions WHERE Added = 1)
+           AND EXISTS (SELECT 1 FROM #SurveyReaderPolicy WHERE ExtensionPolicyChecked = 1)
+           AND EXISTS (SELECT 1 FROM #SurveyExtensionChanges)
+        BEGIN
+            SET @patched = @doc;
+            SET @changed = 0;
+            DELETE FROM #Actions WHERE Added = 1;
+            DELETE FROM #Grants WHERE NodePath = @dp AND GrantIdx = -1;
+
+            DECLARE @leafPath NVARCHAR(400);
+            DECLARE @leafIndex INT;
+            DECLARE @leafActionsType INT;
+            DECLARE @leafClaimSetsType INT;
+            DECLARE @leafAddRead BIT;
+            DECLARE @leafAddReadChanges BIT;
+            DECLARE survey_leaves CURSOR LOCAL FAST_FORWARD FOR
+                SELECT t.Path FROM #Targets t
+                WHERE t.IsSurvey = 1 AND LEFT(t.Path, LEN(@dp) + 1) = @dp + N'.'
+                ORDER BY t.Path;
+            OPEN survey_leaves;
+            FETCH NEXT FROM survey_leaves INTO @leafPath;
+            WHILE @@FETCH_STATUS = 0
+            BEGIN
+                SELECT
+                    @leafAddRead = CASE WHEN @hasRead = 0 AND COUNT(CASE WHEN a.ActName = N'Read'
+                        AND DATALENGTH(a.ActName) = DATALENGTH(N'Read') THEN 1 END) = 0 THEN 1 ELSE 0 END,
+                    @leafAddReadChanges = CASE WHEN @hasReadChanges = 0 AND COUNT(CASE WHEN a.ActName = N'ReadChanges'
+                        AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges') THEN 1 END) = 0 THEN 1 ELSE 0 END
+                FROM #Actions a
+                JOIN #Grants g ON g.NodePath = a.NodePath AND g.GrantIdx = a.GrantIdx AND g.IsReader = 1
+                WHERE LEFT(a.NodePath, LEN(@dp) + 1) = @dp + N'.'
+                  AND (a.NodePath = @leafPath OR LEFT(@leafPath, LEN(a.NodePath) + 1) = a.NodePath + N'.');
+
+                IF @leafAddRead = 1 OR @leafAddReadChanges = 1
+                BEGIN
+                    SET @changed = 1;
+                    SET @leafIndex = NULL;
+                    SET @leafActionsType = NULL;
+                    SELECT @leafIndex = GrantIdx, @leafActionsType = ActionsType
+                    FROM #Grants WHERE NodePath = @leafPath AND IsReader = 1;
+
+                    IF @leafIndex IS NULL
+                    BEGIN
+                        SET @assignment = JSON_MODIFY(N'{"name":"","actions":[]}', N'$.name', @readerName);
+                        IF @leafAddRead = 1
+                            SET @assignment = JSON_MODIFY(@assignment, N'append $.actions', JSON_QUERY(N'{"name":"Read"}'));
+                        IF @leafAddReadChanges = 1
+                            SET @assignment = JSON_MODIFY(@assignment, N'append $.actions', JSON_QUERY(N'{"name":"ReadChanges"}'));
+                        SELECT @leafClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @leafPath;
+                        IF @leafClaimSetsType IS NULL
+                            SET @patched = JSON_MODIFY(@patched, CONCAT(@leafPath, N'.claimSets'),
+                                JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+                        ELSE
+                            SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @leafPath, N'.claimSets'), JSON_QUERY(@assignment));
+                        SET @leafIndex = -1;
+                        INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
+                        VALUES (@leafPath, -1, 5, @readerName, 4, 1);
+                    END
+                    ELSE
+                    BEGIN
+                        SET @readerPath = CONCAT(@leafPath, N'.claimSets[', @leafIndex, N']');
+                        IF @leafActionsType IS NULL
+                            SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'), JSON_QUERY(N'[]'));
+                        IF @leafAddRead = 1
+                            SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                                JSON_QUERY(N'{"name":"Read"}'));
+                        IF @leafAddReadChanges = 1
+                            SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                                JSON_QUERY(N'{"name":"ReadChanges"}'));
+                    END;
+
+                    -- The same additions, as the effective policy check below will see them.
+                    IF @leafAddRead = 1
+                        INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
+                        VALUES (@leafPath, @leafIndex, 1000, 5, N'Read', 1);
+                    IF @leafAddReadChanges = 1
+                        INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName, Added)
+                        VALUES (@leafPath, @leafIndex, 1001, 5, N'ReadChanges', 1);
+                END;
+
+                FETCH NEXT FROM survey_leaves INTO @leafPath;
+            END;
+            CLOSE survey_leaves;
+            DEALLOCATE survey_leaves;
+        END;
     END;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:

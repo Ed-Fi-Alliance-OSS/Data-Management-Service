@@ -51,7 +51,8 @@ public static class SurveyReaderPolicy
     /// <summary>
     /// Compose against the bundled policy before the survey correction so existing fragment
     /// precedence is preserved. Add the bundled grant only when fragments supplied no domain
-    /// assignment, and reject any extension access that this added grant would introduce.
+    /// assignment. When that domain grant would change an extension leaf's policy, grant the
+    /// shipped survey leaves directly instead, so extension leaves keep their existing policy.
     /// Filesystem composition does not use this bundled-policy compatibility step.
     /// </summary>
     public static ClaimsCompositionResult ComposeBundledClaims(
@@ -88,31 +89,108 @@ public static class SurveyReaderPolicy
             return composed;
         }
 
+        // A null result means the composed hierarchy could not be read. Like the SQL migrations,
+        // fail closed rather than adding a grant whose effect on extension leaves is unknown.
+        IReadOnlyList<string[]>? extensionChanges = ExtensionPolicyChanges(nodes.ClaimsHierarchyNode);
+        if (extensionChanges is null)
+        {
+            return composed with
+            {
+                LoadResult = new ClaimsLoadResult(
+                    null,
+                    [
+                        new ClaimsFailure(
+                            ExtensionAccessExpansion,
+                            "The composed hierarchy could not be checked for extension access added by the bundled surveyDomain grant. Review the fragment policy before retrying."
+                        ),
+                    ]
+                ),
+            };
+        }
+
+        if (extensionChanges.Count > 0)
+        {
+            // The domain grant would change an extension leaf. Grant the shipped survey leaves
+            // directly instead; every other leaf keeps its existing policy.
+            GrantSurveyLeaves(composedDomain["claims"], embeddedReader, []);
+            return composed;
+        }
+
         if (composedDomain["claimSets"] is not JsonArray assignments)
         {
             assignments = [];
             composedDomain["claimSets"] = assignments;
         }
-        // A null result means the composed hierarchy could not be read. Like the SQL migrations,
-        // fail closed rather than adding a grant whose effect on extension leaves is unknown.
-        if (ExtensionPolicyChanges(nodes.ClaimsHierarchyNode) is { Count: 0 })
-        {
-            assignments.Insert(Math.Min(readerIndex, assignments.Count), embeddedReader.DeepClone());
-            return composed;
-        }
+        assignments.Insert(Math.Min(readerIndex, assignments.Count), embeddedReader.DeepClone());
+        return composed;
+    }
 
-        return composed with
+    /// <summary>
+    /// Adds the bundled Reader actions to each shipped survey leaf below the root domain, except an
+    /// action name the leaf already receives from a Reader grant below the domain. The resolver
+    /// takes defaults from the leaf's lineage and the nearest grant of each exact action name, so
+    /// each survey leaf resolves as it would under the domain grant, and no other leaf changes.
+    /// The SQL migrations apply the same rule.
+    /// </summary>
+    private static void GrantSurveyLeaves(JsonNode? claims, JsonObject reader, string[] inherited)
+    {
+        foreach (JsonObject claim in (claims as JsonArray)?.OfType<JsonObject>() ?? [])
         {
-            LoadResult = new ClaimsLoadResult(
-                null,
-                [
-                    new ClaimsFailure(
-                        ExtensionAccessExpansion,
-                        "The bundled surveyDomain grant would add Reader access to an extension leaf. Review its intended policy and grant the actions explicitly before retrying."
-                    ),
-                ]
-            ),
-        };
+            JsonObject? own = ReaderAssignment(claim);
+            string[] granted =
+            [
+                .. inherited,
+                .. ((own?["actions"] as JsonArray) ?? [])
+                    .Select(a => a?["name"]?.ToString())
+                    .OfType<string>(),
+            ];
+            if (claim["claims"] is JsonArray { Count: > 0 } children)
+            {
+                GrantSurveyLeaves(children, reader, granted);
+                continue;
+            }
+            if (claim["name"]?.ToString() is not string resource || CanonicalResourceName(resource) is null)
+            {
+                continue;
+            }
+
+            JsonNode[] missing =
+            [
+                .. reader["actions"]!
+                    .AsArray()
+                    .Where(a => !granted.Contains(a!["name"]!.ToString(), StringComparer.Ordinal))
+                    .Select(a => a!.DeepClone()),
+            ];
+            if (missing.Length == 0)
+            {
+                continue;
+            }
+            if (own is null)
+            {
+                if (claim["claimSets"] is not JsonArray assignments)
+                {
+                    assignments = [];
+                    claim["claimSets"] = assignments;
+                }
+                assignments.Add(
+                    new JsonObject
+                    {
+                        ["name"] = reader["name"]!.DeepClone(),
+                        ["actions"] = new JsonArray(missing),
+                    }
+                );
+                continue;
+            }
+            if (own["actions"] is not JsonArray actions)
+            {
+                actions = [];
+                own["actions"] = actions;
+            }
+            foreach (JsonNode action in missing)
+            {
+                actions.Add(action);
+            }
+        }
     }
 
     private static JsonObject? RootDomain(JsonNode hierarchy) =>
@@ -226,7 +304,8 @@ public static class SurveyReaderPolicy
             if (
                 completed.Count != original.Count
                 || completed.Any(a =>
-                    !original.TryGetValue(a.Key, out var strategies) || !strategies.SetEquals(a.Value)
+                    !original.TryGetValue(a.Key, out var strategies)
+                    || !strategies.SequenceEqual(a.Value, StringComparer.Ordinal)
                 )
             )
             {
@@ -236,12 +315,17 @@ public static class SurveyReaderPolicy
         return changes;
     }
 
-    private static Dictionary<string, HashSet<string>> EffectivePolicy(
+    /// <summary>
+    /// Strategies per DMS-equivalent action, in the order DMS combines them across equivalent
+    /// claims. DMS reports the first failing check, so the first occurrence of each strategy
+    /// fixes its position; a repeated strategy does not change which check fails first.
+    /// </summary>
+    private static Dictionary<string, List<string>> EffectivePolicy(
         ClaimSetMetadata metadata,
         string resourceName
     )
     {
-        Dictionary<string, HashSet<string>> policy = new(StringComparer.InvariantCultureIgnoreCase);
+        Dictionary<string, List<string>> policy = new(StringComparer.InvariantCultureIgnoreCase);
         var actions = metadata
             .Claims.Where(c =>
                 string.Equals(c.Name, resourceName, StringComparison.InvariantCultureIgnoreCase)
@@ -251,10 +335,16 @@ public static class SurveyReaderPolicy
         {
             if (!policy.TryGetValue(action.Name, out var strategies))
             {
-                strategies = new HashSet<string>(StringComparer.Ordinal);
+                strategies = [];
                 policy.Add(action.Name, strategies);
             }
-            strategies.UnionWith(action.AuthorizationStrategies.Select(s => s.Name));
+            foreach (string strategy in action.AuthorizationStrategies.Select(s => s.Name))
+            {
+                if (!strategies.Contains(strategy, StringComparer.Ordinal))
+                {
+                    strategies.Add(strategy);
+                }
+            }
         }
         return policy;
     }
