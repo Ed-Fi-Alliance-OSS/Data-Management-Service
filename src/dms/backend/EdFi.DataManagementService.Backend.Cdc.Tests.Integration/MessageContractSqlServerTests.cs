@@ -277,7 +277,13 @@ public sealed class Given_MessageContractSqlServer
             .Where(r => Kind(r) == "CdcHeartbeat")
             .Should()
             .NotBeEmpty()
-            .And.OnlyContain(r => r.GetProperty("keyIsStruct").GetBoolean());
+            .And.OnlyContain(
+                r =>
+                    r.GetProperty("keyIsStruct").GetBoolean()
+                    && r.GetProperty("keyFieldCount").GetInt32() == 1
+                    && r.GetProperty("keyHasHeartbeatId").GetBoolean(),
+                "the connector does not configure this key, so Debezium must select the primary key"
+            );
         _source
             .Where(r => Kind(r) == "native")
             .Should()

@@ -1,12 +1,12 @@
 {
-  "image": "edfialliance/ed-fi-kafka-connect@sha256:bfabcabfd28868d32ab0271b42b7d147b9566c89bfe1747716368208e8291921",
-  "companionCommit": "f4f1db3ca7c09a5b2d82830ca6ee264366ab0c71",
-  "dmsFixtureCommit": "672ca0c6e26cc81ab2bc32fcf2ffd09573f2e7f2",
-  "runId": "41711276619",
+  "image": "edfialliance/ed-fi-kafka-connect@sha256:72f7f8bd0f9fddd9515e650720c4cf1830c8efd1c12cb9630e18d6e32c40875b",
+  "companionCommit": "f7cff075a6f5068f9744efb7c34dc14d26f11f8e",
+  "dmsFixtureCommit": "dd81eb630ed77e13f9257569d8f8c3ce32cb9b08",
+  "runId": "50151855343",
   "exporterVersion": "1.5.0",
   "exporterSha256": "0315f3f657876302c6205a98d4036ec775dca529c5d0419ca60ee669c688239f",
   "mappingSha256": "bc81eafc084baf3caf98341f218d288387c177b13759b756f42907df42bfb8ac",
-  "mssqlNativeDocumentCache": false,
+  "mssqlNativeDocumentCache": true,
   "providers": [
     "Postgresql",
     "SqlServer"
@@ -25,6 +25,6 @@
   "taskRestart": true,
   "workerRestart": true,
   "workerInspection": true,
-  "qualificationRunUrl": "https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Kafka-Connect/actions/runs/41711276619",
+  "qualificationRunUrl": "https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Kafka-Connect/actions/runs/50151855343",
   "platform": "linux/amd64"
 }

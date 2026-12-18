@@ -1,0 +1,27 @@
+{
+  "image": "edfialliance/ed-fi-kafka-connect@sha256:72f7f8bd0f9fddd9515e650720c4cf1830c8efd1c12cb9630e18d6e32c40875b",
+  "companionCommit": "f7cff075a6f5068f9744efb7c34dc14d26f11f8e",
+  "dmsFixtureCommit": "dd81eb630ed77e13f9257569d8f8c3ce32cb9b08",
+  "runId": "50151855343",
+  "exporterVersion": "1.5.0",
+  "exporterSha256": "0315f3f657876302c6205a98d4036ec775dca529c5d0419ca60ee669c688239f",
+  "mappingSha256": "bc81eafc084baf3caf98341f218d288387c177b13759b756f42907df42bfb8ac",
+  "providers": [
+    "Postgresql",
+    "SqlServer"
+  ],
+  "requiredLag": "currentMilliseconds",
+  "optionalStatistics": [
+    "min",
+    "max",
+    "average",
+    "p50",
+    "p95",
+    "p99"
+  ],
+  "packaging": true,
+  "connectorIsolation": true,
+  "taskRestart": true,
+  "workerRestart": true,
+  "workerInspection": true
+}

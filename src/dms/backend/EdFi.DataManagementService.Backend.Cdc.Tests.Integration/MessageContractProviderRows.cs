@@ -12,6 +12,14 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Integration;
 
 internal static class MessageContractProviderRows
 {
+    private const string LargeTextPlaceholder = "LARGE_NON_ASCII_TEXT";
+
+    // 5,500 characters mixing 1-, 2-, 3- and 4-byte UTF-8 (11,000 bytes). Longer than nvarchar(4000), and
+    // far below the 65,536-byte default of SQL Server's 'max text repl size'.
+    private static readonly string _largeNonAsciiText = string.Concat(
+        Enumerable.Repeat("-\u00e9\u5b66\U0001F600", 1100)
+    );
+
     public static (
         IReadOnlyList<MessageContractProviderRow> Rows,
         IReadOnlyList<MessageContractProviderRow> Updates
@@ -48,13 +56,13 @@ internal static class MessageContractProviderRows
             cache["documentJson"]!["id"] = uuid;
             expected["documentUuid"] = uuid;
             expected["document"]!["id"] = uuid;
-            rows.Add(
-                new(
-                    JsonSerializer.SerializeToElement(cache),
-                    JsonSerializer.SerializeToElement(expected),
-                    partition
-                )
-            );
+            if (index == 0)
+            {
+                // The first row is the snapshot record and its update is live, so both paths carry the text.
+                cache["documentJson"]!["largeText"] = LargeTextPlaceholder;
+                expected["document"]!["largeText"] = LargeTextPlaceholder;
+            }
+            rows.Add(new(ToElement(cache), ToElement(expected), partition));
             long version = cache["contentVersion"]!.GetValue<long>() + 1000;
             cache["contentVersion"] = version;
             cache["streamEtag"] = $"opaque-live-{version}";
@@ -64,16 +72,16 @@ internal static class MessageContractProviderRows
             expected["lastModifiedAt"] = "2026-08-01T23:59:59Z";
             expected["document"]!["_lastModifiedDate"] = "2026-08-01T23:59:59Z";
             expected["document"]!["_etag"] = $"opaque-live-{version}";
-            updates.Add(
-                new(
-                    JsonSerializer.SerializeToElement(cache),
-                    JsonSerializer.SerializeToElement(expected),
-                    partition
-                )
-            );
+            updates.Add(new(ToElement(cache), ToElement(expected), partition));
         }
         return (rows, updates);
     }
+
+    // The JSON writer would escape the text to ASCII, so insert it literally after serialization.
+    private static JsonElement ToElement(JsonNode node) =>
+        JsonSerializer.Deserialize<JsonElement>(
+            node.ToJsonString().Replace(LargeTextPlaceholder, _largeNonAsciiText)
+        );
 }
 
 internal sealed record MessageContractProviderRow(JsonElement CacheRow, JsonElement Expected, int Partition)
