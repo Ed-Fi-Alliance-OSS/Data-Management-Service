@@ -7,6 +7,7 @@ using EdFi.DataManagementService.Core.Security;
 using EdFi.DataManagementService.Tests.Integration.Fixtures;
 using EdFi.DataManagementService.Tests.Integration.Postgresql;
 using EdFi.DataManagementService.Tests.Integration.Scenarios;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.Tests.Integration.Tests.Postgresql;
 
@@ -97,12 +98,16 @@ public sealed class Given_Postgresql_DocumentCacheReadAcceleration_With_DirectFi
 
     protected override bool ForceDocumentCacheDirectFillTimeout => true;
 
-    protected override string DocumentCacheReadAccelerationDirectFillTimeout => "00:00:00.010";
+    protected override FakeTimeProvider TimeProviderOverride { get; } = new(DateTimeOffset.UtcNow);
+
+    protected override string DocumentCacheReadAccelerationDirectFillTimeout =>
+        DocumentCacheReadAccelerationScenario.DirectFillTimeout.ToString();
 
     [Test]
     public Task It_times_out_direct_fill_without_replacing_relational_response() =>
         DocumentCacheReadAccelerationScenario.It_times_out_direct_fill_without_replacing_relational_response(
-            Harness
+            Harness,
+            TimeProviderOverride
         );
 }
 

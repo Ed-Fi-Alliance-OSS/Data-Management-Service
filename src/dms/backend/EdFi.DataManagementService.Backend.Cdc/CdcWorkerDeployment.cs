@@ -335,12 +335,19 @@ internal interface ICdcWorkerDockerCommand
 internal sealed class CdcWorkerDockerCommand : ICdcWorkerDockerCommand
 {
     private readonly Func<Process, CancellationToken, Task> _terminate;
+    private readonly TimeProvider _cleanupClock;
 
     public CdcWorkerDockerCommand()
         : this(CdcWorkerProcessTree.TerminateAsync) { }
 
-    internal CdcWorkerDockerCommand(Func<Process, CancellationToken, Task> terminate) =>
+    internal CdcWorkerDockerCommand(
+        Func<Process, CancellationToken, Task> terminate,
+        TimeProvider? cleanupClock = null
+    )
+    {
         _terminate = terminate;
+        _cleanupClock = cleanupClock ?? TimeProvider.System;
+    }
 
     public async Task<string> RunAsync(IReadOnlyList<string> arguments, CancellationToken token)
     {
@@ -389,7 +396,7 @@ internal sealed class CdcWorkerDockerCommand : ICdcWorkerDockerCommand
         {
             // Only this path owns termination. Reader failures and caller cancellation
             // signal it rather than racing multiple process-tree snapshots and kills.
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5), _cleanupClock);
             try
             {
                 await _terminate(process, cleanup.Token);

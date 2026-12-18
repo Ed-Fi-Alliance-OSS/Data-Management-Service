@@ -787,21 +787,34 @@ public class Given_DocumentCacheProjectionSupervisor
         );
 
         await supervisor.RefreshAsync(DocumentCacheTargetRefreshReason.Startup);
+        DocumentCacheProjectionTargetRuntimeContext activeContext =
+            targetContextFactory.CreatedContexts.Single();
 
         Task<DocumentCacheTargetRegistrySnapshot> refreshTask = supervisor.RefreshAsync(
             DocumentCacheTargetRefreshReason.SupervisorTriggered
         );
-        await blockingRefresh.WaitForStartedAsync();
+        Task stopTask;
+        try
+        {
+            await blockingRefresh.WaitForStartedAsync();
+            stopTask = supervisor.StopAsync(CancellationToken.None);
+            refreshTask.IsCompleted.Should().BeFalse();
+            stopTask.IsCompleted.Should().BeFalse();
+            supervisor.CurrentTargetContexts.Should().ContainSingle().Which.Should().BeSameAs(activeContext);
+            activeContext.CancellationRequested.Should().BeFalse();
+            targetContextFactory.DisposedContexts.Should().BeEmpty();
+            observationSink.EndedTargets.Should().BeEmpty();
+        }
+        finally
+        {
+            blockingRefresh.Release();
+        }
 
-        Task stopTask = supervisor.StopAsync(CancellationToken.None);
-        Task completedBeforeRefreshReleased = await Task.WhenAny(
-            stopTask,
-            Task.Delay(TimeSpan.FromMilliseconds(100))
-        );
-        completedBeforeRefreshReleased.Should().NotBe(stopTask);
-
-        blockingRefresh.Release();
-        await refreshTask.WaitAsync(TimeSpan.FromSeconds(5));
+        DocumentCacheTargetRegistrySnapshot refreshed = await refreshTask.WaitAsync(TimeSpan.FromSeconds(5));
+        refreshed
+            .GetTarget(firstGeneration.TargetKey)!
+            .Generation.Should()
+            .Be(replacementGeneration.Generation);
         await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         registry
@@ -812,16 +825,15 @@ public class Given_DocumentCacheProjectionSupervisor
             );
         targetContextFactory.CreateCalls.Should().ContainSingle().Which.Should().BeSameAs(firstGeneration);
         supervisor.CurrentTargetContexts.Should().BeEmpty();
+        activeContext.CancellationRequested.Should().BeTrue();
+        targetContextFactory.DisposedContexts.Should().Equal(activeContext.ContextKey);
         observationSink
             .EndedTargets.Should()
             .ContainSingle()
             .Which.Should()
             .Be(
                 new RecordingObservationSink.EndedTarget(
-                    new DocumentCacheProjectionTargetContextKey(
-                        firstGeneration.TargetKey,
-                        firstGeneration.Generation
-                    ),
+                    activeContext.ContextKey,
                     DocumentCacheProjectionTargetEndReason.Shutdown
                 )
             );
@@ -835,7 +847,16 @@ public class Given_DocumentCacheProjectionSupervisor
             generation: 1
         );
         RecordingObservationSink observationSink = new();
-        RecordingTargetContextFactory targetContextFactory = new(observationSink);
+        TaskCompletionSource disposalStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseDisposal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RecordingTargetContextFactory targetContextFactory = new(observationSink)
+        {
+            BeforeDisposeAsync = () =>
+            {
+                disposalStarted.SetResult();
+                return releaseDisposal.Task;
+            },
+        };
         RecordingTargetRegistry registry = new();
         registry.QueueRefresh(
             Snapshot([EligibleObservation(executionContext)]),
@@ -862,32 +883,29 @@ public class Given_DocumentCacheProjectionSupervisor
                 await releaseDrain.Task.ConfigureAwait(false);
                 return DocumentCacheProjectionDrainPageResult.NoEligibleWork;
             });
-        await drainStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
         Task? stopTask = null;
         try
         {
+            await drainStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             stopTask = supervisor.StopAsync(CancellationToken.None);
-            Task completedBeforeDrainReleased = await Task.WhenAny(
-                stopTask,
-                Task.Delay(TimeSpan.FromMilliseconds(100))
-            );
-
-            completedBeforeDrainReleased.Should().NotBe(stopTask);
+            activeContext
+                .DrainExecutor.CurrentOwner.Should()
+                .Be(DocumentCacheProjectionDrainInvocationKind.Ordinary);
             activeContext.CancellationRequested.Should().BeTrue();
-            targetContextFactory.DisposedContexts.Should().NotContain(activeContext.ContextKey);
+            stopTask.IsCompleted.Should().BeFalse();
+            disposalStarted.Task.IsCompleted.Should().BeFalse();
             observationSink.EndedTargets.Should().BeEmpty();
             supervisor.CurrentTargetContexts.Should().BeEmpty();
 
             releaseDrain.SetResult();
-            (await drainTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().NotBeNull();
-            await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
+            (await drainTask.WaitAsync(TimeSpan.FromSeconds(5)))
+                .Should()
+                .BeSameAs(DocumentCacheProjectionDrainPageResult.NoEligibleWork);
+            await disposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            activeContext.DrainExecutor.IsOwned.Should().BeFalse();
+            stopTask.IsCompleted.Should().BeFalse();
+            targetContextFactory.DisposedContexts.Should().BeEmpty();
 
-            targetContextFactory
-                .DisposedContexts.Should()
-                .ContainSingle()
-                .Which.Should()
-                .Be(activeContext.ContextKey);
             observationSink
                 .EndedTargets.Should()
                 .ContainSingle()
@@ -902,11 +920,14 @@ public class Given_DocumentCacheProjectionSupervisor
         finally
         {
             releaseDrain.TrySetResult();
+            releaseDisposal.TrySetResult();
             if (stopTask is not null)
             {
                 await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
             }
         }
+
+        targetContextFactory.DisposedContexts.Should().Equal(activeContext.ContextKey);
     }
 
     [Test]
@@ -944,18 +965,13 @@ public class Given_DocumentCacheProjectionSupervisor
             await releaseCommand.Task.ConfigureAwait(false);
             return 1;
         });
-        await commandStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
         Task? stopTask = null;
         try
         {
+            await commandStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             stopTask = supervisor.StopAsync(CancellationToken.None);
-            Task completedBeforeCommandReleased = await Task.WhenAny(
-                stopTask,
-                Task.Delay(TimeSpan.FromMilliseconds(100))
-            );
-
-            completedBeforeCommandReleased.Should().NotBe(stopTask);
+            activeContext.DrainExecutor.IsCommandOwned.Should().BeTrue();
+            stopTask.IsCompleted.Should().BeFalse();
             activeContext.CancellationRequested.Should().BeFalse();
             targetContextFactory.DisposedContexts.Should().NotContain(activeContext.ContextKey);
             observationSink.EndedTargets.Should().BeEmpty();
@@ -963,11 +979,12 @@ public class Given_DocumentCacheProjectionSupervisor
 
             releaseCommand.SetResult();
             (await commandTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(1);
-            Task completedBeforeRetentionReleased = await Task.WhenAny(
-                stopTask,
-                Task.Delay(TimeSpan.FromMilliseconds(100))
-            );
-            completedBeforeRetentionReleased.Should().NotBe(stopTask);
+            activeContext.DrainExecutor.IsOwned.Should().BeFalse();
+            activeContext.HasAdministrativeCommandRetention.Should().BeTrue();
+            activeContext.CancellationRequested.Should().BeFalse();
+            stopTask.IsCompleted.Should().BeFalse();
+            targetContextFactory.DisposedContexts.Should().BeEmpty();
+            observationSink.EndedTargets.Should().BeEmpty();
 
             commandRetention.Dispose();
             commandRetention = null;
@@ -1218,16 +1235,17 @@ public class Given_DocumentCacheProjectionSupervisor
             await logger.WaitForWarningAsync();
             await scheduler.WaitForCallCountAsync(2);
 
-            Task retryStartedBeforeNextPoll = retryRefresh.WaitForStartedAsync();
-            Task completedBeforeNextPoll = await Task.WhenAny(
-                retryStartedBeforeNextPoll,
-                Task.Delay(TimeSpan.FromMilliseconds(100))
-            );
-            completedBeforeNextPoll.Should().NotBe(retryStartedBeforeNextPoll);
-
             await timeProvider.WaitForTimerCountAsync(2);
-            timeProvider.Advance(TimeSpan.FromSeconds(5));
-            await retryStartedBeforeNextPoll;
+            timeProvider.Advance(TimeSpan.FromSeconds(5) - TimeSpan.FromTicks(1)).Should().Be(0);
+            registry
+                .RefreshReasons.Should()
+                .Equal(
+                    DocumentCacheTargetRefreshReason.Startup,
+                    DocumentCacheTargetRefreshReason.SupervisorTriggered
+                );
+
+            timeProvider.Advance(TimeSpan.FromTicks(1)).Should().Be(1);
+            await retryRefresh.WaitForStartedAsync();
 
             registry
                 .RefreshReasons.Should()
@@ -1873,6 +1891,8 @@ public class Given_DocumentCacheProjectionSupervisor
 
         public List<DocumentCacheProjectionTargetRuntimeContext> CreatedContexts { get; } = [];
 
+        public Func<Task>? BeforeDisposeAsync { get; init; }
+
         public ImmutableArray<DocumentCacheProjectionTargetContextKey> DisposedContexts
         {
             get
@@ -1923,8 +1943,15 @@ public class Given_DocumentCacheProjectionSupervisor
             }
         }
 
-        private ValueTask RecordDisposedContextAsync(DocumentCacheTargetExecutionContext executionContext)
+        private async ValueTask RecordDisposedContextAsync(
+            DocumentCacheTargetExecutionContext executionContext
+        )
         {
+            if (BeforeDisposeAsync is not null)
+            {
+                await BeforeDisposeAsync().ConfigureAwait(false);
+            }
+
             DocumentCacheProjectionTargetContextKey contextKey = new(
                 executionContext.TargetKey,
                 executionContext.Generation
@@ -1943,8 +1970,6 @@ public class Given_DocumentCacheProjectionSupervisor
                     _disposeWaiters.Remove(waiter);
                 }
             }
-
-            return ValueTask.CompletedTask;
         }
 
         private static DocumentCacheMaterializationTargetContext MaterializationTargetContext(
@@ -2634,7 +2659,7 @@ public class Given_DocumentCacheProjectionSupervisor
             return timer;
         }
 
-        public void Advance(TimeSpan delay)
+        public int Advance(TimeSpan delay)
         {
             if (delay < TimeSpan.Zero)
             {
@@ -2649,6 +2674,7 @@ public class Given_DocumentCacheProjectionSupervisor
             }
 
             QueueCallbacks(dueCallbacks);
+            return dueCallbacks.Length;
         }
 
         public Task WaitForTimerCountAsync(int count)

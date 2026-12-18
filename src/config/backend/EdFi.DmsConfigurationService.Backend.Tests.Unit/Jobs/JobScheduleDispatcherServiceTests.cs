@@ -9,7 +9,6 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.Jobs;
 
@@ -64,6 +63,7 @@ public sealed class ScriptedScheduleRepository : IJobScheduleRepository
 public sealed class DispatcherHarness : IDisposable
 {
     private readonly ServiceProvider _provider;
+    private readonly HostedServiceProbe _time = new();
 
     public DispatcherHarness(JobClaimPolicy? featurePolicy = null)
     {
@@ -74,7 +74,7 @@ public sealed class DispatcherHarness : IDisposable
             _provider.GetRequiredService<IServiceScopeFactory>(),
             Metrics,
             Options.Create(Settings),
-            Time,
+            _time,
             Logger,
             featurePolicy ?? JobClaimPolicy.All
         );
@@ -83,14 +83,22 @@ public sealed class DispatcherHarness : IDisposable
     public ScriptedScheduleRepository Repository { get; } = new();
     public JobMetrics Metrics { get; } = new();
     public JobOptions Settings { get; } = new();
-    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 9, 24, 12, 0, 0, TimeSpan.Zero));
     public CapturingLogger<JobScheduleDispatcherService> Logger { get; } = new();
     public JobScheduleDispatcherService Dispatcher { get; }
 
     public int CallCount => Repository.Calls.Count;
 
-    public Task AdvanceUntil(Func<bool> condition, string because) =>
-        HostedServiceProbe.AdvanceUntil(Time, Settings.PollInterval, condition, because);
+    public async Task StartAsync()
+    {
+        await Dispatcher.StartAsync(CancellationToken.None);
+        await _time.WaitForTimerAsync(Settings.PollInterval);
+    }
+
+    public async Task AdvancePollAsync()
+    {
+        _time.AdvanceInterval(Settings.PollInterval, () => CallCount);
+        await _time.WaitForTimerAsync(Settings.PollInterval);
+    }
 
     public static JobScheduleMaterializeResult.Materialized Materialized(long id, string scheduleType) =>
         new(
@@ -135,11 +143,7 @@ public class JobScheduleDispatcherServiceTests
                 )
             );
 
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.CallCount == 4,
-                "the first poll found nothing more due"
-            );
+            await _harness.StartAsync();
         }
 
         [TearDown]
@@ -209,11 +213,7 @@ public class JobScheduleDispatcherServiceTests
                 DispatcherHarness.Materialized(2, "Hourly.Check")
             );
 
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.CallCount == 3,
-                "the first poll found nothing more due"
-            );
+            await _harness.StartAsync();
         }
 
         [TearDown]
@@ -275,17 +275,12 @@ public class JobScheduleDispatcherServiceTests
                 DispatcherHarness.Materialized(2, "Nightly.Refresh")
             );
 
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () =>
-                    _harness.Logger.Entries.Any(entry =>
-                        entry.EventId.Name == "ScheduleMaterializationFailed"
-                    ),
-                "the failure was logged"
-            );
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            await _harness.StartAsync();
+            _harness
+                .Logger.Entries.Should()
+                .ContainSingle(entry => entry.EventId.Name == "ScheduleMaterializationFailed");
             _callsInTheFirstPoll = _harness.CallCount;
-            await _harness.AdvanceUntil(() => _harness.CallCount == 4, "the next poll finished");
+            await _harness.AdvancePollAsync();
         }
 
         [TearDown]
@@ -318,11 +313,14 @@ public class JobScheduleDispatcherServiceTests
         }
 
         [Test]
-        public void It_continues_on_the_next_poll() =>
+        public void It_continues_on_the_next_poll()
+        {
+            _harness.CallCount.Should().Be(4);
             _harness
                 .Logger.Entries.Count(entry => entry.EventId.Name == "ScheduleOccurrenceEnqueued")
                 .Should()
                 .Be(2);
+        }
     }
 
     [TestFixture]
@@ -339,19 +337,12 @@ public class JobScheduleDispatcherServiceTests
             );
             _harness.Repository.Returns(DispatcherHarness.Materialized(1, "Nightly.Refresh"));
 
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () =>
-                    _harness.Logger.Entries.Any(entry =>
-                        entry.EventId.Name == "ScheduleMaterializationFailed"
-                    ),
-                "the failure was logged"
-            );
-            await _harness.AdvanceUntil(
-                () =>
-                    _harness.Logger.Entries.Any(entry => entry.EventId.Name == "ScheduleOccurrenceEnqueued"),
-                "the next poll enqueued the occurrence"
-            );
+            await _harness.StartAsync();
+            _harness
+                .Logger.Entries.Should()
+                .ContainSingle(entry => entry.EventId.Name == "ScheduleMaterializationFailed");
+            _harness.CallCount.Should().Be(1);
+            await _harness.AdvancePollAsync();
         }
 
         [TearDown]
@@ -362,8 +353,15 @@ public class JobScheduleDispatcherServiceTests
         }
 
         [Test]
-        public void It_does_not_fault_the_service() =>
+        public void It_retries_on_the_next_poll_without_faulting_the_service()
+        {
             _harness.Dispatcher.ExecuteTask!.IsFaulted.Should().BeFalse();
+            _harness.CallCount.Should().Be(3);
+            _harness
+                .Logger.Entries.Select(entry => entry.EventId.Name)
+                .Should()
+                .Equal("ScheduleMaterializationFailed", "ScheduleOccurrenceEnqueued");
+        }
 
         [Test]
         public void It_logs_the_type_chain_but_not_the_message() =>
@@ -385,9 +383,11 @@ public class JobScheduleDispatcherServiceTests
         public async Task Setup()
         {
             _harness = new DispatcherHarness();
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(() => _harness.CallCount == 1, "the first poll ran");
-            await _harness.AdvanceUntil(() => _harness.CallCount == 3, "two more polls ran");
+            await _harness.StartAsync();
+            _harness.CallCount.Should().Be(1);
+            await _harness.AdvancePollAsync();
+            _harness.CallCount.Should().Be(2);
+            await _harness.AdvancePollAsync();
             await HostedServiceProbe.StopAsync(_harness.Dispatcher);
         }
 
@@ -416,11 +416,7 @@ public class JobScheduleDispatcherServiceTests
         {
             _harness = new DispatcherHarness(JobClaimPolicy.ExcludeManagedDataStores);
             _harness.Repository.Returns(DispatcherHarness.Materialized(1, "Nightly.Refresh"));
-            await _harness.Dispatcher.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.CallCount == 2,
-                "the poll materialized one schedule and found nothing more due"
-            );
+            await _harness.StartAsync();
             await HostedServiceProbe.StopAsync(_harness.Dispatcher);
         }
 

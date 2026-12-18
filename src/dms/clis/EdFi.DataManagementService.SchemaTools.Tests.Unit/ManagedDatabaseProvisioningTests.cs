@@ -13,6 +13,7 @@ using EdFi.DataManagementService.SchemaTools.Provisioning;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.SchemaTools.Tests.Unit;
 
@@ -446,31 +447,42 @@ public class Given_Managed_Database_Provisioning_Command_Failure(string dialect)
             Path.GetTempPath(),
             "managed-cancellation-" + Guid.NewGuid().ToString("N")
         );
-        LocalCdcWorkflowJournalStore store = new(root);
-        var heldSession = await store.AcquireAsync(
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromMilliseconds(10),
-            CancellationToken.None
-        );
+        var clock = new FakeTimeProvider();
+        var lockTimeout = TimeSpan.FromSeconds(1);
+        var poll = TimeSpan.FromMilliseconds(10);
+        var hangGuard = TimeSpan.FromSeconds(5);
+        LocalCdcWorkflowJournalStore store = new(root, clock, _ => { })
+        {
+            // The ownership probe should fail on its first conflict with the held session.
+            OnLockContention = () => clock.Advance(lockTimeout),
+        };
+        var heldSession = await store.AcquireAsync(lockTimeout, poll, CancellationToken.None);
         using CancellationTokenSource cancellation = new();
-        using CancellationTokenSource guardCancellation = new();
+        using var diagnostics = A.Fake<TextWriter>();
+        A.CallTo(() => diagnostics.WriteLine(CdcControllerLockDiagnostics.Contended))
+            .Invokes(() => cancellation.Cancel());
         using StringWriter output = new();
         using StringWriter error = new();
         TextWriter originalOutput = Console.Out;
         TextWriter originalError = Console.Error;
-        bool guardReleasedLock = false;
-        Task guard = ReleaseLockAfterGuardAsync();
+        Task<int>? command = null;
         try
         {
             Console.SetOut(output);
             Console.SetError(error);
             var parsed = CreateCommand().Parse(Arguments(root));
             parsed.Errors.Should().BeEmpty();
-            // Execute is synchronous: schedule both cancellation and emergency lock release before invocation.
-            cancellation.CancelAfter(TimeSpan.FromSeconds(1));
-            int exitCode = await parsed.InvokeAsync(cancellationToken: cancellation.Token);
+            // Execute blocks synchronously. Only the command's own lock conflict cancels its caller.
+            command = Task.Run(async () =>
+            {
+                using var scope = CdcControllerLockDiagnostics.ReportTo(diagnostics);
+                return await parsed.InvokeAsync(cancellationToken: cancellation.Token);
+            });
+            // A hung command fails here before finally releases the lock to let it unwind.
+            int exitCode = await command.WaitAsync(hangGuard);
 
-            guardReleasedLock.Should().BeFalse("cancellation must finish before the test releases the lock");
+            A.CallTo(() => diagnostics.WriteLine(CdcControllerLockDiagnostics.Contended))
+                .MustHaveHappenedOnceExactly();
             cancellation.IsCancellationRequested.Should().BeTrue();
             exitCode.Should().Be(130);
             error.ToString().Should().Be("Managed provisioning cancelled." + Environment.NewLine);
@@ -485,8 +497,8 @@ public class Given_Managed_Database_Provisioning_Command_Failure(string dialect)
                 .Awaiting(async () =>
                 {
                     await using var unexpected = await store.AcquireAsync(
-                        TimeSpan.FromMilliseconds(100),
-                        TimeSpan.FromMilliseconds(10),
+                        lockTimeout,
+                        poll,
                         CancellationToken.None
                     );
                 })
@@ -496,36 +508,24 @@ public class Given_Managed_Database_Provisioning_Command_Failure(string dialect)
         }
         finally
         {
-            Console.SetOut(originalOutput);
-            Console.SetError(originalError);
-            await guardCancellation.CancelAsync();
-            await guard;
-            await heldSession.DisposeAsync();
             try
             {
+                await heldSession.DisposeAsync();
+                if (command is { IsCompleted: false })
+                {
+                    await command.WaitAsync(hangGuard);
+                }
                 await using var reacquired = await store.AcquireAsync(
-                    TimeSpan.FromSeconds(1),
-                    TimeSpan.FromMilliseconds(10),
+                    lockTimeout,
+                    poll,
                     CancellationToken.None
                 );
             }
             finally
             {
+                Console.SetOut(originalOutput);
+                Console.SetError(originalError);
                 Directory.Delete(root, true);
-            }
-        }
-
-        async Task ReleaseLockAfterGuardAsync()
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(5), guardCancellation.Token);
-                guardReleasedLock = true;
-                await heldSession.DisposeAsync();
-            }
-            catch (OperationCanceledException) when (guardCancellation.IsCancellationRequested)
-            {
-                // Normal completion cancels the emergency release; finally disposes the held session.
             }
         }
     }

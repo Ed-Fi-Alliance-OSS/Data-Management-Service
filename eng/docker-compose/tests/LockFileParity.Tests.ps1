@@ -130,6 +130,24 @@ Describe "DMS-1133 Dockerfile lock-file COPY parity" {
     }
 }
 
+Describe "DMS-1697 timing analyzer Docker inputs" {
+    It "<Area> stages the analyzer project before restore and its sources before publish" -ForEach $LockFileAreas {
+        $content = Get-Content -LiteralPath $Dockerfile -Raw
+        $beforeRestore, $afterRestore = $content -split '(?m)^RUN\s+dotnet restore\b', 2
+        $beforePublish = ($afterRestore -split '\bdotnet publish\b', 2)[0]
+        $analyzer = 'shared/EdFi.TimingAnalyzers'
+
+        foreach ($file in @('TimingAnalyzers.targets', '*.csproj', 'packages.lock.json')) {
+            Get-CopySourceDir -DockerfileContent $beforeRestore -FilePattern ([regex]::Escape($file)) |
+                Should -Contain $analyzer -Because "locked restore needs $analyzer/$file"
+        }
+        foreach ($file in @('*.cs', 'AnalyzerReleases.*.md')) {
+            Get-CopySourceDir -DockerfileContent $beforePublish -FilePattern ([regex]::Escape($file)) |
+                Should -Contain $analyzer -Because "publish must compile the analyzer from $analyzer/$file"
+        }
+    }
+}
+
 Describe "DMS-1133 build-script Directory.Build.props parity" {
     It "<Area>: the regenerated Directory.Build.props mirrors the committed one's restore-relevant content" -ForEach $LockFileAreas {
         $committed = Get-Content -LiteralPath $BuildProps -Raw

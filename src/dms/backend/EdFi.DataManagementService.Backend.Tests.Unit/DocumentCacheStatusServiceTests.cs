@@ -752,33 +752,36 @@ public class Given_DocumentCacheStatusService
         slowProviderObservation.Reason.Should().Be(DocumentCacheStatusReason.StatusObservationTimeout);
     }
 
-    [TestCase(DocumentCacheStatusReason.StatusObservationTimeout)]
-    [TestCase(DocumentCacheStatusReason.StatusEndpointTimeout)]
+    [TestCase(DocumentCacheStatusReason.StatusObservationTimeout, 20, 80)]
+    [TestCase(DocumentCacheStatusReason.StatusEndpointTimeout, 80, 20)]
     public async Task It_preserves_the_first_timeout_when_the_provider_returns_cancelled_after_both_deadlines(
-        DocumentCacheStatusReason expectedReason
+        DocumentCacheStatusReason expectedReason,
+        int statusObservationTimeoutMilliseconds,
+        int endpointTimeoutMilliseconds
     )
     {
-        FakeTimeProvider timeProvider = new(ProcessObservedAt);
-        TimeSpan firstTimeout = TimeSpan.FromMilliseconds(20);
-        TimeSpan secondTimeout = TimeSpan.FromMilliseconds(80);
-        bool observationFirst = expectedReason == DocumentCacheStatusReason.StatusObservationTimeout;
         DocumentCacheTargetEffectiveSettings effectiveSettings = EffectiveSettings(
-            statusObservationTimeout: observationFirst ? firstTimeout : secondTimeout,
-            endpointTimeout: observationFirst ? secondTimeout : firstTimeout
+            statusObservationTimeout: TimeSpan.FromMilliseconds(statusObservationTimeoutMilliseconds),
+            endpointTimeout: TimeSpan.FromMilliseconds(endpointTimeoutMilliseconds)
         );
         DocumentCacheTargetObservation target = ResolvedTarget(
             DocumentCacheTargetKey.Create("", 1),
             effectiveSettings
         );
         StaticTargetRegistry registry = new([target], [ExecutionContext(target)]);
-        bool cancelledAtFirstDeadline = false;
+        using CancellationTokenSource caller = new();
+        FakeTimeProvider clock = new(ProcessObservedAt);
+        bool cancelledBeforeFirstTimeout = false;
+        bool cancelledAtFirstTimeout = false;
         ScriptedStatusObserver observer = new(
             (_, cancellationToken) =>
             {
-                // Advance both timers before returning the task so WaitAsync cannot finish the request early.
-                timeProvider.Advance(firstTimeout);
-                cancelledAtFirstDeadline = cancellationToken.IsCancellationRequested;
-                timeProvider.Advance(secondTimeout - firstTimeout);
+                // Complete synchronously so WaitAsync cannot stop waiting at the first deadline.
+                clock.Advance(TimeSpan.FromMilliseconds(20) - TimeSpan.FromTicks(1));
+                cancelledBeforeFirstTimeout = cancellationToken.IsCancellationRequested;
+                clock.Advance(TimeSpan.FromTicks(1));
+                cancelledAtFirstTimeout = cancellationToken.IsCancellationRequested;
+                clock.Advance(TimeSpan.FromMilliseconds(60));
                 return Task.FromResult(
                     DocumentCacheStatusCurrentSourceObservationResult.Cancelled("cancelled")
                 );
@@ -790,12 +793,15 @@ public class Given_DocumentCacheStatusService
             ObservationStore(target),
             observer,
             telemetry,
-            timeProvider: timeProvider
+            timeProvider: clock
         );
 
-        DocumentCacheStatusResponse response = await service.GetStatusAsync();
+        DocumentCacheStatusResponse response = await service.GetStatusAsync(caller.Token);
 
-        cancelledAtFirstDeadline.Should().BeTrue();
+        cancelledBeforeFirstTimeout.Should().BeFalse();
+        cancelledAtFirstTimeout.Should().BeTrue();
+        clock.GetUtcNow().Should().Be(ProcessObservedAt.AddMilliseconds(80));
+        caller.IsCancellationRequested.Should().BeFalse();
         DocumentCacheStatusTarget statusTarget = response.Targets.Should().ContainSingle().Which;
         statusTarget.OperationalHealth.Status.Should().Be(DocumentCacheOperationalHealthStatus.Unknown);
         statusTarget.OperationalHealth.Reason.Should().Be(expectedReason);
@@ -807,6 +813,7 @@ public class Given_DocumentCacheStatusService
             .ProviderObservations.Should()
             .ContainSingle()
             .Which;
+        providerObservation.TargetKey.Should().Be(target.TargetKey);
         providerObservation
             .Outcome.Should()
             .Be(DocumentCacheStatusProviderObservationTelemetryOutcome.TimedOut);
@@ -1117,27 +1124,52 @@ public class Given_DocumentCacheStatusService
             [firstTarget, secondTarget],
             [ExecutionContext(firstTarget), ExecutionContext(secondTarget)]
         );
+        FakeTimeProvider clock = new(ProcessObservedAt);
+        TaskCompletionSource<CancellationToken> started = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         ScriptedStatusObserver observer = new(
-            async (request, cancellationToken) =>
+            async (_, cancellationToken) =>
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
-                return await Success(request, cancellationToken);
+                Task cancelled = WaitForCancellationAsync(cancellationToken);
+                started.SetResult(cancellationToken);
+                await cancelled;
+                return DocumentCacheStatusCurrentSourceObservationResult.Cancelled("cancelled");
             }
         );
         DocumentCacheStatusService service = CreateService(
             registry,
             ObservationStore(firstTarget, secondTarget),
-            observer
+            observer,
+            timeProvider: clock
         );
 
-        DocumentCacheStatusResponse response = await service.GetStatusAsync();
+        using CancellationTokenSource caller = new();
+        Task<DocumentCacheStatusResponse> responseTask = service.GetStatusAsync(caller.Token);
+        DocumentCacheStatusResponse response;
+        try
+        {
+            CancellationToken providerToken = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(secondSettings.StatusEndpointTimeout - TimeSpan.FromTicks(1));
+            providerToken.IsCancellationRequested.Should().BeFalse();
+            responseTask.IsCompleted.Should().BeFalse();
+            clock.Advance(TimeSpan.FromTicks(1));
+            providerToken.IsCancellationRequested.Should().BeTrue();
+            response = await responseTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch
+        {
+            await caller.CancelAsync();
+            throw;
+        }
 
         response
             .Targets.Should()
-            .AllSatisfy(target =>
+            .HaveCount(2)
+            .And.AllSatisfy(target =>
                 target.OperationalHealth.Reason.Should().Be(DocumentCacheStatusReason.StatusEndpointTimeout)
             );
-        observer.StartedKeys.Should().NotContain(key => key.Equals(secondTarget.TargetKey));
+        observer.StartedKeys.Should().Equal(firstTarget.TargetKey);
     }
 
     [Test]
@@ -1488,24 +1520,63 @@ public class Given_DocumentCacheStatusService
             [firstTarget, secondTarget, thirdTarget],
             [ExecutionContext(firstTarget), ExecutionContext(secondTarget), ExecutionContext(thirdTarget)]
         );
+        TaskCompletionSource atCapacity = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource thirdStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseFirst = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseRemaining = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int started = 0;
         ScriptedStatusObserver observer = new(
             async (request, cancellationToken) =>
             {
-                await Task.Delay(50, cancellationToken);
+                int position = Interlocked.Increment(ref started);
+                if (position == 2)
+                {
+                    atCapacity.SetResult();
+                }
+                else if (position == 3)
+                {
+                    thirdStarted.SetResult();
+                }
+
+                await (position == 1 ? releaseFirst.Task : releaseRemaining.Task);
                 return await Success(request, cancellationToken);
             }
         );
         DocumentCacheStatusService service = CreateService(
             registry,
             ObservationStore(firstTarget, secondTarget, thirdTarget),
-            observer
+            observer,
+            timeProvider: new FakeTimeProvider(ProcessObservedAt)
         );
 
-        DocumentCacheStatusResponse response = await service.GetStatusAsync();
+        Task<DocumentCacheStatusResponse> responseTask = service.GetStatusAsync();
+        try
+        {
+            await atCapacity.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            observer.StartedKeys.Should().HaveCount(2);
+            responseTask.IsCompleted.Should().BeFalse();
 
-        response.Targets.Should().HaveCount(3);
-        observer.MaxActiveCount.Should().BeLessThanOrEqualTo(2);
-        observer.StartedKeys.Should().HaveCount(3);
+            releaseFirst.SetResult();
+            await thirdStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            observer.MaxActiveCount.Should().Be(2);
+            responseTask.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            releaseFirst.TrySetResult();
+            releaseRemaining.TrySetResult();
+        }
+
+        DocumentCacheStatusResponse response = await responseTask.WaitAsync(TimeSpan.FromSeconds(5));
+        response
+            .Targets.Should()
+            .HaveCount(3)
+            .And.AllSatisfy(target =>
+                target.OperationalHealth.Status.Should().Be(DocumentCacheOperationalHealthStatus.Operational)
+            );
+        observer
+            .StartedKeys.Should()
+            .BeEquivalentTo([firstTarget.TargetKey, secondTarget.TargetKey, thirdTarget.TargetKey]);
     }
 
     private static DocumentCacheStatusService CreateService(

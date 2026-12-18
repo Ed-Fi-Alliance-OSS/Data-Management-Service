@@ -52,6 +52,22 @@ public class MssqlSessionTerminationTests
     private static Task<bool> SessionGoneAsync(DmsServerSessionId session) =>
         WaitUntilAsync(async () => !await SessionExistsAsync(session), _writeBound);
 
+    private static Task<Exception?> CancelAndDrainAsync(
+        Task terminating,
+        CancellationTokenSource cancellation
+    )
+    {
+        async Task<Exception?> DrainAsync()
+        {
+            await cancellation.CancelAsync();
+            return await Record.ExceptionAsync(() => terminating);
+        }
+
+        // Drain callbacks and the operation before session teardown. A hang while fake time is
+        // frozen must fail the fixture outside the recorded cancellation outcome.
+        return DrainAsync().WaitAsync(_bound, TimeProvider.System);
+    }
+
     private static Task<int> PayloadRowsAsync(TestDatabase database) =>
         database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Payload;");
 
@@ -170,7 +186,7 @@ public class MssqlSessionTerminationTests
     /// </summary>
     private sealed class SignallingClock : FakeTimeProvider
     {
-        private readonly Channel<bool> _created = Channel.CreateUnbounded<bool>();
+        private readonly Channel<TimeSpan> _created = Channel.CreateUnbounded<TimeSpan>();
 
         public override ITimer CreateTimer(
             TimerCallback callback,
@@ -180,22 +196,19 @@ public class MssqlSessionTerminationTests
         )
         {
             ITimer timer = base.CreateTimer(callback, state, dueTime, period);
-            _created.Writer.TryWrite(true);
+            _created.Writer.TryWrite(dueTime);
             return timer;
         }
 
-        /// <summary>Waits for the next timer creation not yet consumed; false when none comes within <paramref name="bound"/>.</summary>
-        public async Task<bool> TimerCreatedAsync(TimeSpan bound)
+        public async Task ExpectTimerAsync(TimeSpan dueTime, Task terminating)
         {
-            using CancellationTokenSource timeout = new(bound);
-            try
-            {
-                return await _created.Reader.ReadAsync(timeout.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return false;
-            }
+            Task<TimeSpan> created = _created.Reader.ReadAsync().AsTask();
+            // Fail a stalled registration even while the protocol's clock is frozen.
+            await Task.WhenAny(created, terminating).WaitAsync(_bound, TimeProvider.System);
+            terminating
+                .IsCompleted.Should()
+                .BeFalse("termination must still be pending at timer registration");
+            (await created).Should().Be(dueTime);
         }
     }
 
@@ -476,19 +489,12 @@ public class MssqlSessionTerminationTests
         // reported listed before the deadline passes.
         private static readonly TimeSpan _shortDeadline = MssqlSessionQueries.VerificationInterval * 3;
 
-        // Far more fake time than the deadline: a protocol still waiting after this many steps ignores it.
-        private const int MaximumSteps = 30;
-
         private readonly SignallingClock _clock = new();
-        private readonly TaskCompletionSource _listedAfterKill = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
+        private readonly List<(int Observation, TimeSpan Elapsed)> _observations = [];
         private TestDatabase? _database;
         private BusySession? _busy;
-        private int _lastObservation;
-        private bool _sawListedAfterKill;
-        private bool _completedWithinBound;
-        private DmsSessionTermination? _verdict;
+        private bool _pendingBeforeDeadline;
+        private DmsSessionTermination _verdict = null!;
         private bool _goneOnTheServer;
 
         [OneTimeSetUp]
@@ -497,32 +503,41 @@ public class MssqlSessionTerminationTests
             RequireConfiguredOrSkip();
             _database = await CreateDatabaseAsync("deadline", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
+            using CancellationTokenSource cleanup = new();
+            long start = _clock.GetTimestamp();
             Task<DmsSessionTermination> terminating = EngineWith(_clock, (observation, _) =>
                 {
-                    _lastObservation = observation;
-                    _listedAfterKill.TrySetResult();
+                    _observations.Add((observation, _clock.GetElapsedTime(start)));
                     return MssqlSessionObservation.Present;
                 })
-                .TerminateSessionAsync(_busy.Session, _shortDeadline, CancellationToken.None);
-            _sawListedAfterKill =
-                await Task.WhenAny(_listedAfterKill.Task, terminating, Task.Delay(_bound))
-                == _listedAfterKill.Task;
-
-            // Time moves one interval only after the protocol has registered a timer, so every wait it starts
-            // is released by the clock and never by the real time the test takes.
-            for (int step = 0; step < MaximumSteps; step++)
+                .TerminateSessionAsync(_busy.Session, _shortDeadline, cleanup.Token);
+            try
             {
-                Task<bool> created = _clock.TimerCreatedAsync(_bound);
-                if (await Task.WhenAny(created, terminating) != created || !await created)
+                // The deadline is registered before the live kill. Only a subsequent verification
+                // timer means the protocol has observed the session and is waiting to read again.
+                await _clock.ExpectTimerAsync(_shortDeadline, terminating);
+                TimeSpan interval = MssqlSessionQueries.VerificationInterval;
+                for (int step = 0; step < 2; step++)
                 {
-                    break;
+                    await _clock.ExpectTimerAsync(interval, terminating);
+                    _clock.Advance(interval);
                 }
 
-                _clock.Advance(MssqlSessionQueries.VerificationInterval);
+                await _clock.ExpectTimerAsync(interval, terminating);
+                _clock.Advance(interval - TimeSpan.FromTicks(1));
+                _pendingBeforeDeadline = !terminating.IsCompleted;
+                _clock.Advance(TimeSpan.FromTicks(1));
+                // The fake deadline has passed. A hung termination must fail without advancing it again.
+                _verdict = await terminating.WaitAsync(_bound, TimeProvider.System);
+            }
+            finally
+            {
+                if (!terminating.IsCompleted)
+                {
+                    await CancelAndDrainAsync(terminating, cleanup);
+                }
             }
 
-            _completedWithinBound = await Task.WhenAny(terminating, Task.Delay(_bound)) == terminating;
-            _verdict = _completedWithinBound ? await terminating : null;
             _goneOnTheServer = await SessionGoneAsync(_busy.Session);
         }
 
@@ -541,17 +556,15 @@ public class MssqlSessionTerminationTests
         }
 
         [Test]
-        public void It_acted_on_the_session_listed_after_the_kill() => _sawListedAfterKill.Should().BeTrue();
+        public void It_observes_the_kill_then_reads_the_catalog_only_at_intervals_before_the_deadline()
+        {
+            TimeSpan interval = MssqlSessionQueries.VerificationInterval;
+            _observations.Should().Equal((0, TimeSpan.Zero), (1, interval), (2, interval * 2));
+        }
 
         [Test]
-        public void It_read_the_catalog_again_while_the_session_was_listed() =>
-            _lastObservation.Should().BeGreaterThan(0);
-
-        [Test]
-        public void It_stops_reading_the_catalog_at_the_deadline() => _lastObservation.Should().BeLessThan(3);
-
-        [Test]
-        public void It_returns_once_the_deadline_passes() => _completedWithinBound.Should().BeTrue();
+        public void It_is_still_verifying_one_tick_before_expiry() =>
+            _pendingBeforeDeadline.Should().BeTrue();
 
         [Test]
         public void It_reports_a_timeout_without_a_diagnostic() =>
@@ -630,14 +643,11 @@ public class MssqlSessionTerminationTests
     [TestFixture]
     public class Given_termination_is_cancelled_while_it_verifies
     {
-        private readonly FakeTimeProvider _clock = new();
-        private readonly TaskCompletionSource _listedAfterKill = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
+        private readonly SignallingClock _clock = new();
+        private readonly List<int> _observations = [];
         private TestDatabase? _database;
         private BusySession? _busy;
-        private bool _verifying;
-        private bool _completedWithinBound;
+        private CancellationToken _caller;
         private Exception? _outcome;
         private bool _goneOnTheServer;
 
@@ -648,18 +658,23 @@ public class MssqlSessionTerminationTests
             _database = await CreateDatabaseAsync("cancelverify", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
             using CancellationTokenSource cancellation = new();
-            Task<DmsSessionTermination> terminating = EngineWith(_clock, (_, _) =>
+            _caller = cancellation.Token;
+            Task<DmsSessionTermination> terminating = EngineWith(_clock, (observation, _) =>
                 {
-                    _listedAfterKill.TrySetResult();
+                    _observations.Add(observation);
                     return MssqlSessionObservation.Present;
                 })
-                .TerminateSessionAsync(_busy.Session, _deadline, cancellation.Token);
-            _verifying =
-                await Task.WhenAny(_listedAfterKill.Task, terminating, Task.Delay(_bound))
-                == _listedAfterKill.Task;
-            await cancellation.CancelAsync();
-            _completedWithinBound = await Task.WhenAny(terminating, Task.Delay(_bound)) == terminating;
-            _outcome = _completedWithinBound ? await Record.ExceptionAsync(() => terminating) : null;
+                .TerminateSessionAsync(_busy.Session, _deadline, _caller);
+            try
+            {
+                await _clock.ExpectTimerAsync(_deadline, terminating);
+                await _clock.ExpectTimerAsync(MssqlSessionQueries.VerificationInterval, terminating);
+            }
+            finally
+            {
+                _outcome = await CancelAndDrainAsync(terminating, cancellation);
+            }
+
             _goneOnTheServer = await SessionGoneAsync(_busy.Session);
         }
 
@@ -678,14 +693,16 @@ public class MssqlSessionTerminationTests
         }
 
         [Test]
-        public void It_was_verifying_when_cancelled() => _verifying.Should().BeTrue();
+        public void It_cancels_after_the_kill_before_another_catalog_read() =>
+            _observations.Should().Equal(0);
 
         [Test]
-        public void It_returns_promptly_once_cancelled() => _completedWithinBound.Should().BeTrue();
-
-        [Test]
-        public void It_propagates_cancellation_instead_of_a_verdict() =>
-            _outcome.Should().BeAssignableTo<OperationCanceledException>();
+        public void It_propagates_the_callers_cancellation_instead_of_a_verdict() =>
+            _outcome
+                .Should()
+                .BeAssignableTo<OperationCanceledException>()
+                .Which.CancellationToken.Should()
+                .Be(_caller);
 
         [Test]
         public void It_had_issued_the_kill() => _goneOnTheServer.Should().BeTrue();
@@ -793,13 +810,12 @@ public class MssqlSessionTerminationTests
     [TestFixture]
     public class Given_the_deadline_passes_while_the_kill_batch_runs
     {
-        private readonly FakeTimeProvider _clock = new();
+        private readonly SignallingClock _clock = new();
         private TestDatabase? _database;
         private BusySession? _busy;
-        private bool _dispatched;
-        private bool _completedWithinBound;
-        private Exception? _thrown;
-        private DmsSessionTermination? _verdict;
+        private bool _runningBeforeDeadline;
+        private bool _runningAfterVerdict;
+        private DmsSessionTermination _verdict = null!;
         private bool _presentAfter;
         private string _waitTypeAfter = string.Empty;
 
@@ -810,27 +826,39 @@ public class MssqlSessionTerminationTests
             _database = await CreateDatabaseAsync("budget", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
             string marker = UniqueName("kill_budget");
+            async Task<bool> BatchRunningAsync() =>
+                await ScalarOnServerAsync<int>(RunningRequestQuery, ("@pattern", "%" + marker + "%")) == 1;
+
             MssqlDmsTargetEngine engine = new(AdminConnection(), Settings(), _clock, NullLogger.Instance)
             {
                 GuardedKillStatement = id =>
                     $"WAITFOR DELAY '00:02:00'; -- {marker}\n" + MssqlSessionQueries.GuardedKill(id),
             };
+            using CancellationTokenSource cleanup = new();
             Task<DmsSessionTermination> terminating = engine.TerminateSessionAsync(
                 _busy.Session,
                 _deadline,
-                CancellationToken.None
+                cleanup.Token
             );
-            _dispatched = await WaitUntilAsync(
-                async () =>
-                    await ScalarOnServerAsync<int>(RunningRequestQuery, ("@pattern", "%" + marker + "%"))
-                    == 1,
-                _bound
-            );
-            _clock.Advance(_deadline);
-            _completedWithinBound = await Task.WhenAny(terminating, Task.Delay(_bound)) == terminating;
-            if (_completedWithinBound)
+            try
             {
-                _thrown = await Record.ExceptionAsync(async () => _verdict = await terminating);
+                await _clock.ExpectTimerAsync(_deadline, terminating);
+                (await WaitUntilAsync(BatchRunningAsync, _bound))
+                    .Should()
+                    .BeTrue("the live batch must have started");
+                _clock.Advance(_deadline - TimeSpan.FromTicks(1));
+                _runningBeforeDeadline = await BatchRunningAsync() && !terminating.IsCompleted;
+                _clock.Advance(TimeSpan.FromTicks(1));
+                // Guard a stalled driver independently of the fake deadline that cancels its request.
+                _verdict = await terminating.WaitAsync(_bound, TimeProvider.System);
+                _runningAfterVerdict = await BatchRunningAsync();
+            }
+            finally
+            {
+                if (!terminating.IsCompleted)
+                {
+                    await CancelAndDrainAsync(terminating, cleanup);
+                }
             }
 
             _presentAfter = await SessionExistsAsync(_busy.Session);
@@ -852,11 +880,12 @@ public class MssqlSessionTerminationTests
         }
 
         [Test]
-        public void It_was_running_on_the_server() => _dispatched.Should().BeTrue();
+        public void It_is_running_on_the_server_one_tick_before_expiry() =>
+            _runningBeforeDeadline.Should().BeTrue();
 
         [Test]
-        public void It_returns_within_the_budget_rather_than_the_command_timeout() =>
-            (_completedWithinBound, _thrown).Should().Be((true, null));
+        public void It_ends_the_batch_before_returning_the_timeout() =>
+            _runningAfterVerdict.Should().BeFalse();
 
         [Test]
         public void It_reports_a_timeout_rather_than_a_proven_gone_verdict() =>

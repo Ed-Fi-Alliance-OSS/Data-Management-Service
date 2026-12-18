@@ -43,6 +43,10 @@ WORKDIR /source
 COPY --from=parentdir .editorconfig Directory.Packages.props nuget.config ./
 # hadolint ignore=DL3022
 COPY --from=parentdir shared/MssqlDocumentCacheCatalog.sql ./shared/
+# hadolint ignore=DL3022
+COPY --from=parentdir shared/EdFi.TimingAnalyzers/TimingAnalyzers.targets \
+    shared/EdFi.TimingAnalyzers/*.csproj shared/EdFi.TimingAnalyzers/packages.lock.json \
+    /source/shared/EdFi.TimingAnalyzers/
 
 # The plugin contract tree. Nothing in the image references these assemblies yet: they are staged
 # by the story that creates the tree so that no merge order can leave the frontend pointing at a
@@ -88,6 +92,10 @@ COPY clis/EdFi.DataManagementService.ApiSchemaDownloader/*.csproj clis/EdFi.Data
 RUN dotnet restore frontend/EdFi.DataManagementService.Frontend.AspNetCore/EdFi.DataManagementService.Frontend.AspNetCore.csproj --locked-mode && \
     dotnet restore clis/EdFi.DataManagementService.ApiSchemaDownloader/EdFi.DataManagementService.ApiSchemaDownloader.csproj --locked-mode && \
     dotnet restore ../plugins/EdFi.Api.Plugins.Hosting/EdFi.Api.Plugins.Hosting.csproj --locked-mode
+
+# hadolint ignore=DL3022
+COPY --from=parentdir shared/EdFi.TimingAnalyzers/*.cs shared/EdFi.TimingAnalyzers/AnalyzerReleases.*.md \
+    /source/shared/EdFi.TimingAnalyzers/
 
 COPY frontend/EdFi.DataManagementService.Frontend.AspNetCore/ ./frontend/EdFi.DataManagementService.Frontend.AspNetCore/
 COPY core/EdFi.DataManagementService.Core/ ./core/EdFi.DataManagementService.Core/

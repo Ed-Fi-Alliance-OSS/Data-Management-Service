@@ -1214,9 +1214,14 @@ internal sealed class DocumentCacheReadAccelerationCoordinator(
 
         try
         {
-            TimeSpan timeout = targetContext.EffectiveSettings.DirectFillTimeout;
-            directFillTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            directFillTimeout.CancelAfter(timeout);
+            directFillTimeout = new CancellationTokenSource(
+                targetContext.EffectiveSettings.DirectFillTimeout,
+                _timeProvider
+            );
+            using var directFillCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                directFillTimeout.Token
+            );
 
             var materializationTargetContext = new DocumentCacheMaterializationTargetContext(
                 new DocumentCacheProjectionTargetKey(
@@ -1253,7 +1258,7 @@ internal sealed class DocumentCacheReadAccelerationCoordinator(
                     );
                     continue;
                 }
-                if (directFillTimeout.IsCancellationRequested)
+                if (directFillCancellation.IsCancellationRequested)
                 {
                     string cancellationOutcome = SelectDirectFillCancellationReason(
                         cancellationToken,
@@ -1283,7 +1288,7 @@ internal sealed class DocumentCacheReadAccelerationCoordinator(
                                 candidate.DocumentId,
                                 selectedRequiredContentVersion: candidate.ContentVersion,
                                 DocumentCacheMaterializationPurpose.DirectFill,
-                                directFillTimeout.Token
+                                directFillCancellation.Token
                             )
                         )
                         .ConfigureAwait(false);
@@ -1307,7 +1312,7 @@ internal sealed class DocumentCacheReadAccelerationCoordinator(
                                 selectedRequiredContentVersion: success.Candidate.ContentVersion,
                                 DocumentCacheWriterPurpose.DirectFill,
                                 success.Candidate,
-                                directFillTimeout.Token
+                                directFillCancellation.Token
                             )
                         )
                         .ConfigureAwait(false);

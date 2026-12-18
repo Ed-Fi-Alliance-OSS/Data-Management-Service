@@ -9,6 +9,7 @@ using FakeItEasy;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.Services;
 
@@ -150,10 +151,10 @@ public class AuditContextTests
     }
 
     [TestFixture]
-    public class GetCurrentTimestamp : AuditContextTests
+    public class Given_an_audit_timestamp : AuditContextTests
     {
         [Test]
-        public void Returns_utc_datetime()
+        public void It_uses_system_utc_by_default()
         {
             // Arrange
             var beforeCall = DateTime.UtcNow;
@@ -169,29 +170,29 @@ public class AuditContextTests
         }
 
         [Test]
-        public async Task Returns_different_timestamps_on_subsequent_calls()
+        public void It_returns_the_same_instant_while_the_clock_is_stationary()
         {
-            // Act
-            var timestamp1 = _auditContext.GetCurrentTimestamp();
-            await Task.Delay(10); // Small delay to ensure time progresses
-            var timestamp2 = _auditContext.GetCurrentTimestamp();
+            FakeTimeProvider clock = new(DateTimeOffset.UnixEpoch);
+            AuditContext context = new(_httpContextAccessor, _logger) { Clock = clock };
 
-            // Assert
-            timestamp2.Should().BeAfter(timestamp1);
+            DateTime first = context.GetCurrentTimestamp();
+            first.Should().Be(DateTime.UnixEpoch);
+            context.GetCurrentTimestamp().Should().Be(first);
         }
 
         [Test]
-        public void Returns_timestamp_close_to_system_time()
+        public void It_advances_by_exactly_the_elapsed_utc_time()
         {
-            // Act
-            var systemTime = DateTime.UtcNow;
-            var auditTime = _auditContext.GetCurrentTimestamp();
+            FakeTimeProvider clock = new(DateTimeOffset.UnixEpoch);
+            AuditContext context = new(_httpContextAccessor, _logger) { Clock = clock };
+            DateTime before = context.GetCurrentTimestamp();
+            TimeSpan elapsed = TimeSpan.FromTicks(12_345);
 
-            // Assert
-            var difference = (auditTime - systemTime).TotalSeconds;
-            Math.Abs(difference)
-                .Should()
-                .BeLessThan(1.0, "timestamp should be within 1 second of system time");
+            clock.Advance(elapsed);
+            DateTime after = context.GetCurrentTimestamp();
+
+            after.Kind.Should().Be(DateTimeKind.Utc);
+            after.Should().Be(before + elapsed);
         }
     }
 }

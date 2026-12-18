@@ -17,6 +17,7 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 internal sealed class Given_CdcWorkerStartup(bool retained)
     : CdcRegistrationTestBase(EdFi.DataManagementService.Backend.Ddl.CdcProvider.Postgresql)
 {
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
     private readonly List<string> _effects = [];
     private ICdcWorkerStartupTransport _infrastructure = null!;
     private CdcWorkerStartup _startup = null!;
@@ -208,20 +209,13 @@ internal sealed class Given_CdcWorkerStartup(bool retained)
     public async Task It_bounds_real_compose_calls_and_releases_the_session(string boundary)
     {
         ShortTiming(200);
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         ConfigureCompose(
             boundary,
-            async token =>
-            {
-                token.IsCancellationRequested.Should().BeFalse();
-                clock.Advance(_request.Timing.CallTimeout);
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            },
+            token => Given_CdcWorkerComposeStartup.ExpireAsync(clock, _request.Timing.CallTimeout, token),
             clock: clock
         );
-        var result = await StartAsync(guard.Token);
-        guard.IsCancellationRequested.Should().BeFalse();
+        var result = await StartAsync(default).WaitAsync(HangGuard);
         result
             .Diagnostics.Should()
             .ContainSingle()
@@ -240,7 +234,8 @@ internal sealed class Given_CdcWorkerStartup(bool retained)
         ConfigureCompose("broker-up", async token =>
         {
             await caller.CancelAsync();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            token.IsCancellationRequested.Should().BeTrue();
+            token.ThrowIfCancellationRequested();
         });
         Func<Task> act = () => StartAsync(caller.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -259,19 +254,12 @@ internal sealed class Given_CdcWorkerStartup(bool retained)
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         ConfigureCompose(
             "worker-up",
-            async token =>
-            {
-                token.IsCancellationRequested.Should().BeFalse();
-                // Broker took 600 ms; the worker's own call timer has 600 ms left.
-                clock.Advance(TimeSpan.FromMilliseconds(400));
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            },
+            // The broker used 600 ms. The workflow expires before the worker's own call timer.
+            token => Given_CdcWorkerComposeStartup.ExpireAsync(clock, TimeSpan.FromMilliseconds(400), token),
             TimeSpan.FromMilliseconds(600),
             clock
         );
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var result = await StartAsync(guard.Token);
-        guard.IsCancellationRequested.Should().BeFalse();
+        var result = await StartAsync(default).WaitAsync(HangGuard);
         clock.GetUtcNow().Subtract(clock.Start).Should().Be(_request.Timing.WaitTimeout);
         result
             .Diagnostics.Should()
@@ -565,7 +553,6 @@ public sealed class Given_CdcWorkerComposeStartup
     public async Task It_bounds_inspection_and_startup_without_a_caller_token(bool worker, bool inspection)
     {
         _request = WithTiming(_request, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(5));
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var clock = new FakeTimeProvider();
         var docker = new Docker(
             async (args, token) =>
@@ -573,9 +560,7 @@ public sealed class Given_CdcWorkerComposeStartup
                 _commands.Add(string.Join(" ", args));
                 if (args.Contains("config") == inspection)
                 {
-                    clock.Advance(_request.Timing.CallTimeout);
-                    using var guarded = CancellationTokenSource.CreateLinkedTokenSource(token, guard.Token);
-                    await Task.Delay(Timeout.InfiniteTimeSpan, guarded.Token);
+                    await ExpireAsync(clock, _request.Timing.CallTimeout, token);
                 }
                 return args.Contains("config") ? _configuration : "";
             }
@@ -595,7 +580,6 @@ public sealed class Given_CdcWorkerComposeStartup
                 ? _transport.StartWorkerAsync(_request, CancellationToken.None)
                 : _transport.StartBrokerAsync(_request, CancellationToken.None);
         await act.Should().ThrowAsync<OperationCanceledException>();
-        guard.IsCancellationRequested.Should().BeFalse("the configured call budget must expire first");
         _commands.Should().HaveCount(inspection ? 1 : 2);
     }
 
@@ -604,7 +588,7 @@ public sealed class Given_CdcWorkerComposeStartup
     public async Task It_shares_the_same_deadline_token_across_inspection_and_startup(bool worker)
     {
         _request = WithTiming(_request, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(5));
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var caller = new CancellationTokenSource();
         var clock = new FakeTimeProvider();
         bool inspectionEntered = false;
         bool startupEntered = false;
@@ -622,10 +606,8 @@ public sealed class Given_CdcWorkerComposeStartup
                 }
                 startupEntered = true;
                 token.Should().Be(inspectionToken);
-                token.Should().NotBe(guard.Token);
-                token.IsCancellationRequested.Should().BeFalse();
-                clock.Advance(TimeSpan.FromMilliseconds(200));
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                token.Should().NotBe(caller.Token);
+                await ExpireAsync(clock, TimeSpan.FromMilliseconds(200), token);
                 return "";
             }
         );
@@ -641,14 +623,23 @@ public sealed class Given_CdcWorkerComposeStartup
         };
         Func<Task> act = () =>
             worker
-                ? _transport.StartWorkerAsync(_request, guard.Token)
-                : _transport.StartBrokerAsync(_request, guard.Token);
+                ? _transport.StartWorkerAsync(_request, caller.Token)
+                : _transport.StartBrokerAsync(_request, caller.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
         inspectionEntered.Should().BeTrue();
         startupEntered.Should().BeTrue();
         inspectionToken.IsCancellationRequested.Should().BeTrue();
         clock.GetUtcNow().Subtract(clock.Start).Should().Be(_request.Timing.CallTimeout);
-        guard.IsCancellationRequested.Should().BeFalse();
+        caller.IsCancellationRequested.Should().BeFalse();
+    }
+
+    internal static Task ExpireAsync(FakeTimeProvider clock, TimeSpan remaining, CancellationToken token)
+    {
+        clock.Advance(remaining - TimeSpan.FromTicks(1));
+        token.IsCancellationRequested.Should().BeFalse();
+        clock.Advance(TimeSpan.FromTicks(1));
+        token.IsCancellationRequested.Should().BeTrue();
+        return Task.FromCanceled(token);
     }
 
     [TestCase(0.1, "1")]

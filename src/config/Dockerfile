@@ -44,6 +44,10 @@ WORKDIR /source
 COPY --from=parentdir .editorconfig Directory.Packages.props nuget.config ./
 # hadolint ignore=DL3022
 COPY --from=parentdir shared/MssqlDocumentCacheCatalog.sql ./shared/
+# hadolint ignore=DL3022
+COPY --from=parentdir shared/EdFi.TimingAnalyzers/TimingAnalyzers.targets \
+    shared/EdFi.TimingAnalyzers/*.csproj shared/EdFi.TimingAnalyzers/packages.lock.json \
+    /source/shared/EdFi.TimingAnalyzers/
 
 # The plugin tree the frontend references. Only the project files and lock files are copied here,
 # so that editing a source file does not invalidate the restore layer below. The sources themselves
@@ -75,6 +79,10 @@ COPY contracts/EdFi.DmsConfigurationService.Secrets/*.csproj contracts/EdFi.DmsC
 # happens to reach them. Restoring Hosting covers the contract too, through its ProjectReference.
 RUN dotnet restore frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/EdFi.DmsConfigurationService.Frontend.AspNetCore.csproj --locked-mode && \
     dotnet restore ../plugins/EdFi.Api.Plugins.Hosting/EdFi.Api.Plugins.Hosting.csproj --locked-mode
+
+# hadolint ignore=DL3022
+COPY --from=parentdir shared/EdFi.TimingAnalyzers/*.cs shared/EdFi.TimingAnalyzers/AnalyzerReleases.*.md \
+    /source/shared/EdFi.TimingAnalyzers/
 
 COPY frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/ ./frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/
 COPY backend/EdFi.DmsConfigurationService.Backend/ ./backend/EdFi.DmsConfigurationService.Backend/

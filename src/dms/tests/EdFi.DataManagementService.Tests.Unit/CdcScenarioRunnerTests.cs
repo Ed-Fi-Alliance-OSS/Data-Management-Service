@@ -13,6 +13,11 @@ namespace EdFi.DataManagementService.Tests.Unit;
 [TestFixture]
 public class Given_CdcScenarioRunnerAccounting
 {
+    private static readonly TimeSpan ExecutionBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReportWriteBudget = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ShutdownBudget = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+    private ShutdownClock _clock = null!;
     private string _directory = "";
     private string _path = "";
     private string _invocation = "";
@@ -26,7 +31,8 @@ public class Given_CdcScenarioRunnerAccounting
         Directory.CreateDirectory(_directory);
         _path = Path.Combine(_directory, "scenarios.json");
         _invocation = Guid.NewGuid().ToString("D");
-        _runner = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        _clock = new();
+        _runner = new(ExecutionBudget, ReportWriteBudget, ShutdownBudget, _clock);
         _scenarios = new(_path, _invocation);
     }
 
@@ -161,6 +167,7 @@ public class Given_CdcScenarioRunnerAccounting
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await cancellation.CancelAsync();
+            await _clock.ShutdownStarted.Task.WaitAsync(HangGuard);
         }
         finally
         {
@@ -269,10 +276,14 @@ public class Given_CdcScenarioRunnerAccounting
     [Test]
     public async Task It_records_timeout_and_awaits_cancelled_work_before_disposal()
     {
-        _runner = new(TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        using var caller = new CancellationTokenSource();
+        var entered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         bool unwound = false;
         _scenarios.OnPhase = async (_, token) =>
         {
+            entered.SetResult(token);
             try
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
@@ -287,103 +298,128 @@ public class Given_CdcScenarioRunnerAccounting
             unwound.Should().BeTrue();
             return Task.CompletedTask;
         };
-        await ExpectFailure("CDC_API_CDC-E2E-01_TimedOut");
-        Outcome(Read(), "Disposal").Should().Be("Passed");
-        Outcomes(Read()).Should().Equal(new[] { "Failed" }.Concat(Enumerable.Repeat("NotRun", 7)));
+
+        var run = ExpectFailure("CDC_API_CDC-E2E-01_TimedOut", caller.Token);
+        try
+        {
+            var phase = await entered.Task.WaitAsync(HangGuard);
+            _clock.Advance(ExecutionBudget - TimeSpan.FromTicks(1));
+            phase.IsCancellationRequested.Should().BeFalse();
+            _clock.Advance(TimeSpan.FromTicks(1));
+            phase.IsCancellationRequested.Should().BeTrue();
+            await run;
+            caller.IsCancellationRequested.Should().BeFalse();
+            var report = Read();
+            report["Scenarios"]![0]!["Failure"]!.GetValue<string>().Should().Be("TimedOut");
+            Outcome(report, "Disposal").Should().Be("Passed");
+            Outcomes(report).Should().Equal(new[] { "Failed" }.Concat(Enumerable.Repeat("NotRun", 7)));
+        }
+        finally
+        {
+            await caller.CancelAsync();
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task It_allows_cleanup_beyond_the_report_write_timeout(bool cancelPhase)
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task It_shares_one_shutdown_budget_beyond_the_report_write_timeout(
+        bool cancelPhase,
+        bool timeOutDisposal
+    )
     {
-        _runner = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(8));
-        using var cancellation = new CancellationTokenSource();
+        using var caller = new CancellationTokenSource();
+        var phaseEntered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releasePhase = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposalEntered = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseDisposal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool unwound = !cancelPhase;
-        bool disposed = false;
         if (cancelPhase)
         {
             _scenarios.OnPhase = async (_, token) =>
             {
-                try
-                {
-                    await cancellation.CancelAsync();
-                    token.ThrowIfCancellationRequested();
-                }
-                finally
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(2));
-                    unwound = true;
-                }
+                phaseEntered.SetResult(token);
+                await releasePhase.Task;
+                unwound = true;
+                token.ThrowIfCancellationRequested();
             };
         }
-        _scenarios.OnDispose = async () =>
-        {
-            unwound.Should().BeTrue();
-            await Task.Delay(TimeSpan.FromSeconds(2));
-            disposed = true;
-        };
-
-        if (cancelPhase)
-        {
-            await ExpectFailure("CDC_API_CDC-E2E-01_Cancelled", cancellation.Token);
-        }
-        else
-        {
-            await RunAsync();
-        }
-
-        disposed.Should().BeTrue();
-        Outcome(Read(), "Disposal").Should().Be("Passed");
-    }
-
-    [Test]
-    public async Task It_shares_the_shutdown_budget_between_phase_drain_and_disposal()
-    {
-        var clock = new ShutdownClock();
-        _runner = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), clock);
-        using var cancellation = new CancellationTokenSource();
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var phaseEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var phaseReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var phaseExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var disposalEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var disposalReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _scenarios.OnPhase = async (_, _) =>
-        {
-            phaseEntered.TrySetResult();
-            await phaseReleased.Task;
-            phaseExited.TrySetResult();
-        };
         _scenarios.OnDispose = () =>
         {
-            phaseExited.Task.IsCompletedSuccessfully.Should().BeTrue();
-            disposalEntered.TrySetResult();
-            return disposalReleased.Task;
+            disposalEntered.SetResult(unwound);
+            return releaseDisposal.Task;
         };
-        var run = ExpectFailure("CDC_API_CDC-E2E-01_Cancelled", cancellation.Token);
+
+        var run = (cancelPhase, timeOutDisposal) switch
+        {
+            (true, _) => ExpectFailure("CDC_API_CDC-E2E-01_Cancelled", caller.Token),
+            (false, true) => ExpectFailure("CDC_API_DISPOSAL_TimedOut"),
+            (false, false) => RunAsync(),
+        };
         try
         {
-            await phaseEntered.Task.WaitAsync(watchdog.Token);
-            await cancellation.CancelAsync();
-            await clock.ShutdownStarted.Task.WaitAsync(watchdog.Token);
-            clock.Advance(TimeSpan.FromMilliseconds(1200));
-            phaseReleased.TrySetResult();
-            await phaseExited.Task.WaitAsync(watchdog.Token);
-            await disposalEntered.Task.WaitAsync(watchdog.Token);
+            TimeSpan remaining = ShutdownBudget;
+            if (cancelPhase)
+            {
+                var phase = await phaseEntered.Task.WaitAsync(HangGuard);
+                await caller.CancelAsync();
+                await _clock.ShutdownStarted.Task.WaitAsync(HangGuard);
+                phase.IsCancellationRequested.Should().BeTrue();
+
+                // Draining the cancelled phase alone outlasts a report write.
+                TimeSpan drain = ReportWriteBudget * 2;
+                _clock.Advance(drain);
+                remaining -= drain;
+                disposalEntered.Task.IsCompleted.Should().BeFalse();
+                releasePhase.SetResult();
+            }
+
+            bool drainedBeforeDisposal = await disposalEntered.Task.WaitAsync(HangGuard);
+            drainedBeforeDisposal.Should().BeTrue();
+            _clock.ShutdownStarted.Task.IsCompletedSuccessfully.Should().BeTrue();
+
+            // Disposal can also exceed a report write, but only gets the unused shutdown time.
+            _clock.Advance(remaining - TimeSpan.FromTicks(1));
             run.IsCompleted.Should().BeFalse();
-            clock.Advance(TimeSpan.FromMilliseconds(800));
-            await run.WaitAsync(watchdog.Token);
-            Outcome(Read(), "Disposal").Should().Be("Failed");
-            Read()["Disposal"]!["Failure"]!.GetValue<string>().Should().Be("TimedOut");
-            (await File.ReadAllTextAsync(_path + ".checkpoints")).Should().NotContain("Disposal-Drain");
-            watchdog.IsCancellationRequested.Should().BeFalse();
+            if (timeOutDisposal)
+            {
+                _clock.Advance(TimeSpan.FromTicks(1));
+            }
+            else
+            {
+                releaseDisposal.SetResult();
+            }
+            await run;
+
+            var report = Read();
+            Outcome(report, "Disposal").Should().Be(timeOutDisposal ? "Failed" : "Passed");
+            report["Disposal"]!["Failure"]!
+                .GetValue<string>()
+                .Should()
+                .Be(timeOutDisposal ? "TimedOut" : "None");
+            if (cancelPhase)
+            {
+                report["Scenarios"]![0]!["Failure"]!.GetValue<string>().Should().Be("Cancelled");
+                Outcomes(report).Should().Equal(new[] { "Failed" }.Concat(Enumerable.Repeat("NotRun", 7)));
+                (await File.ReadAllTextAsync(_path + ".checkpoints")).Should().NotContain("Disposal-Drain");
+            }
+            else
+            {
+                Outcomes(report).Should().Equal(Enumerable.Repeat("Passed", 8));
+            }
         }
         finally
         {
-            await cancellation.CancelAsync();
-            phaseReleased.TrySetResult();
-            disposalReleased.TrySetResult();
-            await run;
+            await caller.CancelAsync();
+            releasePhase.TrySetResult();
+            releaseDisposal.TrySetResult();
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
@@ -400,7 +436,7 @@ public class Given_CdcScenarioRunnerAccounting
         )
         {
             var timer = base.CreateTimer(callback, state, dueTime, period);
-            if (dueTime == TimeSpan.FromSeconds(2))
+            if (dueTime == ShutdownBudget)
             {
                 ShutdownStarted.TrySetResult();
             }
@@ -411,7 +447,6 @@ public class Given_CdcScenarioRunnerAccounting
     [Test]
     public async Task It_records_noncooperative_work_as_failed_disposal_with_a_bounded_finalization()
     {
-        _runner = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100));
         using var cancellation = new CancellationTokenSource();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _scenarios.OnPhase = async (_, _) =>
@@ -419,39 +454,33 @@ public class Given_CdcScenarioRunnerAccounting
             await cancellation.CancelAsync();
             await release.Task;
         };
+        var run = ExpectFailure("CDC_API_CDC-E2E-01_Cancelled", cancellation.Token);
         try
         {
-            await ExpectFailure("CDC_API_CDC-E2E-01_Cancelled", cancellation.Token);
+            await _clock.ShutdownStarted.Task.WaitAsync(HangGuard);
+            _clock.Advance(ShutdownBudget - TimeSpan.FromTicks(1));
+            run.IsCompleted.Should().BeFalse();
+            _clock.Advance(TimeSpan.FromTicks(1));
+            await run;
             Outcome(Read(), "Disposal").Should().Be("Failed");
             Read()["Disposal"]!["Failure"]!.GetValue<string>().Should().Be("TimedOut");
+            (await File.ReadAllTextAsync(_path + ".checkpoints")).Should().Contain("failure:Disposal-Drain:");
         }
         finally
         {
             release.TrySetResult();
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task It_fails_qualification_when_disposal_fails_or_times_out_even_after_all_phases_pass(
-        bool timeout
-    )
+    [Test]
+    public async Task It_fails_qualification_when_disposal_fails_after_all_phases_pass()
     {
-        _runner = new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100));
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _scenarios.OnDispose = () =>
-            timeout ? release.Task : Task.FromException(new InvalidOperationException("private cleanup"));
-        try
-        {
-            await ExpectFailure(timeout ? "CDC_API_DISPOSAL_TimedOut" : "CDC_API_DISPOSAL_Error");
-            Outcomes(Read()).Should().Equal(Enumerable.Repeat("Passed", 8));
-            Outcome(Read(), "Disposal").Should().Be("Failed");
-            (await File.ReadAllTextAsync(_path)).Should().NotContain("private cleanup");
-        }
-        finally
-        {
-            release.TrySetResult();
-        }
+        _scenarios.OnDispose = () => Task.FromException(new InvalidOperationException("private cleanup"));
+        await ExpectFailure("CDC_API_DISPOSAL_Error");
+        Outcomes(Read()).Should().Equal(Enumerable.Repeat("Passed", 8));
+        Outcome(Read(), "Disposal").Should().Be("Failed");
+        (await File.ReadAllTextAsync(_path)).Should().NotContain("private cleanup");
     }
 
     [Test]
@@ -560,7 +589,7 @@ public class Given_CdcScenarioRunnerAccounting
     }
 
     private Task RunAsync(CancellationToken token = default) =>
-        _runner.RunAsync(_path, _invocation, _scenarios, token);
+        _runner.RunAsync(_path, _invocation, _scenarios, token).WaitAsync(HangGuard);
 
     private JsonNode Read() => JsonNode.Parse(File.ReadAllText(_path))!;
 

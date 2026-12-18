@@ -466,13 +466,14 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                 }
             );
         using var caller = new CancellationTokenSource();
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, watchdog.Token);
+        // Guard a missing persistence signal or stalled command independently of both fake deadlines.
+        var hangGuard = TimeSpan.FromSeconds(30);
         var persistenceEntered = new TaskCompletionSource<CancellationToken>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         var releasePersistence = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool lockContended = false;
+        bool? expiredAtWrite = null;
         A.CallTo(() => delayed.LatchSourceHistoryLossAsync(A<CdcIncident>._, A<CancellationToken>._))
             .ReturnsLazily(
                 async (CdcIncident incident, CancellationToken ct) =>
@@ -496,8 +497,10 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                         );
                     };
                     await contend.Should().ThrowAsync<OperationCanceledException>();
+                    var pending = releasePersistence.Task.WaitAsync(ct);
                     persistenceEntered.TrySetResult(ct);
-                    await releasePersistence.Task.WaitAsync(ct);
+                    await pending;
+                    expiredAtWrite = EnclosingToken().IsCancellationRequested;
                     return await real.LatchSourceHistoryLossAsync(incident, ct);
                 }
             );
@@ -526,7 +529,10 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
         CancellationToken EnclosingToken() => deadline == "command" ? _commandToken : _workflowToken;
         void ExpireEnclosingDeadline()
         {
-            clock.Advance(enclosingWait - (clock.GetUtcNow() - clock.Start));
+            var tick = TimeSpan.FromTicks(1);
+            clock.Advance(enclosingWait - (clock.GetUtcNow() - clock.Start) - tick);
+            EnclosingToken().IsCancellationRequested.Should().BeFalse();
+            clock.Advance(tick);
             deadlineReached = EnclosingToken().IsCancellationRequested;
         }
         _onCall = name =>
@@ -543,13 +549,18 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                 }
             }
         };
-        var command = CommandAsync(lifetime.Token);
+        var command = CommandAsync(caller.Token);
         try
         {
             if (observeLoss)
             {
-                var persistenceToken = await persistenceEntered.Task.WaitAsync(watchdog.Token);
+                (await Task.WhenAny(persistenceEntered.Task, command).WaitAsync(hangGuard))
+                    .Should()
+                    .BeSameAs(persistenceEntered.Task);
+                var persistenceToken = await persistenceEntered.Task;
+                command.IsCompleted.Should().BeFalse();
                 lockContended.Should().BeTrue();
+                persistenceToken.IsCancellationRequested.Should().BeFalse();
                 EnclosingToken().IsCancellationRequested.Should().BeFalse();
                 if (cancelCaller)
                 {
@@ -563,17 +574,25 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                     persistenceToken
                         .IsCancellationRequested.Should()
                         .BeFalse("terminal persistence retains its independent call budget");
+                    command.IsCompleted.Should().BeFalse("the command must wait for persistence");
                 }
                 releasePersistence.TrySetResult();
             }
             if (cancelCaller)
             {
-                await FluentActions.Awaiting(() => command).Should().ThrowAsync<OperationCanceledException>();
+                var cancelled = await FluentActions
+                    .Awaiting(() => command.WaitAsync(hangGuard))
+                    .Should()
+                    .ThrowAsync<OperationCanceledException>();
+                cancelled.Which.CancellationToken.Should().Be(caller.Token);
+                expiredAtWrite.Should().BeNull("caller cancellation must interrupt the pending write");
+                (await real.ExactMatchBindingAsync(_request.Binding)).State!.Incident.Should().BeNull();
             }
             else
             {
-                var result = await command;
+                var result = await command.WaitAsync(hangGuard);
                 result.Succeeded.Should().BeFalse();
+                caller.IsCancellationRequested.Should().BeFalse();
                 deadlineReached.Should().BeTrue();
                 if (!observeLoss)
                 {
@@ -583,6 +602,9 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                 }
                 else
                 {
+                    expiredAtWrite
+                        .Should()
+                        .BeTrue("the incident must be written after the enclosing deadline");
                     (await real.ExactMatchBindingAsync(_request.Binding))
                         .State!.Incident.Should()
                         .NotBeNull();
@@ -592,7 +614,6 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                 }
             }
             barrierCaptured.Should().BeTrue();
-            watchdog.IsCancellationRequested.Should().BeFalse();
             ReadJournal().WriterPublicationAuthorized.Should().BeFalse();
         }
         finally
@@ -601,7 +622,7 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
             await caller.CancelAsync();
             try
             {
-                await command;
+                await command.WaitAsync(hangGuard);
             }
             catch (OperationCanceledException)
             {

@@ -61,10 +61,27 @@ public class MssqlBackupStagerSeparateIdentityTests
 
         using Process process = Process.Start(start)
             ?? throw new InvalidOperationException("The process did not start.");
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string> error = process.StandardError.ReadToEndAsync();
-        using CancellationTokenSource bound = new(TimeSpan.FromSeconds(30));
-        await process.WaitForExitAsync(bound.Token);
+        using StreamReader stdout = process.StandardOutput;
+        using StreamReader stderr = process.StandardError;
+        Task<string> output = stdout.ReadToEndAsync();
+        Task<string> error = stderr.ReadToEndAsync();
+        // A hung external command or inherited pipe must fail the test even if cleanup succeeds.
+        TimeSpan hangGuard = TimeSpan.FromSeconds(30);
+        Task finished = Task.WhenAll(process.WaitForExitAsync(), output, error);
+        try
+        {
+            await finished.WaitAsync(hangGuard);
+        }
+        catch (TimeoutException)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await finished.WaitAsync(hangGuard);
+            }
+
+            throw;
+        }
         return new ProcessResult(process.ExitCode, await output, await error);
     }
 

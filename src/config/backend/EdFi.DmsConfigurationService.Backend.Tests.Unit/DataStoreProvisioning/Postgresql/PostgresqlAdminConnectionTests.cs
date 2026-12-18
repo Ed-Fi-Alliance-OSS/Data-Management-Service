@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Diagnostics;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -927,8 +928,8 @@ public class PostgresqlAdminConnectionTests
                 store.Add(_stored);
             }
 
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            while (!_platformCompletesTheChain && DateTime.UtcNow < deadline)
+            long started = Stopwatch.GetTimestamp();
+            while (!_platformCompletesTheChain)
             {
                 using X509Chain chain = new();
                 chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
@@ -938,7 +939,16 @@ public class PostgresqlAdminConnectionTests
                 _platformCompletesTheChain = chain.Build(leaf);
                 if (!_platformCompletesTheChain)
                 {
-                    await Task.Delay(TimeSpan.FromMilliseconds(250));
+                    if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(30))
+                    {
+                        throw new TimeoutException("The platform did not reload its intermediate store.");
+                    }
+
+                    // The real certificate cache has no reload notification. Only a successful
+                    // chain build proves the new intermediate is visible to the platform.
+#pragma warning disable EDFI1001
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), TimeProvider.System);
+#pragma warning restore EDFI1001
                 }
             }
 

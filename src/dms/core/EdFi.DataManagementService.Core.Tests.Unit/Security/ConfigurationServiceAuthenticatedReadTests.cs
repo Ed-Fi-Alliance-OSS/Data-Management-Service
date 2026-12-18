@@ -268,7 +268,7 @@ public class ConfigurationServiceAuthenticatedReadTests
         {
             return (await call.WaitAsync(Failsafe), null);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not TimeoutException)
         {
             return (null, exception);
         }
@@ -789,7 +789,7 @@ public class ConfigurationServiceAuthenticatedReadTests
             if (grantReason is "expired" or "rejected")
             {
                 Task<string> initial = RequestToken(_provider);
-                PendingRequest seed = await _grants.NextAsync() ?? throw new TimeoutException();
+                PendingRequest seed = await _grants.NextAsync();
                 seed.Answer(HttpStatusCode.OK, ValidGrantBody("initial-token"));
                 await initial.WaitAsync(Failsafe);
 
@@ -806,7 +806,7 @@ public class ConfigurationServiceAuthenticatedReadTests
 
             var services = new ReadServices(_provider);
             Task<object?> read = ReadApplicationAsync();
-            PendingRequest pending = await _grants.NextAsync() ?? throw new TimeoutException();
+            PendingRequest pending = await _grants.NextAsync();
             await _stopping.CancelAsync();
             _grantCanceled = pending.CancellationToken.IsCancellationRequested;
             pending.Answer(HttpStatusCode.OK, ValidGrantBody("draining-token"));
@@ -993,7 +993,6 @@ public class ConfigurationServiceAuthenticatedReadTests
         private GatedTransport _grants = null!;
         private ProtectedReadTransport _reads = null!;
         private Exception? _failure;
-        private bool _recoveryGrantSent;
         private bool _recoveryGrantCanceled;
 
         [SetUp]
@@ -1013,22 +1012,27 @@ public class ConfigurationServiceAuthenticatedReadTests
             using var caller = new CancellationTokenSource();
 
             Task<IList<ClaimSet>> read = services.ClaimSets.GetAllClaimSets(ReadTenant, caller.Token);
-            PendingRequest initial = await _grants.NextAsync() ?? throw new TimeoutException();
+            PendingRequest initial = await _grants.NextAsync();
             initial.Answer(HttpStatusCode.OK, ValidGrantBody($"{TokenSentinel}-1", 600));
 
-            PendingRequest? recovery = await _grants.NextAsync();
-            _recoveryGrantSent = recovery is not null;
-            await caller.CancelAsync();
-            (_, _failure) = await Capture(read.ContinueWith(task => (object?)task.GetAwaiter().GetResult()));
-            _recoveryGrantCanceled = recovery?.CancellationToken.IsCancellationRequested ?? false;
-            recovery?.Answer(HttpStatusCode.OK, ValidGrantBody($"{TokenSentinel}-2", 600));
+            PendingRequest recovery = await _grants.NextAsync();
+            try
+            {
+                await caller.CancelAsync();
+                _failure = await CaptureFailure(() => read);
+                _recoveryGrantCanceled = recovery.CancellationToken.IsCancellationRequested;
+            }
+            finally
+            {
+                recovery.Answer(HttpStatusCode.OK, ValidGrantBody($"{TokenSentinel}-2", 600));
+            }
         }
 
         [TearDown]
         public void TearDown() => _provider.Dispose();
 
         [Test]
-        public void It_sends_the_recovery_grant() => _recoveryGrantSent.Should().BeTrue();
+        public void It_sends_the_recovery_grant() => _grants.Count.Should().Be(2);
 
         [Test]
         public void It_ends_the_canceled_call() =>
@@ -1276,10 +1280,7 @@ public class ConfigurationServiceAuthenticatedReadTests
             var handler = _provider.GetRequiredService<IConfigurationServiceTokenHandler>();
 
             Task<ConfigurationServiceTokenLease> first = Lease(handler);
-            (await _grants.NextAsync() ?? throw new TimeoutException()).Answer(
-                HttpStatusCode.OK,
-                ValidGrantBody("bearer-1", 600)
-            );
+            (await _grants.NextAsync()).Answer(HttpStatusCode.OK, ValidGrantBody("bearer-1", 600));
             ConfigurationServiceTokenLease rejected = await first.WaitAsync(Failsafe);
 
             if (expired)
@@ -1290,7 +1291,7 @@ public class ConfigurationServiceAuthenticatedReadTests
             Task<ConfigurationServiceTokenLease> recovery = expired
                 ? Lease(handler)
                 : Refresh(handler, rejected);
-            PendingRequest replacement = await _grants.NextAsync() ?? throw new TimeoutException();
+            PendingRequest replacement = await _grants.NextAsync();
             Task<ConfigurationServiceTokenLease> duplicateRejection = Refresh(handler, rejected);
             Task<ConfigurationServiceTokenLease> coldCaller = Lease(handler);
             _grantsWhilePending = _grants.Count;

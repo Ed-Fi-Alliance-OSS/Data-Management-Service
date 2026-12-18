@@ -25,6 +25,7 @@ internal sealed class KeyRepositoryHarness
     private static readonly ConcurrentDictionary<string, byte[]> _keys = new(StringComparer.Ordinal);
 
     private readonly List<(DateTimeOffset At, CancellationToken Token)> _calls = [];
+    private TaskCompletionSource? _nextCall;
 
     public KeyRepositoryHarness(TimeProvider timeProvider)
     {
@@ -35,6 +36,8 @@ internal sealed class KeyRepositoryHarness
                     lock (_calls)
                     {
                         _calls.Add((timeProvider.GetUtcNow(), cancellationToken));
+                        _nextCall?.SetResult();
+                        _nextCall = null;
                     }
 
                     return Behavior(cancellationToken);
@@ -60,30 +63,38 @@ internal sealed class KeyRepositoryHarness
     }
 
     /// <summary>
-    /// Waits (in real time, bounded) until the store has been called <paramref name="count"/> times. Store calls run on
-    /// the thread pool, so a test must wait for one before advancing fake time past its deadline.
+    /// Store calls run on the thread pool. Observe entry before advancing fake time past a load deadline.
     /// </summary>
     public async Task WaitForCallsAsync(int count)
     {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (Calls.Count < count)
+        while (true)
         {
-            if (DateTime.UtcNow > giveUp)
+            Task next;
+            lock (_calls)
             {
-                throw new TimeoutException($"The store was called {Calls.Count} times, not {count}.");
+                if (_calls.Count >= count)
+                {
+                    return;
+                }
+
+                _nextCall ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                next = _nextCall.Task;
             }
 
-            await Task.Delay(5);
+            await next.Bounded();
         }
     }
 
     /// <summary>A row for a key id; the same id always carries the same RSA public key.</summary>
-    public static PublicKeyInfo Row(string keyId) =>
-        new() { KeyId = keyId, PublicKey = _keys.GetOrAdd(keyId, static _ =>
-            {
-                using RSA rsa = RSA.Create(2048);
-                return rsa.ExportSubjectPublicKeyInfo();
-            }) };
+    public static PublicKeyInfo Row(string keyId)
+    {
+        byte[] publicKey = _keys.GetOrAdd(keyId, static _ =>
+        {
+            using RSA rsa = RSA.Create(2048);
+            return rsa.ExportSubjectPublicKeyInfo();
+        });
+        return new() { KeyId = keyId, PublicKey = publicKey };
+    }
 
     /// <summary>A row whose key material is in no supported format.</summary>
     public static PublicKeyInfo Garbage(string keyId) => new() { KeyId = keyId, PublicKey = [1, 2, 3] };
@@ -240,13 +251,8 @@ internal sealed class SchedulerTimeProvider(DateTimeOffset start) : FakeTimeProv
         return parked.Task;
     }
 
-    /// <summary>Waits (in real time, bounded) until a scheduler wait due at <paramref name="dueAt"/> exists.</summary>
-    public Task WaitForWaitAsync(DateTimeOffset dueAt) =>
-        SigningKeyTestSupport.WaitUntilAsync(
-            () => Waits.Contains(dueAt),
-            () =>
-                $"No wait is due at {dueAt:O}; waits: {string.Join(", ", Waits.Select(wait => wait.ToString("O")))}."
-        );
+    /// <summary>Waits for the scheduler to register a timer due at <paramref name="dueAt"/>.</summary>
+    public Task WaitForWaitAsync(DateTimeOffset dueAt) => Parked(wait => wait.DueAt == dueAt).Bounded();
 }
 
 /// <summary>One scheduler wait: when it was created, in fake time, and the duration the service asked for.</summary>
@@ -438,21 +444,6 @@ internal static class SigningKeyTestSupport
 
     /// <inheritdoc cref="Bounded{T}(Task{T})"/>
     public static Task Bounded(this Task task) => task.WaitAsync(TimeSpan.FromSeconds(10));
-
-    /// <summary>Polls (in real time, bounded) until <paramref name="condition"/> holds.</summary>
-    public static async Task WaitUntilAsync(Func<bool> condition, Func<string> failure)
-    {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException(failure());
-            }
-
-            await Task.Delay(5);
-        }
-    }
 
     public static IReadOnlyList<string> MessagesAt<T>(ILogger<T> logger, LogLevel level) =>
         Fake.GetCalls(logger)

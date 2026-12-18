@@ -69,39 +69,62 @@ public class SigningKeyRefreshServiceTests
         public Task WaitForStoreCallsAsync(int count) => Store.WaitForCallsAsync(count);
 
         public Task WaitForVersionAsync(long version) =>
-            WaitUntilAsync(
-                () => Inner.Current?.Version >= version,
-                () => $"Snapshot version {Inner.Current?.Version} did not reach {version}."
-            );
+            WaitForStatusAsync(status => status.Current?.Version >= version);
 
         public Task WaitForFailuresAsync(int count) =>
-            WaitUntilAsync(
-                () => Inner.Status.ConsecutiveFailures >= count,
-                () => $"{Inner.Status.ConsecutiveFailures} consecutive failures, not {count}."
-            );
+            WaitForStatusAsync(status => status.ConsecutiveFailures >= count);
 
-        public Task WaitForOutstandingAsync() =>
-            WaitUntilAsync(
-                () => Inner.Status is { StoreOperationOutstanding: true, LoadInFlight: false },
-                () => "The store operation did not outlive its attempt."
-            );
-
-        /// <summary>Status reads over a quiet real-time window: a parked service makes none.</summary>
-        public async Task<int> StatusReadsWhileIdleAsync()
+        private async Task WaitForStatusAsync(Func<SigningKeyProviderStatus, bool> matches)
         {
-            await Task.Delay(100);
-            int before = Observed.StatusReads;
-            await Task.Delay(200);
-            return Observed.StatusReads - before;
+            while (true)
+            {
+                // Capture the signal first so a publication during the status read cannot be missed.
+                Task changed = Inner.AttemptStateChanged;
+                if (matches(Inner.Status))
+                {
+                    return;
+                }
+
+                Task loop = Service.ExecuteTask!;
+                if (await Task.WhenAny(changed, loop).Bounded() == loop)
+                {
+                    await loop;
+                    throw new InvalidOperationException(
+                        "The refresh service stopped before the expected transition."
+                    );
+                }
+            }
+        }
+
+        /// <summary>Observe the loop itself seeing the late store operation before advancing past the backoff.</summary>
+        public Task ObserveOutstandingOperation()
+        {
+            TaskCompletionSource observed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Observed.AfterStatusRead(
+                status => status is { StoreOperationOutstanding: true, LoadInFlight: false },
+                () =>
+                {
+                    Observed.ArmSpinDetector(SpinCap);
+                    observed.SetResult();
+                }
+            );
+            return observed.Task;
         }
 
         public IReadOnlyList<DateTimeOffset> CallTimes => [.. Store.Calls.Select(call => call.At)];
 
         public async Task StopAsync()
         {
-            await Service.StopAsync(CancellationToken.None).Bounded();
-            Service.Dispose();
-            Inner.Dispose();
+            try
+            {
+                await Service.StopAsync(CancellationToken.None).Bounded();
+                await Service.ExecuteTask!.Bounded();
+            }
+            finally
+            {
+                Service.Dispose();
+                Inner.Dispose();
+            }
         }
     }
 
@@ -225,8 +248,8 @@ public class SigningKeyRefreshServiceTests
 
             await _scheduler.Service.StopAsync(CancellationToken.None).Bounded();
             _executeStatus = _scheduler.Service.ExecuteTask!.Status;
+            await _scheduler.Service.ExecuteTask.Bounded();
             _scheduler.Time.Advance(TimeSpan.FromHours(1));
-            await Task.Delay(100);
         }
 
         [TearDown]
@@ -237,7 +260,11 @@ public class SigningKeyRefreshServiceTests
             _executeStatus.Should().Be(TaskStatus.RanToCompletion);
 
         [Test]
-        public void It_starts_no_further_load() => _scheduler.Store.Calls.Should().HaveCount(1);
+        public void It_starts_no_further_load()
+        {
+            _scheduler.Observed.Refreshes.Should().Equal((Start, SigningKeyRefreshTrigger.Startup));
+            _scheduler.Store.Calls.Should().HaveCount(1);
+        }
     }
 
     // (c) stopping while the startup attempt is in flight: the stop does not wait for the load.
@@ -246,17 +273,29 @@ public class SigningKeyRefreshServiceTests
     {
         private Scheduler _scheduler = null!;
         private TaskStatus _executeStatus;
+        private bool _loadPendingAtStop;
 
         [SetUp]
         public async Task Act()
         {
             _scheduler = new Scheduler();
-            _scheduler.Store.Gate();
-            await _scheduler.StartAsync();
-            await _scheduler.WaitForStoreCallsAsync(1);
+            var gate = _scheduler.Store.Gate();
+            Task published = _scheduler.Inner.AttemptStateChanged;
+            try
+            {
+                await _scheduler.StartAsync();
+                await _scheduler.WaitForStoreCallsAsync(1);
 
-            await _scheduler.Service.StopAsync(CancellationToken.None).Bounded();
-            _executeStatus = _scheduler.Service.ExecuteTask!.Status;
+                await _scheduler.Service.StopAsync(CancellationToken.None).Bounded();
+                _executeStatus = _scheduler.Service.ExecuteTask!.Status;
+                _loadPendingAtStop = _scheduler.Inner.Status.LoadInFlight && !published.IsCompleted;
+            }
+            finally
+            {
+                gate.SetResult([KeyRepositoryHarness.Row("key-1")]);
+            }
+
+            await published.Bounded();
         }
 
         [TearDown]
@@ -265,6 +304,13 @@ public class SigningKeyRefreshServiceTests
         [Test]
         public void It_ends_the_loop_without_a_fault() =>
             _executeStatus.Should().Be(TaskStatus.RanToCompletion);
+
+        [Test]
+        public void It_leaves_the_shared_load_to_publish_after_stopping()
+        {
+            _loadPendingAtStop.Should().BeTrue();
+            _scheduler.Inner.Current!.ContainsKeyId("key-1").Should().BeTrue();
+        }
     }
 
     // (e) the store recovers at R right after a failure at the backoff cap, with the jitter at its maximum and no
@@ -369,7 +415,6 @@ public class SigningKeyRefreshServiceTests
     public class Given_a_request_triggered_failure_during_the_sleep
     {
         private Scheduler _scheduler = null!;
-        private int _statusReadsWhileParked;
 
         [SetUp]
         public async Task Act()
@@ -384,11 +429,14 @@ public class SigningKeyRefreshServiceTests
             _scheduler.Store.Fails(new FakeDbException("store down"));
             await _scheduler.Inner.TryRefreshForUnknownKeyAsync("key-2", CancellationToken.None).Bounded();
             await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(36));
-            _statusReadsWhileParked = await _scheduler.StatusReadsWhileIdleAsync();
+            _scheduler.Observed.ArmSpinDetector(SpinCap);
 
             _scheduler.Store.ReturnsKeys("key-1", "key-2");
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(5));
+            _scheduler.Time.Advance(TimeSpan.FromSeconds(5) - _tick);
+            _scheduler.Observed.StatusReadsSinceArmed.Should().Be(0);
+            _scheduler.Time.Advance(_tick);
             await _scheduler.WaitForVersionAsync(2);
+            await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(336));
         }
 
         [TearDown]
@@ -399,7 +447,10 @@ public class SigningKeyRefreshServiceTests
             _scheduler.CallTimes.Should().Equal(Start, Start.AddSeconds(31), Start.AddSeconds(36));
 
         [Test]
-        public void It_does_not_wake_in_a_loop() => _statusReadsWhileParked.Should().Be(0);
+        public void It_does_not_wake_in_a_loop() =>
+            _scheduler
+                .Observed.StatusReadsSinceArmed.Should()
+                .Be(2, "only the retry and publication require a status read");
 
         [Test]
         public void It_logs_the_signal_wake_with_the_new_deadline() =>
@@ -435,7 +486,7 @@ public class SigningKeyRefreshServiceTests
             await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(5));
 
             _scheduler.Time.Advance(TimeSpan.FromSeconds(5) - _tick);
-            await Task.Delay(100);
+            _scheduler.Inner.Status.RetryDelayRemaining.Should().Be(_tick);
             _callsJustBefore = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(_tick);
@@ -461,7 +512,6 @@ public class SigningKeyRefreshServiceTests
     {
         private Scheduler _scheduler = null!;
         private int _callsWhileOutstanding;
-        private int _statusReadsWhileOutstanding;
 
         [SetUp]
         public async Task Act()
@@ -476,25 +526,33 @@ public class SigningKeyRefreshServiceTests
                     _ => Keys("key-1", "key-2"),
                 }
             );
-            await _scheduler.StartAsync();
-            await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(300));
+            Task outstanding = _scheduler.ObserveOutstandingOperation();
+            try
+            {
+                await _scheduler.StartAsync();
+                await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(300));
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(31));
-            Task<SigningKeyUnknownKeyOutcome> unknownKey = _scheduler.Inner.TryRefreshForUnknownKeyAsync(
-                "key-2",
-                CancellationToken.None
-            );
-            await _scheduler.WaitForStoreCallsAsync(2);
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
-            await unknownKey.Bounded();
-            await _scheduler.WaitForOutstandingAsync();
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(31));
+                Task<SigningKeyUnknownKeyOutcome> unknownKey = _scheduler.Inner.TryRefreshForUnknownKeyAsync(
+                    "key-2",
+                    CancellationToken.None
+                );
+                await _scheduler.WaitForStoreCallsAsync(2);
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
+                (await unknownKey.Bounded()).Should().Be(SigningKeyUnknownKeyOutcome.RefreshFailed);
+                await outstanding.Bounded();
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(9));
-            _statusReadsWhileOutstanding = await _scheduler.StatusReadsWhileIdleAsync();
-            _callsWhileOutstanding = _scheduler.Store.Calls.Count;
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(9));
+                _scheduler.Time.Waits.Should().Equal(Start.AddSeconds(300));
+                _callsWhileOutstanding = _scheduler.Store.Calls.Count;
+            }
+            finally
+            {
+                blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
+            }
 
-            blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
             await _scheduler.WaitForVersionAsync(2);
+            await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(350));
         }
 
         [TearDown]
@@ -506,7 +564,9 @@ public class SigningKeyRefreshServiceTests
 
         [Test]
         public void It_waits_without_spinning_on_the_past_deadline() =>
-            _statusReadsWhileOutstanding.Should().Be(0);
+            _scheduler
+                .Observed.StatusReadsSinceArmed.Should()
+                .Be(2, "only release and recovery require a status read");
 
         [Test]
         public void It_loads_when_the_operation_ends() =>
@@ -524,7 +584,6 @@ public class SigningKeyRefreshServiceTests
     {
         private Scheduler _scheduler = null!;
         private SigningKeyProviderStatus _whileOutstanding = null!;
-        private int _statusReadsWhileOutstanding;
         private int _callsWhileOutstanding;
 
         [SetUp]
@@ -533,20 +592,28 @@ public class SigningKeyRefreshServiceTests
             _scheduler = new Scheduler();
             TaskCompletionSource<IEnumerable<PublicKeyInfo>> blocked = Blocked();
             _scheduler.Store.Behavior = ByCall(call => call == 1 ? blocked.Task : Keys("key-new"));
-            await _scheduler.StartAsync();
-            await _scheduler.WaitForStoreCallsAsync(1);
+            Task outstanding = _scheduler.ObserveOutstandingOperation();
+            try
+            {
+                await _scheduler.StartAsync();
+                await _scheduler.WaitForStoreCallsAsync(1);
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
-            await _scheduler.WaitForFailuresAsync(1);
-            await _scheduler.WaitForOutstandingAsync();
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
+                await _scheduler.WaitForFailuresAsync(1);
+                await outstanding.Bounded();
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
-            _statusReadsWhileOutstanding = await _scheduler.StatusReadsWhileIdleAsync();
-            _callsWhileOutstanding = _scheduler.Store.Calls.Count;
-            _whileOutstanding = _scheduler.Inner.Status;
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
+                _scheduler.Time.Waits.Should().BeEmpty();
+                _callsWhileOutstanding = _scheduler.Store.Calls.Count;
+                _whileOutstanding = _scheduler.Inner.Status;
+            }
+            finally
+            {
+                blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
+            }
 
-            blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
             await _scheduler.WaitForVersionAsync(1);
+            await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(320));
         }
 
         [TearDown]
@@ -561,7 +628,9 @@ public class SigningKeyRefreshServiceTests
 
         [Test]
         public void It_waits_without_spinning_on_the_expired_deadline() =>
-            _statusReadsWhileOutstanding.Should().Be(0);
+            _scheduler
+                .Observed.StatusReadsSinceArmed.Should()
+                .Be(2, "only release and recovery require a status read");
 
         [Test]
         public void It_recovers_when_the_late_operation_ends() =>
@@ -606,14 +675,24 @@ public class SigningKeyRefreshServiceTests
                 {
                     Task release = _scheduler.Inner.AttemptStateChanged;
                     blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
-                    _released = release.Wait(TimeSpan.FromSeconds(10));
+                    // Hold the status read until the provider has released the operation.
+                    release.Bounded().GetAwaiter().GetResult();
+                    _released = !_scheduler.Inner.Status.StoreOperationOutstanding;
                 }
             );
-            await _scheduler.StartAsync();
-            await _scheduler.WaitForStoreCallsAsync(1);
+            try
+            {
+                await _scheduler.StartAsync();
+                await _scheduler.WaitForStoreCallsAsync(1);
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
-            await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(15));
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
+                await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(15));
+            }
+            finally
+            {
+                blocked.TrySetCanceled();
+            }
+
             _scheduler.Time.Advance(TimeSpan.FromSeconds(5));
             await _scheduler.WaitForVersionAsync(1);
         }
@@ -645,11 +724,10 @@ public class SigningKeyRefreshServiceTests
             _scheduler.Store.ReturnsKeys("key-1");
             await _scheduler.StartAsync();
             await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(300));
-            await Task.Delay(200);
             _callsAfterSuccess = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(TimeSpan.FromSeconds(300) - _tick);
-            await Task.Delay(100);
+            _scheduler.Observed.Refreshes.Should().Equal((Start, SigningKeyRefreshTrigger.Startup));
             _callsJustBeforeTheDeadline = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(_tick);
@@ -692,14 +770,15 @@ public class SigningKeyRefreshServiceTests
             _scheduler.Store.ReturnsKeys("key-1", "key-2");
             await _scheduler.Inner.TryRefreshForUnknownKeyAsync("key-2", CancellationToken.None).Bounded();
             await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(400));
-            await Task.Delay(200);
             _callsAfterTheSignal = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(TimeSpan.FromSeconds(200));
-            await Task.Delay(100);
+            _scheduler.Observed.Refreshes.Should().Equal((Start, SigningKeyRefreshTrigger.Startup));
             _callsAtTheOldDeadline = _scheduler.Store.Calls.Count;
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(100));
+            _scheduler.Time.Advance(TimeSpan.FromSeconds(100) - _tick);
+            _scheduler.Store.Calls.Should().HaveCount(2);
+            _scheduler.Time.Advance(_tick);
             await _scheduler.WaitForVersionAsync(3);
         }
 
@@ -746,12 +825,12 @@ public class SigningKeyRefreshServiceTests
                         "key-2",
                         CancellationToken.None
                     );
-                    _requestOutcome = request.Wait(TimeSpan.FromSeconds(10)) ? request.Result : null;
+                    // Complete the request before returning the stale status to the service.
+                    _requestOutcome = request.Bounded().GetAwaiter().GetResult();
                 }
             );
             _scheduler.Time.Advance(TimeSpan.FromSeconds(300));
             await _scheduler.Time.WaitForWaitAsync(Start.AddSeconds(600));
-            await Task.Delay(200);
             _callsAfterTheRace = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(TimeSpan.FromSeconds(300));
@@ -863,10 +942,7 @@ public class SigningKeyRefreshServiceTests
             _scheduler = new Scheduler();
             _scheduler.Inner.Dispose();
             await _scheduler.StartAsync();
-            await WaitUntilAsync(
-                () => _scheduler.Service.ExecuteTask?.IsCompleted == true,
-                () => "The service kept running over a disposed provider."
-            );
+            await _scheduler.Service.ExecuteTask!.Bounded();
             _executeStatus = _scheduler.Service.ExecuteTask!.Status;
         }
 
@@ -1160,10 +1236,7 @@ public class SigningKeyRefreshServiceTests
             _callsJustBefore = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(RoundedUp(_refreshAfter) - (_refreshAfter - _tick));
-            await WaitUntilAsync(
-                () => _scheduler.Inner.Current?.Version >= 2 || _scheduler.Observed.SpinDetected.IsCompleted,
-                () => "Neither a second load nor a spin happened."
-            );
+            await _scheduler.WaitForVersionAsync(2);
         }
 
         [TearDown]
@@ -1217,18 +1290,26 @@ public class SigningKeyRefreshServiceTests
             _scheduler = new Scheduler();
             TaskCompletionSource<IEnumerable<PublicKeyInfo>> blocked = Blocked();
             _scheduler.Store.Behavior = ByCall(call => call == 1 ? blocked.Task : Keys("key-1"));
-            await _scheduler.StartAsync();
-            await _scheduler.WaitForStoreCallsAsync(1);
+            Task outstanding = _scheduler.ObserveOutstandingOperation();
+            Task<SchedulerWait> parked;
+            try
+            {
+                await _scheduler.StartAsync();
+                await _scheduler.WaitForStoreCallsAsync(1);
 
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
-            await _scheduler.WaitForFailuresAsync(1);
-            await _scheduler.WaitForOutstandingAsync();
-            _scheduler.Time.Advance(TimeSpan.FromSeconds(5) - _remainder);
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(10));
+                await _scheduler.WaitForFailuresAsync(1);
+                await outstanding.Bounded();
+                _scheduler.Time.Advance(TimeSpan.FromSeconds(5) - _remainder);
 
-            DateTimeOffset atTheRemainder = Start.AddSeconds(15) - _remainder;
-            _scheduler.Observed.ArmSpinDetector(SpinCap);
-            Task<SchedulerWait> parked = _scheduler.Time.Parked(wait => wait.CreatedAt == atTheRemainder);
-            blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
+                DateTimeOffset atTheRemainder = Start.AddSeconds(15) - _remainder;
+                parked = _scheduler.Time.Parked(wait => wait.CreatedAt == atTheRemainder);
+            }
+            finally
+            {
+                blocked.SetResult([KeyRepositoryHarness.Row("key-late")]);
+            }
+
             await Task.WhenAny(parked, _scheduler.Observed.SpinDetected).Bounded();
 
             _waitAtTheRemainder = parked.IsCompleted ? parked.Result : null;
@@ -1237,10 +1318,7 @@ public class SigningKeyRefreshServiceTests
             _callsAtTheRemainder = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(TimeSpan.FromMilliseconds(1));
-            await WaitUntilAsync(
-                () => _scheduler.Store.Calls.Count >= 2 || _scheduler.Observed.SpinDetected.IsCompleted,
-                () => "Neither the retry nor a spin happened."
-            );
+            await _scheduler.WaitForVersionAsync(1);
         }
 
         [TearDown]
@@ -1298,10 +1376,7 @@ public class SigningKeyRefreshServiceTests
             _callsJustBefore = _scheduler.Store.Calls.Count;
 
             _scheduler.Time.Advance(RoundedUp(_backoff) - (_backoff - _tick));
-            await WaitUntilAsync(
-                () => _scheduler.Inner.Current is not null || _scheduler.Observed.SpinDetected.IsCompleted,
-                () => "Neither the retry nor a spin happened."
-            );
+            await _scheduler.WaitForVersionAsync(1);
         }
 
         [TearDown]

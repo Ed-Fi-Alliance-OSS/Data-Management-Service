@@ -8,6 +8,7 @@ using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
@@ -258,13 +259,15 @@ public class Given_MappingSetCache
                 throw new InvalidOperationException("permanent failure");
             },
             failureCooldown: TimeSpan.FromSeconds(30)
-        );
+        )
+        {
+            CooldownClock = new FakeTimeProvider(),
+        };
 
         var firstAct = async () => await cache.GetOrCreateAsync(key, CancellationToken.None);
         await firstAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("permanent failure");
 
-        // Within the 30s cooldown, the faulted entry is still cached.
-        // The second call should see the cached failure, not trigger recompilation.
+        // With the clock frozen, this call must see the cached failure.
         var secondAct = async () => await cache.GetOrCreateAsync(key, CancellationToken.None);
         await secondAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("permanent failure");
 
@@ -298,6 +301,12 @@ public class Given_MappingSetCache
     {
         var key = CreateMappingSetKey(new string('i', 64), SqlDialect.Pgsql, "v1");
         var compiledMappingSet = CreateMappingSet(key);
+        var cooldown = TimeSpan.FromMilliseconds(20);
+        var clock = new CooldownClock();
+        var publishedBeforeRegistration = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var evicted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var compileInvocationCount = 0;
 
         var cache = new MappingSetCache(
@@ -313,22 +322,35 @@ public class Given_MappingSetCache
 
                 return compiledMappingSet;
             },
-            failureCooldown: TimeSpan.FromMilliseconds(20)
-        );
+            failureCooldown: cooldown
+        )
+        {
+            CooldownClock = clock,
+            FailurePublished = () =>
+                publishedBeforeRegistration.SetResult(!clock.TimerRegistered.Task.IsCompleted),
+            CooldownEvicted = evicted.SetResult,
+        };
 
-        var firstAct = async () => await cache.GetOrCreateAsync(key, CancellationToken.None);
-        await firstAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("transient failure");
-
-        var duringCooldownAct = async () => await cache.GetOrCreateAsync(key, CancellationToken.None);
-        await duringCooldownAct
-            .Should()
+        // Bound missing signals only. The fake clock controls the entire cooldown.
+        var hangGuard = TimeSpan.FromSeconds(10);
+        Func<Task> get = () => cache.GetOrCreateAsync(key).WaitAsync(hangGuard);
+        var firstFailure = await get.Should()
             .ThrowAsync<InvalidOperationException>()
             .WithMessage("transient failure");
+
+        (await publishedBeforeRegistration.Task.WaitAsync(hangGuard)).Should().BeTrue();
+        (await clock.TimerRegistered.Task.WaitAsync(hangGuard)).Should().Be(cooldown);
+
+        var tick = TimeSpan.FromTicks(1);
+        clock.Advance(cooldown - tick);
+        evicted.Task.IsCompleted.Should().BeFalse();
+        var cachedFailure = await get.Should().ThrowAsync<InvalidOperationException>();
+        cachedFailure.Which.Should().BeSameAs(firstFailure.Which);
         compileInvocationCount.Should().Be(1);
 
-        var result = await WaitForSuccessfulRetryAsync(cache, key);
-
-        result.Should().BeSameAs(compiledMappingSet);
+        clock.Advance(tick);
+        await evicted.Task.WaitAsync(hangGuard);
+        (await cache.GetOrCreateAsync(key).WaitAsync(hangGuard)).Should().BeSameAs(compiledMappingSet);
         compileInvocationCount.Should().Be(2);
     }
 
@@ -420,31 +442,22 @@ public class Given_MappingSetCache
         return hash;
     }
 
-    private static async Task<MappingSet> WaitForSuccessfulRetryAsync(
-        MappingSetCache cache,
-        MappingSetKey key
-    )
+    private sealed class CooldownClock : FakeTimeProvider
     {
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
-        InvalidOperationException? lastFailure = null;
+        public TaskCompletionSource<TimeSpan> TimerRegistered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        while (DateTimeOffset.UtcNow < deadline)
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(20));
-
-            try
-            {
-                return await cache.GetOrCreateAsync(key, CancellationToken.None);
-            }
-            catch (InvalidOperationException ex)
-            {
-                lastFailure = ex;
-            }
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            TimerRegistered.SetResult(dueTime);
+            return timer;
         }
-
-        throw new AssertionException(
-            $"Expected the faulted mapping set cache entry to be evicted after its cooldown. Last failure: {lastFailure?.Message}"
-        );
     }
 
     private sealed class CapturingLogger<T> : ILogger<T>

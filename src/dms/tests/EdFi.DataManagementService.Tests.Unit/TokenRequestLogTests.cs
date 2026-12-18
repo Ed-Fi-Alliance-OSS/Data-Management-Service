@@ -69,16 +69,23 @@ public class Given_Two_Token_Requests_In_The_Same_Log_Second
             // The first read ends inside the request event. Losing the incomplete line would lose
             // correlation evidence when either the file sink or the Docker stream splits a write.
             using StringReader reader = new(new string(' ', 4090) + SecondRequestLog + "\n");
-            // Only bounds a broken reader; the assertion has no dependency on elapsed time.
-            using CancellationTokenSource deadline = new(TimeSpan.FromMinutes(1));
-
-            _found = await StepDefinitions.TokenRequestLogContainsAsync(
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> read = StepDefinitions.TokenRequestLogContainsAsync(
                 reader,
                 "request-b",
                 401,
                 followEndOfFile,
-                deadline.Token
+                cancellation.Token
             );
+            try
+            {
+                _found = await read.WaitAsync(TimeSpan.FromMinutes(1));
+            }
+            finally
+            {
+                // A lost event would leave the file follower polling EOF after the guard fails.
+                await cancellation.CancelAsync();
+            }
         }
 
         [Test]

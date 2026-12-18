@@ -205,11 +205,10 @@ public class Given_CdcInitialEnablement(Ddl.CdcProvider provider)
             }
         )!;
 
-    private async Task<CdcTransportResult<CdcInitialEnablementEvidence>> RunAsync()
-    {
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        return await _controller.ActivateAsync(_request, _runtime, watchdog.Token);
-    }
+    // A hang fails the test independently of the caller and the controller's deadlines.
+    private Task<CdcTransportResult<CdcInitialEnablementEvidence>> RunAsync(
+        CancellationToken token = default
+    ) => _controller.ActivateAsync(_request, _runtime, token).WaitAsync(TimeSpan.FromSeconds(30));
 
     private FakeTimeProvider UseClock(Action onLockContention = null!)
     {
@@ -818,17 +817,11 @@ public class Given_CdcInitialEnablement(Ddl.CdcProvider provider)
             }
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
         };
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var caller = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellation.Token,
-            watchdog.Token
-        );
-        Func<Task> run = () => _controller.ActivateAsync(_request, _runtime, caller.Token);
+        Func<Task> run = () => RunAsync(cancellation.Token);
         await run.Should().ThrowAsync<OperationCanceledException>();
 
         entered.Should().BeTrue();
         cancellation.IsCancellationRequested.Should().BeTrue();
-        watchdog.IsCancellationRequested.Should().BeFalse();
         _calls.Should().Equal("observe-1");
         await AssertUnpublishedAndLockReleasedAsync();
     }

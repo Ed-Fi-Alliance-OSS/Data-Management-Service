@@ -147,15 +147,16 @@ public partial class Given_Cdc_packaged_command
         var launchReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var contended = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var error = ReadDiagnosticsAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        // The real child reports both transitions on stderr. A missing signal or exit must fail the test.
+        var hangGuard = TimeSpan.FromSeconds(30);
         try
         {
             // Deliberately hold child initialization. Only the later lock diagnostic authorizes SIGTERM.
-            (await launchReady.Task.WaitAsync(timeout.Token)).Should().BeTrue();
+            (await launchReady.Task.WaitAsync(hangGuard)).Should().BeTrue();
             contended.Task.IsCompleted.Should().BeFalse();
             await process.StandardInput.WriteLineAsync("continue");
             process.StandardInput.Close();
-            (await contended.Task.WaitAsync(timeout.Token)).Should().BeTrue();
+            (await contended.Task.WaitAsync(hangGuard)).Should().BeTrue();
             process.HasExited.Should().BeFalse();
             using var signal = Process.Start(
                 new ProcessStartInfo("kill")
@@ -167,9 +168,9 @@ public partial class Given_Cdc_packaged_command
                     },
                 }
             )!;
-            await signal.WaitForExitAsync(timeout.Token);
+            await signal.WaitForExitAsync().WaitAsync(hangGuard);
             signal.ExitCode.Should().Be(0);
-            await process.WaitForExitAsync(timeout.Token);
+            await process.WaitForExitAsync().WaitAsync(hangGuard);
             AssertResult((process.ExitCode, await output, await error), 130);
         }
         finally
@@ -223,17 +224,19 @@ public partial class Given_Cdc_packaged_command
         using var process = Start(assembly, args);
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try
         {
-            await process.WaitForExitAsync(timeout.Token);
+            // A packaged command must exit on its own. A hang fails the test and triggers cleanup.
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
             }
+            await Task.WhenAll(output, error);
         }
         return (process.ExitCode, await output, await error);
     }

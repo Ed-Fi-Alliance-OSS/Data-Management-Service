@@ -14,6 +14,9 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 [Platform("Linux")]
 public sealed class Given_CdcWorkerProcessTree
 {
+    // Only bound the test's wait for OS signals. Expiry must fail the test.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
+
     [Test]
     public async Task It_terminates_a_captured_grandchild_after_reparenting()
     {
@@ -23,10 +26,13 @@ public sealed class Given_CdcWorkerProcessTree
         Task termination = Task.CompletedTask;
         try
         {
-            using var setup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var setup = ReparentingProcessTree.CreateHangGuard(HangGuard);
             tree.BindGrandchild(setup.Token);
             tree.RootId.Should().Be(root.Id);
-            cleanup.CancelAfter(TimeSpan.FromSeconds(5));
+            // Bound synchronous reparenting separately from setup. Expiry fails the test below.
+#pragma warning disable EDFI1001
+            cleanup.CancelAfter(HangGuard);
+#pragma warning restore EDFI1001
             termination = CdcWorkerProcessTree.TerminateAsync(
                 root,
                 cleanup.Token,
@@ -58,7 +64,7 @@ public sealed class Given_CdcWorkerProcessTree
         }
         finally
         {
-            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var teardown = ReparentingProcessTree.CreateHangGuard(HangGuard);
             await cleanup.CancelAsync();
             try
             {
@@ -83,7 +89,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_attempts_tree_termination_after_failing_to_bind_a_live_root(string condition)
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         string status = condition switch
         {
             "nested" => $"NStgid:\t{Environment.ProcessId}\t{Environment.ProcessId}",
@@ -116,7 +122,7 @@ public sealed class Given_CdcWorkerProcessTree
     {
         using var proc = new ProcInventoryFixture();
         proc.StopRoot();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
 
         await CdcWorkerProcessTree.TerminateAsync(
             proc.Root,
@@ -130,7 +136,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_never_enumerates_a_replacement_root_if_the_started_root_exits_during_binding()
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         proc.AddProcess(proc.Root.Id, 1, proc.Root.Id + 1);
         LinuxProcDirectory? replacement = null;
 
@@ -232,7 +238,7 @@ public sealed class Given_CdcWorkerProcessTree
     {
         using var tree = new ReparentingProcessTree();
         using var root = Process.Start(tree.CreateDockerStartInfo())!;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         var missingTask = new DirectoryNotFoundException("Captured parent's task directory disappeared.");
         Task shutdown = Task.CompletedTask;
         try
@@ -284,7 +290,7 @@ public sealed class Given_CdcWorkerProcessTree
         }
         finally
         {
-            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var teardown = ReparentingProcessTree.CreateHangGuard(HangGuard);
             await Task.WhenAll(tree.ShutDownAsync(teardown.Token), root.WaitForExitAsync(teardown.Token));
         }
     }
@@ -303,7 +309,7 @@ public sealed class Given_CdcWorkerProcessTree
         using var sibling = leader ? null : StartPipeReader();
         using var input = sibling?.StandardInput;
         using var root = Process.Start(tree.CreateDockerStartInfo())!;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         var tasks = Directory.CreateTempSubdirectory("cdc-task-");
         Task shutdown = Task.CompletedTask;
         try
@@ -376,7 +382,7 @@ public sealed class Given_CdcWorkerProcessTree
         }
         finally
         {
-            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var teardown = ReparentingProcessTree.CreateHangGuard(HangGuard);
             input?.Close();
             tasks.Delete(recursive: true);
             await Task.WhenAll(
@@ -395,7 +401,7 @@ public sealed class Given_CdcWorkerProcessTree
         using var input = child.StandardInput;
         int missing = child.Id;
         proc.AddProcess(proc.Root.Id, 1, missing);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource();
         var probed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var signals = new LinuxProcessSignals(
             (_, signal) => throw new AssertionException($"Sent signal {signal} to an unbound child."),
@@ -428,17 +434,23 @@ public sealed class Given_CdcWorkerProcessTree
             signals
         );
 
-        await probed.Task.WaitAsync(deadline.Token);
-        await proc.Root.WaitForExitAsync(deadline.Token);
-        proc.Opened.Should().Equal(proc.Root.Id, missing);
-        termination.IsCompleted.Should().BeFalse("root exit cannot resolve EPERM for a listed child");
-        deadline.CancelAfter(TimeSpan.Zero);
-        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            await probed.Task.WaitAsync(HangGuard);
+            await proc.Root.WaitForExitAsync().WaitAsync(HangGuard);
+            proc.Opened.Should().Equal(proc.Root.Id, missing);
+            termination.IsCompleted.Should().BeFalse("root exit cannot resolve EPERM for a listed child");
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        Func<Task> wait = () => termination.WaitAsync(HangGuard);
         await wait.Should().ThrowAsync<OperationCanceledException>();
         termination.IsCanceled.Should().BeTrue();
         child.HasExited.Should().BeFalse();
         input.Close();
-        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await child.WaitForExitAsync().WaitAsync(HangGuard);
     }
 
     [TestCase(false)]
@@ -446,7 +458,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_keeps_observing_a_bound_live_process_when_stat_is_hidden(bool denyProbe)
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         using var directory = LinuxProcDirectory.Open($"/proc/{proc.Root.Id}")!;
         var probed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var signals = new LinuxProcessSignals(
@@ -480,7 +492,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_confirms_exit_with_the_numeric_probe_if_the_bound_probe_returns_ENOSYS()
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         using var child = StartPipeReader();
         using var input = child.StandardInput;
         proc.AddProcess(proc.Root.Id, 1, child.Id);
@@ -533,7 +545,7 @@ public sealed class Given_CdcWorkerProcessTree
     [TestCase('x')]
     public async Task It_waits_for_the_last_thread_when_the_leader_is_terminal(char state)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         using var directory = LinuxProcDirectory.Open("/proc/self")!;
         int reads = 0;
         await CdcWorkerProcessTree.WaitForDescendantExitAsync(
@@ -555,7 +567,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_targets_the_original_descriptor_if_the_pid_is_reused_just_before_SIGKILL()
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         int child = proc.Root.Id + 1;
         proc.AddProcess(proc.Root.Id, 1, child);
         string path = proc.AddProcess(child, proc.Root.Id);
@@ -601,7 +613,7 @@ public sealed class Given_CdcWorkerProcessTree
         using var proc = new ProcInventoryFixture();
         using var child = StartPipeReader();
         using var input = child.StandardInput;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource();
         proc.AddProcess(proc.Root.Id, 1, child.Id);
         string path = proc.AddProcess(child.Id, verified ? proc.Root.Id : Environment.ProcessId);
         var directAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -637,10 +649,10 @@ public sealed class Given_CdcWorkerProcessTree
 
         try
         {
-            await numericProbe.Task.WaitAsync(deadline.Token);
+            await numericProbe.Task.WaitAsync(HangGuard);
             if (verified)
             {
-                await directAttempt.Task.WaitAsync(deadline.Token);
+                await directAttempt.Task.WaitAsync(HangGuard);
             }
             treeAttempts.Should().Be(1);
             termination.IsCompleted.Should().BeFalse("the child is still alive after the root exited");
@@ -649,14 +661,14 @@ public sealed class Given_CdcWorkerProcessTree
         {
             await deadline.CancelAsync();
         }
-        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        Func<Task> wait = () => termination.WaitAsync(HangGuard);
         await wait.Should().ThrowAsync<OperationCanceledException>();
         directAttempt
             .Task.IsCompleted.Should()
             .Be(verified, "only a verified descriptor can receive SIGKILL");
         child.HasExited.Should().BeFalse();
         input.Close();
-        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await child.WaitForExitAsync().WaitAsync(HangGuard);
         child.ExitCode.Should().Be(0, "the pipe reader exits normally when its input closes");
     }
 
@@ -664,7 +676,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_clears_a_denial_for_an_exited_target_while_another_survivor_reaches_the_deadline()
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource();
         int first = proc.Root.Id + 1;
         int second = first + 1;
         proc.AddProcess(proc.Root.Id, 1, first, second);
@@ -708,14 +720,14 @@ public sealed class Given_CdcWorkerProcessTree
 
         try
         {
-            await Task.WhenAll(deniedTargetExited.Task, otherTargetSignaled.Task).WaitAsync(deadline.Token);
+            await Task.WhenAll(deniedTargetExited.Task, otherTargetSignaled.Task).WaitAsync(HangGuard);
             termination.IsCompleted.Should().BeFalse();
         }
         finally
         {
             await deadline.CancelAsync();
         }
-        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        Func<Task> wait = () => termination.WaitAsync(HangGuard);
         await wait.Should().ThrowAsync<OperationCanceledException>();
     }
 
@@ -724,7 +736,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_tracks_a_denied_signal_while_a_zombie_leader_has_a_live_sibling(bool lastThreadExits)
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource();
         int child = proc.Root.Id + 1;
         proc.AddProcess(proc.Root.Id, 1, child);
         string stat = Path.Combine(proc.AddProcess(child, proc.Root.Id), "stat");
@@ -762,7 +774,7 @@ public sealed class Given_CdcWorkerProcessTree
 
         try
         {
-            await hiddenProbe.Task.WaitAsync(deadline.Token);
+            await hiddenProbe.Task.WaitAsync(HangGuard);
             termination.IsCompleted.Should().BeFalse();
             directAttempts.Should().Be(1);
             if (lastThreadExits)
@@ -773,7 +785,7 @@ public sealed class Given_CdcWorkerProcessTree
                     deadline.Token
                 );
                 File.Move(stat + ".new", stat);
-                await termination.WaitAsync(deadline.Token);
+                await termination.WaitAsync(HangGuard);
                 return;
             }
         }
@@ -781,7 +793,7 @@ public sealed class Given_CdcWorkerProcessTree
         {
             await deadline.CancelAsync();
         }
-        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        Func<Task> wait = () => termination.WaitAsync(HangGuard);
         (await wait.Should().ThrowAsync<IOException>())
             .Which.HResult.Should()
             .Be((int)LinuxSignalResult.PermissionDenied);
@@ -794,7 +806,7 @@ public sealed class Given_CdcWorkerProcessTree
     )
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource();
         int child = proc.Root.Id + 1;
         proc.AddProcess(proc.Root.Id, 1, child);
         string stat = Path.Combine(proc.AddProcess(child, proc.Root.Id), "stat");
@@ -842,14 +854,14 @@ public sealed class Given_CdcWorkerProcessTree
 
         try
         {
-            await Task.WhenAll(probed.Task, signaled.Task).WaitAsync(deadline.Token);
+            await Task.WhenAll(probed.Task, signaled.Task).WaitAsync(HangGuard);
             termination.IsCompleted.Should().BeFalse();
         }
         finally
         {
             await deadline.CancelAsync();
         }
-        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        Func<Task> wait = () => termination.WaitAsync(HangGuard);
         (await wait.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
         proc.Root.HasExited.Should().BeFalse();
     }
@@ -858,7 +870,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_releases_bound_directories_after_partial_capture_fails()
     {
         using var proc = new ProcInventoryFixture();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         int child = proc.Root.Id + 1;
         int next = child + 1;
         proc.AddProcess(proc.Root.Id, 1, child, next);
@@ -913,40 +925,42 @@ public sealed class Given_CdcWorkerProcessTree
         using var process = Process.Start(
             new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false }
         )!;
-        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cleanup = new CancellationTokenSource();
         using var directory = LinuxProcDirectory.Open($"/proc/{process.Id}")!;
         IOException? readFailure = null;
         try
         {
-            await CdcWorkerProcessTree.WaitForDescendantExitAsync(
-                new CapturedDescendant(process.Id, directory),
-                cleanup.Token,
-                async (path, token) =>
-                {
-                    using var stat = new StreamReader(File.OpenRead(path));
-                    // Hold an open proc descriptor, then reap the process before reading it.
-                    process.Kill();
-                    await process.WaitForExitAsync(token);
-                    try
+            await CdcWorkerProcessTree
+                .WaitForDescendantExitAsync(
+                    new CapturedDescendant(process.Id, directory),
+                    cleanup.Token,
+                    async (path, token) =>
                     {
-                        return await stat.ReadToEndAsync(token);
+                        using var stat = new StreamReader(File.OpenRead(path));
+                        // Hold an open proc descriptor, then reap the process before reading it.
+                        process.Kill();
+                        await process.WaitForExitAsync(token);
+                        try
+                        {
+                            return await stat.ReadToEndAsync(token);
+                        }
+                        catch (IOException exception)
+                        {
+                            readFailure = exception;
+                            throw;
+                        }
                     }
-                    catch (IOException exception)
-                    {
-                        readFailure = exception;
-                        throw;
-                    }
-                }
-            );
+                )
+                .WaitAsync(HangGuard);
 
             readFailure.Should().BeOfType<IOException>().Which.HResult.Should().Be(3, "Linux reports ESRCH");
             process.HasExited.Should().BeTrue();
-            cleanup.IsCancellationRequested.Should().BeFalse();
         }
         finally
         {
+            await cleanup.CancelAsync();
             process.Kill();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync().WaitAsync(HangGuard);
         }
     }
 
@@ -974,7 +988,7 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_reports_an_unexpected_existence_probe_error()
     {
         using var directory = LinuxProcDirectory.Open("/proc/self")!;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         const int ioError = 5; // EIO
         var signals = LinuxProcessSignals.Native with { Send = (_, _) => (LinuxSignalResult)ioError };
         Func<Task> observe = () =>
@@ -1001,12 +1015,21 @@ public sealed class Given_CdcWorkerProcessTree
                 {
                     "-c",
                     """
-                    sleep 300 &
-                    child=$!
-                    trap 'kill "$child" 2>/dev/null; wait "$child" 2>/dev/null' EXIT
-                    printf '%s\n' "$child"
-                    kill -STOP $$
+                    # With job control, wait reports the stop of the parent that owns sleep.
+                    set -m
+                    (
+                        sleep 300 &
+                        child=$!
+                        printf '%s\n' "$child"
+                        kill -STOP "$BASHPID"
+                        kill "$child" 2>/dev/null
+                        wait "$child" 2>/dev/null
+                        exit 0
+                    ) &
+                    wait "$!" 2>/dev/null
+                    kill -l "$?"
                     read -r
+                    fg %1 >/dev/null 2>&1
                     """,
                 },
             }
@@ -1014,23 +1037,16 @@ public sealed class Given_CdcWorkerProcessTree
         using var root = Process.Start(
             new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false }
         )!;
-        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cleanup = new CancellationTokenSource();
         Task termination = Task.CompletedTask;
         try
         {
             int childId = int.Parse(
-                (await holder.StandardOutput.ReadLineAsync(cleanup.Token))!,
+                (await holder.StandardOutput.ReadLineAsync().WaitAsync(HangGuard))!,
                 CultureInfo.InvariantCulture
             );
-            // A stopped parent cannot reap its child. Observe the kernel state before killing it.
-            while (
-                !(await File.ReadAllTextAsync($"/proc/{holder.Id}/status", cleanup.Token)).Contains(
-                    "State:\tT"
-                )
-            )
-            {
-                await Task.Delay(10, cleanup.Token);
-            }
+            // Wait for the parent to stop so it cannot reap the child during termination.
+            (await holder.StandardOutput.ReadLineAsync().WaitAsync(HangGuard)).Should().Be("STOP");
             using var child = Process.GetProcessById(childId);
             termination = CdcWorkerProcessTree.TerminateAsync(
                 root,
@@ -1046,36 +1062,28 @@ public sealed class Given_CdcWorkerProcessTree
                 }
             );
 
-            await termination;
+            await termination.WaitAsync(HangGuard);
 
             root.HasExited.Should().BeTrue();
             (await File.ReadAllTextAsync($"/proc/{childId}/status", cleanup.Token))
                 .Should()
                 .Contain("State:\tZ");
-            cleanup.IsCancellationRequested.Should().BeFalse();
         }
         finally
         {
             await cleanup.CancelAsync();
             root.Kill();
-            await root.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            // Release the holder only after the assertion, then let its EXIT trap reap the child.
+            // EOF resumes the stopped job in the foreground so it can reap its child.
             holder.StandardInput.Close();
-            using var resume = Process.Start(
-                new ProcessStartInfo("/bin/kill")
-                {
-                    UseShellExecute = false,
-                    ArgumentList = { "-CONT", holder.Id.ToString(CultureInfo.InvariantCulture) },
-                }
-            )!;
-            await resume.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await root.WaitForExitAsync().WaitAsync(HangGuard);
+            await holder.WaitForExitAsync().WaitAsync(HangGuard);
+            holder.ExitCode.Should().Be(0);
             try
             {
-                await termination;
+                await termination.WaitAsync(HangGuard);
             }
             catch (OperationCanceledException)
-            { /* Observe the cleanup deadline if the regression fails. */
+            { /* The test cancelled a pending observer after a failed assertion. */
             }
         }
     }
@@ -1090,7 +1098,7 @@ public sealed class Given_CdcWorkerProcessTree
         using var first = StartPipeReader();
         using var second = cancelCleanup ? null : StartPipeReader();
         Process[] survivors = second is null ? [first] : [first, second];
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = ReparentingProcessTree.CreateHangGuard(HangGuard);
         using var cleanup = new CancellationTokenSource();
         var inventoryFailure = new IOException("inventory unavailable");
         Dictionary<LinuxProcDirectory, Process> targets = [];
@@ -1179,7 +1187,7 @@ public sealed class Given_CdcWorkerProcessTree
         }
         finally
         {
-            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var teardown = ReparentingProcessTree.CreateHangGuard(HangGuard);
             releaseObserver.TrySetResult();
             publishExit.TrySetResult();
             root.StandardInput.Close();

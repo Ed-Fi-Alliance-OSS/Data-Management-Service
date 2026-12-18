@@ -364,38 +364,67 @@ internal class Given_CdcInitialReadiness(Ddl.CdcProvider provider) : CdcReadines
     public async Task It_finishes_initial_containment_after_the_admission_deadline_expires()
     {
         ShortTiming(300);
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        bool stopRequested = false;
-        ConfigureStoppedReadBack(() =>
-            stopRequested && elapsed.Elapsed > _request.Timing.WaitTimeout + TimeSpan.FromMilliseconds(30)
-        );
+        var timing = _request.Timing;
+        var clock = new CdcPollClock(timing.PollInterval, timing.WaitTimeout);
+        ReplaceObservationTime(clock);
+        ResetReadiness();
+        var evidenceTime = TimeSpan.FromMilliseconds(150);
         A.CallTo(() => _connect.ReadOffsetEvidenceAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
-            .ReturnsLazily(
-                async (CdcDeploymentRequest _, CancellationToken token) =>
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(150), token);
-                    return Observed(LostOffset("missing", Offsets()));
-                }
-            );
+            .ReturnsLazily(() =>
+            {
+                clock.Advance(evidenceTime);
+                Trace("lost-offset");
+                return Observed(LostOffset("missing", Offsets()));
+            });
+        bool stopped = false;
         A.CallTo(() => _connect.StopAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
             .ReturnsLazily(() =>
             {
-                stopRequested = true;
+                Trace("stop");
+                ConfigureStoppedReadBack(() => stopped);
                 return Observed(new CdcTransportAcknowledgement());
             });
-        elapsed.Restart();
-        var result = await ReadyAsync();
+        using var caller = new CancellationTokenSource();
+        // Guard against a hang if containment never completes after the stopped read-back.
+        var readiness = ReadyAsync(caller.Token).WaitAsync(TimeSpan.FromSeconds(30));
+        CdcTransportResult<CdcWriterPublicationResult> result;
+        try
+        {
+            await clock.WaitForPollAsync(readiness);
+            clock.OperationTimerRegistered.Should().BeTrue();
+            _trace.Should().ContainInOrder("lost-offset", "stop");
+
+            // Arrange a running read-back 1 ms before admission expires. Its next poll is
+            // due 4 ms after admission, still within the separate containment budget.
+            var remaining = TimeSpan.FromMilliseconds(1);
+            clock.Advance(timing.WaitTimeout - evidenceTime - remaining);
+            await clock.WaitForPollAsync(readiness);
+            clock.OperationExpired.Should().BeFalse();
+            clock.Advance(remaining);
+            clock.OperationExpired.Should().BeTrue();
+            readiness.IsCompleted.Should().BeFalse();
+            _disposals.Should().Be(0);
+            stopped = true;
+            clock.Advance(timing.PollInterval - remaining);
+            result = await readiness;
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
         result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
         result
             .Diagnostics.Should()
             .ContainSingle()
             .Which.Failure.Should()
             .Be(CdcDeploymentFailure.ValidationFailed);
-        elapsed.Elapsed.Should().BeGreaterThan(_request.Timing.WaitTimeout);
-        _trace.Should().Contain("stopped-readback");
-        _trace.IndexOf("stopped-readback").Should().BeLessThan(_trace.IndexOf("dispose"));
+        (clock.GetUtcNow() - clock.Start).Should().BeGreaterThan(timing.WaitTimeout);
+        _trace.Should().ContainInOrder("stop", "stopped-readback", "dispose");
+        _disposals.Should().Be(1);
         var bindings = _services.GetRequiredService<ICdcBindingLifecycleService>();
-        (await bindings.ExactMatchBindingAsync(_request.Binding)).State!.Incident.Should().NotBeNull();
+        var state = (await bindings.ExactMatchBindingAsync(_request.Binding)).State!;
+        state.State.Should().Be(CdcBindingState.IncidentLatched);
+        state.Incident!.FailureCategory.Should().Be(CdcIncidentFailureCategory.ConnectOffsetMissing);
         ReadJournal().WriterPublicationAuthorized.Should().BeFalse();
     }
 

@@ -485,29 +485,39 @@ public class Given_CdcWorkflowJournal
         Directory.GetFiles(Path.GetDirectoryName(JournalPath)!, "*.tmp").Should().BeEmpty();
     }
 
-    [Test]
-    public async Task It_bounds_lock_contention_and_preserves_cancellation()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_bounds_lock_contention_and_preserves_cancellation(bool cancel)
     {
-        LocalCdcWorkflowJournalStore contender = new(_root);
-        Func<Task> timeout = () =>
-            contender.AcquireAsync(
-                TimeSpan.FromMilliseconds(100),
-                TimeSpan.FromMilliseconds(10),
-                CancellationToken.None
-            );
-        (await timeout.Should().ThrowAsync<CdcWorkflowStateException>())
-            .Which.Failure.Should()
-            .Be(CdcWorkflowStateFailure.LockTimeout);
-        using CancellationTokenSource cancellation = new(TimeSpan.FromMilliseconds(100));
-        Func<Task> cancel = () =>
-            contender.AcquireAsync(
-                TimeSpan.FromSeconds(5),
-                TimeSpan.FromMilliseconds(20),
-                cancellation.Token
-            );
-        (await cancel.Should().ThrowAsync<OperationCanceledException>())
-            .Which.CancellationToken.Should()
-            .Be(cancellation.Token);
+        var timeout = TimeSpan.FromMilliseconds(100);
+        var poll = TimeSpan.FromMilliseconds(10);
+        var clock = new CdcPollClock(poll);
+        bool contended = false;
+        LocalCdcWorkflowJournalStore contender = new(_root, clock, _ => { })
+        {
+            OnLockContention = () => contended = true,
+        };
+        using var caller = new CancellationTokenSource();
+        var waiting = contender.AcquireAsync(timeout, poll, caller.Token);
+        await clock.WaitForPollAsync(waiting);
+        contended.Should().BeTrue();
+        // Guard against a hung acquisition without supplying its cancellation or timeout.
+        Func<Task> acquire = () => waiting.WaitAsync(TimeSpan.FromSeconds(30));
+        if (cancel)
+        {
+            await caller.CancelAsync();
+            (await acquire.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(caller.Token);
+        }
+        else
+        {
+            clock.Advance(timeout);
+            (await acquire.Should().ThrowAsync<CdcWorkflowStateException>())
+                .Which.Failure.Should()
+                .Be(CdcWorkflowStateFailure.LockTimeout);
+            caller.IsCancellationRequested.Should().BeFalse();
+        }
         await _session.DisposeAsync();
         await using var acquired = await AcquireAsync(contender);
         Func<Task> disposed = ReadAsync;

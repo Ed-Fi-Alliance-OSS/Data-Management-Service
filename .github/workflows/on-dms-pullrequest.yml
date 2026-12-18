@@ -834,12 +834,29 @@ jobs:
           # "./src/dms/*/*/bin/$configuration" -Recurse -File searches for files *named*
           # "$configuration" and silently matches nothing.
           $binDirectories = @(Get-ChildItem -Path "./src/dms/*/*/bin/$configuration" -Directory -Force)
-          $objDirectories = @(Get-ChildItem -Path "./src/dms/*/*/obj" -Directory -Force)
-
-          $stagedFiles = @(
+          $dmsOutput = @(
             $binDirectories | ForEach-Object {
               Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force
             }
+          )
+          if ($dmsOutput.Count -eq 0) {
+            throw "No build output found to stage. Expected compiled output under src/dms/*/*/bin/$configuration."
+          }
+
+          # UnitTest also runs the shared timing analyzer suite, outside the DMS tree.
+          $analyzerTests = "./src/shared/EdFi.TimingAnalyzers.Tests.Unit"
+          $testAssembly = "$analyzerTests/bin/$configuration/*/EdFi.TimingAnalyzers.Tests.Unit.dll"
+          if (-not (Test-Path -Path $testAssembly -PathType Leaf)) {
+            throw "Missing timing analyzer test assembly. Expected $testAssembly."
+          }
+
+          $objDirectories = @(
+            Get-ChildItem -Path "./src/dms/*/*/obj" -Directory -Force
+            Get-Item -LiteralPath "$analyzerTests/obj"
+          )
+          $stagedFiles = @(
+            $dmsOutput
+            Get-ChildItem -LiteralPath "$analyzerTests/bin/$configuration" -Recurse -File -Force
             $objDirectories | ForEach-Object {
               Get-ChildItem -LiteralPath $_.FullName -File -Force
             } | Where-Object {
@@ -848,12 +865,6 @@ jobs:
               $_.Name -like '*.csproj.nuget.g.targets'
             }
           )
-
-          # An empty set means the build produced nothing where this expects it, which would upload
-          # an empty artifact and fail every consumer with a confusing missing-assembly error.
-          if ($stagedFiles.Count -eq 0) {
-            throw "No build output found to stage. Expected compiled output under src/dms/*/*/bin/$configuration."
-          }
 
           # Staged at repository-relative paths so a consumer extracting the artifact over its own
           # checkout root gets every file exactly where its own build would have written it.

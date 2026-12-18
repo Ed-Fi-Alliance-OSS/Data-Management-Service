@@ -32,6 +32,10 @@ csharp_preferred_modifier_order = private, public, protected, internal, new, abs
 
 dotnet_diagnostic.IDE0073.severity=error # File header template required
 
+# Real-time waits in unit tests and timers that bypass an injected clock
+dotnet_diagnostic.EDFI1001.severity=warning
+dotnet_diagnostic.EDFI1002.severity=warning
+
 # Formatting rules
 dotnet_diagnostic.IDE0055.severity=warning
 csharp_new_line_before_open_brace = all # Allman style

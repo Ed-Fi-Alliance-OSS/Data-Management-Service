@@ -117,48 +117,65 @@ public class VersionedLazyTests
     public class ThreadSafetyTests
     {
         [Test]
-        public async Task Value_ConcurrentAccess_ThreadSafe()
+        public async Task It_shares_one_instance_across_concurrent_readers()
         {
-            // Arrange
-            var factoryCallCount = 0;
+            const int readerCount = 10;
+            var failsafe = TimeSpan.FromSeconds(10);
             var version = Guid.NewGuid();
-            var barrier = new Barrier(10);
-
+            var factoryEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allReading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            int readers = 0;
+            int factoryCalls = 0;
             var versionedLazy = new VersionedLazy<TestObject>(
                 () =>
                 {
-                    Interlocked.Increment(ref factoryCallCount);
-                    Task.Delay(10).Wait(); // Simulate work
-                    return new TestObject { Id = factoryCallCount };
+                    int id = Interlocked.Increment(ref factoryCalls);
+                    factoryEntered.TrySetResult();
+                    release.Wait();
+                    return new TestObject { Id = id };
                 },
                 () => version
             );
 
-            var results = new List<TestObject>();
-            var tasks = new List<Task>();
-
-            // Act
-            for (int i = 0; i < 10; i++)
+            TestObject Read()
             {
-                tasks.Add(
-                    Task.Run(() =>
-                    {
-                        barrier.SignalAndWait();
-                        var result = versionedLazy.Value;
-                        lock (results)
-                        {
-                            results.Add(result);
-                        }
-                    })
-                );
+                if (Interlocked.Increment(ref readers) == readerCount)
+                {
+                    allReading.SetResult();
+                }
+                return versionedLazy.Value;
             }
 
-            await Task.WhenAll(tasks);
+            // These readers block synchronously on the factory lock. Give each its own thread
+            // so even a single-core runner can start them all before releasing the factory.
+            var reads = new Task<TestObject>[readerCount];
+            try
+            {
+                for (int i = 0; i < readerCount; i++)
+                {
+                    reads[i] = Task.Factory.StartNew(
+                        Read,
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default
+                    );
+                }
+                await Task.WhenAll(factoryEntered.Task, allReading.Task).WaitAsync(failsafe);
+                reads.Should().OnlyContain(read => !read.IsCompleted);
+                factoryCalls.Should().Be(1);
+            }
+            finally
+            {
+                release.Set();
+            }
 
-            // Assert
-            factoryCallCount.Should().Be(1, "factory should only be called once despite concurrent access");
-            results.Should().HaveCount(10);
-            results.Should().AllBeEquivalentTo(results[0], "all threads should get the same instance");
+            var results = await Task.WhenAll(reads).WaitAsync(failsafe);
+            factoryCalls.Should().Be(1);
+            results
+                .Should()
+                .HaveCount(readerCount)
+                .And.AllSatisfy(result => result.Should().BeSameAs(results[0]));
         }
 
         [Test]

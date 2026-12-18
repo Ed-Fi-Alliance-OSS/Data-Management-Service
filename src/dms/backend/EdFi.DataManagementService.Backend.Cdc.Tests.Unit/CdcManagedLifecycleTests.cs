@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Ddl = EdFi.DataManagementService.Backend.Ddl;
 
@@ -159,10 +160,20 @@ internal class Given_CdcManagedLifecycle(Ddl.CdcProvider provider) : CdcReadines
             _worker,
             _metrics,
             _positions,
-            TimeProvider.System
+            ObservationTime
         );
-        CdcControllerStatus status = new(_store, _bindings, _connect, _ => validation, TimeProvider.System);
-        _managed = new(_store, _bindings, _connect, _worker, status, TimeProvider.System);
+        CdcControllerStatus status = new(_store, _bindings, _connect, _ => validation, ObservationTime);
+        _managed = new(_store, _bindings, _connect, _worker, status, ObservationTime);
+    }
+
+    private FakeTimeProvider UseLifecycleClock()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        ReplaceObservationTime(clock);
+        _store = new(_root, clock, boundary => _onWrite(boundary));
+        _bindings = _services.GetRequiredService<ICdcBindingLifecycleService>();
+        ResetManaged();
+        return clock;
     }
 
     private Task<CdcManagedLifecycleResult> Execute(
@@ -822,6 +833,86 @@ internal class Given_CdcManagedLifecycle(Ddl.CdcProvider provider) : CdcReadines
         ReadJournal().Operations.Last().Completions.Should().BeEmpty();
         result.Diagnostics.Should().Contain(d => d.Failure == CdcDeploymentFailure.Timeout);
         JsonSerializer.Serialize(result).Should().NotContain("private-password");
+    }
+
+    [TestCase("operation")]
+    [TestCase("call")]
+    [TestCase("caller")]
+    public async Task It_bounds_stop_readback_without_granting_shutdown_permission(string boundary)
+    {
+        ShortTiming();
+        var clock = UseLifecycleClock();
+        var timing = _request.Timing;
+        var remaining = boundary == "operation" ? timing.CallTimeout / 2 : timing.CallTimeout;
+        if (boundary == "operation")
+        {
+            // Spend most of the operation budget persisting intent, before the read-back timer starts.
+            _onWrite = stage =>
+            {
+                if (stage == CdcWorkflowWriteBoundary.AfterAtomicReplacement)
+                {
+                    clock.Advance(timing.WaitTimeout - remaining);
+                }
+            };
+        }
+        using var caller = new CancellationTokenSource();
+        var entered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var pending = new TaskCompletionSource<CdcTransportResult<CdcConnectStatus>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        A.CallTo(() => _connect.ReadStatusAsync(_request, A<CancellationToken>._))
+            .Invokes(
+                (CdcDeploymentRequest _, CancellationToken token) =>
+                {
+                    Trace("status");
+                    entered.SetResult(token);
+                }
+            )
+            .Returns(pending.Task);
+        // Only guard against a hang if the lifecycle never enters or abandons the stalled read.
+        var running = Execute(CdcManagedLifecycleOperation.Stop, caller.Token)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            (await Task.WhenAny(entered.Task, running)).Should().BeSameAs(entered.Task);
+            var call = await entered.Task;
+            call.IsCancellationRequested.Should().BeFalse();
+            if (boundary == "caller")
+            {
+                await caller.CancelAsync();
+                call.IsCancellationRequested.Should().BeTrue();
+                Func<Task> act = () => running;
+                (await act.Should().ThrowAsync<OperationCanceledException>())
+                    .Which.CancellationToken.Should()
+                    .Be(caller.Token);
+            }
+            else
+            {
+                clock.Advance(remaining - TimeSpan.FromTicks(1));
+                running.IsCompleted.Should().BeFalse();
+                call.IsCancellationRequested.Should().BeFalse();
+                clock.Advance(TimeSpan.FromTicks(1));
+                call.IsCancellationRequested.Should().BeTrue();
+                caller.IsCancellationRequested.Should().BeFalse();
+                var result = await running;
+                result.Succeeded.Should().BeFalse();
+                result.TargetShutdownVerified.Should().BeFalse();
+                var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+                diagnostic.Component.Should().Be(CdcDeploymentComponent.Connect);
+                diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+            }
+            _trace.Should().Equal("worker", "stop", "status");
+            var intent = ReadJournal().Operations.Last();
+            intent.Effect.Should().Be(CdcWorkflowEffect.StopConnector);
+            intent.Completions.Should().BeEmpty();
+        }
+        finally
+        {
+            await caller.CancelAsync();
+            pending.TrySetResult(Observed(Status()));
+        }
     }
 
     [Test]

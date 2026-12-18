@@ -3,59 +3,64 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Threading.Channels;
+using FluentAssertions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.Jobs;
 
-/// <summary>Waiting helpers for the job hosted services, which run on a fake clock.</summary>
-internal static class HostedServiceProbe
+/// <summary>Observe only the hosted service's timers, even when its executor shares the fake clock.</summary>
+internal sealed class HostedServiceProbe(FakeTimeProvider clock) : TimeProvider
 {
-    public static async Task Until(Func<bool> condition, string because)
-    {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException($"Timed out waiting until {because}.");
-            }
-            await Task.Delay(TimeSpan.FromMilliseconds(10));
-        }
-    }
+    // Real time only bounds a missing signal or hung shutdown. Expiry always fails the test.
+    internal static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+    private readonly Channel<(TimeSpan, TimeSpan)> _timers = Channel.CreateUnbounded<(TimeSpan, TimeSpan)>();
 
-    /// <summary>
-    /// Advances the clock one <paramref name="step"/> at a time until <paramref name="condition"/> holds. A service may
-    /// not have registered its next delay when its last run is observed, so a single advance could be lost; each
-    /// advance fires at most the one pending delay, so runs are never skipped or doubled.
-    /// </summary>
-    public static async Task AdvanceUntil(
-        FakeTimeProvider time,
-        TimeSpan step,
-        Func<bool> condition,
-        string because
+    public HostedServiceProbe()
+        : this(new FakeTimeProvider(new DateTimeOffset(2026, 9, 24, 12, 0, 0, TimeSpan.Zero))) { }
+
+    public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+    public override long GetTimestamp() => clock.GetTimestamp();
+
+    public override long TimestampFrequency => clock.TimestampFrequency;
+
+    public override ITimer CreateTimer(
+        TimerCallback callback,
+        object? state,
+        TimeSpan dueTime,
+        TimeSpan period
     )
     {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException($"Timed out advancing until {because}.");
-            }
-            time.Advance(step);
-            await Task.Delay(TimeSpan.FromMilliseconds(20));
-        }
+        ITimer timer = clock.CreateTimer(callback, state, dueTime, period);
+        _timers.Writer.TryWrite((dueTime, period));
+        return timer;
     }
 
-    /// <summary>Stops <paramref name="service"/>, failing rather than hanging when it does not end.</summary>
+    public async Task WaitForTimerAsync(TimeSpan interval, TimeSpan? period = null)
+    {
+        (TimeSpan dueTime, TimeSpan actualPeriod) = await _timers
+            .Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(HangGuard);
+        dueTime.Should().Be(interval);
+        actualPeriod.Should().Be(period ?? Timeout.InfiniteTimeSpan);
+    }
+
+    public void AdvanceInterval(TimeSpan interval, Func<int> callCount)
+    {
+        int before = callCount();
+        TimeSpan tick = TimeSpan.FromTicks(1);
+        clock.Advance(interval - tick);
+        callCount().Should().Be(before, "no further work is due before the interval ends");
+        clock.Advance(tick);
+    }
+
     public static async Task StopAsync(BackgroundService service)
     {
-        using CancellationTokenSource giveUp = new(TimeSpan.FromSeconds(10));
-        await service.StopAsync(giveUp.Token);
-        if (!service.ExecuteTask!.IsCompleted)
-        {
-            throw new TimeoutException("The service did not stop within 10 seconds.");
-        }
+        // Keep the host's shutdown token live so a timeout cannot be mistaken for a clean stop.
+        await service.StopAsync(CancellationToken.None).WaitAsync(HangGuard);
+        service.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue();
     }
 }

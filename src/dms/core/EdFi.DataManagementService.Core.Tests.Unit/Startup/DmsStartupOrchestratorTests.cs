@@ -215,39 +215,61 @@ public class DmsStartupOrchestratorTests
     [TestFixture]
     public class Given_Cancellation_Is_Requested : DmsStartupOrchestratorTests
     {
+        private IDmsStartupTask _task = null!;
         private DmsStartupOrchestrator _orchestrator = null!;
-
-        private class SlowTask : IDmsStartupTask
-        {
-            public int Order => 100;
-            public string Name => "Slow Task";
-
-            public async Task ExecuteAsync(CancellationToken cancellationToken)
-            {
-                await Task.Delay(5000, cancellationToken);
-            }
-        }
 
         [SetUp]
         public void Setup()
         {
-            _orchestrator = new DmsStartupOrchestrator(
-                [new SlowTask()],
-                NullLogger<DmsStartupOrchestrator>.Instance
-            );
+            _task = A.Fake<IDmsStartupTask>();
+            _orchestrator = new DmsStartupOrchestrator([_task], NullLogger<DmsStartupOrchestrator>.Instance);
         }
 
         [Test]
-        public async Task It_throws_OperationCanceledException()
+        public async Task It_rejects_a_pre_cancelled_token_before_starting_the_task()
         {
-            // Arrange - use an already-cancelled token
             var cancelledToken = new CancellationToken(canceled: true);
+            Func<Task> act = () => _orchestrator.RunAllAsync(cancelledToken);
 
-            // Act
-            Func<Task> act = async () => await _orchestrator.RunAllAsync(cancelledToken);
+            var cancellation = await act.Should().ThrowAsync<OperationCanceledException>();
+            cancellation.Which.CancellationToken.Should().Be(cancelledToken);
+            A.CallTo(() => _task.ExecuteAsync(A<CancellationToken>._)).MustNotHaveHappened();
+        }
 
-            // Assert
-            await act.Should().ThrowAsync<OperationCanceledException>();
+        [Test]
+        public async Task It_propagates_cancellation_from_the_running_task()
+        {
+            using var caller = new CancellationTokenSource();
+            var entered = new TaskCompletionSource<CancellationToken>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            A.CallTo(() => _task.ExecuteAsync(A<CancellationToken>._))
+                .ReturnsLazily(
+                    (CancellationToken token) =>
+                    {
+                        Task pending = release.Task.WaitAsync(token);
+                        entered.TrySetResult(token);
+                        return pending;
+                    }
+                );
+
+            TimeSpan failsafe = TimeSpan.FromSeconds(5);
+            Task startup = _orchestrator.RunAllAsync(caller.Token);
+            try
+            {
+                (await entered.Task.WaitAsync(failsafe)).Should().Be(caller.Token);
+                startup.IsCompleted.Should().BeFalse();
+                await caller.CancelAsync();
+
+                Func<Task> act = () => startup.WaitAsync(failsafe);
+                var cancellation = await act.Should().ThrowAsync<OperationCanceledException>();
+                cancellation.Which.CancellationToken.Should().Be(caller.Token);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
         }
     }
 

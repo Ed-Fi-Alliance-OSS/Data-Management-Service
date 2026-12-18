@@ -1,4 +1,6 @@
 <Project>
+    <Import Project="$(MSBuildThisFileDirectory)../shared/EdFi.TimingAnalyzers/TimingAnalyzers.targets" />
+
     <ItemGroup>
         <!--
             Adds the patched System.Security.Cryptography.Pkcs to every project that references

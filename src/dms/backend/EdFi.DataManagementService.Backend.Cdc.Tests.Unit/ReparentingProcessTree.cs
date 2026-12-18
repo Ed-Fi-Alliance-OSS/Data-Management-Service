@@ -30,6 +30,12 @@ internal sealed class ReparentingProcessTree : IDisposable
     public bool GrandchildIsAlive =>
         _grandchildStat is not null && ReadLiveParent(_grandchildStat) is not null;
 
+    // A real deadline bounds Linux process and pipe I/O. Expiry must fail the test.
+    public static CancellationTokenSource CreateHangGuard(TimeSpan timeout) =>
+#pragma warning disable EDFI1001
+        new(timeout, TimeProvider.System);
+#pragma warning restore EDFI1001
+
     public ProcessStartInfo CreateDockerStartInfo()
     {
         string executable = Path.Combine(_directory.FullName, "docker");
@@ -108,7 +114,11 @@ internal sealed class ReparentingProcessTree : IDisposable
         await _releaseParent.DisposeAsync();
         while (GrandchildIsAlive)
         {
+            // A reparented process cannot be reaped by this test. Poll its original proc
+            // descriptor until the kernel confirms exit, even if the PID has been reused.
+#pragma warning disable EDFI1001
             await Task.Delay(10, token);
+#pragma warning restore EDFI1001
         }
     }
 

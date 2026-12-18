@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Core.DocumentCache;
 using EdFi.DataManagementService.Core.External.Model;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -58,17 +59,41 @@ public class Given_DocumentCacheWriterCacheAhead
     [Test]
     public async Task It_returns_unconfirmed_when_the_incident_timeout_expires()
     {
-        DocumentCacheWriterResult result = await DocumentCacheWriterCacheAheadIncidentFlow.ExecuteAsync(
-            CreateRequest(TimeSpan.FromMilliseconds(1)),
+        FakeTimeProvider clock = new();
+        TimeSpan timeout = TimeSpan.FromMilliseconds(250);
+        TaskCompletionSource<CancellationToken> started = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<DocumentCacheWriterResult> incident = DocumentCacheWriterCacheAheadIncidentFlow.ExecuteAsync(
+            CreateRequest(timeout),
             async cancellationToken =>
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+                Task pending = release.Task.WaitAsync(cancellationToken);
+                started.SetResult(cancellationToken);
+                await pending;
                 return DocumentCacheWriterResult.CacheAheadDisappeared.Instance;
             },
-            new NoOpLogger()
+            new NoOpLogger(),
+            clock
         );
 
-        result.Should().BeSameAs(DocumentCacheWriterResult.CacheAheadUnconfirmedCallerAbort.Instance);
+        try
+        {
+            CancellationToken token = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(timeout - TimeSpan.FromTicks(1));
+            token.IsCancellationRequested.Should().BeFalse();
+            incident.IsCompleted.Should().BeFalse();
+
+            clock.Advance(TimeSpan.FromTicks(1));
+            token.IsCancellationRequested.Should().BeTrue();
+            DocumentCacheWriterResult result = await incident.WaitAsync(TimeSpan.FromSeconds(5));
+            result.Should().BeSameAs(DocumentCacheWriterResult.CacheAheadUnconfirmedCallerAbort.Instance);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Test]

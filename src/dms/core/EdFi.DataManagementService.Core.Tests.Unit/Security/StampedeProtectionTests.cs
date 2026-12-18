@@ -20,7 +20,7 @@ using static EdFi.DataManagementService.Core.Tests.Unit.Security.ConfigurationSe
 namespace EdFi.DataManagementService.Core.Tests.Unit.Security;
 
 /// <summary>
-/// Tests verifying stampede protection: HybridCache for claim sets and application contexts, and the
+/// Tests verifying stampede protection for claim sets and application contexts, and the
 /// token handler's single-flight grant for the Configuration Service bearer. Under concurrent load,
 /// only one request should do the work while others wait for its result.
 /// </summary>
@@ -44,64 +44,36 @@ public class StampedeProtectionTests
     [Parallelizable]
     public class Given_Concurrent_ClaimSet_Requests : StampedeProtectionTests
     {
-        private CachedClaimSetProvider _cachedProvider = null!;
-        private IConfigurationServiceClaimSetProvider _mockProvider = null!;
-        private int _factoryExecutionCount;
-
-        [SetUp]
-        public void Setup()
+        [TestCase(10)]
+        [TestCase(5)]
+        public async Task It_Should_Share_One_Fetch_And_Result_Under_Concurrent_Load(int callers)
         {
-            _factoryExecutionCount = 0;
-            _mockProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-
-            // Configure mock to track calls and add delay to simulate real fetch
-            A.CallTo(() => _mockProvider.GetAllClaimSets(A<string?>.Ignored, A<CancellationToken>._))
-                .ReturnsLazily(_ => FetchClaimSetsAsync());
-
-            _cachedProvider = new CachedClaimSetProvider(
-                _mockProvider,
+            IList<ClaimSet> claims = [new("TestClaimSet", [])];
+            var provider = new GatedClaimSetProvider(claims);
+            var cachedProvider = new CachedClaimSetProvider(
+                provider,
                 CreateMemoryCache(),
                 CreateCacheSettings(),
-                TimeProvider.System,
+                new FakeTimeProvider(),
                 NullLogger<CachedClaimSetProvider>.Instance
             );
-        }
 
-        private async Task<IList<ClaimSet>> FetchClaimSetsAsync()
-        {
-            Interlocked.Increment(ref _factoryExecutionCount);
-            await Task.Delay(100); // Simulate network latency
-            return new List<ClaimSet> { new("TestClaimSet", []) };
-        }
+            Task<IList<ClaimSet>>[] tasks;
+            try
+            {
+                tasks = [.. Enumerable.Range(0, callers).Select(_ => cachedProvider.GetAllClaimSets())];
+                await provider.Entered.WaitAsync(Failsafe);
+                tasks.Should().OnlyContain(task => !task.IsCompleted);
+                provider.Calls.Should().Be(1);
+            }
+            finally
+            {
+                provider.Release();
+            }
 
-        [Test]
-        public async Task It_Should_Execute_Factory_Only_Once_Under_Concurrent_Load()
-        {
-            // Arrange: Create 10 concurrent requests
-            var tasks = Enumerable.Range(0, 10).Select(_ => _cachedProvider.GetAllClaimSets()).ToList();
-
-            // Act: Execute all concurrently
-            var results = await Task.WhenAll(tasks);
-
-            // Assert: Factory should execute exactly once (stampede protection)
-            _factoryExecutionCount.Should().Be(1);
-
-            // All results should have one claim set
-            results.Should().AllSatisfy(r => r.Count.Should().Be(1));
-        }
-
-        [Test]
-        public async Task It_Should_Return_Same_Data_To_All_Concurrent_Callers()
-        {
-            // Arrange
-            var tasks = Enumerable.Range(0, 5).Select(_ => _cachedProvider.GetAllClaimSets()).ToList();
-
-            // Act
-            var results = await Task.WhenAll(tasks);
-
-            // Assert: All results should be equivalent
-            var firstResult = results[0];
-            results.Should().AllSatisfy(r => r[0].Name.Should().Be(firstResult[0].Name));
+            var results = await Task.WhenAll(tasks).WaitAsync(Failsafe);
+            results.Should().HaveCount(callers).And.AllSatisfy(result => result.Should().BeSameAs(claims));
+            provider.Calls.Should().Be(1);
         }
     }
 
@@ -109,58 +81,99 @@ public class StampedeProtectionTests
     [Parallelizable]
     public class Given_Concurrent_ApplicationContext_Requests : StampedeProtectionTests
     {
-        private CachedApplicationContextProvider _cachedProvider = null!;
         private IConfigurationServiceApplicationProvider _mockProvider = null!;
-        private int _factoryExecutionCount;
+        private HybridCache _cache = null!;
 
         [SetUp]
         public void Setup()
         {
-            _factoryExecutionCount = 0;
             _mockProvider = A.Fake<IConfigurationServiceApplicationProvider>();
+            _cache = CreateHybridCache();
+        }
 
-            A.CallTo(() =>
-                    _mockProvider.GetApplicationByClientIdAsync(
-                        A<string>.Ignored,
-                        A<string?>.Ignored,
-                        A<CancellationToken>._
-                    )
-                )
-                .ReturnsLazily(_ => FetchApplicationContextAsync());
-
-            _cachedProvider = new CachedApplicationContextProvider(
+        private CachedApplicationContextProvider CreateScope() =>
+            new(
                 _mockProvider,
-                CreateHybridCache(),
+                _cache,
                 CreateCacheSettings(),
                 NullLogger<CachedApplicationContextProvider>.Instance
             );
-        }
 
-        private async Task<ApplicationContextResult> FetchApplicationContextAsync()
+        private async Task<ApplicationContextResult[]> FetchConcurrently(
+            int expectedFetches,
+            params Func<Task<ApplicationContextResult>>[] requests
+        )
         {
-            Interlocked.Increment(ref _factoryExecutionCount);
-            await Task.Delay(100);
-            return new ApplicationContextResult.Success(
-                new ApplicationContext(1, 100, "testClient", Guid.NewGuid(), [1, 2, 3], null, [])
-            );
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int fetches = 0;
+
+            A.CallTo(() =>
+                    _mockProvider.GetApplicationByClientIdAsync(
+                        A<string>._,
+                        A<string?>._,
+                        A<CancellationToken>._
+                    )
+                )
+                .ReturnsLazily(
+                    async Task<ApplicationContextResult> (
+                        string clientId,
+                        string? _,
+                        CancellationToken token
+                    ) =>
+                    {
+                        if (Interlocked.Increment(ref fetches) == expectedFetches)
+                        {
+                            entered.SetResult();
+                        }
+                        await release.Task.WaitAsync(token);
+                        return new ApplicationContextResult.Success(
+                            new ApplicationContext(1, 100, clientId, Guid.NewGuid(), [1, 2, 3], null, [])
+                        );
+                    }
+                );
+
+            Task<ApplicationContextResult>[] tasks;
+            try
+            {
+                tasks = [.. requests.Select(request => request())];
+                await entered.Task.WaitAsync(Failsafe);
+                tasks.Should().OnlyContain(task => !task.IsCompleted);
+                fetches.Should().Be(expectedFetches);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+
+            var results = await Task.WhenAll(tasks).WaitAsync(Failsafe);
+            fetches.Should().Be(expectedFetches);
+            return results;
         }
 
         [Test]
-        public async Task It_Should_Memoize_Each_Lookup_Task_By_Client_And_Tenant_In_The_Same_Scope()
+        public async Task It_Should_Memoize_Each_Result_By_Client_And_Tenant_In_The_Same_Scope()
         {
-            var tasks = new[]
-            {
-                _cachedProvider.GetApplicationByClientIdAsync("first-client", tenant: null),
-                _cachedProvider.GetApplicationByClientIdAsync("second-client", "north"),
-                _cachedProvider.GetApplicationByClientIdAsync("third-client", "south"),
-            };
+            var provider = CreateScope();
+            var results = await FetchConcurrently(
+                3,
+                () => provider.GetApplicationByClientIdAsync("first-client", tenant: null),
+                () => provider.GetApplicationByClientIdAsync("second-client", "north"),
+                () => provider.GetApplicationByClientIdAsync("third-client", "south")
+            );
 
-            var results = await Task.WhenAll(tasks);
-
-            _factoryExecutionCount.Should().Be(3);
             results
                 .Should()
                 .AllSatisfy(result => result.Should().BeOfType<ApplicationContextResult.Success>());
+            (await provider.GetApplicationByClientIdAsync("first-client", tenant: null).WaitAsync(Failsafe))
+                .Should()
+                .BeSameAs(results[0]);
+            (await provider.GetApplicationByClientIdAsync("second-client", "north").WaitAsync(Failsafe))
+                .Should()
+                .BeSameAs(results[1]);
+            (await provider.GetApplicationByClientIdAsync("third-client", "south").WaitAsync(Failsafe))
+                .Should()
+                .BeSameAs(results[2]);
             A.CallTo(() =>
                     _mockProvider.GetApplicationByClientIdAsync(
                         "first-client",
@@ -190,29 +203,12 @@ public class StampedeProtectionTests
         [Test]
         public async Task It_Should_Coalesce_The_Same_Key_Across_Independent_Scopes()
         {
-            HybridCache sharedHybridCache = CreateHybridCache();
-            var firstScopeProvider = new CachedApplicationContextProvider(
-                _mockProvider,
-                sharedHybridCache,
-                CreateCacheSettings(),
-                NullLogger<CachedApplicationContextProvider>.Instance
-            );
-            var secondScopeProvider = new CachedApplicationContextProvider(
-                _mockProvider,
-                sharedHybridCache,
-                CreateCacheSettings(),
-                NullLogger<CachedApplicationContextProvider>.Instance
+            var results = await FetchConcurrently(
+                1,
+                () => CreateScope().GetApplicationByClientIdAsync("client-id", tenant: null),
+                () => CreateScope().GetApplicationByClientIdAsync("client-id", tenant: null)
             );
 
-            var tasks = new[]
-            {
-                firstScopeProvider.GetApplicationByClientIdAsync("client-id", tenant: null),
-                secondScopeProvider.GetApplicationByClientIdAsync("client-id", tenant: null),
-            };
-
-            var results = await Task.WhenAll(tasks);
-
-            _factoryExecutionCount.Should().Be(1);
             var applicationContexts = results
                 .Select(result =>
                     result.Should().BeOfType<ApplicationContextResult.Success>().Subject.ApplicationContext
@@ -224,24 +220,22 @@ public class StampedeProtectionTests
         [Test]
         public async Task It_Should_Execute_Factories_Independently_For_Distinct_Keys_Across_Scopes()
         {
-            HybridCache sharedHybridCache = CreateHybridCache();
-            var providers = Enumerable
-                .Range(0, 3)
-                .Select(_ => new CachedApplicationContextProvider(
-                    _mockProvider,
-                    sharedHybridCache,
-                    CreateCacheSettings(),
-                    NullLogger<CachedApplicationContextProvider>.Instance
-                ))
-                .ToArray();
-
-            await Task.WhenAll(
-                providers[0].GetApplicationByClientIdAsync("client1", tenant: null),
-                providers[1].GetApplicationByClientIdAsync("client2", tenant: null),
-                providers[2].GetApplicationByClientIdAsync("client3", tenant: null)
+            var results = await FetchConcurrently(
+                3,
+                () => CreateScope().GetApplicationByClientIdAsync("client1", tenant: null),
+                () => CreateScope().GetApplicationByClientIdAsync("client2", tenant: null),
+                () => CreateScope().GetApplicationByClientIdAsync("client3", tenant: null)
             );
 
-            _factoryExecutionCount.Should().Be(3);
+            results
+                .Select(result =>
+                    result
+                        .Should()
+                        .BeOfType<ApplicationContextResult.Success>()
+                        .Subject.ApplicationContext.ClientId
+                )
+                .Should()
+                .Equal("client1", "client2", "client3");
         }
     }
 
@@ -282,7 +276,7 @@ public class StampedeProtectionTests
             [
                 .. Enumerable.Range(0, CallersPerWave).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest firstGrant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest firstGrant = await _transport.NextAsync();
             _attemptsWhileFirstWavePending = _transport.Count;
             firstGrant.Answer(HttpStatusCode.OK, ValidGrantBody("first-wave-token", 600));
             _firstWave = await Task.WhenAll(firstWave).WaitAsync(Failsafe);
@@ -296,9 +290,9 @@ public class StampedeProtectionTests
             [
                 .. Enumerable.Range(0, CallersPerWave).Select(_ => RequestToken(_provider)),
             ];
-            PendingRequest? secondGrant = await _transport.NextAsync();
+            PendingRequest secondGrant = await _transport.NextAsync();
             _attemptsWhileSecondWavePending = _transport.Count;
-            secondGrant?.Answer(HttpStatusCode.OK, ValidGrantBody("second-wave-token", 600));
+            secondGrant.Answer(HttpStatusCode.OK, ValidGrantBody("second-wave-token", 600));
             _secondWave = await Task.WhenAll(secondWave.Select(CaptureResult));
             _attemptsAfterSecondWave = _transport.Count;
         }
@@ -366,7 +360,7 @@ public class StampedeProtectionTests
 
             Task<string> canceled = RequestToken(_provider, waiterCancellation.Token);
             Task<string> remaining = RequestToken(_provider);
-            PendingRequest grant = await _transport.NextAsync() ?? throw new TimeoutException();
+            PendingRequest grant = await _transport.NextAsync();
 
             await waiterCancellation.CancelAsync();
             _canceledFailure = await CaptureFailure(() => canceled);
@@ -398,78 +392,64 @@ public class StampedeProtectionTests
     [Parallelizable]
     public class Given_Tenant_Specific_ClaimSet_Stampede : StampedeProtectionTests
     {
-        private CachedClaimSetProvider _cachedProvider = null!;
-        private IConfigurationServiceClaimSetProvider _mockProvider = null!;
-        private int _tenant1FactoryCount;
-        private int _tenant2FactoryCount;
-
-        [SetUp]
-        public void Setup()
-        {
-            _tenant1FactoryCount = 0;
-            _tenant2FactoryCount = 0;
-            _mockProvider = A.Fake<IConfigurationServiceClaimSetProvider>();
-
-            A.CallTo(() =>
-                    _mockProvider.GetAllClaimSets(
-                        A<string?>.That.IsEqualTo("tenant1"),
-                        A<CancellationToken>._
-                    )
-                )
-                .ReturnsLazily(_ => FetchTenant1ClaimSetsAsync());
-
-            A.CallTo(() =>
-                    _mockProvider.GetAllClaimSets(
-                        A<string?>.That.IsEqualTo("tenant2"),
-                        A<CancellationToken>._
-                    )
-                )
-                .ReturnsLazily(_ => FetchTenant2ClaimSetsAsync());
-
-            _cachedProvider = new CachedClaimSetProvider(
-                _mockProvider,
-                CreateMemoryCache(),
-                CreateCacheSettings(),
-                TimeProvider.System,
-                NullLogger<CachedClaimSetProvider>.Instance
-            );
-        }
-
-        private async Task<IList<ClaimSet>> FetchTenant1ClaimSetsAsync()
-        {
-            Interlocked.Increment(ref _tenant1FactoryCount);
-            await Task.Delay(100);
-            return new List<ClaimSet> { new("Tenant1ClaimSet", []) };
-        }
-
-        private async Task<IList<ClaimSet>> FetchTenant2ClaimSetsAsync()
-        {
-            Interlocked.Increment(ref _tenant2FactoryCount);
-            await Task.Delay(100);
-            return new List<ClaimSet> { new("Tenant2ClaimSet", []) };
-        }
-
         [Test]
         public async Task It_Should_Execute_Factory_Once_Per_Tenant_Under_Concurrent_Load()
         {
-            // Arrange: Create concurrent requests for both tenants
-            var tenant1Tasks = Enumerable
-                .Range(0, 5)
-                .Select(_ => _cachedProvider.GetAllClaimSets("tenant1"))
-                .ToList();
+            var first = new GatedClaimSetProvider([new("Tenant1ClaimSet", [])]);
+            var second = new GatedClaimSetProvider([new("Tenant2ClaimSet", [])]);
+            var provider = A.Fake<IConfigurationServiceClaimSetProvider>();
+            A.CallTo(() => provider.GetAllClaimSets("tenant1", A<CancellationToken>._))
+                .ReturnsLazily(
+                    (string? tenant, CancellationToken token) => first.GetAllClaimSets(tenant, token)
+                );
+            A.CallTo(() => provider.GetAllClaimSets("tenant2", A<CancellationToken>._))
+                .ReturnsLazily(
+                    (string? tenant, CancellationToken token) => second.GetAllClaimSets(tenant, token)
+                );
+            var cachedProvider = new CachedClaimSetProvider(
+                provider,
+                CreateMemoryCache(),
+                CreateCacheSettings(),
+                new FakeTimeProvider(),
+                NullLogger<CachedClaimSetProvider>.Instance
+            );
 
-            var tenant2Tasks = Enumerable
-                .Range(0, 5)
-                .Select(_ => _cachedProvider.GetAllClaimSets("tenant2"))
-                .ToList();
+            Task<IList<ClaimSet>>[] Requests(string tenant) =>
+                [.. Enumerable.Range(0, 5).Select(_ => cachedProvider.GetAllClaimSets(tenant))];
 
-            // Act: Execute all concurrently
-            var allTasks = tenant1Tasks.Concat(tenant2Tasks);
-            await Task.WhenAll(allTasks);
+            Task<IList<ClaimSet>>[] secondWave;
+            try
+            {
+                var firstWave = Requests("tenant1");
+                secondWave = Requests("tenant2");
+                await Task.WhenAll(first.Entered, second.Entered).WaitAsync(Failsafe);
+                firstWave.Concat(secondWave).Should().OnlyContain(task => !task.IsCompleted);
+                first.Calls.Should().Be(1);
+                second.Calls.Should().Be(1);
 
-            // Assert: Each tenant's factory should execute only once
-            _tenant1FactoryCount.Should().Be(1);
-            _tenant2FactoryCount.Should().Be(1);
+                first.Release();
+                var results = await Task.WhenAll(firstWave).WaitAsync(Failsafe);
+                results
+                    .Should()
+                    .AllSatisfy(result =>
+                        result.Should().ContainSingle().Which.Name.Should().Be("Tenant1ClaimSet")
+                    );
+                secondWave.Should().OnlyContain(task => !task.IsCompleted);
+            }
+            finally
+            {
+                first.Release();
+                second.Release();
+            }
+
+            var secondResults = await Task.WhenAll(secondWave).WaitAsync(Failsafe);
+            secondResults
+                .Should()
+                .AllSatisfy(result =>
+                    result.Should().ContainSingle().Which.Name.Should().Be("Tenant2ClaimSet")
+                );
+            first.Calls.Should().Be(1);
+            second.Calls.Should().Be(1);
         }
     }
 }

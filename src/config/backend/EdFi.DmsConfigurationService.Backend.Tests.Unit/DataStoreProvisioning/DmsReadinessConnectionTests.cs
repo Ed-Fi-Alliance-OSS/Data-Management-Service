@@ -49,11 +49,27 @@ public class DmsReadinessConnectionTests
 
         public int Port { get; }
 
-        public TaskCompletionSource Accepted { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _accepted = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
 
         public TaskCompletionSource ClientClosed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task WaitForLoginAsync(Task operation)
+        {
+            await Task.WhenAny(_accepted.Task, operation).WaitAsync(_hangGuard);
+            operation.IsCompleted.Should().BeFalse("the driver must be waiting for a login reply");
+        }
+
+        public async Task ExpireLoginAsync(Task operation, FakeTimeProvider time, TimeSpan timeout)
+        {
+            await WaitForLoginAsync(operation);
+            TimeSpan tick = TimeSpan.FromTicks(1);
+            time.Advance(timeout - tick);
+            operation.IsCompleted.Should().BeFalse("the open still has one tick left");
+            time.Advance(tick);
+        }
 
         private async Task AcceptAsync(Func<Task>? afterAccept)
         {
@@ -64,7 +80,7 @@ public class DmsReadinessConnectionTests
                     TcpClient client = await _listener.AcceptTcpClientAsync(_shutdown.Token);
                     _clients.Add(client);
 
-                    Accepted.TrySetResult();
+                    _accepted.TrySetResult();
                     _ = DrainAsync(client);
                     if (afterAccept is not null)
                     {
@@ -224,33 +240,15 @@ public class DmsReadinessConnectionTests
             NullLogger.Instance
         );
 
-    /// <summary>Starts the validation against a stalled server and returns once the driver has connected to it.</summary>
-    private static async Task<Task<DmsEngineEnvironment>> StallAsync(
-        StalledLoginServer server,
-        IDmsTargetEngine engine,
-        CancellationToken cancellationToken
-    )
-    {
-        Task<DmsEngineEnvironment> validation = engine.ValidateEnvironmentAsync(cancellationToken);
-        await Task.WhenAny(server.Accepted.Task, validation);
-        server
-            .Accepted.Task.IsCompleted.Should()
-            .BeTrue("the probe must connect to the stalled server instead of ending earlier");
-        return validation;
-    }
-
     private static async Task<DmsReadinessReason> StalledServerReasonAsync(
         Func<int, TimeProvider, IDmsTargetEngine> engine
     )
     {
         await using StalledLoginServer server = new();
         FakeTimeProvider time = new();
-        Task<DmsEngineEnvironment> validation = await StallAsync(
-            server,
-            engine(server.Port, time),
-            CancellationToken.None
-        );
-        time.Advance(_commandTimeout);
+        Task<DmsEngineEnvironment> validation = engine(server.Port, time)
+            .ValidateEnvironmentAsync(CancellationToken.None);
+        await server.ExpireLoginAsync(validation, time, _commandTimeout);
         DmsEngineEnvironment environment = await validation.WaitAsync(_hangGuard);
         return environment
             .Should()
@@ -308,15 +306,13 @@ public class DmsReadinessConnectionTests
         {
             await using StalledLoginServer server = new();
             using CancellationTokenSource caller = new();
-            Task<DmsEngineEnvironment> validation = await StallAsync(
-                server,
-                engine(server.Port, new FakeTimeProvider()),
-                caller.Token
-            );
+            Task<DmsEngineEnvironment> validation = engine(server.Port, new FakeTimeProvider())
+                .ValidateEnvironmentAsync(caller.Token);
+            await server.WaitForLoginAsync(validation);
             await caller.CancelAsync();
-            Exception? outcome = await Packaging.Record.ExceptionAsync(() =>
-                validation.WaitAsync(_hangGuard)
-            );
+            Exception? outcome = await Packaging
+                .Record.ExceptionAsync(() => validation)
+                .WaitAsync(_hangGuard);
             return (outcome, caller.Token);
         }
 
@@ -353,7 +349,7 @@ public class DmsReadinessConnectionTests
     [TestFixture]
     public class Given_a_later_probe_connects_to_a_server_that_never_answers_the_login
     {
-        // Each probe's result, or what it threw, so a probe that never ends fails only its own test.
+        // Record only the probes' own results or exceptions. A hung probe fails setup.
         private object _postgresqlLock = null!;
         private object _mssqlLock = null!;
         private object _stagingProbe = null!;
@@ -362,32 +358,25 @@ public class DmsReadinessConnectionTests
         private static async Task<object> StalledAsync<T>(Func<int, FakeTimeProvider, Task<T>> start)
             where T : notnull
         {
+            await using StalledLoginServer server = new();
+            FakeTimeProvider time = new();
+            Task<T> running = start(server.Port, time);
+            await server.ExpireLoginAsync(running, time, _commandTimeout);
+            // A hung probe must fail setup, even when the expected probe outcome is a timeout.
+            return await ProbeOutcomeAsync(running).WaitAsync(_hangGuard);
+        }
+
+        private static async Task<object> ProbeOutcomeAsync<T>(Task<T> running)
+            where T : notnull
+        {
             try
             {
-                return await StartStalledAsync(start);
+                return await running;
             }
             catch (Exception exception)
             {
                 return exception;
             }
-        }
-
-        private static async Task<T> StartStalledAsync<T>(Func<int, FakeTimeProvider, Task<T>> start)
-        {
-            await using StalledLoginServer server = new();
-            FakeTimeProvider time = new();
-            Task<T> running = start(server.Port, time);
-            await Task.WhenAny(server.Accepted.Task, running);
-            server
-                .Accepted.Task.IsCompleted.Should()
-                .BeTrue("the probe must connect to the stalled server instead of ending earlier");
-            time.Advance(_commandTimeout);
-            if (await Task.WhenAny(running, Task.Delay(_hangGuard)) != running)
-            {
-                throw new InvalidOperationException("The probe did not end at its readiness bound.");
-            }
-
-            return await running;
         }
 
         [OneTimeSetUp]

@@ -849,7 +849,8 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([runtimeContext]),
-            new RecordingAdministrativeMutex()
+            new RecordingAdministrativeMutex(),
+            timeProvider: new FakeTimeProvider(ObservedAt)
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
@@ -863,8 +864,9 @@ public class Given_DocumentCacheAdministrativeCommandRunner
                     );
                 }
 
+                cancellationToken.IsCancellationRequested.Should().BeFalse();
                 await cancellationTokenSource.CancelAsync().ConfigureAwait(false);
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 return context.Completed();
             }
         );

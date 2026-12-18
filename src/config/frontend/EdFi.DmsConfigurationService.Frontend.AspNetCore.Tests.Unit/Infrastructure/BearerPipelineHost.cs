@@ -16,6 +16,7 @@ using EdFi.DmsConfigurationService.DataModel.Model.Authorization;
 using EdFi.DmsConfigurationService.DataModel.Model.Profile;
 using EdFi.DmsConfigurationService.Frontend.AspNetCore.Modules;
 using FakeItEasy;
+using FluentAssertions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -45,6 +46,9 @@ internal sealed class PipelineTokenStore
     private readonly ConcurrentDictionary<string, RSA> _signingKeys = new(StringComparer.Ordinal);
     private readonly List<string> _activeKeyIds = [];
     private readonly ConcurrentDictionary<Guid, string> _statuses = new();
+    private readonly TaskCompletionSource _firstKeyRead = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
     private int _keyReads;
     private int _statusReads;
 
@@ -55,6 +59,7 @@ internal sealed class PipelineTokenStore
                 (CancellationToken cancellationToken) =>
                 {
                     Interlocked.Increment(ref _keyReads);
+                    _firstKeyRead.TrySetResult();
                     return KeyReadBehavior is { } behavior ? behavior(cancellationToken) : ActiveRowsAsync();
                 }
             );
@@ -82,6 +87,8 @@ internal sealed class PipelineTokenStore
     public Exception? StatusFailure { get; set; }
 
     public int KeyReads => Volatile.Read(ref _keyReads);
+
+    public Task FirstKeyRead => _firstKeyRead.Task;
 
     public int StatusReads => Volatile.Read(ref _statusReads);
 
@@ -197,13 +204,20 @@ internal sealed class PipelineTokenStore
     }
 }
 
-/// <summary>Counts the requests for a usable snapshot, so a test can see how many callers are waiting on a load.</summary>
+/// <summary>Signals when the expected callers have joined the pending startup load.</summary>
 internal sealed class CountingSnapshotProvider(ISigningKeySnapshotProvider inner)
     : ISigningKeySnapshotProvider
 {
-    private int _usableRequests;
+    private readonly TaskCompletionSource _allWaiting = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    private int _remaining;
 
-    public int UsableRequests => Volatile.Read(ref _usableRequests);
+    public Task ExpectWaiters(int count)
+    {
+        _remaining = count;
+        return _allWaiting.Task;
+    }
 
     public SigningKeySnapshot? Current => inner.Current;
 
@@ -215,8 +229,24 @@ internal sealed class CountingSnapshotProvider(ISigningKeySnapshotProvider inner
 
     public Task<SigningKeySnapshot> GetUsableAsync(CancellationToken cancellationToken)
     {
-        Interlocked.Increment(ref _usableRequests);
-        return inner.GetUsableAsync(cancellationToken);
+        Task<SigningKeySnapshot> snapshot = inner.GetUsableAsync(cancellationToken);
+        if (Volatile.Read(ref _remaining) > 0)
+        {
+            if (snapshot.IsCompleted)
+            {
+                _allWaiting.TrySetException(
+                    new InvalidOperationException(
+                        "A snapshot request completed while the startup load was gated."
+                    )
+                );
+            }
+            else if (Interlocked.Decrement(ref _remaining) == 0)
+            {
+                _allWaiting.TrySetResult();
+            }
+        }
+
+        return snapshot;
     }
 
     public Task<SigningKeyRefreshOutcome> RefreshAsync(
@@ -346,6 +376,12 @@ internal sealed class DmsJwtBearerProbeStartupFilter(Action onProbeReached) : IS
 /// </summary>
 internal sealed class SkewableTimeProvider(FakeTimeProvider inner) : TimeProvider
 {
+    private readonly TaskCompletionSource<TimeSpan> _refreshScheduled = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+
+    public Task<TimeSpan> FirstRefreshScheduled => _refreshScheduled.Task;
+
     public TimeSpan WallOffset { get; private set; }
 
     public void StepWallClock(TimeSpan step) => WallOffset += step;
@@ -363,7 +399,17 @@ internal sealed class SkewableTimeProvider(FakeTimeProvider inner) : TimeProvide
         object? state,
         TimeSpan dueTime,
         TimeSpan period
-    ) => inner.CreateTimer(callback, state, dueTime, period);
+    )
+    {
+        ITimer timer = inner.CreateTimer(callback, state, dueTime, period);
+        // Only the scheduled refresh uses the 300 s interval with 10% jitter. Exclude load deadlines.
+        if (dueTime.TotalSeconds is >= 270 and <= 330)
+        {
+            _refreshScheduled.TrySetResult(dueTime);
+        }
+
+        return timer;
+    }
 }
 
 /// <summary>
@@ -571,17 +617,56 @@ internal sealed class BearerPipelineHost : IDisposable
     public async Task StartAsync()
     {
         _client = _factory.CreateClient();
-        await WaitUntilAsync(() => Store.KeyReads >= 1, () => "The startup load never read the key table.");
+        await Store.FirstKeyRead.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     /// <summary>Waits for the startup load to publish, so later fake-time moves cannot time it out.</summary>
     public async Task StartWarmAsync()
     {
         await StartAsync();
-        await WaitUntilAsync(
-            () => Provider.Current is not null,
-            () => "The startup load never published a snapshot."
-        );
+        Task published = Provider.AttemptStateChanged;
+        if (Provider.Status.LastOutcome is null)
+        {
+            await published.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Provider.Current.Should().NotBeNull("the startup load must publish a snapshot");
+    }
+
+    public async Task AdvanceToFirstRefreshAsync()
+    {
+        TimeSpan due = await Clock.FirstRefreshScheduled.WaitAsync(TimeSpan.FromSeconds(10));
+        Task refreshed = Provider.AttemptStateChanged;
+        TimeSpan beforeRefresh = due - TimeSpan.FromTicks(1);
+        Time.Advance(beforeRefresh);
+        Store.KeyReads.Should().Be(1, "only the startup load should have run before the refresh deadline");
+        // Cross the timer with the old snapshot already overdue, even at the earliest jitter.
+        Time.Advance(TimeSpan.FromSeconds(331) - beforeRefresh);
+        await refreshed.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    public async Task<(int CompletedBeforeLoad, HttpResponseMessage[] Responses)> SendDuringStartupAsync(
+        int count,
+        Func<Task<HttpResponseMessage>> send
+    )
+    {
+        TaskCompletionSource gate = Store.GateKeyReads();
+        Task<HttpResponseMessage>[] requests;
+        int completed;
+        try
+        {
+            await StartAsync();
+            Task waiting = Provider.ExpectWaiters(count);
+            requests = [.. Enumerable.Range(0, count).Select(_ => send())];
+            await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            completed = requests.Count(request => request.IsCompleted);
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
+
+        return (completed, await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(30)));
     }
 
     public Task<HttpResponseMessage> GetProfileAsync(string? token) =>
@@ -604,21 +689,6 @@ internal sealed class BearerPipelineHost : IDisposable
         request.Headers.Authorization = authorization;
         LastValidatedClaims = [];
         return Client.SendAsync(request);
-    }
-
-    /// <summary>Polls (in real time, bounded) until <paramref name="condition"/> holds.</summary>
-    public static async Task WaitUntilAsync(Func<bool> condition, Func<string> failure)
-    {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException(failure());
-            }
-
-            await Task.Delay(5);
-        }
     }
 
     public void Dispose()

@@ -42,8 +42,11 @@ public sealed partial class CdcKafkaAdminAdapter
     )
     {
         var request = scope.Request;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(request.Timing.CallTimeout);
+        using var deadline = new CancellationTokenSource(request.Timing.CallTimeout, scope.Clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
         var token = timeout.Token;
         var call = scope.KafkaCall
             ?? new CdcKafkaRetirementCall(
@@ -54,7 +57,7 @@ public sealed partial class CdcKafkaAdminAdapter
             async () =>
             {
                 string topic = request.WorkerPolicy.OffsetStorageTopic.Value;
-                var inspection = await InspectTopicAsync(request, topic, token);
+                var inspection = await InspectTopicAsync(request, topic, token, scope.Clock);
                 if (inspection is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed observed)
                 {
                     return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
@@ -76,8 +79,8 @@ public sealed partial class CdcKafkaAdminAdapter
                 Dictionary<TopicPartition, (long Low, long High)> bounds = [];
                 foreach (var partition in partitions)
                 {
-                    long low = await ReadHistoryOffsetAsync(request, partition, OffsetSpec.Earliest(), token);
-                    long high = await ReadHistoryOffsetAsync(request, partition, OffsetSpec.Latest(), token);
+                    long low = await ReadOffsetAsync(partition, OffsetSpec.Earliest());
+                    long high = await ReadOffsetAsync(partition, OffsetSpec.Latest());
                     if (low > high)
                     {
                         return Failure<CdcRetirementOffsetState>(CdcDeploymentFailure.Unavailable);
@@ -92,16 +95,14 @@ public sealed partial class CdcKafkaAdminAdapter
                 foreach (var partition in partitions)
                 {
                     if (
-                        await ReadHistoryOffsetAsync(request, partition, OffsetSpec.Earliest(), token)
-                            != bounds[partition].Low
-                        || await ReadHistoryOffsetAsync(request, partition, OffsetSpec.Latest(), token)
-                            < bounds[partition].High
+                        await ReadOffsetAsync(partition, OffsetSpec.Earliest()) != bounds[partition].Low
+                        || await ReadOffsetAsync(partition, OffsetSpec.Latest()) < bounds[partition].High
                     )
                     {
                         return Failure<CdcRetirementOffsetState>(CdcDeploymentFailure.Unavailable);
                     }
                 }
-                var final = await InspectTopicAsync(request, topic, token);
+                var final = await InspectTopicAsync(request, topic, token, scope.Clock);
                 if (final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current)
                 {
                     return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
@@ -128,6 +129,9 @@ public sealed partial class CdcKafkaAdminAdapter
                 call.Diagnostics(unavailable.Diagnostic)
             )
             : result;
+
+        Task<long> ReadOffsetAsync(TopicPartition partition, OffsetSpec specification) =>
+            ReadHistoryOffsetAsync(request, partition, specification, token, scope.Clock);
 
         static CdcDeploymentDiagnostic OffsetTopicFailure(CdcTransportResult<CdcKafkaTopicEvidence> topic) =>
             topic is CdcTransportResult<CdcKafkaTopicEvidence>.Absent

@@ -107,7 +107,8 @@ internal sealed class MssqlCdcSourcePositionAdapter(
                     );
                 }
 
-                await Task.Delay(request.PollInterval, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(request.PollInterval, _timeProvider, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             diagnostics.LocalStateUnavailable(

@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Tests.Integration.Mssql;
 using EdFi.DataManagementService.Tests.Integration.Scenarios;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.Tests.Integration.Tests.Mssql;
 
@@ -145,12 +146,16 @@ public sealed class Given_Mssql_DocumentCacheReadAcceleration_With_DirectFillTim
 
     protected override bool ForceDocumentCacheDirectFillTimeout => true;
 
-    protected override string DocumentCacheReadAccelerationDirectFillTimeout => "00:00:00.010";
+    protected override FakeTimeProvider TimeProviderOverride { get; } = new(DateTimeOffset.UtcNow);
+
+    protected override string DocumentCacheReadAccelerationDirectFillTimeout =>
+        DocumentCacheReadAccelerationScenario.DirectFillTimeout.ToString();
 
     [Test]
     public Task It_times_out_direct_fill_without_replacing_relational_response() =>
         DocumentCacheReadAccelerationScenario.It_times_out_direct_fill_without_replacing_relational_response(
-            Harness
+            Harness,
+            TimeProviderOverride
         );
 }
 

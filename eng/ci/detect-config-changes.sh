@@ -57,7 +57,7 @@ while IFS= read -r file; do
       ;;
   esac
   case "$file" in
-    .github/workflows/*|build-config.ps1|package-helpers.psm1|eng/*|src/Directory.Packages.props|src/nuget.config|src/config/*|src/plugins/*|src/shared/*|src/dms/PluginFixtureStaging.targets)
+    .github/workflows/*|build-config.ps1|package-helpers.psm1|eng/*|src/.editorconfig|src/Directory.Packages.props|src/nuget.config|src/config/*|src/plugins/*|src/shared/*|src/dms/PluginFixtureStaging.targets)
       config_relevant=true
       ;;
   esac

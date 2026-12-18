@@ -7,9 +7,35 @@
 
 # Specs for the DMS unit-test coverage path. The threshold gate, the project discovery and the
 # solution-filter contents are real functions in eng/build-helpers.psm1 and are exercised directly
-# here. The two contexts at the end assert over build-dms.ps1's parsed syntax tree and over the
-# project files themselves, because "the console driver is gone" and "every unit test project can
-# actually report coverage" are invariants with no runtime seam short of a full build.
+# here. Exercise the build script's unit runner with a stand-in for dotnet and check the script's
+# parsed syntax tree and the actual project files for the remaining invariants.
+
+BeforeAll {
+    function Add-CollectorReportFixture {
+        # One GUID-named subdirectory per report, as emitted by the XPlat collector.
+        param([string] $CollectorRoot, [int] $Count)
+
+        for ($i = 0; $i -lt $Count; $i++) {
+            $directory = Join-Path $CollectorRoot ([guid]::NewGuid().ToString())
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $directory "coverage.cobertura.xml") -Value "<coverage />"
+        }
+    }
+
+    function Add-UnitTrxFixture {
+        param(
+            [string] $Name = "run.trx",
+            [string] $Definition = '<UnitTest storage="/bin/EdFi.TimingAnalyzers.Tests.Unit.dll" />',
+            [string] $Counters = '<Counters total="1" passed="1" />'
+        )
+
+        Set-Content -LiteralPath (Join-Path $script:resultsDirectory $Name) -Value (
+            '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">' +
+            "<TestDefinitions>$Definition</TestDefinitions>" +
+            "<ResultSummary>$Counters</ResultSummary></TestRun>"
+        )
+    }
+}
 
 Describe "Unit test coverage threshold gate" {
     BeforeAll {
@@ -246,19 +272,6 @@ Describe "One collector report per unit test project" {
     BeforeAll {
         $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.."))
         Import-Module (Join-Path $script:repoRoot "eng/build-helpers.psm1") -Force
-
-        function Add-CollectorReportFixture {
-            # One GUID-named subdirectory per report - the shape the XPlat collector writes under
-            # --results-directory, which is also why a missing report cannot be traced back to the
-            # project that failed to produce it.
-            param([string] $CollectorRoot, [int] $Count)
-
-            for ($i = 0; $i -lt $Count; $i++) {
-                $directory = Join-Path $CollectorRoot ([guid]::NewGuid().ToString())
-                New-Item -ItemType Directory -Path $directory -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $directory "coverage.cobertura.xml") -Value "<coverage />"
-            }
-        }
 
         function Add-TrxAttachmentCopyFixture {
             # The trx logger shares the collector's results directory and copies every attachment a
@@ -518,6 +531,115 @@ Describe "build-dms.ps1 unit test coverage wiring" {
         }
     }
 
+    Context "Running the DMS and timing analyzer unit projects together" {
+        BeforeAll {
+            Import-Module (Join-Path $script:repoRoot "eng/build-helpers.psm1") -Force
+
+            # Give the real function a fixture repository root without running the build entry point.
+            $runner = Join-Path $TestDrive "build-dms.ps1"
+            Set-Content -LiteralPath $runner -Value (Get-FunctionAst 'RunUnitTestsWithCoverage').Extent.Text
+            . $runner
+
+            function dotnet {
+                $script:calls.Add($args)
+                if ($args[0] -eq 'test') {
+                    Add-CollectorReportFixture -CollectorRoot $script:resultsDirectory -Count $script:reportCount
+                    Add-UnitTrxFixture -Name "service.trx" -Definition '<UnitTest storage="/bin/A.Tests.Unit.dll" />'
+                    if ($script:writeAnalyzerTrx) { Add-UnitTrxFixture }
+                    $global:LASTEXITCODE = $script:testExit
+                }
+                elseif ($args[2] -eq 'reportgenerator') {
+                    $target = Join-Path $script:testResults 'unit-coverage-merged'
+                    New-Item -ItemType Directory -Path $target -Force | Out-Null
+                    Set-Content -LiteralPath (Join-Path $target 'Cobertura.xml') -Value '<coverage line-rate="0.60" branch-rate="0.60" />'
+                }
+                else { throw "Unexpected dotnet call: $args" }
+            }
+        }
+
+        AfterAll {
+            Remove-Module build-helpers -Force -ErrorAction SilentlyContinue
+        }
+
+        BeforeEach {
+            $script:oldExit = $global:LASTEXITCODE
+            $script:solutionRoot = Join-Path $TestDrive 'src/dms'
+            $script:defaultSolution = Join-Path $script:solutionRoot 'EdFi.DataManagementService.sln'
+            $script:testResults = Join-Path $TestDrive 'TestResults'
+            $script:resultsDirectory = Join-Path $script:testResults 'unit-coverage'
+            $script:coverageOutputFile = Join-Path $TestDrive 'coverage.cobertura.xml'
+            $script:thresholdCoverage = 58
+            $script:Configuration = 'Release'
+            $script:calls = [System.Collections.Generic.List[object]]::new()
+            $script:writeAnalyzerTrx = $true
+            $script:reportCount = 3
+            $script:testExit = 0
+
+            foreach ($project in 'dms/core/A.Tests.Unit', 'dms/backend/Z.Tests.Unit', 'shared/EdFi.TimingAnalyzers.Tests.Unit', 'config/core/Cms.Tests.Unit') {
+                $directory = New-Item -ItemType Directory -Path (Join-Path $TestDrive "src/$project") -Force
+                Set-Content -LiteralPath (Join-Path $directory "$($directory.Name).csproj") -Value '<Project />'
+            }
+        }
+
+        AfterEach {
+            $global:LASTEXITCODE = $script:oldExit
+        }
+
+        It "runs the full solution filter once and excludes only the analyzer at merge" {
+            RunUnitTestsWithCoverage
+
+            $script:calls.Count | Should -Be 2
+            $test, $merge = $script:calls
+            $test[0] | Should -Be 'test'
+            $test | Should -Contain '--no-build'
+            $test | Should -Contain '--no-restore'
+            $test -like '--filter*' | Should -BeNullOrEmpty
+            $test[$test.IndexOf('--results-directory') + 1] | Should -Be $script:resultsDirectory
+            $solution = (Get-Content -LiteralPath $test[1] -Raw | ConvertFrom-Json).solution
+            $solution.path.Replace('\', '/') | Should -Be '../src/dms/EdFi.DataManagementService.sln'
+            $solution.projects.Replace('\', '/') | Should -Be @(
+                'backend/Z.Tests.Unit/Z.Tests.Unit.csproj'
+                'core/A.Tests.Unit/A.Tests.Unit.csproj'
+                '../shared/EdFi.TimingAnalyzers.Tests.Unit/EdFi.TimingAnalyzers.Tests.Unit.csproj'
+            )
+            $merge -like '-assemblyfilters:*' | Should -Be '-assemblyfilters:-EdFi.TimingAnalyzers'
+            $merge | Should -Contain "-reports:$script:resultsDirectory/*/coverage.cobertura.xml"
+            $script:coverageOutputFile | Should -Exist
+        }
+
+        It "clears stale coverage and fails before testing if <Path> has no projects" -ForEach @(
+            @{ Path = 'src/dms'; Failure = '*no test projects found*' }
+            @{ Path = 'src/shared'; Failure = '*EdFi.TimingAnalyzers.Tests.Unit.csproj*' }
+        ) {
+            Set-Content -LiteralPath $script:coverageOutputFile -Value "<coverage />"
+            Get-ChildItem -LiteralPath (Join-Path $TestDrive $Path) -Filter '*.csproj' -Recurse | Remove-Item
+            { RunUnitTestsWithCoverage } | Should -Throw -ExpectedMessage $Failure
+            $script:calls.Count | Should -Be 0
+            $script:coverageOutputFile | Should -Not -Exist
+        }
+
+        It "rejects a missing fresh analyzer result even with a stale success and passing service results" {
+            New-Item -ItemType Directory -Path $script:resultsDirectory -Force | Out-Null
+            Add-UnitTrxFixture
+            $script:writeAnalyzerTrx = $false
+
+            { RunUnitTestsWithCoverage } | Should -Throw '*EdFi.TimingAnalyzers.Tests.Unit.dll*found 0*'
+            $script:calls.Count | Should -Be 1
+        }
+
+        It "fails before the merge when only the service coverage reports were written" {
+            $script:reportCount = 2
+            { RunUnitTestsWithCoverage } | Should -Throw '*EdFi.TimingAnalyzers.Tests.Unit.csproj*found 2*'
+            $script:calls.Count | Should -Be 1
+        }
+
+        It "fails on a nonzero test exit even with passing reports" {
+            $script:testExit = 7
+            { RunUnitTestsWithCoverage } | Should -Throw '*Error executing command*dotnet test*'
+            $script:calls.Count | Should -Be 1
+        }
+    }
+
     Context "The coverlet console driver is gone" {
         It "no function in the build script invokes the coverlet tool" {
             # Anchored on real command invocations rather than file text, so a comment mentioning
@@ -692,8 +814,9 @@ Describe "Unit test projects can report coverage" {
         # The collector is loaded from the test assembly's own output. A unit test project without
         # this reference runs its tests and contributes nothing to coverage - silently moving the
         # measured total that the 58% gate is applied to.
+        $analyzerProject = Get-Item -LiteralPath (Join-Path $script:repoRoot 'src/shared/EdFi.TimingAnalyzers.Tests.Unit/EdFi.TimingAnalyzers.Tests.Unit.csproj') -ErrorAction Stop
         $missing = @(
-            $script:unitTestProject | Where-Object {
+            ($script:unitTestProject + $analyzerProject) | Where-Object {
                 [xml] $project = Get-Content -LiteralPath $_.FullName -Raw
 
                 $null -eq (
@@ -704,5 +827,61 @@ Describe "Unit test projects can report coverage" {
         )
 
         $missing | Should -BeNullOrEmpty
+    }
+}
+
+Describe "Timing analyzer TRX validation" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot "../../build-helpers.psm1") -Force
+    }
+
+    AfterAll {
+        Remove-Module build-helpers -Force -ErrorAction SilentlyContinue
+    }
+
+    BeforeEach {
+        $script:resultsDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $script:resultsDirectory | Out-Null
+        Add-UnitTrxFixture -Name "service.trx" -Definition '<UnitTest storage="/bin/EdFi.Core.Tests.Unit.dll" />'
+    }
+
+    It "requires the exact DLL basename even when the filename and service counters look right" {
+        Add-UnitTrxFixture -Name "EdFi.TimingAnalyzers.Tests.Unit.trx" `
+            -Definition '<UnitTest storage="/bin/Other.EdFi.TimingAnalyzers.Tests.Unit.dll" />'
+
+        { Assert-TimingAnalyzerTestResult -ResultsDirectory $script:resultsDirectory } |
+            Should -Throw -ExpectedMessage "*EdFi.TimingAnalyzers.Tests.Unit.dll*found 0*"
+    }
+
+    It "accepts one passing report with <Source> and ignores skipped service tests" -ForEach @(
+        @{ Source = 'Unix storage'; Definition = '<UnitTest storage="/bin/edfi.timinganalyzers.tests.unit.dll" />' }
+        @{ Source = 'Windows storage'; Definition = '<UnitTest storage="C:\bin\EdFi.TimingAnalyzers.Tests.Unit.DLL" />' }
+        @{ Source = 'codeBase'; Definition = '<UnitTest><TestMethod codeBase="/bin/EdFi.TimingAnalyzers.Tests.Unit.dll" /></UnitTest>' }
+    ) {
+        Add-UnitTrxFixture -Name "skipped.trx" -Definition '<UnitTest storage="/bin/Other.Tests.Unit.dll" />' `
+            -Counters '<Counters total="1" passed="0" notExecuted="1" />'
+        Add-UnitTrxFixture -Name "run[1].trx" -Definition ($Definition * 2) -Counters '<Counters total="2" passed="2" />'
+
+        { Assert-TimingAnalyzerTestResult -ResultsDirectory $script:resultsDirectory } | Should -Not -Throw
+    }
+
+    It "rejects two passing analyzer reports" {
+        Add-UnitTrxFixture
+        Add-UnitTrxFixture -Name "duplicate.trx"
+
+        { Assert-TimingAnalyzerTestResult -ResultsDirectory $script:resultsDirectory } |
+            Should -Throw -ExpectedMessage "*EdFi.TimingAnalyzers.Tests.Unit.dll*found 2*"
+    }
+
+    It "rejects <Case> analyzer results alongside a passing service" -ForEach @(
+        @{ Case = "absent counters"; Counters = ""; Message = "*no counters*" }
+        @{ Case = "empty"; Counters = '<Counters total="0" passed="0" />'; Message = "*no tests*" }
+        @{ Case = "skipped"; Counters = '<Counters total="2" passed="1" notExecuted="1" />'; Message = "*passed 1 of 2*" }
+        @{ Case = "failed"; Counters = '<Counters total="2" passed="1" failed="1" />'; Message = "*passed 1 of 2*" }
+    ) {
+        Add-UnitTrxFixture -Counters $Counters
+
+        { Assert-TimingAnalyzerTestResult -ResultsDirectory $script:resultsDirectory } |
+            Should -Throw -ExpectedMessage $Message
     }
 }

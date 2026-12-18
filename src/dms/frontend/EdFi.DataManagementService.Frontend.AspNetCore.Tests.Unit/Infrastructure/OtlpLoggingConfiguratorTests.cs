@@ -480,88 +480,63 @@ public class Given_An_Unreachable_Otlp_Export_Target
     private const string EndpointEnv = "OtlpLogging__Endpoint";
     private const string OtelEndpointEnv = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
-    [TearDown]
-    public void TearDown()
-    {
-        Serilog.Debugging.SelfLog.Disable();
-        Environment.SetEnvironmentVariable(EnabledEnv, null);
-        Environment.SetEnvironmentVariable(EndpointEnv, null);
-        Environment.SetEnvironmentVariable(OtelEndpointEnv, null);
-    }
-
     [Test]
     public async Task It_starts_and_serves_requests_without_being_blocked_by_export_failures()
     {
-        // Reserve and immediately release a loopback port so the endpoint is genuinely closed,
-        // instead of hoping a hard-coded port is unoccupied.
-        var portReservation = new TcpListener(IPAddress.Loopback, 0);
-        portReservation.Start();
-        int closedPort = ((IPEndPoint)portReservation.LocalEndpoint).Port;
-        portReservation.Stop();
-
-        Environment.SetEnvironmentVariable(EnabledEnv, "true");
-        Environment.SetEnvironmentVariable(EndpointEnv, $"http://127.0.0.1:{closedPort}");
-
-        // Decoy listener at the address of the standard OTEL env var: the exporter is configured
-        // with ignoreEnvironment: true, so this listener must never receive a connection.
-        var decoy = new TcpListener(IPAddress.Loopback, 0);
+        // Bind without listening so the export fails and the port cannot be reused by the decoy.
+        using var closed = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        closed.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        using var decoy = new TcpListener(IPAddress.Loopback, 0);
         decoy.Start();
-        int decoyPort = ((IPEndPoint)decoy.LocalEndpoint).Port;
-        var decoyConnections = new ConcurrentQueue<TcpClient>();
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    decoyConnections.Enqueue(await decoy.AcceptTcpClientAsync());
-                }
-            }
-            catch
-            {
-                // Listener stopped at the end of the test.
-            }
-        });
-        Environment.SetEnvironmentVariable(OtelEndpointEnv, $"http://127.0.0.1:{decoyPort}");
 
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        string? enabled = Environment.GetEnvironmentVariable(EnabledEnv);
+        string? endpoint = Environment.GetEnvironmentVariable(EndpointEnv);
+        string? otelEndpoint = Environment.GetEnvironmentVariable(OtelEndpointEnv);
+        try
         {
-            builder.UseEnvironment("Test");
-            builder.ConfigureServices(
-                (collection) =>
-                {
-                    TestMockHelper.AddEssentialMocks(collection);
-                }
+            Environment.SetEnvironmentVariable(EnabledEnv, "true");
+            Environment.SetEnvironmentVariable(EndpointEnv, $"http://{closed.LocalEndPoint}");
+            Environment.SetEnvironmentVariable(OtelEndpointEnv, $"http://{decoy.LocalEndpoint}");
+
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.ConfigureServices(collection => TestMockHelper.AddEssentialMocks(collection));
+            });
+            using var client = factory.CreateClient();
+
+            // Boot installs SelfLog on stderr. Observe a failed batch to prove the sink was installed.
+            TaskCompletionSource<string> failedExport = new(
+                TaskCreationOptions.RunContinuationsAsynchronously
             );
-        });
-        using var client = factory.CreateClient();
+            Serilog.Debugging.SelfLog.Enable(message =>
+            {
+                if (message.Contains("failed emitting a batch", StringComparison.Ordinal))
+                {
+                    failedExport.TrySetResult(message);
+                }
+            });
 
-        // ApplyOtlpSink enabled SelfLog to stderr at boot; redirect it to a capture buffer so the
-        // export attempt is observable. This also proves the OTLP sink was actually installed -
-        // without it the test would pass trivially if the configuration never reached the logger.
-        var selfLogLines = new ConcurrentQueue<string>();
-        Serilog.Debugging.SelfLog.Enable(message => selfLogLines.Enqueue(message));
+            using var response = await client.GetAsync("/health");
+            response
+                .StatusCode.Should()
+                .Be(
+                    HttpStatusCode.OK,
+                    "an unreachable OTLP collector must not block application startup or request handling"
+                );
 
-        var response = await client.GetAsync("/health");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        for (int i = 0; i < 30 && !selfLogLines.Any(l => l.Contains("failed emitting a batch")); i++)
-        {
-            await client.GetAsync("/health");
-            await Task.Delay(500);
+            string failure = await failedExport.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            failure.Should().Contain("OpenTelemetry");
+            // No connections are accepted, so even a completed attempt would still be queued.
+            decoy.Pending().Should().BeFalse("OTEL_EXPORTER_OTLP_ENDPOINT must be ignored by the exporter");
         }
-
-        selfLogLines
-            .Should()
-            .Contain(
-                line => line.Contains("failed emitting a batch"),
-                "the export attempt against the closed port must be observable through SelfLog"
-            );
-
-        // The failed export above proves an attempt happened; had OTEL_EXPORTER_OTLP_ENDPOINT
-        // been honored, that attempt would have connected to the decoy instead.
-        decoyConnections.Should().BeEmpty("OTEL_EXPORTER_OTLP_ENDPOINT must be ignored by the exporter");
-        decoy.Stop();
+        finally
+        {
+            Serilog.Debugging.SelfLog.Disable();
+            Environment.SetEnvironmentVariable(EnabledEnv, enabled);
+            Environment.SetEnvironmentVariable(EndpointEnv, endpoint);
+            Environment.SetEnvironmentVariable(OtelEndpointEnv, otelEndpoint);
+        }
     }
 }
 
