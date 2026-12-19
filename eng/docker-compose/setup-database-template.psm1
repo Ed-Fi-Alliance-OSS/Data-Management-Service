@@ -94,7 +94,7 @@ function LoadSeedData {
         $schemaExists = docker exec dms-postgresql psql -U $User -d $Database -tAc "SELECT 1 FROM pg_namespace WHERE nspname = '$schemaName';"
         if (-not $schemaExists) {
             docker cp $sqlPath "dms-postgresql:/tmp/restore.sql"
-            docker exec dms-postgresql psql -U postgres -d $database -f /tmp/restore.sql
+            docker exec dms-postgresql psql -U postgres -d $database -v ON_ERROR_STOP=1 --single-transaction -f /tmp/restore.sql
 
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "Template data loaded successfully."

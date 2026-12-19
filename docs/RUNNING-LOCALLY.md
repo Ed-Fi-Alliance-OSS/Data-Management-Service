@@ -338,6 +338,14 @@ Linux. The jobs in
 released PostgreSQL format-1 packages pinned by SHA-256 and workflow-local MSSQL
 format-2 packages built from the same ref.
 
+Point `ConnectionStrings__PostgresqlDmsAdmin` at a disposable PostgreSQL cluster
+that the run owns exclusively, never at a shared or development server. Some
+fixtures temporarily rename the cluster-wide `edfi_dms_enqueue_owner` role and
+rename it back in teardown. An interrupted run can leave it renamed
+(`dms1438_parked_owner_<hex>`), and ownership checks on that cluster then find the
+enqueue functions owned by a role under another name. Discard the cluster after an
+interrupted run. Each CI job gets its own `postgres` service container.
+
 ## CMS DMS-template provisioning: SQL Server staging with separate identities
 
 The Configuration Service stages a SQL Server template backup in a directory

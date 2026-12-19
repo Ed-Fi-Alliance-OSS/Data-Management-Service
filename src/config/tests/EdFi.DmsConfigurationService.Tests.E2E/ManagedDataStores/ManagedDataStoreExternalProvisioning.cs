@@ -26,26 +26,63 @@ namespace EdFi.DmsConfigurationService.Tests.E2E.ManagedDataStores;
 /// <summary>Operator setup for a real external host; no readiness or worker substitutions.</summary>
 internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
 {
+    /// <summary>
+    /// Optional PostgreSQL connection that only creates, grants and drops the runtime login and, in the
+    /// non-superuser case, the generated CMS provisioning administrator, for an admin connection that may
+    /// not grant their roles, such as <c>pg_read_all_data</c>. When absent, the admin connection does that
+    /// work.
+    /// </summary>
+    public const string PostgresqlSetupConnectionVariable = "DMS_MANAGED_E2E_POSTGRESQL_SETUP_CONNECTION";
+
     private readonly bool _mssql;
     private readonly string _admin;
+    private readonly string _setup;
+    private readonly string? _adminLogin;
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(),
         "dms1439-http-provision-" + Guid.NewGuid().ToString("N")
     );
     private bool _loginCreated;
+    private bool _adminCreated;
     public string Login { get; } = "dms1439_http_runtime_" + Guid.NewGuid().ToString("N");
     public string Password { get; } = "Aa1!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+    public string AdminPassword { get; } = "Aa1!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public string RuntimeConnection { get; private set; } = "";
     public string SchemaHash { get; private set; } = "";
     public Dictionary<string, string> Configuration { get; } = [];
 
-    private ManagedDataStoreExternalProvisioning(bool mssql, string admin)
+    private ManagedDataStoreExternalProvisioning(
+        bool mssql,
+        string admin,
+        string setup,
+        bool nonSuperuserAdmin
+    )
     {
         _mssql = mssql;
-        _admin = admin;
+        _setup = setup;
+        _adminLogin = nonSuperuserAdmin ? "dms1439_http_admin_" + Guid.NewGuid().ToString("N") : null;
+        // CMS picks its own maintenance database, but the fixture opens this string directly, and Npgsql
+        // defaults an omitted Database to the user name: the generated login, or the configured admin's.
+        _admin = _adminLogin is null
+            ? WithMaintenanceDatabase(mssql, admin)
+            : new NpgsqlConnectionStringBuilder(admin)
+            {
+                Username = _adminLogin,
+                Password = AdminPassword,
+                Database = PostgresqlAdminConnection.MaintenanceDatabaseName,
+            }.ConnectionString;
     }
 
-    public static async Task<ManagedDataStoreExternalProvisioning> CreateAsync(bool mssql)
+    /// <summary>
+    /// With <paramref name="nonSuperuserAdmin"/> (PostgreSQL), CMS gets a login the fixture creates through the
+    /// setup connection instead of the configured admin: no <c>SUPERUSER</c>, with <c>CREATEDB</c>,
+    /// <c>CREATEROLE</c>, <c>pg_signal_backend</c>, <c>pg_read_all_stats</c>, and the one-time <c>SET</c>-only
+    /// membership in <c>edfi_dms_enqueue_owner</c> that a role another login created requires.
+    /// </summary>
+    public static async Task<ManagedDataStoreExternalProvisioning> CreateAsync(
+        bool mssql,
+        bool nonSuperuserAdmin = false
+    )
     {
         string? admin = Environment.GetEnvironmentVariable(
             mssql ? "ConnectionStrings__MssqlDmsAdmin" : "ConnectionStrings__PostgresqlDmsAdmin"
@@ -55,6 +92,9 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
             "DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH"
         );
         string? psql = Environment.GetEnvironmentVariable("DMS_PROVISIONING_PSQL_PATH");
+        string? setupConnection = mssql
+            ? null
+            : Environment.GetEnvironmentVariable(PostgresqlSetupConnectionVariable);
         if (
             string.IsNullOrWhiteSpace(admin)
             || !RealTemplatePackage.IsConfigured
@@ -69,7 +109,14 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
                 "External lifecycle requires genuine packages, the provider admin, and its psql/shared staging settings."
             );
         }
-        var setup = new ManagedDataStoreExternalProvisioning(mssql, admin!);
+        var setup = new ManagedDataStoreExternalProvisioning(
+            mssql,
+            admin!,
+            string.IsNullOrWhiteSpace(setupConnection)
+                ? WithMaintenanceDatabase(mssql, admin!)
+                : setupConnection,
+            nonSuperuserAdmin
+        );
         try
         {
             Directory.CreateDirectory(setup._directory);
@@ -113,9 +160,19 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
                     }
                 }
             }
-            await using var connection = setup.Connection(admin!);
+            await using var connection = setup.Connection(setup._setup);
             await connection.OpenAsync();
             // All interpolated names/passwords are generated above, never caller input.
+            if (setup._adminLogin is not null)
+            {
+                await connection.ExecuteAsync(
+                    $"CREATE ROLE \"{setup._adminLogin}\" LOGIN CREATEDB CREATEROLE PASSWORD '{setup.AdminPassword}';"
+                );
+                setup._adminCreated = true;
+                await connection.ExecuteAsync(
+                    $"GRANT pg_signal_backend, pg_read_all_stats TO \"{setup._adminLogin}\"; GRANT \"edfi_dms_enqueue_owner\" TO \"{setup._adminLogin}\" WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;"
+                );
+            }
             await connection.ExecuteAsync(
                 mssql
                     ? $"CREATE LOGIN [{setup.Login}] WITH PASSWORD = '{setup.Password}', CHECK_POLICY = OFF;"
@@ -143,7 +200,7 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
                 }.ConnectionString;
             setup.Configuration["DmsDataStoreProvisioning__Enabled"] = "true";
             setup.Configuration["DmsDataStoreProvisioning__Provider"] = provider;
-            setup.Configuration["DmsDataStoreProvisioning__AdminConnectionString"] = admin!;
+            setup.Configuration["DmsDataStoreProvisioning__AdminConnectionString"] = setup._admin;
             setup.Configuration["DmsDataStoreProvisioning__ArtifactDirectory"] = artifacts;
             setup.Configuration["DmsDataStoreProvisioning__OperationDirectory"] = operations;
             setup.Configuration["DataStoreManagement__RuntimeConnectionString"] = setup.RuntimeConnection;
@@ -167,6 +224,25 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
 
     public DbConnection Connection(string value) =>
         _mssql ? new SqlConnection(value) : new NpgsqlConnection(value);
+
+    /// <summary>
+    /// The admin input as the fixture opens it, for the configured admin and the setup fallback. A PostgreSQL
+    /// input without <c>Database</c> gets the maintenance database, as CMS gives it, because Npgsql would
+    /// otherwise connect to a database named after the user; a configured database is kept.
+    /// </summary>
+    private static string WithMaintenanceDatabase(bool mssql, string admin)
+    {
+        if (mssql)
+        {
+            return admin;
+        }
+        var builder = new NpgsqlConnectionStringBuilder(admin);
+        if (string.IsNullOrEmpty(builder.Database))
+        {
+            builder.Database = PostgresqlAdminConnection.MaintenanceDatabaseName;
+        }
+        return builder.ConnectionString;
+    }
 
     public async Task<bool> TargetExistsAsync(string name)
     {
@@ -295,10 +371,28 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
         // unknown physical residue requires identity inspection, even with a generated name.
         if (_loginCreated)
         {
-            await using var connection = Connection(_admin);
+            await using var connection = Connection(_setup);
             await connection.OpenAsync();
             await connection.ExecuteAsync(_mssql ? $"DROP LOGIN [{Login}];" : $"DROP ROLE \"{Login}\";");
             _loginCreated = false;
+        }
+        if (_adminCreated)
+        {
+            await using var connection = Connection(_setup);
+            await connection.OpenAsync();
+            try
+            {
+                await connection.ExecuteAsync($"DROP ROLE \"{_adminLogin}\";");
+                _adminCreated = false;
+            }
+            catch (PostgresException exception)
+                when (exception.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+            {
+                // A failed run can leave a target this login owns; both stay for identity inspection.
+                await TestContext.Progress.WriteLineAsync(
+                    $"Kept the administrator login {_adminLogin}: it still owns objects. Inspect the residue."
+                );
+            }
         }
         string directory = Path.GetFullPath(_directory);
         if (

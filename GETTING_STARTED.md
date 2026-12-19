@@ -268,6 +268,19 @@ The older `setup-database-template.psm1` module remains available as a
 legacy/manual path only, pending its deletion gate; it performs none of the
 restore mode's authentication or validation.
 
+For PostgreSQL, the legacy module also does not create the
+`edfi_dms_enqueue_owner` role that the template's ownership statements name, so
+the role must already exist in the `dms-postgresql` cluster. Restore mode
+creates it, or a superuser can create it once:
+
+```sql
+CREATE ROLE "edfi_dms_enqueue_owner" WITH NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+```
+
+The module replays the package in a single transaction that stops at the first
+error. If the role is missing, the replay stops at the first statement that
+names it and rolls back, so the database is left as it was.
+
 ## Stopping the Containers
 
 When you are ready to stop the containers, append the `-d` ("down") flag to the

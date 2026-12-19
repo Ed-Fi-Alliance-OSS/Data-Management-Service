@@ -217,6 +217,9 @@ internal sealed class ManagedDataStoreExternalDeployment : IAsyncDisposable
         {
             start.Environment[pair.Key] = pair.Value;
         }
+        // The setup connection serves only the fixture's runtime login and, in the non-superuser case, the
+        // generated CMS provisioning administrator; the CMS child never receives it.
+        start.Environment.Remove(ManagedDataStoreExternalProvisioning.PostgresqlSetupConnectionVariable);
         // In the omitted case the shipped Production configuration supplies the effective default.
         start.Environment.Remove("AppSettings__EnableDataStoreManagement");
         start.Environment.Remove("AppSettings:EnableDataStoreManagement");

@@ -978,6 +978,29 @@ Describe "Get-PostgresqlRestoreGlobalRoleSql" {
         $roleSql.Contains("rolcanlogin OR roles.rolinherit OR roles.rolsuper") | Should -BeTrue
         $roleSql.Contains("admin_option OR memberships.inherit_option OR memberships.set_option") | Should -BeTrue
     }
+
+    It "grants the restoring login SET-only membership after both refusals, unless it can already SET ROLE" {
+        $roleSql = Get-PostgresqlRestoreGlobalRoleSql
+        $guard = "IF NOT pg_catalog.pg_has_role(SESSION_USER, 'edfi_dms_enqueue_owner', 'SET') THEN"
+        $grant = 'GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;'
+
+        ([regex]::Matches($roleSql, [regex]::Escape($guard))).Count | Should -Be 1
+        ([regex]::Matches($roleSql, [regex]::Escape($grant))).Count | Should -Be 1
+
+        # The guarded grant is a block of its own after the existing checks close, so a
+        # compromised pre-existing role raises before any membership is granted.
+        $lines = @($roleSql -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $lastRefusal = [array]::LastIndexOf($lines, @($lines | Where-Object { $_ -like "RAISE EXCEPTION *" })[-1])
+        $lastRefusal | Should -BeGreaterThan -1
+        $lines[($lastRefusal + 1)..($lines.Count - 1)] | Should -Be @(
+            'END IF;',
+            $guard,
+            $grant,
+            'END IF;',
+            'END',
+            '$$;'
+        )
+    }
 }
 
 Describe "PostgreSQL template ownership finalization" {
@@ -997,22 +1020,29 @@ Describe "PostgreSQL template ownership finalization" {
         { Get-PostgresqlTemplateOwnershipQuerySql -SchemaName @("dms", "edfi');--") } | Should -Throw "*Dumped schema name*unsupported characters*"
     }
 
-    It "restores the enqueue owner of each SECURITY DEFINER function, quoting the role" {
+    It "restores the enqueue owner of each SECURITY DEFINER function inside a temporary CREATE grant on dms, quoting the role" {
         $sql = ConvertTo-PostgresqlTemplateOwnershipFinalizationSql -OwnershipRow @(
             'function|edfi_dms_enqueue_owner|dms."TF_Document_EnqueueProjectionInsert"()',
             '',
             'function|edfi_dms_enqueue_owner|dms."odd|name"(a integer)'
         )
 
-        @($sql -split "`n" | Where-Object { $_ -like "ALTER *" }) | Should -Be @(
+        $sql | Should -Not -Match "`r" -Because "the finalization is joined with LF"
+        # The grant must precede every transfer and the revoke must follow the last one, so the
+        # enqueue owner ends the replay without CREATE on dms.
+        @($sql -split "`n") | Should -Be @(
+            '',
+            '-- Ownership the --no-owner dump does not carry (DMS template finalization).',
+            'GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";',
             'ALTER FUNCTION dms."TF_Document_EnqueueProjectionInsert"() OWNER TO "edfi_dms_enqueue_owner";',
-            'ALTER FUNCTION dms."odd|name"(a integer) OWNER TO "edfi_dms_enqueue_owner";'
+            'ALTER FUNCTION dms."odd|name"(a integer) OWNER TO "edfi_dms_enqueue_owner";',
+            'REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";'
         )
     }
 
     It "adds no statement when the dumping administrator owns everything" {
         $sql = ConvertTo-PostgresqlTemplateOwnershipFinalizationSql -OwnershipRow @()
-        $sql | Should -Not -BeLike "*ALTER*"
+        $sql | Should -BeExactly ("`n" + '-- Ownership the --no-owner dump does not carry (DMS template finalization).') -Because "no transfer needs no temporary grant or revoke"
     }
 
     It "refuses ownership it cannot reproduce without naming a source role (<Case>)" -ForEach @(

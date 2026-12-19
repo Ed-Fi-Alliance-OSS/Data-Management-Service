@@ -623,8 +623,10 @@ Describe "Invoke-DatabaseDump" {
                 $lines | Should -Be @(
                     '-- dump body',
                     '-- Ownership the --no-owner dump does not carry (DMS template finalization).',
+                    'GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";',
                     'ALTER FUNCTION dms."TF_Document_EnqueueProjectionInsert"() OWNER TO "edfi_dms_enqueue_owner";',
-                    'ALTER FUNCTION dms."TF_Document_EnqueueProjectionUpdate"() OWNER TO "edfi_dms_enqueue_owner";'
+                    'ALTER FUNCTION dms."TF_Document_EnqueueProjectionUpdate"() OWNER TO "edfi_dms_enqueue_owner";',
+                    'REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";'
                 )
             }
         }
@@ -885,7 +887,7 @@ IF @@ROWCOUNT <> 1
             ($calls[2] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'DROP DATABASE IF EXISTS testdb;') -join '|')
             ($calls[3] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE testdb;') -join '|')
             $calls[4][0] | Should -Be 'cp'
-            ($calls[5] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'testdb', '-v', 'ON_ERROR_STOP=1', '-f', '/tmp/template-restore.sql') -join '|')
+            ($calls[5] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'testdb', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-f', '/tmp/template-restore.sql') -join '|')
             ($calls[6][0..9] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'testdb', '-v', 'ON_ERROR_STOP=1', '-c') -join '|')
             $calls[6][10] | Should -Match 'UPDATE "dms"\."DataStoreIdentity"'
             $calls[6][10] | Should -Match 'SET "SourceIdentity" = gen_random_uuid\(\)'

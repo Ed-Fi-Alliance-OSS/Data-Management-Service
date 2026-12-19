@@ -2458,6 +2458,13 @@ function Get-PostgresqlRestoreGlobalRoleSql {
     Restore-TemplatePackage and the bootstrap restore consumer's scratch/target replays; a
     pre-existing role that is NOT locked down (or holds privilege-bearing memberships) raises
     inside the block rather than being silently reused.
+
+    The dump's ownership finalization transfers functions to the role, which PostgreSQL allows a
+    non-superuser only when the restoring login can SET ROLE to it. After both refusals, a login
+    without that membership grants itself SET-only membership (no INHERIT, no ADMIN). A role the
+    login just created gives it the admin-only membership that authorizes the grant. A superuser
+    or an already-granted login skips it. A login with neither SET nor grant authority fails here
+    with SQLSTATE 42501, before anything is replayed.
     #>
     param ()
 
@@ -2482,6 +2489,10 @@ BEGIN
           AND (memberships.admin_option OR memberships.inherit_option OR memberships.set_option)
     ) THEN
         RAISE EXCEPTION 'PostgreSQL role edfi_dms_enqueue_owner must not hold outgoing privilege-bearing memberships before restoring template packages.';
+    END IF;
+
+    IF NOT pg_catalog.pg_has_role(SESSION_USER, 'edfi_dms_enqueue_owner', 'SET') THEN
+        GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
     END IF;
 END
 $$;
@@ -2548,6 +2559,11 @@ function ConvertTo-PostgresqlTemplateOwnershipFinalizationSql {
     PostgreSQL carries the restoring owner's privileges over to the new owner. Any other
     ownership the source carries cannot be reproduced without naming a source role, so it fails
     the build instead of being silently reassigned.
+
+    PostgreSQL lets a non-superuser transfer a function only when the new owner holds CREATE on
+    the function's schema, so the transfers are wrapped in a GRANT CREATE ON SCHEMA dms to the
+    enqueue owner and the matching REVOKE right after them. Replay runs in a single transaction,
+    so the grant never outlives the transfers, and the restored role holds no CREATE on dms.
     #>
     param (
         [AllowEmptyCollection()]
@@ -2560,6 +2576,11 @@ function ConvertTo-PostgresqlTemplateOwnershipFinalizationSql {
             -SourceDescription "The template source" `
             -FailureSuffix "A portable dump cannot reproduce it without naming a source role. Nothing was dumped or packaged.")
     $statements = @($enqueueOwnedFunctions | ForEach-Object { "ALTER FUNCTION $_ OWNER TO `"edfi_dms_enqueue_owner`";" })
+    if ($statements.Count -gt 0) {
+        $statements = @('GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";') +
+            $statements +
+            @('REVOKE CREATE ON SCHEMA dms FROM "edfi_dms_enqueue_owner";')
+    }
 
     return (@("", "-- Ownership the --no-owner dump does not carry (DMS template finalization).") + $statements) -join "`n"
 }

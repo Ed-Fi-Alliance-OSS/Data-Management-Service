@@ -3907,6 +3907,46 @@ Set-Content -LiteralPath '$seedArgsPath' -Value "url=`$DmsBaseUrl ids=`$(`$DataS
             $mgmtContent | Should -Match '\[int\]\$DelayMs\s*=\s*500'
         }
     }
+
+    Context "legacy manual database-template replay" {
+        BeforeAll {
+            Import-Module (Join-Path $script:sourceDockerComposeRoot "setup-database-template.psm1") -Force
+            # LoadSeedData imports env-utility and Package-Management by relative path at call
+            # time. Those imports are mocked below, so stand-ins give the mocks a command to bind.
+            InModuleScope setup-database-template {
+                function script:ReadValuesFromEnvFile { param($EnvironmentFile) }
+                function script:Get-NugetPackage { param($PackageName, $PackageVersion, [switch]$PreRelease) }
+            }
+        }
+
+        AfterAll {
+            Remove-Module setup-database-template -Force -ErrorAction SilentlyContinue
+        }
+
+        It "replays the template dump with ON_ERROR_STOP in a single transaction" {
+            # A missing enqueue-owner role (or any other failing statement) must stop the replay
+            # and roll it back instead of leaving a partially restored database.
+            $calls = [System.Collections.Generic.List[object]]::new()
+            Mock -ModuleName setup-database-template -CommandName Import-Module -MockWith {}
+            Mock -ModuleName setup-database-template -CommandName ReadValuesFromEnvFile -MockWith {
+                @{ POSTGRES_DB_NAME = "edfi_datamanagementservice"; DATABASE_TEMPLATE_PACKAGE = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" }
+            }
+            Mock -ModuleName setup-database-template -CommandName Get-NugetPackage -MockWith { "fake-package-path" }
+            Mock -ModuleName setup-database-template -CommandName Test-Path -MockWith { $true }
+            Mock -ModuleName setup-database-template -CommandName Write-Host -MockWith {}
+            Mock -ModuleName setup-database-template -CommandName docker -MockWith {
+                $calls.Add(@($args))
+                $global:LASTEXITCODE = 0
+                if ($args[0] -eq "ps") { return "Up" }
+            }
+
+            LoadSeedData -EnvironmentFile "unused.env"
+
+            $replay = @($calls | Where-Object { ($_ -join "|") -like "*|-f|/tmp/restore.sql" })
+            $replay.Count | Should -Be 1 -Because "the dump is replayed exactly once"
+            ($replay[0] -join "|") | Should -Be (@("exec", "dms-postgresql", "psql", "-U", "postgres", "-d", "edfi_datamanagementservice", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/tmp/restore.sql") -join "|")
+        }
+    }
 }
 
 # Unload exactly the module instances staged under the workspaces THIS run created and
