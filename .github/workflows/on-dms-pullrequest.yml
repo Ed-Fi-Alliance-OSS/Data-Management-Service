@@ -1841,6 +1841,11 @@ jobs:
           name: dms-integration-test-assemblies
           path: TestArtifacts/integration-test-assemblies
 
+      # The restamp cases run the DocumentCacheAdmin CLI from source with `dotnet run --no-build`.
+      # The staged test assembly's path names no build configuration, so the harness selects Debug.
+      - name: Build DocumentCacheAdmin CLI for the restamp cases
+        run: dotnet build src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/EdFi.DataManagementService.DocumentCacheAdmin.csproj --configuration Debug
+
       - name: Configure PostgreSQL qualification image
         run: |
           $image = ./eng/ci/Get-CdcQualificationPostgresqlImage.ps1
