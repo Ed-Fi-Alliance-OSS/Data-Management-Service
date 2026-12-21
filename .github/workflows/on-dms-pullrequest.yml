@@ -2419,9 +2419,10 @@ jobs:
   # four shards above; for DS 6.1 we run the scenarios tagged @StandardVersion-6_1, including
   # eight metadata, Discovery and descriptor scenarios and 54 Publisher Reader survey scenarios,
   # against a 6.1 stack. These scenarios carry no shard tag, so the DS 5.2 shard lanes never pick
-  # them up.
-  # Full DS 6.1 coverage runs in the scheduled smoke test
-  # workflow. The filter has no shard, so RunE2E writes the filtered TRX
+  # them up. The Publisher Reader survey scenarios run only in this lane and its SQL Server
+  # analogue (run-e2e-tests-mssql-ds61). The scheduled smoke test workflow covers DS 6.1 with its
+  # API and DMS SDK smoke tests, not these Reqnroll scenarios. The filter has no shard, so RunE2E
+  # writes the filtered TRX
   # (EdFi.DataManagementService.Tests.E2E.filtered.trx).
   run-e2e-tests-ds61:
     name: Run PostgreSQL DMS E2E (DS 6.1, version-coupled)
