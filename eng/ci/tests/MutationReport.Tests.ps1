@@ -135,6 +135,15 @@ Describe 'Weekend mutation workflow' {
             Should -BeExactly $rootVersion -Because "the weekend jobs resolve dotnet-stryker from $Manifest"
     }
 
+    It 'keeps the shared DMS test helpers out of Stryker test discovery' {
+        $name = 'EdFi.DataManagementService.Backend.Tests.Common'
+        $project = Join-Path $script:repoRoot "src/dms/backend/$name/$name.csproj"
+        $isTestProject = dotnet msbuild $project -nologo -property:Configuration=Release -getProperty:IsTestProject
+        $LASTEXITCODE | Should -Be 0
+        $isTestProject |
+            Should -Be 'false' -Because 'Stryker uses the NUnit reference to infer a test project when IsTestProject is unset'
+    }
+
     It 'covers every named mutation configuration once and leaves exploratory configurations out' {
         $entries = [regex]::Matches($script:workflow,
             '(?m)^          - target: (.+)\r?\n            directory: (.+)\r?\n            config: (.+)\r?$')
