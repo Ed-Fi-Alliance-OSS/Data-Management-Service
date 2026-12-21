@@ -8,6 +8,7 @@ using DbUp;
 using DbUp.Builder;
 using DbUp.Engine.Output;
 using EdFi.DmsConfigurationService.Backend.Deploy;
+using Microsoft.Data.SqlClient;
 
 namespace EdFi.DmsConfigurationService.Backend.Mssql.Deploy;
 
@@ -47,9 +48,18 @@ public class DatabaseDeploy : IDatabaseDeploy
 
     public DatabaseDeployResult DeployDatabase(string connectionString)
     {
+        string upgradeConnectionString;
         try
         {
             EnsureDatabase.For.SqlDatabase(connectionString);
+
+            // A script may hold one transaction across several commands (0043 does). On a MARS
+            // connection, SQL Server rolls back a transaction still open when its batch ends, so
+            // the upgrade connection never uses MARS.
+            upgradeConnectionString = new SqlConnectionStringBuilder(connectionString)
+            {
+                MultipleActiveResultSets = false,
+            }.ConnectionString;
         }
         catch (Exception e)
         {
@@ -57,7 +67,7 @@ public class DatabaseDeploy : IDatabaseDeploy
         }
 
         UpgradeEngineBuilder builder = DeployChanges
-            .To.SqlDatabase(connectionString)
+            .To.SqlDatabase(upgradeConnectionString)
             .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly(), name =>
                 IsDeployScript(name)
                 && !name.EndsWith(SurveyReaderMigrationPreparation.ScriptFileName, StringComparison.Ordinal)

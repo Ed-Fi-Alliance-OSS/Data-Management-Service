@@ -63,7 +63,6 @@ DO $migration$
 DECLARE
     c_script constant text := '0043_Add_APIPublisherReader_Survey_Reads';
     c_domain constant text := 'http://ed-fi.org/identity/claims/domains/surveyDomain';
-    c_parent constant text := 'http://ed-fi.org/identity/claims/domains/relationshipBasedData';
     c_reader constant text := 'EdFiAPIPublisherReader';
     c_resources constant text[] := ARRAY[
         'http://ed-fi.org/identity/claims/ed-fi/survey',
@@ -221,22 +220,6 @@ BEGIN
       AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C")
     ORDER BY n.path::text LIMIT 1;
 
-    -- Placement: the root, directly beneath a root relationshipBasedData, or custom. Only a DS 6.1
-    -- catalog reaches the checks below, and there a nested domain is treated as custom: its
-    -- existing policy is validated but never changed.
-    IF cardinality(domain_path) = 1 THEN
-        placement := 'root';
-    ELSIF cardinality(domain_path) = 3 AND EXISTS (
-        SELECT 1 FROM pg_temp."dms1677_nodes" p
-        WHERE p.path = domain_path[1:1]
-          AND ((p.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-          AND upper((p.node ->> 'name') COLLATE "C") = upper(c_parent COLLATE "C")
-    ) THEN
-        placement := 'nested';
-    ELSE
-        placement := 'custom';
-    END IF;
-
     -- Resource identity is prepared with DMS's InvariantCultureIgnoreCase comparison while
     -- holding these same table locks. SQL performs only exact lookup of the stored spelling.
     DROP TABLE IF EXISTS pg_temp."dms1677_names";
@@ -254,9 +237,9 @@ BEGIN
         SELECT 1 FROM pg_temp."dms1677_names" s
         WHERE s.canonical = ANY (c_ds61_only)
     ) THEN
-        IF placement = 'nested' THEN
-            placement := 'custom';
-        END IF;
+        -- Placement: the root, or custom anywhere else (including directly beneath
+        -- relationshipBasedData), whose existing policy is validated but never changed.
+        placement := CASE WHEN cardinality(domain_path) = 1 THEN 'root' ELSE 'custom' END;
     ELSIF EXISTS (
         SELECT 1 FROM pg_temp."dms1677_nodes" n
         WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'

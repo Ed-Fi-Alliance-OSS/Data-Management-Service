@@ -57,7 +57,6 @@ BEGIN TRY
 
     DECLARE @script NVARCHAR(100) = N'0043_Add_APIPublisherReader_Survey_Reads';
     DECLARE @domain NVARCHAR(200) = N'http://ed-fi.org/identity/claims/domains/surveyDomain';
-    DECLARE @parent NVARCHAR(200) = N'http://ed-fi.org/identity/claims/domains/relationshipBasedData';
     DECLARE @reader NVARCHAR(100) = N'EdFiAPIPublisherReader';
 
     DECLARE @hierarchyRows BIGINT;
@@ -261,26 +260,7 @@ BEGIN TRY
         RETURN;
     END;
 
-    -- Placement: the root, directly beneath a root relationshipBasedData, or custom. Only a DS 6.1
-    -- catalog reaches the checks below, and there a nested domain is treated as custom: its
-    -- existing policy is validated but never changed.
     DECLARE @placement NVARCHAR(10);
-    DECLARE @domainParent NVARCHAR(400);
-    DECLARE @domainDepth INT;
-    SELECT @domainParent = ParentPath, @domainDepth = Depth FROM #Nodes WHERE Path = @dp;
-
-    IF @domainDepth = 0
-        SET @placement = N'root';
-    ELSE IF @domainDepth = 1 AND EXISTS (
-        SELECT 1 FROM #Nodes p
-        WHERE p.Path = @domainParent AND p.Depth = 0
-          AND p.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
-          AND DATALENGTH(p.NameValue) = DATALENGTH(@parent)
-          AND UPPER(p.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(@parent COLLATE Latin1_General_100_BIN2)
-    )
-        SET @placement = N'nested';
-    ELSE
-        SET @placement = N'custom';
 
     -- Only a catalog positively identified as DS 6.1 is edited or validated. DS 6.1-only
     -- resources take precedence in mixed catalogs. Otherwise, TPDM survey claims identify DS 5.2
@@ -294,8 +274,9 @@ BEGIN TRY
             N'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse')
     )
     BEGIN
-        IF @placement = N'nested'
-            SET @placement = N'custom';
+        -- Placement: the root, or custom anywhere else (including directly beneath
+        -- relationshipBasedData), whose existing policy is validated but never changed.
+        SET @placement = CASE WHEN (SELECT Depth FROM #Nodes WHERE Path = @dp) = 0 THEN N'root' ELSE N'custom' END;
     END
     ELSE IF EXISTS (
         SELECT 1 FROM #Nodes n

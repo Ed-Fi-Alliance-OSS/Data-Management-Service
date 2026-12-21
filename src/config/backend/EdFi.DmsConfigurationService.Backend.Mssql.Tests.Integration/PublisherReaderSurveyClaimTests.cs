@@ -365,6 +365,52 @@ public class Given_PublisherReaderSurvey_an_old_ds61_catalog
     }
 }
 
+// The migration holds one transaction across its commands. On a MARS connection, SQL Server rolls
+// back a transaction still open when its batch ends, so the deployer must not use MARS.
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_MARS_enabled_connection_string
+{
+    [Test]
+    public async Task It_applies_the_upgrade_and_journals_it_once()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            JsonArray rootsBefore = await catalog.RootsAsync();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            string marsConnectionString = new SqlConnectionStringBuilder(catalog.Database.ConnectionString)
+            {
+                MultipleActiveResultSets = true,
+            }.ConnectionString;
+
+            DatabaseDeployResult result = new Deploy.DatabaseDeploy
+            {
+                ScriptFilter = name => JobUpgradeTestDatabase.ScriptNumber(name) <= SurveyCatalog.Script,
+            }.DeployDatabase(marsConnectionString);
+
+            if (result is DatabaseDeployResult.DatabaseDeployFailure failure)
+            {
+                Assert.Fail($"Deploy failed: {failure.Error}");
+            }
+            JsonArray rootsAfter = await catalog.RootsAsync();
+            ReaderOf(Domain(rootsAfter))!["actions"]!
+                .AsArray()
+                .Select(a => a!["name"]!.GetValue<string>())
+                .Should()
+                .Equal("Read", "ReadChanges");
+            JsonNode.DeepEquals(WithoutReader(rootsAfter), rootsBefore).Should().BeTrue();
+            (await catalog.SnapshotAsync())
+                .Journal.Should()
+                .Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+}
+
 [TestFixture]
 public class Given_PublisherReaderSurvey_a_partial_root_assignment
 {
