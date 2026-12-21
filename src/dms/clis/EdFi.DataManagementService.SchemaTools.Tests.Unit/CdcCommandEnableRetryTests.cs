@@ -51,9 +51,11 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
                 {
                     throw _cacheVersionFailure;
                 }
-                IReadOnlyList<IReadOnlyDictionary<string, string?>> rows = _cacheVersion is null
-                    ? []
-                    : [new Dictionary<string, string?> { ["physical_schema_version"] = _cacheVersion }];
+                // The query always returns one row; an unverifiable marker reads as a null version.
+                IReadOnlyList<IReadOnlyDictionary<string, string?>> rows =
+                [
+                    new Dictionary<string, string?> { ["physical_schema_version"] = _cacheVersion },
+                ];
                 return rows;
             });
         var sources = CdcConnectorTemplateTestData
