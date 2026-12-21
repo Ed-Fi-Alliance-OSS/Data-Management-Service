@@ -43,7 +43,6 @@ public class FailureCodeCategoryTests
         [LockLost] = [Transient, OperatorInspectionRequired],
         // An accepted managed create retries a temporary artifact outage.
         [ArtifactMissing] = [OperatorInspectionRequired, Transient],
-        [ArtifactUntrusted] = [OperatorInspectionRequired],
         [ArtifactTampered] = [OperatorInspectionRequired],
         [ManifestInvalid] = [OperatorInspectionRequired],
         [ManifestMismatch] = [OperatorInspectionRequired],
@@ -66,6 +65,8 @@ public class FailureCodeCategoryTests
         [OutcomeUnknown] = [OperatorInspectionRequired],
         [CompensationFailed] = [OperatorInspectionRequired],
         [DropFailed] = [Transient, OperatorInspectionRequired],
+        // Retired, never raised: kept so a failure a prerelease build stored still loads.
+        [ArtifactUntrusted] = [OperatorInspectionRequired],
         [TrustPolicyUnavailable] = [OperatorInspectionRequired, Transient],
     };
 

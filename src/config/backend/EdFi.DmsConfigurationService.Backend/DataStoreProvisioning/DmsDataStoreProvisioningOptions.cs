@@ -43,10 +43,7 @@ public sealed class DmsDataStoreProvisioningOptions
     /// </summary>
     public string[]? AdditionalProtectedDatabaseNames { get; set; } = [];
 
-    /// <summary>Path of the trust policy JSON in the delivered schema (D-4); fully qualified on the CMS host.</summary>
-    public string? TrustPolicyPath { get; set; }
-
-    /// <summary>Path of the read-only directory holding the allowlisted packages and their sibling attestations (D-3); fully qualified on the CMS host.</summary>
+    /// <summary>Path of the read-only directory holding the allowlisted packages (D-3); fully qualified on the CMS host.</summary>
     public string? ArtifactDirectory { get; set; }
 
     /// <summary>

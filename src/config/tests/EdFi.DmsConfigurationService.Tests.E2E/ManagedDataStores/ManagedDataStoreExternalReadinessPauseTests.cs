@@ -110,6 +110,7 @@ public class Given_external_managed_data_store_readiness_pause
             // There is no unrelated production handler or public enqueue API: an unknown type settled by the
             // production executor is the observable worker progress. The managed jobs lead the due queue.
             string unrelatedId = Guid.NewGuid().ToString("N");
+            const string UnrelatedJobType = "Unrelated.Unknown";
             await using (var cms = await deployment.OpenAsync())
             {
                 DateTime due = await cms.ExecuteScalarAsync<DateTime>(
@@ -132,9 +133,14 @@ public class Given_external_managed_data_store_readiness_pause
                     """
                     INSERT INTO dmscs."Job" ("JobId", "JobType", "PayloadVersion", "Payload", "Status",
                         "CreatedAt", "NextAttemptAt", "AttemptCount")
-                    VALUES (@Id, 'Unrelated.Unknown', 1, '{}', 'Pending', @Due, @Due, 0);
+                    VALUES (@Id, @Type, 1, '{}', 'Pending', @Due, @Due, 0);
                     """,
-                    new { Id = unrelatedId, Due = due }
+                    new
+                    {
+                        Id = unrelatedId,
+                        Type = UnrelatedJobType,
+                        Due = due,
+                    }
                 );
             }
             string paused = await Snapshot();
@@ -214,11 +220,20 @@ public class Given_external_managed_data_store_readiness_pause
                     .Be(2);
                 (
                     await cms.ExecuteScalarAsync<int>(
-                        """SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Error';"""
+                        $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Error' AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                        ManagedDataStoreExternalDeployment.ManagedJobParameters
                     )
                 )
                     .Should()
-                    .Be(1, "only the unrelated unknown-type job ends in Error");
+                    .Be(0, "no managed data store job ends in Error");
+                (
+                    await cms.ExecuteScalarAsync<int>(
+                        """SELECT COUNT(*) FROM dmscs."Job" WHERE "JobId" = @Id AND "JobType" = @Type AND "Status" = 'Error';""",
+                        new { Id = unrelatedId, Type = UnrelatedJobType }
+                    )
+                )
+                    .Should()
+                    .Be(1, "the fixture's unknown-type job ends in Error");
             }
 
             // Remove the remaining target through the qualified API before fixture disposal.

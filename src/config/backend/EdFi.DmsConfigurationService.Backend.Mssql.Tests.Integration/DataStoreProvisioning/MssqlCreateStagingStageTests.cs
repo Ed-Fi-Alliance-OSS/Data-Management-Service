@@ -288,7 +288,7 @@ public class MssqlCreateStagingStageTests
     }
 
     [TestFixture]
-    public class Given_a_signed_backup_with_an_incompatible_document_cache
+    public class Given_a_verified_backup_with_an_incompatible_document_cache
     {
         [TestCase(
             "DROP TABLE [dms].[MssqlPhysicalSchema];",

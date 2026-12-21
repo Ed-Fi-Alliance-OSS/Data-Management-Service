@@ -743,7 +743,7 @@ function Get-RestoreSmokeSourceRevision {
 function Get-RestoreSmokeFileSha256 {
     <#
     .SYNOPSIS
-    Lower-case hex SHA-256 of a file, the form the attestation payload records.
+    Lower-case hex SHA-256 of a file, the form the restore manifest and the package resolver record.
     #>
     param(
         [Parameter(Mandatory)]
@@ -1460,10 +1460,10 @@ function New-RestoreSmokeStackStart {
 function Get-RestoreSmokePackageProvenance {
     <#
     .SYNOPSIS
-    The built template package as observed on disk: file SHA-256, the attestation payload's package
-    id, version, recorded SHA-256 and producer, the signing key id, and the in-package restore
-    manifest's projects and effective schema hash. Verified only when every value was read and the
-    payload SHA equals the file SHA. The record names the package fixture it was built for.
+    The built template package as observed on disk: file SHA-256, the package id and version the
+    in-package restore manifest records, and the in-package restore manifest's projects and effective schema hash.
+    Verified only when the single package and its restore manifest were read. The record names the
+    package fixture it was built for.
     #>
     param(
         [Parameter(Mandatory)]
@@ -1484,35 +1484,19 @@ function Get-RestoreSmokePackageProvenance {
         Sha256                  = $null
         PackageId               = $null
         PackageVersion          = $null
-        AttestationPackageSha256 = $null
-        AttestationProducer     = $null
-        AttestationKeyId        = $null
         RestoreManifestProjects = $null
         RestoreManifestEffectiveSchemaHash = $null
         Verified                = $false
         Reason                  = $null
     }
 
-    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File | Where-Object { $_.Name -notlike "*.Attestation.*" })
+    $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.nupkg" -File)
     if ($packages.Count -ne 1) {
         $record.Reason = "expected one template .nupkg, found $($packages.Count)"
         return [pscustomobject]$record
     }
     $record.PackageFile = $packages[0].Name
     $record.Sha256 = Get-RestoreSmokeFileSha256 -Path $packages[0].FullName
-
-    $attestationPath = "$($packages[0].FullName).attestation.json"
-    if (-not (Test-Path -LiteralPath $attestationPath -PathType Leaf)) {
-        $record.Reason = "attestation document '$([System.IO.Path]::GetFileName($attestationPath))' not found"
-        return [pscustomobject]$record
-    }
-    $attestation = Get-Content -LiteralPath $attestationPath -Raw | ConvertFrom-Json
-    $payload = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String([string]$attestation.payloadB64)) | ConvertFrom-Json
-    $record.PackageId = [string]$payload.packageId
-    $record.PackageVersion = [string]$payload.packageVersion
-    $record.AttestationPackageSha256 = ([string]$payload.packageSha256).ToLowerInvariant()
-    $record.AttestationProducer = [string]$payload.producer
-    $record.AttestationKeyId = [string]$attestation.signature.keyId
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($packages[0].FullName)
@@ -1533,18 +1517,22 @@ function Get-RestoreSmokePackageProvenance {
     finally {
         $archive.Dispose()
     }
+    $packageIdProperty = $manifest.PSObject.Properties["packageId"]
+    if ($null -ne $packageIdProperty) {
+        $record.PackageId = [string]$packageIdProperty.Value
+    }
+    $packageVersionProperty = $manifest.PSObject.Properties["packageVersion"]
+    if ($null -ne $packageVersionProperty) {
+        $record.PackageVersion = [string]$packageVersionProperty.Value
+    }
     $record.RestoreManifestProjects = @($manifest.projects | ForEach-Object { [string]$_ })
     $hashProperty = $manifest.PSObject.Properties["effectiveSchemaHash"]
     if ($null -ne $hashProperty) {
         $record.RestoreManifestEffectiveSchemaHash = [string]$hashProperty.Value
     }
 
-    if ($record.AttestationPackageSha256 -cne $record.Sha256) {
-        $record.Reason = "the attestation payload records packageSha256 $($record.AttestationPackageSha256), but the file hashes to $($record.Sha256)"
-        return [pscustomobject]$record
-    }
-    if ([string]::IsNullOrWhiteSpace($record.AttestationProducer) -or [string]::IsNullOrWhiteSpace($record.AttestationKeyId)) {
-        $record.Reason = "the attestation lacks a producer or key id"
+    if ([string]::IsNullOrWhiteSpace($record.PackageId) -or [string]::IsNullOrWhiteSpace($record.PackageVersion)) {
+        $record.Reason = "the restore manifest lacks a package id or version"
         return [pscustomobject]$record
     }
 
@@ -3568,10 +3556,10 @@ function Get-RestoreSmokeSelectionRefusalDefect {
 function Get-RestoreSmokeTamperRefusalDefect {
     <#
     .SYNOPSIS
-    Why a tampered-package attempt does not prove the trust gate refused it: the restore must fail
-    with the package's "failed authentication" refusal whose reason is the signed-package hash
-    mismatch. Any other failure (an unexpected exception, a later gate, a harness error) is a
-    defect, not a proof. Returns $null when the refusal is the expected one.
+    Why a tampered-package attempt does not prove the staging integrity check refused it: the
+    restore must fail with the staging refusal that the packaged artifact's SHA-256 does not match
+    the manifest's artifactSha256. Any other failure (an unexpected exception, a later gate, a
+    harness error) is a defect, not a proof. Returns $null when the refusal is the expected one.
     #>
     param(
         [Parameter(Mandatory)]
@@ -3583,11 +3571,10 @@ function Get-RestoreSmokeTamperRefusalDefect {
     )
 
     if (-not $Refused) {
-        return "A tampered package was NOT refused; the trust gate failed."
+        return "A tampered package was NOT refused; the staging integrity check failed."
     }
-    if ([string]$Message -notlike "Template package '*' failed authentication: *" -or
-        [string]$Message -notlike "*does not match the resolved package bytes*") {
-        return "The tampered package failed, but not with the signed-package hash-mismatch authentication refusal: $Message"
+    if ([string]$Message -notlike "*The packaged artifact's SHA-256 '*' does not match the manifest's artifactSha256 '*'*") {
+        return "The tampered package failed, but not with the artifact-hash-mismatch integrity refusal: $Message"
     }
     return $null
 }

@@ -48,7 +48,10 @@ public enum DmsProvisioningFailureCode
 
     // OperatorInspectionRequired (artifact)
     ArtifactMissing,
+
+    // Retired: never raised. Kept so a failure a prerelease build stored still loads.
     ArtifactUntrusted,
+
     ArtifactTampered,
     ManifestInvalid,
     ManifestMismatch,
@@ -75,9 +78,10 @@ public enum DmsProvisioningFailureCode
     // Transient (lock / connection) or OperatorInspectionRequired
     DropFailed,
 
-    // OperatorInspectionRequired; Transient for temporary file contention. Operation-time only: at
-    // startup a policy defect is StartupValidationFailed.
+    // Retired: never raised. Kept so a failure a prerelease build stored still loads and its queued retry
+    // still runs.
     TrustPolicyUnavailable,
+
     TargetEndpointChanged,
     TargetEndpointUnverifiable,
 }

@@ -1,5 +1,10 @@
 # DMS-1334 Data Store Lifecycle Documentation Spike
 
+> **Superseded in part by DMS-1769.**
+> DMS-1769 later decided that DMS does not authenticate who produced a template package: templates are trusted at the feed level.
+> The producer-trust and producer-authentication requirements below are superseded; the integrity checks remain (see [Package Integrity and Staging](../../design/backend-redesign/epics/17-mssql-gap-closure/02-database-template-restore-workflow.md#package-integrity-and-staging)).
+> This spike record is otherwise kept as written.
+
 ## Executive summary
 
 DMS-1334 is a Management API v3 compatibility and architecture spike covering managed data-store creation and deletion, asynchronous job polling, and education-organization synchronization. The current CMS/DMS platform contains important pieces of each capability, but it does not contain an end-to-end managed lifecycle or education-organization projection.

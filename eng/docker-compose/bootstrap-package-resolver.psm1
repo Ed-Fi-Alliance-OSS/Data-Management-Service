@@ -186,6 +186,23 @@ function Resolve-LocalFolderPackage
     return $candidates[0].FullName
 }
 
+function Test-HttpsUrl
+{
+    <#
+    .SYNOPSIS
+    True when the text is an absolute https URL.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]
+        $Url
+    )
+
+    $uri = $null
+    return [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$uri) -and $uri.Scheme -eq [System.Uri]::UriSchemeHttps
+}
+
 function Resolve-HttpV3Package
 {
     <#
@@ -193,6 +210,11 @@ function Resolve-HttpV3Package
     Downloads a .nupkg from an HTTP NuGet v3 feed (service index URL), following 303 redirects,
     and saves it to a temporary file. Returns the path to the downloaded .nupkg.
     Throws diagnostics errors on unreachable feed, missing package id, or missing version.
+
+    .PARAMETER RequireHttps
+    Refuses a service index URL, or an advertised package endpoint, that is not https, before
+    any request to it. A template package is trusted at the feed level, so its bytes reach
+    restore only over https; Invoke-WebRequest already refuses a redirect from https to http.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal bootstrap helper; callers do not expose -WhatIf end to end.')]
     param(
@@ -210,8 +232,16 @@ function Resolve-HttpV3Package
 
         [Parameter(Mandatory)]
         [string]
-        $DownloadDirectory
+        $DownloadDirectory,
+
+        [switch]
+        $RequireHttps
     )
+
+    if ($RequireHttps -and -not (Test-HttpsUrl -Url $ServiceIndexUrl))
+    {
+        throw "NuGet feed service index '$(Format-LogSafeText $ServiceIndexUrl)' is not an https URL; this package is downloaded only over https."
+    }
 
     # Fetch the service index JSON.
     try
@@ -255,6 +285,11 @@ function Resolve-HttpV3Package
     if ([string]::IsNullOrWhiteSpace($flatContainerBase))
     {
         throw "NuGet service index at '$(Format-LogSafeText $ServiceIndexUrl)' does not advertise a PackageBaseAddress/3.0.0 resource."
+    }
+
+    if ($RequireHttps -and -not (Test-HttpsUrl -Url $flatContainerBase))
+    {
+        throw "NuGet service index at '$(Format-LogSafeText $ServiceIndexUrl)' advertises a package endpoint that is not https ('$(Format-LogSafeText $flatContainerBase)'); this package is downloaded only over https."
     }
 
     $idLower = $PackageId.ToLowerInvariant()
@@ -800,4 +835,4 @@ function Assert-AssetOnlyPackageContract
 # Resolve-LocalFolderPackage, Resolve-HttpV3Package, and Expand-Nupkg are exported for the
 # database-template restore consumer (bootstrap-restore.psm1), which acquires template
 # packages through the same folder-feed and NuGet v3 flat-container primitives.
-Export-ModuleMember -Function Resolve-StandardSchemaPackage, Assert-AssetOnlyPackageContract, Resolve-LocalFolderPackage, Resolve-HttpV3Package, Expand-Nupkg
+Export-ModuleMember -Function Resolve-StandardSchemaPackage, Assert-AssetOnlyPackageContract, Resolve-LocalFolderPackage, Resolve-HttpV3Package, Test-HttpsUrl, Expand-Nupkg

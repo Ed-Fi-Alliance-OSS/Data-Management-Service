@@ -13,6 +13,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Dapper;
 using EdFi.DmsConfigurationService.Backend;
+using EdFi.DmsConfigurationService.Backend.ManagedDataStores;
 using EdFi.DmsConfigurationService.Backend.Services;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -40,6 +41,16 @@ internal sealed class ManagedDataStoreExternalDeployment : IAsyncDisposable
     private Process? _process;
     private bool _created;
     private IReadOnlyDictionary<string, string> _provisioning = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Restricts a <c>dmscs."Job"</c> query to managed data store jobs; bind it with <see cref="ManagedJobParameters"/>.
+    /// The shipped scheduler stays on, so the education organization refresh schedule also enqueues jobs on this host.
+    /// </summary>
+    public const string ManagedJob = "\"JobType\" IN (@ManagedCreate, @ManagedDelete)";
+
+    public static object ManagedJobParameters =>
+        new { ManagedCreate = ManagedJobTypes.Create, ManagedDelete = ManagedJobTypes.Delete };
+
     public Uri BaseAddress { get; }
     public string ClientSecret { get; }
     public string Output => string.Join('\n', _output);

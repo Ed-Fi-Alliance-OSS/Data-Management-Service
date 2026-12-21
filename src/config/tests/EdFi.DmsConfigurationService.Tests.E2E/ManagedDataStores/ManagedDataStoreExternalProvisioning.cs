@@ -15,7 +15,6 @@ using EdFi.DmsConfigurationService.Backend.Mssql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Postgresql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Services;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Trust;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -123,7 +122,6 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
             string artifacts = Path.Combine(setup._directory, "artifacts");
             string operations = Path.Combine(setup._directory, "operations");
             Directory.CreateDirectory(operations);
-            using var signer = new EphemeralAttestationSigner(RealTemplatePackage.ProducerName);
             string provider = mssql ? "mssql" : "postgresql";
             foreach (
                 var (wire, kind) in new[]
@@ -134,13 +132,11 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
             )
             {
                 var package = RealTemplatePackage.Find(provider, kind);
-                var publication = package.PublishTo(artifacts, signer);
+                package.PublishTo(artifacts);
                 setup.Configuration[$"DmsDataStoreProvisioning__Templates__{wire}__PackageId"] =
                     package.PackageId;
                 setup.Configuration[$"DmsDataStoreProvisioning__Templates__{wire}__PackageVersion"] =
                     package.PackageVersion;
-                setup.Configuration["DmsDataStoreProvisioning__TrustPolicyPath"] =
-                    publication.TrustPolicyPath;
                 if (wire == "Minimal")
                 {
                     var compatibility = package.Compatibility();
@@ -269,7 +265,7 @@ internal sealed class ManagedDataStoreExternalProvisioning : IAsyncDisposable
         {
             throw new InvalidOperationException("Unexpected fixture package path.");
         }
-        // Rename only our signed copy; never modify the source download or another process's files.
+        // Rename only our copy; never modify the source download or another process's files.
         File.Move(available ? package + ".withheld" : package, available ? package : package + ".withheld");
     }
 

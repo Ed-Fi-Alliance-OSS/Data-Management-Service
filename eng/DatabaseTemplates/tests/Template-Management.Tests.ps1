@@ -567,7 +567,7 @@ Describe "Invoke-DatabaseDump" {
                 param($backupDir)
                 # pg_dump writes some output and then fails: the redirection has already produced a
                 # partial file, so a missing exit-code check would report "Backup Created" over a
-                # truncated dump and let manifest/packaging/attestation consume it.
+                # truncated dump and let manifest and packaging consume it.
                 Mock Invoke-TemplateCatalogQuery { @() }
                 Mock docker {
                     "-- partial dump output"
@@ -910,19 +910,6 @@ IF @@ROWCOUNT <> 1
             ($calls[0][0..9] -join '|') | Should -Be (@('exec', 'dms-postgresql', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c') -join '|')
         }
 
-        It "ignores companion attestation packages when locating the template package" {
-            # After an attested build, "<Id>.Attestation.<version>.nupkg" sits beside the
-            # template package; alphabetically it sorts FIRST here, so without the exclusion
-            # the restore would pick the companion instead of the template.
-            Set-Content -LiteralPath (Join-Path $script:packageDir "A.Template.Attestation.1.0.1.nupkg") -Value "not a template package"
-            New-FakeTemplatePackage -Directory $script:packageDir -ArtifactFileName "dump.sql" -PackageFileName "MyPgTemplate.nupkg" | Out-Null
-
-            Mock docker -ModuleName Template-Management { $global:LASTEXITCODE = 0 }
-
-            $result = Restore-TemplatePackage -PackageDirectory $script:packageDir -DatabaseName "testdb" -DatabaseEngine postgresql -ContainerName "dms-postgresql"
-            $result | Should -Be "MyPgTemplate.nupkg"
-        }
-
         It "produces byte-identical restore arguments whether or not -DatabaseEngine is supplied" {
             $explicitDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $explicitDir -Force | Out-Null
@@ -948,6 +935,30 @@ IF @@ROWCOUNT <> 1
             for ($i = 0; $i -lt $explicitCalls.Count; $i++) {
                 ((& $normalizeGuid $defaultCalls[$i]) -join '|') | Should -Be ((& $normalizeGuid $explicitCalls[$i]) -join '|')
             }
+        }
+    }
+
+    Context "when locating the template package" {
+        It "refuses a second package left beside the template before opening either" {
+            # The other archive sorts first here, so taking the first archive would pick it.
+            Set-Content -LiteralPath (Join-Path $script:packageDir "A.Other.Template.1.0.1.nupkg") -Value "not a template package"
+            New-FakeTemplatePackage -Directory $script:packageDir -ArtifactFileName "dump.sql" -PackageFileName "MyPgTemplate.nupkg" | Out-Null
+
+            Mock docker -ModuleName Template-Management { $global:LASTEXITCODE = 0 }
+
+            { Restore-TemplatePackage -PackageDirectory $script:packageDir -DatabaseName "testdb" -DatabaseEngine postgresql -ContainerName "dms-postgresql" } |
+                Should -Throw "*exactly one template .nupkg*found 2*A.Other.Template.1.0.1.nupkg*MyPgTemplate.nupkg*"
+
+            Should -Invoke docker -ModuleName Template-Management -Times 0 -Exactly
+        }
+
+        It "refuses a directory that holds no package" {
+            Mock docker -ModuleName Template-Management { $global:LASTEXITCODE = 0 }
+
+            { Restore-TemplatePackage -PackageDirectory $script:packageDir -DatabaseName "testdb" -DatabaseEngine postgresql -ContainerName "dms-postgresql" } |
+                Should -Throw "*No .nupkg found in*"
+
+            Should -Invoke docker -ModuleName Template-Management -Times 0 -Exactly
         }
     }
 }
@@ -1613,7 +1624,7 @@ Describe "Build-TemplateNuGetPackage restore gate and manifest" {
         }
     }
 
-    It "does not write a manifest, pack, or attest after a failed dump" {
+    It "does not write a manifest or pack after a failed dump" {
         InModuleScope Template-Management -Parameters @{ configPath = (Join-Path (Split-Path $PSScriptRoot -Parent) "MinimalTemplateSettings.psd1") } {
             param($configPath)
 
@@ -1644,16 +1655,14 @@ Describe "Build-TemplateNuGetPackage restore gate and manifest" {
             Mock New-DatabaseTemplateCsproj {}
             Mock Add-FileToCsProjForNuget {}
             Mock Build-NuGetPackage {}
-            Mock Invoke-TemplatePackageAttestation {}
 
             { Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" -DumpAllUserSchemas -SchemaFilePath "ApiSchema.json" } |
                 Should -Throw "*pg_dump*failed*exit code 1*"
 
-            # A failed or partial dump never reaches manifest, packaging, or attestation work.
+            # A failed or partial dump never reaches manifest, or packaging work.
             Should -Invoke Write-TemplateRestoreManifest -Times 0 -Exactly
             Should -Invoke New-DatabaseTemplateCsproj -Times 0 -Exactly
             Should -Invoke Build-NuGetPackage -Times 0 -Exactly
-            Should -Invoke Invoke-TemplatePackageAttestation -Times 0 -Exactly
         }
     }
 
@@ -1807,7 +1816,7 @@ Describe "Build-TemplateNuGetPackage authoritative source comparison" {
         Mock Assert-TemplateSourcePrivilege {} -ModuleName Template-Management
     }
 
-    It "refuses a source with <Name> in an otherwise allowed schema before any dump, manifest, package, or attestation" -ForEach @(
+    It "refuses a source with <Name> in an otherwise allowed schema before any dump, manifest, or package" -ForEach @(
         @{ Name = "an extra auth.CopiedClients table"; Schema = "auth"; Extra = "CopiedClients"; Expected = "*objects the schema files do not define: auth.CopiedClients (table)*Nothing was dumped or packaged*" }
         @{ Name = "an extra dms.PrivateKeys table"; Schema = "dms"; Extra = "PrivateKeys"; Expected = "*objects the schema files do not define: dms.PrivateKeys (table)*Nothing was dumped or packaged*" }
     ) {
@@ -1829,7 +1838,6 @@ Describe "Build-TemplateNuGetPackage authoritative source comparison" {
                 })
             $contaminatedFacts = [pscustomobject]@{ DatabaseLevelObjects = @(); FullInventory = @{ schemas = $contaminatedSchemas; principals = @() } }
 
-            Mock Assert-TemplateAttestationSignerKey {}
             Mock Get-TemplateSourceCatalogFacts { $contaminatedFacts }
             Mock Get-UserSchemaNames { @("auth", "dms", "edfi", "tracked_changes_edfi") }
             Mock Get-TemplateAuthoritativeObjectInventory { $authoritative }
@@ -1838,15 +1846,13 @@ Describe "Build-TemplateNuGetPackage authoritative source comparison" {
             Mock New-DatabaseTemplateCsproj {}
             Mock Add-FileToCsProjForNuget {}
             Mock Build-NuGetPackage {}
-            Mock Invoke-TemplatePackageAttestation {}
 
             # The DMS-only gate alone accepts this source: the extra table sits in an allowed schema.
             { Assert-DmsOnlyTemplateSource -Facts $contaminatedFacts -DatabaseEngine postgresql -DatabaseName "edfi_datamanagementservice" } | Should -Not -Throw
 
             {
                 Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" `
-                    -DumpAllUserSchemas -SchemaFilePath @("ApiSchema.json") `
-                    -AttestationSignerKeyPath "signer.pem" -AttestationProducer "local-dev"
+                    -DumpAllUserSchemas -SchemaFilePath @("ApiSchema.json")
             } | Should -Throw $expected
 
             Should -Invoke Get-TemplateAuthoritativeObjectInventory -Times 1 -Exactly -ParameterFilter {
@@ -1856,7 +1862,6 @@ Describe "Build-TemplateNuGetPackage authoritative source comparison" {
             Should -Invoke Write-TemplateRestoreManifest -Times 0 -Exactly
             Should -Invoke New-DatabaseTemplateCsproj -Times 0 -Exactly
             Should -Invoke Build-NuGetPackage -Times 0 -Exactly
-            Should -Invoke Invoke-TemplatePackageAttestation -Times 0 -Exactly
         }
     }
 
@@ -2438,7 +2443,7 @@ Describe "Authoritative inventory table constraints and indexes against a live <
     }
 }
 
-Describe "Build-TemplateNuGetPackage attestation" {
+Describe "Build-TemplateNuGetPackage without signing" {
     BeforeAll {
         $script:templatesDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
         Push-Location $script:templatesDir
@@ -2455,127 +2460,17 @@ Describe "Build-TemplateNuGetPackage attestation" {
         Mock Assert-TemplateSourcePrivilege {} -ModuleName Template-Management
     }
 
-    It "attests the exact packed bytes: sibling document verifies against the trust policy and a later repack invalidates it" {
-        $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
-        Push-Location $workDir
-        try {
-            InModuleScope Template-Management -Parameters @{
-                configPath = (Join-Path (Split-Path $PSScriptRoot -Parent) "MinimalTemplateSettings.psd1")
-                workDir    = $workDir
-            } {
-                param($configPath, $workDir)
+    It "exposes no attestation signer or producer parameters" {
+        $parameters = (Get-Command Build-TemplateNuGetPackage -Module Template-Management).Parameters.Keys
+        $parameters | Should -Not -Contain "AttestationSignerKeyPath"
+        $parameters | Should -Not -Contain "AttestationProducer"
 
-                $signingKey = New-TemplateAttestationSigningKey -PrivateKeyPath (Join-Path $workDir "signer.pem")
-
-                $cleanFacts = [pscustomobject]@{
-                    ApiSchemaFormatVersion     = "1.0.0"
-                    EffectiveSchemaHash        = ("ab" * 32)
-                    ResourceKeyCount           = 42
-                    ResourceKeySeedHashB64     = [System.Convert]::ToBase64String([System.Convert]::FromHexString(("cd" * 32)))
-                    EngineVersion              = "16.8"
-                    DatabaseCompatibilityLevel = $null
-                    DocumentJsonColumnType     = "jsonb"
-                    FullInventory              = @{
-                        schemas    = @(
-                            @{ schemaName = "dms"; objects = @(@{ name = "Document"; type = "table" }) },
-                            @{ schemaName = "edfi"; objects = @(@{ name = "School"; type = "table" }) },
-                            @{ schemaName = "tracked_changes_edfi"; objects = @(@{ name = "School"; type = "table" }) },
-                            @{ schemaName = "public"; objects = @() }
-                        )
-                        principals = @()
-                    }
-                    DatabaseLevelObjects       = @()
-                    ArtifactInventory          = @{
-                        schemas    = @(
-                            @{ schemaName = "dms"; objects = @(@{ name = "Document"; type = "table" }) },
-                            @{ schemaName = "edfi"; objects = @(@{ name = "School"; type = "table" }) },
-                            @{ schemaName = "tracked_changes_edfi"; objects = @(@{ name = "School"; type = "table" }) },
-                            @{ schemaName = "public"; objects = @() }
-                        )
-                        principals = @()
-                    }
-                }
-
-                Mock Get-TemplateSourceCatalogFacts { $cleanFacts }
-                Mock Get-UserSchemaNames { @("dms", "edfi", "tracked_changes_edfi") }
-                Mock Get-TemplateAuthoritativeObjectInventory { $cleanFacts.FullInventory }
-                Mock Invoke-DatabaseDump {
-                    Set-Content -LiteralPath (Join-Path $BackupDirectory $BackupFileName) -Value "fake artifact bytes"
-                }
-                Mock New-DatabaseTemplateCsproj {}
-                Mock Add-FileToCsProjForNuget {}
-                Mock Build-NuGetPackage {
-                    Set-Content -LiteralPath (Join-Path $BackupDirectory "$($Config.Id).$PackageVersion.nupkg") -Value "fake packed bytes"
-                }
-                Mock Build-TemplateAttestationCompanionPackage { "companion.nupkg" }
-
-                Build-TemplateNuGetPackage `
-                    -ConfigFilePath $configPath `
-                    -StandardVersion "5.2.0" `
-                    -PackageVersion "1.0.123" `
-                    -TemplateKind "Minimal" `
-                    -DumpAllUserSchemas `
-                    -SchemaFilePath "ApiSchema.json" `
-                    -AttestationSignerKeyPath $signingKey.PrivateKeyPath `
-                    -AttestationProducer "local-dev"
-
-                $packagePath = "./EdFi.Api.Minimal.Template.PostgreSql.5.2.0.1.0.123.nupkg"
-                $attestationPath = "./EdFi.Api.Minimal.Template.PostgreSql.5.2.0.1.0.123.nupkg.attestation.json"
-                $attestationPath | Should -Exist
-
-                # Verify the attestation exactly as a restore consumer would.
-                $policyPath = Join-Path $workDir "template-trust-policy.json"
-                [ordered]@{
-                    version   = 1
-                    producers = @(
-                        [ordered]@{
-                            name       = "local-dev"
-                            provider   = "detached-attestation"
-                            publicKeys = @(
-                                [ordered]@{
-                                    keyId            = $signingKey.KeyId
-                                    algorithm        = $signingKey.Algorithm
-                                    publicKeySpkiB64 = $signingKey.PublicKeySpkiB64
-                                }
-                            )
-                        }
-                    )
-                } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $policyPath -Encoding utf8
-                $trustPolicy = Read-TemplateTrustPolicy -TrackedPolicyPath $policyPath
-
-                $verdict = Test-TemplateAttestation `
-                    -AttestationJson (Get-Content -LiteralPath $attestationPath -Raw) `
-                    -PackageSha256 (Get-FileSha256Hex -Path $packagePath) `
-                    -ExpectedPackageId "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" `
-                    -ExpectedPackageVersion "1.0.123" `
-                    -TrustPolicy $trustPolicy
-                $verdict.IsTrusted | Should -BeTrue
-                $verdict.Producer | Should -Be "local-dev"
-
-                # The attestation binds the FINAL bytes: any repack/tamper invalidates it.
-                Add-Content -LiteralPath $packagePath -Value "repacked"
-                $staleVerdict = Test-TemplateAttestation `
-                    -AttestationJson (Get-Content -LiteralPath $attestationPath -Raw) `
-                    -PackageSha256 (Get-FileSha256Hex -Path $packagePath) `
-                    -ExpectedPackageId "EdFi.Api.Minimal.Template.PostgreSql.5.2.0" `
-                    -ExpectedPackageVersion "1.0.123" `
-                    -TrustPolicy $trustPolicy
-                $staleVerdict.IsTrusted | Should -BeFalse
-                $staleVerdict.Reason | Should -BeLike "*does not match the resolved package bytes*"
-
-                # The companion package is built from the exact sibling document.
-                Should -Invoke Build-TemplateAttestationCompanionPackage -Times 1 -Exactly -ParameterFilter {
-                    $AttestationPath -like "*.nupkg.attestation.json" -and $PackageVersion -eq "1.0.123"
-                }
-            }
-        }
-        finally {
-            Pop-Location
-        }
+        $buildParameters = (Get-Command Build-Template -Module Template-Management).Parameters.Keys
+        $buildParameters | Should -Not -Contain "AttestationSignerKeyPath"
+        $buildParameters | Should -Not -Contain "AttestationProducer"
     }
 
-    It "builds no attestation artifacts when no signer is supplied" {
+    It "emits only the template package and no attestation artifacts" {
         $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $workDir -Force | Out-Null
         Push-Location $workDir
@@ -2610,13 +2505,14 @@ Describe "Build-TemplateNuGetPackage attestation" {
                 }
                 Mock New-DatabaseTemplateCsproj {}
                 Mock Add-FileToCsProjForNuget {}
-                Mock Build-NuGetPackage {}
-                Mock Build-TemplateAttestationCompanionPackage {}
+                Mock Build-NuGetPackage {
+                    Set-Content -LiteralPath (Join-Path $BackupDirectory "$($Config.Id).$PackageVersion.nupkg") -Value "fake packed bytes"
+                }
 
                 Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.123" -TemplateKind "Minimal" -DumpAllUserSchemas -SchemaFilePath "ApiSchema.json"
 
                 @(Get-ChildItem -Path "." -Filter "*.attestation.json").Count | Should -Be 0
-                Should -Invoke Build-TemplateAttestationCompanionPackage -Times 0 -Exactly
+                @(Get-ChildItem -Path "." -Filter "*.nupkg").Name | Should -Be @("EdFi.Api.Minimal.Template.PostgreSql.5.2.0.1.0.123.nupkg")
             }
         }
         finally {
@@ -2624,7 +2520,7 @@ Describe "Build-TemplateNuGetPackage attestation" {
         }
     }
 
-    It "never attests a stale same-version package when <Name>" -ForEach @(
+    It "never publishes a stale same-version package when <Name>" -ForEach @(
         @{ Name = "dotnet restore fails"; RestoreExit = 1; PackExit = 0; Expected = "*dotnet restore failed*" }
         @{ Name = "dotnet pack fails"; RestoreExit = 0; PackExit = 1; Expected = "*dotnet pack failed*" }
         @{ Name = "dotnet pack succeeds without writing the package"; RestoreExit = 0; PackExit = 0; Expected = "*did not write the template package*" }
@@ -2644,7 +2540,6 @@ Describe "Build-TemplateNuGetPackage attestation" {
 
                 $configPath | Should -Exist
                 $exitCodes = @{ restore = $restoreExit; pack = $packExit }
-                $signingKey = New-TemplateAttestationSigningKey -PrivateKeyPath (Join-Path $workDir "signer.pem")
                 $inventory = @{
                     schemas    = @(@{ schemaName = "dms"; objects = @(@{ name = "Document"; type = "table" }) }, @{ schemaName = "edfi"; objects = @(@{ name = "School"; type = "table" }) }, @{ schemaName = "tracked_changes_edfi"; objects = @(@{ name = "School"; type = "table" }) }, @{ schemaName = "public"; objects = @() })
                     principals = @()
@@ -2670,7 +2565,7 @@ Describe "Build-TemplateNuGetPackage attestation" {
                 }
                 Mock New-DatabaseTemplateCsproj {}
                 Mock Add-FileToCsProjForNuget {}
-                Mock Invoke-TemplatePackageAttestation {}
+                # Build-NuGetPackage runs for real; only the dotnet CLI it calls is replaced.
                 Mock dotnet {
                     $global:LASTEXITCODE = if (@($args)[0] -eq "restore") { $exitCodes.restore } else { $exitCodes.pack }
                 }
@@ -2686,203 +2581,15 @@ Describe "Build-TemplateNuGetPackage attestation" {
                         -PackageVersion "1.0.123" `
                         -TemplateKind "Minimal" `
                         -DumpAllUserSchemas `
-                        -SchemaFilePath "ApiSchema.json" `
-                        -AttestationSignerKeyPath $signingKey.PrivateKeyPath `
-                        -AttestationProducer "local-dev"
+                        -SchemaFilePath "ApiSchema.json"
                 } | Should -Throw $expected
 
-                Should -Invoke Invoke-TemplatePackageAttestation -Times 0 -Exactly
                 $stalePackagePath | Should -Not -Exist
-                @(Get-ChildItem -Path $workDir -Filter "*.attestation.json").Count | Should -Be 0
+                @(Get-ChildItem -Path $workDir -Filter "*.nupkg").Count | Should -Be 0
             }
         }
         finally {
             Pop-Location
-        }
-    }
-
-    It "fails fast on a misconfigured signer before any catalog read or dump work" {
-        InModuleScope Template-Management -Parameters @{ configPath = (Join-Path (Split-Path $PSScriptRoot -Parent) "MinimalTemplateSettings.psd1") } {
-            param($configPath)
-
-            $configPath | Should -Exist
-
-            Mock Get-TemplateSourceCatalogFacts { [pscustomobject]@{} }
-            Mock Invoke-DatabaseDump {}
-            Mock Build-NuGetPackage {}
-
-            { Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" -AttestationSignerKeyPath (Join-Path $TestDrive "somekey.pem") } |
-                Should -Throw "*must be supplied together*"
-
-            { Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" -AttestationProducer "local-dev" } |
-                Should -Throw "*must be supplied together*"
-
-            { Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" -AttestationSignerKeyPath (Join-Path $TestDrive "absent.pem") -AttestationProducer "local-dev" } |
-                Should -Throw "*Signing key was not found*"
-
-            # A key on the wrong curve is refused before any catalog read or dump work: the
-            # ECDSA_P256_SHA256 label must never be emitted for a non-P-256 key.
-            $p384 = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP384)
-            try {
-                $p384Pem = [System.Security.Cryptography.PemEncoding]::WriteString("PRIVATE KEY", $p384.ExportPkcs8PrivateKey())
-            }
-            finally {
-                $p384.Dispose()
-            }
-            $p384KeyPath = Join-Path $TestDrive "p384-signer.pem"
-            Set-Content -LiteralPath $p384KeyPath -Value $p384Pem -Encoding utf8
-            { Build-TemplateNuGetPackage -ConfigFilePath $configPath -StandardVersion "5.2.0" -PackageVersion "1.0.0" -TemplateKind "Minimal" -AttestationSignerKeyPath $p384KeyPath -AttestationProducer "local-dev" } |
-                Should -Throw "*not a NIST P-256 ECDSA key*"
-
-            Should -Invoke Get-TemplateSourceCatalogFacts -Times 0 -Exactly
-            Should -Invoke Invoke-DatabaseDump -Times 0 -Exactly
-        }
-    }
-}
-
-Describe "Write-TemplatePackageAttestation" {
-    BeforeAll {
-        $script:templatesDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-        Push-Location $script:templatesDir
-        try {
-            Import-Module (Join-Path $script:templatesDir "Template-Management.psm1") -Force
-        }
-        finally {
-            Pop-Location
-        }
-    }
-
-    It "attests the package the shared config names, without building the companion or running dotnet" {
-        # The CI signing step calls this while it holds the private key, so it must sign and
-        # nothing else: the companion's dotnet restore/pack runs in a later step.
-        $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
-
-        InModuleScope Template-Management -Parameters @{
-            configPath = (Join-Path (Split-Path $PSScriptRoot -Parent) "MinimalTemplateSettings.psd1")
-            workDir    = $workDir
-        } {
-            param($configPath, $workDir)
-
-            Mock Build-TemplateAttestationCompanionPackage {}
-            Mock dotnet { $global:LASTEXITCODE = 0 }
-            $signingKey = New-TemplateAttestationSigningKey -PrivateKeyPath (Join-Path $workDir "signer.pem")
-
-            $config = Get-TemplatePackageConfig -ConfigFilePath $configPath -StandardVersion "5.2.0" -DatabaseEngine mssql
-            $config.Id | Should -Be "EdFi.Api.Minimal.Template.MsSql.5.2.0"
-            $packagePath = Join-Path $workDir "EdFi.Api.Minimal.Template.MsSql.5.2.0.1.0.123.nupkg"
-            Set-Content -LiteralPath $packagePath -Value "packed bytes"
-
-            $attestationPath = Write-TemplatePackageAttestation `
-                -Config $config `
-                -PackageVersion "1.0.123" `
-                -BackupDirectory $workDir `
-                -AttestationSignerKeyPath $signingKey.PrivateKeyPath `
-                -AttestationProducer "local-dev"
-
-            $attestationPath | Should -Be "$packagePath.attestation.json"
-            $policyPath = Join-Path $workDir "template-trust-policy.json"
-            [ordered]@{
-                version   = 1
-                producers = @(
-                    [ordered]@{
-                        name       = "local-dev"
-                        provider   = "detached-attestation"
-                        publicKeys = @(
-                            [ordered]@{
-                                keyId            = $signingKey.KeyId
-                                algorithm        = $signingKey.Algorithm
-                                publicKeySpkiB64 = $signingKey.PublicKeySpkiB64
-                            }
-                        )
-                    }
-                )
-            } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $policyPath -Encoding utf8
-            $verdict = Test-TemplateAttestation `
-                -AttestationJson (Get-Content -LiteralPath $attestationPath -Raw) `
-                -PackageSha256 (Get-FileSha256Hex -Path $packagePath) `
-                -ExpectedPackageId "EdFi.Api.Minimal.Template.MsSql.5.2.0" `
-                -ExpectedPackageVersion "1.0.123" `
-                -TrustPolicy (Read-TemplateTrustPolicy -TrackedPolicyPath $policyPath)
-            $verdict.IsTrusted | Should -BeTrue
-
-            Should -Invoke Build-TemplateAttestationCompanionPackage -Times 0 -Exactly
-            Should -Invoke dotnet -Times 0 -Exactly
-        }
-    }
-}
-
-Describe "Build-TemplateAttestationCompanionPackage" {
-    BeforeAll {
-        $script:templatesDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-        Push-Location $script:templatesDir
-        try {
-            Import-Module (Join-Path $script:templatesDir "Template-Management.psm1") -Force
-        }
-        finally {
-            Pop-Location
-        }
-    }
-
-    It "packs a same-version companion containing exactly the attestation document" {
-        $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
-
-        InModuleScope Template-Management -Parameters @{ workDir = $workDir } {
-            param($workDir)
-
-            $attestationPath = Join-Path $workDir "pkg.nupkg.attestation.json"
-            Set-Content -LiteralPath $attestationPath -Value '{"version":1}'
-
-            $dotnetCalls = [System.Collections.Generic.List[object]]::new()
-            Mock dotnet { $dotnetCalls.Add(@($args)); $global:LASTEXITCODE = 0 }
-
-            $companionPath = Build-TemplateAttestationCompanionPackage `
-                -Config @{ Id = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"; Authors = "Ed-Fi Alliance"; ProjectUrl = "https://www.ed-fi.org"; License = "Apache-2.0" } `
-                -PackageVersion "1.0.123" `
-                -BackupDirectory $workDir `
-                -AttestationPath $attestationPath
-
-            $companionPath | Should -Be (Join-Path $workDir "EdFi.Api.Minimal.Template.PostgreSql.5.2.0.Attestation.1.0.123.nupkg")
-
-            # The companion csproj lives in its own transient workspace and references only
-            # the attestation document.
-            $companionCsprojPath = Join-Path $workDir ".attestation-package/EdFi.Api.Minimal.Template.PostgreSql.5.2.0.Attestation.csproj"
-            $companionCsprojPath | Should -Exist
-            (Get-Content -LiteralPath $companionCsprojPath -Raw) | Should -BeLike "*pkg.nupkg.attestation.json*"
-
-            $dotnetCalls.Count | Should -Be 2
-            $dotnetCalls[0][0] | Should -Be "restore"
-            $packArguments = @($dotnetCalls[1])
-            $packArguments[0] | Should -Be "pack"
-            $packArguments | Should -Contain "--output"
-            # PowerShell mock binding splits "-p:X=y" tokens at the colon, so assert on the
-            # joined argv text (a real dotnet invocation receives them as single arguments).
-            ($packArguments -join ' ') | Should -BeLike "*NoDefaultExcludes=true*"
-            ($packArguments -join ' ') | Should -BeLike "*Version=1.0.123*"
-        }
-    }
-
-    It "fails when the companion pack exits non-zero" {
-        $workDir = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $workDir -Force | Out-Null
-
-        InModuleScope Template-Management -Parameters @{ workDir = $workDir } {
-            param($workDir)
-
-            $attestationPath = Join-Path $workDir "pkg.nupkg.attestation.json"
-            Set-Content -LiteralPath $attestationPath -Value '{"version":1}'
-
-            Mock dotnet {
-                if (@($args)[0] -eq "pack") { $global:LASTEXITCODE = 1 } else { $global:LASTEXITCODE = 0 }
-            }
-
-            { Build-TemplateAttestationCompanionPackage `
-                    -Config @{ Id = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"; Authors = "Ed-Fi Alliance"; ProjectUrl = "https://www.ed-fi.org"; License = "Apache-2.0" } `
-                    -PackageVersion "1.0.123" `
-                    -BackupDirectory $workDir `
-                    -AttestationPath $attestationPath } |
-                Should -Throw "*dotnet pack failed for the attestation companion package*"
         }
     }
 }

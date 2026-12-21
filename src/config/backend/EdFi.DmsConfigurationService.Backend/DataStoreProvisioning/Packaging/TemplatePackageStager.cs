@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 
@@ -16,13 +15,11 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 /// Immutable private staging of a template package (D-5) into an operation directory (<c>0700</c>) the caller
 /// claimed, in this order: copy the catalog nupkg into it (<c>0600</c>) and never read the catalog file again;
 /// hash the private copy by reading it back through the one handle that stays open for the package's lifetime;
-/// verify the attestation against that hash, the allowlisted identity and the trust policy exactly in the delivered
-/// order, before the archive is opened; then open the copy as a zip and enforce the delivered consumer's entry
-/// rules in its order: unique entry names, exactly one <c>restore-manifest.json</c>, a manifest that
+/// then open the copy as a zip and enforce the delivered consumer's entry rules in its order: unique entry names, exactly one <c>restore-manifest.json</c>, a manifest that
 /// satisfies the version-1 contract and names the resolved package identity, exactly one <c>.nuspec</c> that
 /// names the same identity, exactly one entry named by the manifest's <c>artifactFileName</c>, and no other
 /// <c>.sql</c> or <c>.bak</c> entry. No artifact content is read here: <see cref="StagedTemplatePackage"/>
-/// extracts and hashes it on the create path only. Every failure closes the stager's handles before the exception
+/// hashes it for readiness and a new pin, and extracts and hashes it on the create path. Every failure closes the stager's handles before the exception
 /// leaves and leaves the directory to its owner. Refusals are <see cref="TemplatePackageException"/>, including every malformed
 /// container the zip reader reports (<see cref="InvalidDataException"/>) at any of its boundaries: opening the
 /// archive, enumerating the central directory, which the reader defers until the entries are first asked for,
@@ -53,10 +50,8 @@ public static class TemplatePackageStager
     public static async Task<StagedTemplatePackage> StageAsync(
         PrivateOperationDirectory directory,
         string packagePath,
-        string? attestationJson,
         string expectedPackageId,
         string expectedPackageVersion,
-        TemplateTrustPolicy policy,
         CancellationToken cancellationToken
     )
     {
@@ -69,7 +64,6 @@ public static class TemplatePackageStager
 
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedPackageId);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedPackageVersion);
-        ArgumentNullException.ThrowIfNull(policy);
 
         FileStream? copy = null;
         ZipArchive? archive = null;
@@ -80,20 +74,6 @@ public static class TemplatePackageStager
                 await SHA256.HashDataAsync(copy, cancellationToken)
             );
 
-            TrustVerdict verdict = TemplateAttestationVerifier.Verify(
-                attestationJson,
-                packageSha256,
-                expectedPackageId,
-                expectedPackageVersion,
-                policy
-            );
-            if (verdict is TrustVerdict.Untrusted untrusted)
-            {
-                throw new TemplatePackageException(untrusted.Reason);
-            }
-
-            string producer = ((TrustVerdict.Trusted)verdict).Producer;
-
             copy.Position = 0;
             archive = OpenArchive(copy);
             (RestoreManifest manifest, ZipArchiveEntry artifactEntry) = await ValidateEntriesAsync(
@@ -103,14 +83,7 @@ public static class TemplatePackageStager
                 cancellationToken
             );
 
-            return new StagedTemplatePackage(
-                directory,
-                archive,
-                artifactEntry,
-                packageSha256,
-                producer,
-                manifest
-            );
+            return new StagedTemplatePackage(directory, archive, artifactEntry, packageSha256, manifest);
         }
         catch
         {
@@ -256,7 +229,7 @@ public static class TemplatePackageStager
 
     /// <summary>
     /// The manifest names the resolved identity, both members compared ignoring case as the delivered consumer
-    /// (<c>bootstrap-restore.psm1</c>), the attestation, and the nuspec do. The pin keeps the
+    /// (<c>bootstrap-restore.psm1</c>) and the nuspec do. The pin keeps the
     /// allowlisted spelling, so this comparison never changes what a retry compares.
     /// </summary>
     private static void RequireManifestIdentity(

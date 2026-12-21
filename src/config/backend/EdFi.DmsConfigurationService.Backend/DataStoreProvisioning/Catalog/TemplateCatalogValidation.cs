@@ -7,7 +7,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 
 /// <summary>
 /// The catalog's startup verdict: one reason per failed probe, and the engine version each
-/// template's authenticated manifest declares, for every template that resolved. Readiness compares the latter
+/// template's verified manifest declares, for every template that resolved. Readiness compares the latter
 /// with the live server (<see cref="DmsEngineCompatibility"/>).
 /// </summary>
 public sealed record TemplateCatalogValidation(
@@ -15,5 +15,5 @@ public sealed record TemplateCatalogValidation(
     IReadOnlyList<TemplateEngineRequirement> EngineRequirements
 );
 
-/// <summary>The <c>engineVersion</c> of <paramref name="Template"/>'s authenticated manifest.</summary>
+/// <summary>The <c>engineVersion</c> of <paramref name="Template"/>'s verified manifest.</summary>
 public sealed record TemplateEngineRequirement(DmsDatabaseTemplate Template, string EngineVersion);

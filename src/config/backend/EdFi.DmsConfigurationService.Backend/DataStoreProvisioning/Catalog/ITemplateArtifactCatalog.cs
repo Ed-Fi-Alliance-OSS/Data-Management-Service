@@ -7,7 +7,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 
 /// <summary>
 /// The artifact port the orchestrator calls before any server contact: template to allowlist entry,
-/// package and attestation located by allowlist-derived names, private staging, trust verification, manifest
+/// package located by allowlist-derived names, private staging, manifest
 /// validation, configuration match, and the pin. <see cref="ResolveAsync"/> serves
 /// <c>ResolveArtifactAsync</c> and the create path's pin comparison: it releases the private directory before
 /// returning. <see cref="StageAsync"/> serves the create path once the pin matches: the artifact stays staged
@@ -16,7 +16,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 /// </summary>
 public interface ITemplateArtifactCatalog
 {
-    /// <summary>Resolves and pins the allowlisted artifact for <paramref name="template"/>; nothing is extracted and nothing is left on disk.</summary>
+    /// <summary>Resolves and pins the allowlisted artifact for <paramref name="template"/> once its artifact hash matches the manifest; nothing is extracted and nothing is left on disk.</summary>
     Task<DmsArtifactResolution> ResolveAsync(
         DmsDatabaseTemplate template,
         CancellationToken cancellationToken
@@ -34,10 +34,9 @@ public interface ITemplateArtifactCatalog
     );
 
     /// <summary>
-    /// The startup probes: the trust policy loads and names at least one
-    /// detached-attestation producer, and both allowlisted packages resolve against the configuration.
-    /// Returns one reason per failed probe (none means every probe passed) and the engine version each
-    /// resolved template's authenticated manifest declares, for readiness to compare with the live server.
+    /// The startup probe: both allowlisted packages resolve against the configuration.
+    /// Returns one reason per failed template (none means every probe passed) and the engine version each
+    /// resolved template's manifest declares, for readiness to compare with the live server.
     /// </summary>
     Task<TemplateCatalogValidation> ValidateAsync(CancellationToken cancellationToken);
 }

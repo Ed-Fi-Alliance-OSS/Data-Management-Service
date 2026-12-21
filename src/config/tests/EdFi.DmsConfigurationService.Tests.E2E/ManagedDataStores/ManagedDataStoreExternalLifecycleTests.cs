@@ -338,20 +338,22 @@ public class Given_external_managed_data_store_lifecycle
             history[0].GetProperty("status").GetString().Should().Be("Deleted");
 
             // Poll only read observations; the production worker owns claims, leases, retries and settlement.
-            // The shipped scheduler also queues education organization refresh jobs on this host, so the
-            // counts cover only the managed create and delete jobs.
-            const string ManagedJobs =
-                "\"JobType\" IN ('ManagedDataStore.Create', 'ManagedDataStore.Delete')";
             using var settlement = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             while (
                 await cms.ExecuteScalarAsync<int>(
-                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed' AND {ManagedJobs};"""
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "Status" = 'Completed' AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
                 ) != 2
             )
             {
                 await Task.Delay(100, settlement.Token);
             }
-            (await cms.ExecuteScalarAsync<int>($"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedJobs};"""))
+            (
+                await cms.ExecuteScalarAsync<int>(
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
+                )
+            )
                 .Should()
                 .Be(2);
             // The returned identifiers are the two durable jobs, readable through the jobs API.
@@ -363,7 +365,8 @@ public class Given_external_managed_data_store_lifecycle
             }
             (
                 await cms.ExecuteScalarAsync<int>(
-                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE {ManagedJobs} AND "AttemptCount" = 1 AND "FencingToken" > 0 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL AND "FinishedAt" IS NOT NULL;"""
+                    $"""SELECT COUNT(*) FROM dmscs."Job" WHERE "AttemptCount" = 1 AND "FencingToken" > 0 AND "LeaseOwner" IS NULL AND "LeaseExpiresAt" IS NULL AND "FinishedAt" IS NOT NULL AND {ManagedDataStoreExternalDeployment.ManagedJob};""",
+                    ManagedDataStoreExternalDeployment.ManagedJobParameters
                 )
             )
                 .Should()

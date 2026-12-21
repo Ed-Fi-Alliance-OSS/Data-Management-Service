@@ -924,7 +924,6 @@ public partial class DmsDataStoreProvisioningStartupTests
 
         [TestCase("DmsDataStoreProvisioning:AdminConnectionString")]
         [TestCase("DmsDataStoreProvisioning:ArtifactDirectory")]
-        [TestCase("DmsDataStoreProvisioning:TrustPolicyPath")]
         [TestCase("DataStoreManagement:RuntimeConnectionString")]
         public void It_refuses_missing_static_dependencies(string key)
         {

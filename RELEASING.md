@@ -19,7 +19,7 @@ Publishing the pre-release starts these builders:
 - `on-dms-merge-or-tag.yml` and `on-config-merge-or-tag.yml`, which cut the `dms-pre-X.Y.Z` and `cs-pre-X.Y.Z` pre-releases.
 - `on-prerelease.yml`, once for each of those two pre-releases.
   It builds and pushes the application packages, the Security Metadata Tools package, the contracts and the pre-release images.
-- The four template workflows and the two SDK workflows, which build and push their packages.
+- The four template workflows, two for PostgreSQL and two for SQL Server, and the two SDK workflows, which build and push their packages.
 
 ## 1. Prepare
 
@@ -85,7 +85,7 @@ The run reads the readiness script from the tag's own tree and checks, from the 
 - **Builder:** the latest run of each builder workflow for the tag's commit succeeded.
 - **Image:** the pre-release images `dms-pre-X.Y.Z`, `dms-pre-X.Y`, `cs-pre-X.Y.Z` and `cs-pre-X.Y` resolve, and each `X.Y` image has the digest of its `X.Y.Z` image.
 - **Asset:** every release asset the manifest lists is attached to the GitHub Release.
-- **Feed:** every package, and each attestation companion the manifest requires, is in the feed's Local view at its expected version.
+- **Feed:** every package the manifest lists is in the feed's Local view at its expected version.
 
 The run writes one line per check to its log and a checklist to its summary.
 When every check passes, it posts `:white_check_mark: READY TO PROMOTE vX.Y.Z` with a link to the run in Slack.
@@ -193,6 +193,32 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
 
 [When a publishing run fails](./docs/CI-PUBLISHING-CREDENTIALS.md#when-a-publishing-run-fails) covers approvals, and a tag whose commit predates the credential changes.
 
+### When a template workflow fails
+
+A template workflow builds its package once, and its later jobs use that build.
+Before pushing, it compares the package with the copy the feed holds at the same version.
+Identical bytes are not pushed again, and the run continues.
+Different bytes fail the push, because the feed copy would no longer match this run's SBOM and provenance.
+
+A template build does not produce the same bytes twice.
+So once a template package is on the feed, retry its workflow only with **Re-run failed jobs** in the original run, which reuses the package that run built.
+The workflow keeps that package for 30 days, the same as the rerun limit above.
+Do not use **Re-run all jobs**, and do not dispatch the workflow again.
+Either one builds the package again, and the push fails on the different bytes.
+**Re-run all jobs** reruns the original tag-push run itself, so that run fails, and the readiness check reports the failure.
+A dispatched run is not a tag push, so the readiness check never reads it.
+It keeps reporting the original run, so a failure there still needs **Re-run failed jobs** in that run.
+
+On the tag's run, the attach job of a template workflow attaches two assets to the GitHub Release: the SBOM, `<package>-SBOM.zip`, then the provenance file, `<name>.intoto.jsonl`.
+It uploads each one as a new asset, and GitHub refuses an asset whose name the release already has.
+So if that job failed after one of its uploads, delete what it attached before you rerun it, or the rerun fails on the same upload.
+List the release's assets, then delete the ones named for that template:
+
+```shell
+gh release view vX.Y.Z --json assets --jq '.assets[].name'
+gh release delete-asset vX.Y.Z <asset-name> --yes
+```
+
 ### What a rerun of On Release does to what already succeeded
 
 - **Packages other than templates.**
@@ -202,9 +228,8 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
   A package in neither view fails, so a package that was not pushed yet is reported and not skipped.
 - **Templates.**
   The promotion does not check the Release view first.
-  Each template is promoted again with its attestation companion, the companion first, even when it was promoted before.
-  A SQL Server template whose companion is not on the feed fails.
-  A PostgreSQL template whose companion is not on the feed is promoted alone, and the log carries a notice.
+  Each template is promoted again on its own, even when it was promoted before.
+  A template that is not on the feed fails.
 - **Pre-release cleanup.**
   The job plans again from what exists now.
   A release or tag that is already gone counts as deleted.
@@ -217,29 +242,3 @@ Like **Re-run all jobs**, it runs every job again, so compare the image digests 
 - **Verify Release.**
   It publishes nothing, so it can be rerun at will.
   It posts to Slack only when it succeeds.
-
-### If the SQL Server templates are still held
-
-The SQL Server templates are published only when the repository variables `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` are both `true` on the run that pushes the tag.
-When either is not, the publish job of each SQL Server template workflow is skipped on the push of the `v` tag, so neither the SQL Server templates nor their companions reach the feed.
-The two variables are read when a workflow runs, so changing them afterwards does not publish anything by itself.
-
-The hold does not exempt a package from the release:
-
-- The readiness check treats a held package like any other.
-  Its Feed rows fail, and each failed row names the hold.
-  So the check is not green until the held packages are published.
-- If the release is flipped anyway, the promotion step fails for each held template, because a SQL Server template cannot be promoted without its published companion.
-  The other packages are still promoted, and the step ends by naming the templates that failed.
-  Verify Release is skipped, so there is no Slack post.
-
-To recover, set both variables to `true`, then publish the templates from the tag by dispatching each SQL Server template workflow on the tag, and use **Re-run failed jobs** on On Release once they have published:
-
-```shell
-gh workflow run EdFi.Api.Minimal.Template.MsSql.yml --ref vX.Y.Z -f publish_package=true
-gh workflow run EdFi.Api.Populated.Template.MsSql.yml --ref vX.Y.Z -f publish_package=true
-```
-
-Those runs push to the feed, so they wait for the `publishing` approval like any other publication.
-Check readiness again before the rerun if you want to see the Feed rows pass.
-Its Release row fails at that point, because the release is already a full release.

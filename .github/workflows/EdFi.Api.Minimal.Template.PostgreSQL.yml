@@ -82,7 +82,7 @@ jobs:
   build-minimal-template:
     name: Build Minimal Template ${{ matrix.standard_version }}
     # Push runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
-    # try to build, attest and publish packages it cannot. workflow_dispatch still runs anywhere.
+    # try to build and publish packages it cannot. workflow_dispatch still runs anywhere.
     # Every run that does not publish: pull requests, manual runs with publish_package off or
     # outside main and v* tags. It passes no Azure Artifacts secret, so nothing it runs can read
     # the publishing token; publish-minimal-template is skipped on these runs.
@@ -112,13 +112,11 @@ jobs:
       publish_package: false
       environment_file: ${{ matrix.environment_file }}
       database_engine: postgresql
-    secrets:
-      TEMPLATE_ATTESTATION_PRIVATE_KEY: ${{ secrets.TEMPLATE_ATTESTATION_PRIVATE_KEY }}
 
   publish-minimal-template:
     name: Build and Publish Minimal Template ${{ matrix.standard_version }}
     # Push runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
-    # try to build, attest and publish packages it cannot. workflow_dispatch still runs anywhere.
+    # try to build and publish packages it cannot. workflow_dispatch still runs anywhere.
     # The only call that passes the Azure Artifacts publishing secrets: main and v* tag pushes,
     # and manual runs on main or a v* tag with publish_package on. The reusable workflow reads
     # them only in its 'publishing' environment jobs.
@@ -136,4 +134,3 @@ jobs:
       database_engine: postgresql
     secrets:
       AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-      TEMPLATE_ATTESTATION_PRIVATE_KEY: ${{ secrets.TEMPLATE_ATTESTATION_PRIVATE_KEY }}

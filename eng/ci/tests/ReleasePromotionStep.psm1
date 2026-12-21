@@ -75,18 +75,17 @@ param([Parameter(Mandatory)] [string] $StepPath)
 $ErrorActionPreference = 'Stop'
 
 function Save-Promotion {
-    param($PackagesURL, $Username, $Password, $ServiceIndexUrl, $ApiKey, $PackageName, $Version, $ReleaseVersion, $AttestationCompanion, $Probe, $GetViewVersions, $Promote)
+    param($PackagesURL, $Username, $Password, $ServiceIndexUrl, $ApiKey, $PackageName, $Version, $ReleaseVersion, $GetViewVersions, $Promote)
 
     if ($PackageName -in ($env:PROMOTION_REFUSE -split ';' | Where-Object { $_ })) {
         throw "The feed refused $PackageName."
     }
 
-    $isTemplate = $null -ne $AttestationCompanion
+    $isTemplate = $null -ne $ReleaseVersion
     Add-Content -LiteralPath $env:PROMOTION_CAPTURE -Value ([pscustomobject]@{
             Name            = $PackageName
             Version         = if ($isTemplate) { $ReleaseVersion } else { $Version }
             Promotion       = if ($isTemplate) { 'Template' } else { 'Contract' }
-            Companion       = $AttestationCompanion
             Username        = $Username
             ApiKey          = $ApiKey
             Password        = ($Password -is [securestring])

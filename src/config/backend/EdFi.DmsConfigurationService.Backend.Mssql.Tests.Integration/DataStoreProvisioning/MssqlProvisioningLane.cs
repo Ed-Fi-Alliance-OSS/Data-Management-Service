@@ -13,7 +13,6 @@ using EdFi.DmsConfigurationService.Backend.ManagedDataStores;
 using EdFi.DmsConfigurationService.Backend.Mssql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Services;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Trust;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -389,7 +388,7 @@ internal static class TargetEvidence
 /// <summary>
 /// One SQL Server deployment over the shared server and the shared staging directory: a catalog directory with a
 /// package whose artifact is a server-made backup of the DMS-shaped fixture (its manifest carrying the committed
-/// canonical inventory and hash and the live compatibility level), or a real feed package signed with an ephemeral key
+/// canonical inventory and hash and the live compatibility level), or a real feed package
 /// (Step 5.1), an operations root, the real catalog, the real engine behind a recorder, and the orchestrator with the
 /// lane's hooks. <see cref="WithEngine"/> and both <c>SwitchAllowlistAsync</c> overloads give further deployments over
 /// the same target. Disposal drops whatever the operation left under its staging or target name and deletes the
@@ -557,8 +556,8 @@ internal sealed class Lane : IAsyncDisposable
     }
 
     /// <summary>
-    /// A deployment of a real feed package (Step 5.1) under <paramref name="template"/>: the package signed with an
-    /// ephemeral key into the lane's catalog directory, <c>Compatibility</c> taken from its manifest, and
+    /// A deployment of a real feed package (Step 5.1) under <paramref name="template"/>: the package copied
+    /// into the lane's catalog directory, <c>Compatibility</c> taken from its manifest, and
     /// <paramref name="engine"/> when given (a test holding the restore), otherwise the admin engine with
     /// <paramref name="restoreTimeout"/> as its restore bound (the 4.3 default unless given), which is also the
     /// deployment's <c>RestoreTimeout</c>.
@@ -639,7 +638,7 @@ internal sealed class Lane : IAsyncDisposable
 
     /// <summary>
     /// The deployment after an operator pointed the lane template's allowlist entry at another real
-    /// <paramref name="package"/>, signed into its own catalog directory, while the lane's <c>Compatibility</c> and
+    /// <paramref name="package"/>, copied into its own catalog directory, while the lane's <c>Compatibility</c> and
     /// record (with its pin) stay as they were; the package is not resolved, since a test may expect it refused.
     /// </summary>
     public Task<Deployment> SwitchAllowlistAsync(RealTemplatePackage package) =>
@@ -668,11 +667,7 @@ internal sealed class Lane : IAsyncDisposable
     )
     {
         string artifacts = Path.Combine(root, "artifacts-" + DmsOperationId.New().Value);
-        RealTemplatePublication publication;
-        using (EphemeralAttestationSigner signer = new(RealTemplatePackage.ProducerName))
-        {
-            publication = package.PublishTo(artifacts, signer);
-        }
+        RealTemplatePublication publication = package.PublishTo(artifacts);
 
         return await DeployOverAsync(
             new Allowlisted(
@@ -680,7 +675,6 @@ internal sealed class Lane : IAsyncDisposable
                 package.PackageId,
                 package.PackageVersion,
                 publication.PackagePath,
-                publication.TrustPolicyPath,
                 artifacts
             ),
             compatibility,
@@ -692,13 +686,12 @@ internal sealed class Lane : IAsyncDisposable
         );
     }
 
-    /// <summary>A package signed into a catalog directory and the allowlist entry that names it.</summary>
+    /// <summary>A package in a catalog directory and the allowlist entry that names it.</summary>
     private sealed record Allowlisted(
         DmsDatabaseTemplate Template,
         string PackageId,
         string PackageVersion,
         string PackagePath,
-        string TrustPolicyPath,
         string ArtifactDirectory
     );
 
@@ -751,7 +744,6 @@ internal sealed class Lane : IAsyncDisposable
                 package.PackageId,
                 package.PackageVersion,
                 package.PackagePath,
-                package.TrustPolicyPath,
                 artifacts
             ),
             new()
@@ -788,7 +780,6 @@ internal sealed class Lane : IAsyncDisposable
             Enabled = true,
             Provider = DmsDataStoreProvisioningOptions.MssqlProvider,
             AdminConnectionString = AdminConnectionString,
-            TrustPolicyPath = allowlisted.TrustPolicyPath,
             ArtifactDirectory = allowlisted.ArtifactDirectory,
             OperationDirectory = operations,
             Templates = new(StringComparer.Ordinal)

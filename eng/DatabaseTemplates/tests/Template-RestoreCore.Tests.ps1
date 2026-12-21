@@ -2037,7 +2037,7 @@ Describe "Assert-RestoreManifestMatchesDatabase" {
             Should -Throw "*documentJsonColumnType: database 'nvarchar(4000)' vs the mssql baseline 'json'*"
     }
 
-    It "rejects a restored database whose marker differs from its authenticated manifest" {
+    It "rejects a restored database whose marker differs from its verified manifest" {
         $pair = New-MatchingFactsAndManifest -DatabaseEngine mssql
         $pair.Facts.MssqlPhysicalSchemaVersion = "v1"
         { Assert-RestoreManifestMatchesDatabase -Manifest $pair.Manifest -Facts $pair.Facts -DatabaseEngine mssql } |
@@ -2110,5 +2110,33 @@ Describe "Assert-RestoreManifestMatchesDatabase" {
         $mssqlFacts = (New-MatchingFactsAndManifest -DatabaseEngine mssql).Facts
         { Assert-RestoreManifestMatchesDatabase -Manifest $pair.Manifest -Facts $mssqlFacts -DatabaseEngine mssql } |
             Should -Throw "*databaseEngine: manifest 'postgresql' vs selected engine 'mssql'*"
+    }
+}
+
+Describe "Get-FileSha256Hex" {
+    It "matches Get-FileHash and is lowercase hex" {
+        $filePath = Join-Path $TestDrive "hash-me.bin"
+        [System.IO.File]::WriteAllBytes($filePath, [byte[]](0..255))
+
+        $hash = Get-FileSha256Hex -Path $filePath
+        $hash | Should -Be (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hash | Should -Match '^[0-9a-f]{64}$'
+    }
+
+    It "throws for a missing file" {
+        { Get-FileSha256Hex -Path (Join-Path $TestDrive "absent.bin") } | Should -Throw "*does not exist*"
+    }
+
+    It "resolves relative paths against the PowerShell location, not the process working directory" {
+        $workspace = Join-Path $TestDrive ([Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $workspace -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $workspace "rel.bin") -Value "relative bytes"
+        Push-Location $workspace
+        try {
+            Get-FileSha256Hex -Path "./rel.bin" | Should -Be (Get-FileSha256Hex -Path (Join-Path $workspace "rel.bin"))
+        }
+        finally {
+            Pop-Location
+        }
     }
 }

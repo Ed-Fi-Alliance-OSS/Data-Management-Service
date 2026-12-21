@@ -1709,7 +1709,7 @@ Add-Content -LiteralPath (Join-Path $PSScriptRoot "stub-calls.log") -Value "tear
 Describe "Get-RestoreSmokePackageProvenance" {
     BeforeAll {
         function script:New-FakeTemplatePackage {
-            param([string]$Directory, [string]$RecordedSha, [string]$ManifestJson = ('{"projects":["edfi","tpdm"],"effectiveSchemaHash":"' + ("e5" * 32) + '"}'))
+            param([string]$Directory, [string]$ManifestJson = ('{"packageId":"EdFi.Api.Minimal.Template.PostgreSql.5.2.0","packageVersion":"1.0.999","projects":["edfi","tpdm"],"effectiveSchemaHash":"' + ("e5" * 32) + '"}'))
 
             New-Item -ItemType Directory -Path $Directory -Force | Out-Null
             $contents = Join-Path $Directory "contents"
@@ -1720,18 +1720,11 @@ Describe "Get-RestoreSmokePackageProvenance" {
             Move-Item -LiteralPath ($packagePath + ".zip") -Destination $packagePath
             Remove-Item -LiteralPath $contents -Recurse -Force
 
-            $sha = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
-            $payload = @{ packageId = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"; packageVersion = "1.0.999"; packageSha256 = ($RecordedSha ? $RecordedSha : $sha); producer = "restore-smoke-1234" } | ConvertTo-Json -Compress
-            @{
-                version    = 1
-                payloadB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload))
-                signature  = @{ algorithm = "ECDSA_P256_SHA256"; keyId = ("ab" * 32); valueB64 = "AA==" }
-            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$packagePath.attestation.json"
-            return $sha
+            return (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
         }
     }
 
-    It "records the package, attestation, and restore-manifest projects as observed" {
+    It "records the package and restore-manifest projects as observed" {
         $directory = Join-Path $TestDrive "package-ok"
         $sha = New-FakeTemplatePackage -Directory $directory
 
@@ -1741,8 +1734,6 @@ Describe "Get-RestoreSmokePackageProvenance" {
         $record.Sha256 | Should -Be $sha
         $record.PackageId | Should -Be "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"
         $record.PackageVersion | Should -Be "1.0.999"
-        $record.AttestationProducer | Should -Be "restore-smoke-1234"
-        $record.AttestationKeyId | Should -Be ("ab" * 32)
         $record.RestoreManifestProjects | Should -Be @("edfi", "tpdm")
         $record.RestoreManifestEffectiveSchemaHash | Should -BeExactly ("e5" * 32)
         $record.PackageFixture | Should -BeExactly "default-minimal"
@@ -1751,7 +1742,7 @@ Describe "Get-RestoreSmokePackageProvenance" {
 
     It "records the fixture's kind, and no effective schema hash when the restore manifest has none" {
         $directory = Join-Path $TestDrive "package-core-only"
-        $null = New-FakeTemplatePackage -Directory $directory -ManifestJson '{"projects":["edfi"]}'
+        $null = New-FakeTemplatePackage -Directory $directory -ManifestJson '{"packageId":"EdFi.Api.Minimal.Template.PostgreSql.5.2.0","packageVersion":"1.0.999","projects":["edfi"]}'
 
         $record = Get-RestoreSmokePackageProvenance -PackageDirectory $directory -RestoreManifestFileName "restore-manifest.json" -PackageFixture core-only-minimal
 
@@ -1761,14 +1752,14 @@ Describe "Get-RestoreSmokePackageProvenance" {
         $record.RestoreManifestEffectiveSchemaHash | Should -BeNullOrEmpty
     }
 
-    It "is not verified when the attestation's recorded SHA does not match the file" {
-        $directory = Join-Path $TestDrive "package-mismatch"
-        $null = New-FakeTemplatePackage -Directory $directory -RecordedSha ("0" * 64)
+    It "is not verified when the restore manifest names no package id or version" {
+        $directory = Join-Path $TestDrive "package-no-identity"
+        $null = New-FakeTemplatePackage -Directory $directory -ManifestJson '{"projects":["edfi"]}'
 
         $record = Get-RestoreSmokePackageProvenance -PackageDirectory $directory -RestoreManifestFileName "restore-manifest.json" -PackageFixture default-minimal
 
         $record.Verified | Should -BeFalse
-        $record.Reason | Should -BeLike "*records packageSha256 $("0" * 64), but the file hashes to*"
+        $record.Reason | Should -BeLike "*lacks a package id or version*"
     }
 }
 
@@ -3031,7 +3022,7 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
         }
 
         # A template package as the producer lays it out: the artifact and restore-manifest.json in
-        # the .nupkg, and the sibling attestation document over the .nupkg's SHA-256.
+        # the .nupkg.
         function script:New-FakeIdentityPackage {
             param(
                 [Parameter(Mandatory)]
@@ -3047,8 +3038,6 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
 
                 [string]$RecordedArtifactSha,
 
-                [string]$RecordedPackageSha,
-
                 [switch]$WithoutManifest
             )
 
@@ -3063,6 +3052,8 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
             $artifactSha = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if (-not $WithoutManifest) {
                 [ordered]@{
+                    packageId        = "EdFi.Api.$TemplateKind.Template.$engineToken.5.2.0"
+                    packageVersion   = "1.0.999"
                     templateKind     = $TemplateKind
                     projects         = @("edfi")
                     artifactFileName = $artifactName
@@ -3075,12 +3066,6 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
             Remove-Item -LiteralPath $contents -Recurse -Force
 
             $packageSha = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
-            $payload = @{ packageId = "EdFi.Api.$TemplateKind.Template.$engineToken.5.2.0"; packageVersion = "1.0.999"; packageSha256 = ($RecordedPackageSha ? $RecordedPackageSha : $packageSha); producer = "restore-smoke-1234" } | ConvertTo-Json -Compress
-            @{
-                version    = 1
-                payloadB64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload))
-                signature  = @{ algorithm = "ECDSA_P256_SHA256"; keyId = ("ab" * 32); valueB64 = "AA==" }
-            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$packagePath.attestation.json"
             return [pscustomobject]@{ Path = $packagePath; Name = [System.IO.Path]::GetFileName($packagePath); Sha256 = $packageSha; ArtifactName = $artifactName; ArtifactSha256 = $artifactSha }
         }
 
@@ -3308,7 +3293,7 @@ Describe "SourceIdentity evidence (capture, inspection, restored identity)" {
             Reset-IdentityDocker -SelectQueue @($script:sourceIdentity, $script:sourceIdentity)
             $script:buildArguments.BuildPackage = {
                 $global:RestoreSmokeIdentityTest.Steps.Add("build")
-                $null = New-FakeIdentityPackage -Directory $script:directory -RecordedPackageSha ("0" * 64)
+                $null = New-FakeIdentityPackage -Directory $script:directory -WithoutManifest
             }
 
             { Invoke-RestoreSmokeIdentityBoundPackageBuild @script:buildArguments } | Should -Throw -ExpectedMessage "Package provenance could not be established: *"
@@ -4357,9 +4342,10 @@ Describe "Get-RestoreSmokeSelectionDefect" {
 
 Describe "Get-RestoreSmokeTamperRefusalDefect" {
     BeforeAll {
-        # The real refusal: a child pwsh runs the production trust gate (Assert-TrustedRestorePackage)
-        # against a package modified after it was attested, so the accepted message is the one the
-        # restore actually throws rather than a copy of it.
+        # The real refusal: a child pwsh stages a real package whose artifact no longer matches
+        # the manifest's artifactSha256 through the production resolution and staging path
+        # (Get-RestorePackageSha256 + Initialize-RestorePackageStage), so the accepted message is
+        # the one the restore actually throws rather than a copy of it.
         $workDirectory = Join-Path $TestDrive "tamper-refusal"
         New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
         $probeScript = Join-Path $workDirectory "probe.ps1"
@@ -4367,20 +4353,35 @@ Describe "Get-RestoreSmokeTamperRefusalDefect" {
 param([string]$DockerComposeRoot, [string]$WorkDirectory)
 $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $DockerComposeRoot "bootstrap-restore.psm1") -Force
-Import-Module (Join-Path $DockerComposeRoot "../DatabaseTemplates/Template-RestoreTrust.psm1")
+Import-Module (Join-Path $DockerComposeRoot "../DatabaseTemplates/Template-RestoreCore.psm1") -Force
 $packageId = "EdFi.Api.Minimal.Template.PostgreSql.5.2.0"
+$layout = Join-Path $WorkDirectory "layout"
+New-Item -ItemType Directory -Path $layout -Force | Out-Null
+$artifactFileName = "$packageId.sql"
+$artifactPath = Join-Path $layout $artifactFileName
+Set-Content -LiteralPath $artifactPath -Value "-- template dump"
+$artifactSha256 = Get-FileSha256Hex -Path $artifactPath
+$manifest = New-TemplateRestoreManifest `
+    -PackageId $packageId -PackageVersion "1.0.1" -DatabaseEngine postgresql -TemplateKind Minimal `
+    -DataStandardVersion "5.2.0" -ProjectName ([string[]]@("edfi")) -ApiSchemaFormatVersion "1.0.0" `
+    -EffectiveSchemaHash ("ab" * 32) -ResourceKeyCount 42 -ResourceKeySeedHashB64 ([System.Convert]::ToBase64String([byte[]](1..32))) `
+    -RelationalMappingVersion "v2" -EngineVersion "16.8" -DocumentJsonColumnType "jsonb" `
+    -Inventory @{ schemas = @(@{ schemaName = "dms"; objects = @(@{ name = "Document"; type = "table" }) }, @{ schemaName = "public"; objects = @() }); principals = @() } `
+    -ArtifactFileName $artifactFileName -ArtifactSha256 $artifactSha256
+[IO.File]::WriteAllText((Join-Path $layout (Get-RestoreManifestFileName)), ($manifest | ConvertTo-Json -Depth 10))
+@"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>$packageId</id><version>1.0.1</version><description>t</description><authors>a</authors></metadata></package>
+"@ | Set-Content -LiteralPath (Join-Path $layout "$packageId.nuspec") -Encoding utf8
+# The tamper: the artifact changes after the manifest recorded its hash.
+Add-Content -LiteralPath $artifactPath -Value "-- tampered"
 $packagePath = Join-Path $WorkDirectory "$packageId.1.0.1.nupkg"
-Set-Content -LiteralPath $packagePath -Value "signed package bytes"
-$key = New-TemplateAttestationSigningKey -PrivateKeyPath (Join-Path $WorkDirectory "signer.pem")
-$attestation = New-TemplateAttestation -PackageId $packageId -PackageVersion "1.0.1" -PackageSha256 (Get-FileSha256Hex -Path $packagePath) -Producer "smoke" -PrivateKeyPath $key.PrivateKeyPath
-$policyPath = Join-Path $WorkDirectory "policy.json"
-@{ version = 1; producers = @(@{ name = "smoke"; provider = "detached-attestation"; publicKeys = @(@{ keyId = $key.KeyId; algorithm = $key.Algorithm; publicKeySpkiB64 = $key.PublicKeySpkiB64 }) }) } |
-    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $policyPath
-Add-Content -LiteralPath $packagePath -Value "tampered"
+Compress-Archive -Path (Join-Path $layout "*") -DestinationPath ($packagePath + ".zip")
+Move-Item -LiteralPath ($packagePath + ".zip") -Destination $packagePath
+$package = [pscustomobject]@{ PackageId = $packageId; PackageVersion = "1.0.1"; DataStandardVersion = "5.2.0"; PackagePath = $packagePath; DownloadDirectory = $null }
 try {
-    Assert-TrustedRestorePackage -TrackedPolicyPath $policyPath -LocalPolicyPath (Join-Path $WorkDirectory "absent.json") -Package ([pscustomobject]@{
-        PackageId = $packageId; PackageVersion = "1.0.1"; PackagePath = $packagePath; AttestationJson = $attestation
-    })
+    $null = Initialize-RestorePackageStage -Package $package -PackageSha256 (Get-RestorePackageSha256 -Package $package) `
+        -DatabaseEngine postgresql -RestoreTemplate Minimal -StageRoot (Join-Path $WorkDirectory "stage")
     "NOT-REFUSED"
 }
 catch {
@@ -4390,16 +4391,16 @@ catch {
         $script:realTamperRefusal = (& pwsh -NoProfile -NonInteractive -File $probeScript -DockerComposeRoot (Split-Path $PSScriptRoot -Parent) -WorkDirectory $workDirectory) -join "`n"
     }
 
-    It "accepts the trust gate's refusal of a package modified after signing" {
-        $script:realTamperRefusal | Should -BeLike "*failed authentication*does not match the resolved package bytes*"
+    It "accepts staging's refusal of an artifact that no longer matches the manifest" {
+        $script:realTamperRefusal | Should -BeLike "*The packaged artifact's SHA-256 '*' does not match the manifest's artifactSha256 '*'*"
         Get-RestoreSmokeTamperRefusalDefect -Refused $true -Message $script:realTamperRefusal | Should -BeNullOrEmpty
     }
 
     It "fails the leg when <Case>" -ForEach @(
         @{ Case = "the tampered package is not refused"; Refused = $false; Message = $null; Expected = "A tampered package was NOT refused*" }
-        @{ Case = "an unexpected exception ends the attempt"; Refused = $true; Message = "docker ps failed while proving no containers were created."; Expected = "*not with the signed-package hash-mismatch authentication refusal: docker ps failed*" }
-        @{ Case = "authentication fails for another reason"; Refused = $true; Message = "Template package 'p.nupkg' failed authentication: No trust anchor in the policy matches the attestation key. Restore has no unsigned-package bypass; local origin is not trust."; Expected = "*not with the signed-package hash-mismatch authentication refusal*" }
-        @{ Case = "the hash-mismatch text arrives outside the authentication refusal"; Refused = $true; Message = "Unexpected: the attestation binds package SHA-256 'x', which does not match the resolved package bytes ('y')."; Expected = "*not with the signed-package hash-mismatch authentication refusal*" }
+        @{ Case = "an unexpected exception ends the attempt"; Refused = $true; Message = "docker ps failed while proving no containers were created."; Expected = "*not with the artifact-hash-mismatch integrity refusal: docker ps failed*" }
+        @{ Case = "the package changed between resolution and staging"; Refused = $true; Message = "The staged package's SHA-256 'x' no longer matches the resolved bytes 'y'; the package changed between resolution and staging."; Expected = "*not with the artifact-hash-mismatch integrity refusal*" }
+        @{ Case = "the package is not a valid archive"; Refused = $true; Message = "End of Central Directory record could not be found."; Expected = "*not with the artifact-hash-mismatch integrity refusal*" }
     ) {
         Get-RestoreSmokeTamperRefusalDefect -Refused $Refused -Message $Message | Should -BeLike $Expected
     }
@@ -5836,11 +5837,20 @@ exit $LASTEXITCODE
                 }
             }
 
-            # Only the authorized teardowns (selected project, -d -v -RemoveBootstrap) may run: no
-            # bootstrap wrapper and no start script without the teardown shape.
+            # Only the authorized teardowns (selected project, -d -v -RemoveBootstrap) may run, plus
+            # -SourceBootstrapCount bootstrap wrapper calls for the source datastore the smoke
+            # builds first (a run that gets past the image builds reaches it, then fails the
+            # package build against the sandbox's stubs): no other bootstrap wrapper and no start
+            # script without the teardown shape.
             function script:Assert-OnlyAuthorizedTeardown {
-                param($Run, [string]$StartScript, [int]$Count)
-                $scriptCalls = @($Run.Calls | Where-Object { $_ -like "script: *" })
+                param($Run, [string]$StartScript, [int]$Count, [int]$SourceBootstrapCount = 0)
+                $bootstrapScript = $StartScript -replace "^start-", "bootstrap-"
+                $bootstrapCalls = @($Run.Calls | Where-Object { $_ -like "script: bootstrap-*" })
+                $bootstrapCalls.Count | Should -Be $SourceBootstrapCount
+                foreach ($call in $bootstrapCalls) {
+                    $call | Should -BeLike "script: $bootstrapScript *"
+                }
+                $scriptCalls = @($Run.Calls | Where-Object { $_ -like "script: start-*" })
                 $scriptCalls.Count | Should -Be $Count
                 foreach ($call in $scriptCalls) {
                     $call | Should -BeLike "script: $StartScript *"
@@ -5848,7 +5858,6 @@ exit $LASTEXITCODE
                     $call | Should -BeLike "*-v*"
                     $call | Should -BeLike "*-RemoveBootstrap*"
                 }
-                @($Run.Calls | Where-Object { $_ -like "script: bootstrap-*" }) | Should -BeNullOrEmpty
             }
 
             function script:Assert-OnlyRunTagsTouched {
@@ -5934,7 +5943,7 @@ exit $LASTEXITCODE
             $run.Results.Provenance.Images.Config.Verified | Should -BeTrue
             @($run.Results.Provenance.Images.Cleanup.Action | Select-Object -Unique) | Should -Be @("removed")
             @($run.Calls | Where-Object { $_ -like "docker: image rm *" }).Count | Should -Be @($run.Results.Provenance.Images.OwnedTags).Count
-            Assert-OnlyAuthorizedTeardown -Run $run -StartScript $StartScript -Count 2
+            Assert-OnlyAuthorizedTeardown -Run $run -StartScript $StartScript -Count 2 -SourceBootstrapCount 1
             Assert-OnlyRunTagsTouched -Run $run -RunId $tags.RunId
         }
 

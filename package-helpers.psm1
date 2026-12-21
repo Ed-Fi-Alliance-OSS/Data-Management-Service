@@ -833,26 +833,15 @@ function Invoke-ContractPromotion {
 
 <#
 .DESCRIPTION
-Promotes a template package into the release view together with its attestation companion.
+Promotes a template package into the release view.
 
-The companion is the package named <PackageName>.Attestation at the release version. The feed is
-asked whether it exists, and the answer decides:
-
-  200 -> the companion is promoted first and the template second, so the template cannot reach
-         the release view without it
-  404 -> an unattested-era release: the template is promoted alone and a notice says so, unless
-         AttestationCompanion is Required, which fails because that template may not be promoted
-         without its companion
-  any other status -> fail, because the feed's answer is not known
-
-Nothing is promoted before the probe has answered.
+The template is promoted alone. DMS does not sign template packages, so no companion package
+exists and the feed is not asked for one.
 
 .EXAMPLE
-Invoke-TemplatePromotion -PackagesURL $url -Username $user -Password $secret -PackageName EdFi.Api.Minimal.Template.PostgreSql.6.1.0 -ReleaseVersion 8.1.0 -AttestationCompanion Optional
+Invoke-TemplatePromotion -PackagesURL $url -Username $user -Password $secret -PackageName EdFi.Api.Minimal.Template.PostgreSql.6.1.0 -ReleaseVersion 8.1.0
 #>
 function Invoke-TemplatePromotion {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'The notice is a workflow command the runner reads from the console.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Passed through to the promotion in a splat the rule does not follow.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param(
         [Parameter(Mandatory)]
@@ -876,32 +865,11 @@ function Invoke-TemplatePromotion {
         [String]
         $ReleaseVersion,
 
-        # Whether the template may be promoted without its companion. A template with no companion
-        # rule has no business here, so None is not accepted.
-        [Parameter(Mandatory)]
-        [ValidateSet('Optional', 'Required')]
-        [String]
-        $AttestationCompanion,
-
-        # Asks the feed whether a package version exists. Receives the URI and the credential and
-        # returns an object with a StatusCode. Injectable so the outcomes are testable with no
-        # request.
-        [scriptblock]
-        $Probe,
-
         # Performs one promotion. Receives the arguments for Invoke-Promote. Injectable so the
         # outcomes are testable with no feed mutation.
         [scriptblock]
         $Promote
     )
-
-    if ($null -eq $Probe) {
-        $Probe = {
-            param([string] $Uri, [pscredential] $Credential)
-
-            Invoke-WebRequest -Uri $Uri -Method Get -Credential $Credential -SkipHttpErrorCheck
-        }
-    }
 
     if ($null -eq $Promote) {
         $Promote = {
@@ -909,29 +877,6 @@ function Invoke-TemplatePromotion {
 
             Invoke-Promote @Arguments
         }
-    }
-
-    $companionPackageName = "$PackageName.Attestation"
-    $credential = New-Object -TypeName PSCredential -ArgumentList $Username, $Password
-
-    # Promotion coupling mirrors publication: when the companion exists at this version
-    # (attested-era release) it promotes first. A 404 means an unattested-era release: a template
-    # that may do without its companion still promotes, and restore consumers refuse it. Any other
-    # probe outcome is fatal.
-    $probeUri = "$PackagesURL/nuget/packages/$companionPackageName/versions/${ReleaseVersion}?api-version=5.0-preview.1"
-    $probeResponse = & $Probe $probeUri $credential
-    $promoteCompanion = $probeResponse.StatusCode -eq 200
-    if (-not $promoteCompanion -and $probeResponse.StatusCode -ne 404) {
-        throw "Companion attestation package probe failed with HTTP $($probeResponse.StatusCode) for $companionPackageName@$ReleaseVersion."
-    }
-
-    if (-not $promoteCompanion) {
-        if ($AttestationCompanion -eq 'Required') {
-            throw "Cannot promote template $PackageName@$ReleaseVersion without its published companion attestation."
-        }
-
-        # A workflow command is read from the host's output, which Write-Output would send to the caller instead.
-        Write-Host "::notice title=Unattested-era release::Companion attestation package $companionPackageName@$ReleaseVersion is not on the feed; promoting the template package only. Restore consumers refuse unattested packages (fail-closed)."
     }
 
     $arguments = @{
@@ -942,12 +887,9 @@ function Invoke-TemplatePromotion {
         Password    = $Password
     }
 
-    $packagesToPromote = @(if ($promoteCompanion) { $companionPackageName }) + $PackageName
-    foreach ($name in $packagesToPromote) {
-        if ($PSCmdlet.ShouldProcess("$name $ReleaseVersion", "Promote to the release view")) {
-            # Out-Null, because the promotion is performed for its effect and not for its output.
-            & $Promote ($arguments + @{ PackageName = $name }) | Out-Null
-        }
+    if ($PSCmdlet.ShouldProcess("$PackageName $ReleaseVersion", "Promote to the release view")) {
+        # Out-Null, because the promotion is performed for its effect and not for its output.
+        & $Promote ($arguments + @{ PackageName = $PackageName }) | Out-Null
     }
 }
 

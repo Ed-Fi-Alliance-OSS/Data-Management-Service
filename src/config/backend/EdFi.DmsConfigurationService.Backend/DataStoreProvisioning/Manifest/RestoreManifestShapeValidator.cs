@@ -5,7 +5,6 @@
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
@@ -16,7 +15,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 /// Every integer must be a JSON number with no fraction or exponent; every text field a JSON string;
 /// a JSON null counts as absent. The first violated rule throws <see cref="RestoreManifestException"/> naming
 /// the field or entry position, never a value. The element must come from
-/// <see cref="TrustContract.TryParse(string, out JsonDocument?, out TrustContract.ParseFailure)"/>, so that
+/// <see cref="ManifestJsonContract.TryParse(string, out JsonDocument?, out ManifestJsonContract.ParseFailure)"/>, so that
 /// member names are unique and every string decodes.
 /// </summary>
 internal static partial class RestoreManifestShapeValidator
@@ -373,7 +372,7 @@ internal static partial class RestoreManifestShapeValidator
     private static string RequireSha256(JsonElement root, string name)
     {
         string value = RequireString(root, name);
-        if (!TrustContract.IsLowercaseSha256Hex(value))
+        if (!ManifestJsonContract.IsLowercaseSha256Hex(value))
         {
             throw new RestoreManifestException(
                 $"The restore manifest field '{name}' must be a 64-character lowercase hex SHA-256."

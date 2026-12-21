@@ -986,7 +986,7 @@ function Read-RestoreManifest {
     Reads and parses a restore-manifest.json file and validates it against the engine-specific
     contract via Assert-RestoreManifestShape. Returns the parsed manifest object. -Content
     parses manifest text the caller already holds (the restore stage reads it from the
-    authenticated package bytes), so no file is reopened; -Path names its source in messages.
+    hash-checked package bytes), so no file is reopened; -Path names its source in messages.
     #>
     [CmdletBinding(DefaultParameterSetName = "File")]
     param (
@@ -2552,7 +2552,7 @@ function ConvertTo-PostgresqlTemplateOwnershipFinalizationSql {
     <#
     .SYNOPSIS
     The ownership finalization appended to a --no-owner PostgreSQL template dump, before the
-    artifact is hashed, described by the manifest, and attested. The authoritative DDL makes
+    artifact is hashed and described by the manifest. The authoritative DDL makes
     edfi_dms_enqueue_owner own the SECURITY DEFINER enqueue trigger functions (EXECUTE revoked
     from PUBLIC); everything else belongs to the provisioning administrator. Each such function
     gets its ALTER FUNCTION ... OWNER TO back. It runs after the dump's ACL statements, so
@@ -2971,7 +2971,37 @@ function Test-RestoredSourceIdentityValue {
     }
 }
 
+function Get-FileSha256Hex {
+    <#
+    .SYNOPSIS
+    Lowercase-hex SHA-256 of a file's exact bytes.
+    #>
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Cannot hash '$Path' because the file does not exist."
+    }
+
+    # Resolve through the PowerShell provider first: .NET static file APIs resolve relative
+    # paths against the process working directory, which Push-Location does not update.
+    $resolvedPath = (Resolve-Path -LiteralPath $Path).ProviderPath
+
+    $stream = [System.IO.File]::OpenRead($resolvedPath)
+    try {
+        $hashBytes = [System.Security.Cryptography.SHA256]::HashData($stream)
+    }
+    finally {
+        $stream.Dispose()
+    }
+
+    return [System.Convert]::ToHexString($hashBytes).ToLowerInvariant()
+}
+
 Export-ModuleMember -Function `
+    Get-FileSha256Hex, `
     Get-RestoreManifestFileName, `
     Test-ReservedDatabaseName, `
     Assert-SafeRestoreDatabaseName, `

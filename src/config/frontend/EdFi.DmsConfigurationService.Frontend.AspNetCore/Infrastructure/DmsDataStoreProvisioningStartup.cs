@@ -15,10 +15,10 @@ namespace EdFi.DmsConfigurationService.Frontend.AspNetCore.Infrastructure;
 /// (D-2). A disabled feature records <c>Disabled</c>. An enabled feature first has its static
 /// options validated and its protected set built (an exception from either propagates and stops startup with
 /// its text, which names settings and never values), then runs the startup probe groups and records every
-/// failed probe: secret resolution of the administrative connection string; the trust policy and catalog
+/// failed probe: secret resolution of the administrative connection string; the catalog
 /// probes; and, once the connection string is resolved, the engine's probes (server, privileges, runtime
 /// dependency and staging). When the engine read the server's major version, it is compared with the
-/// <c>engineVersion</c> of every template whose manifest the catalog authenticated (D-9), with the rule every create
+/// <c>engineVersion</c> of every template whose manifest the catalog read (D-9), with the rule every create
 /// applies, so a template no create could restore is <c>EngineIncompatible</c> at startup. The protected set
 /// is logged with sanitized names. When every probe passes the verdict is
 /// <c>Ready</c> for the engine's provider; otherwise <c>NotReady</c> with each reason logged at Critical as
@@ -136,7 +136,7 @@ public static class DmsDataStoreProvisioningStartup
             );
         }
 
-        // D-9 at startup: a server older than any authenticated template's engine is refused here,
+        // D-9 at startup: a server older than any verified template's engine is refused here,
         // not by every create later. Nothing is compared when the server or a manifest could not be read.
         IReadOnlyList<DmsReadinessReason> compatibilityReasons = serverMajorVersion is { } serverMajor
             ? DmsEngineCompatibility.Evaluate(serverMajor, engineRequirements)

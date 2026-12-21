@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 
 /// <summary>
-/// An allowlisted template package that authenticated and matched the configuration, staged in its
+/// An allowlisted template package whose manifest verified and matched the configuration, staged in its
 /// operation's private directory with its pin. It stays open, holding the package copy through
 /// the stager's exclusive handle, until <see cref="Release"/>: the create path extracts the artifact from it
 /// and keeps it through the restore. <see cref="Release"/> closes the handle, deletes the
@@ -46,13 +46,36 @@ public sealed class TrustedTemplateArtifact : IDisposable
 
     public RestoreManifest Manifest => _staged.Manifest;
 
-    /// <summary>The trust policy producer whose key verified the attestation, in the policy's spelling.</summary>
-    public string Producer => _staged.Producer;
-
     /// <summary>The absolute path of the operation directory; for the engine adapters, never for a result or a log.</summary>
     public string OperationDirectoryPath => _staged.Directory.Path;
 
     public bool IsReleased => _residue is not null;
+
+    /// <summary>
+    /// Hashes the declared artifact against the manifest's <c>artifactSha256</c> without writing it; null when it
+    /// matches. A mismatch is <c>ArtifactTampered</c> at <see cref="TemplateArtifactCatalog.VerifyArtifactStep"/>, an
+    /// unreadable entry <c>ManifestInvalid</c> as for extraction, and a file system failure reading the package copy
+    /// <c>StagingFailed</c> with only its type chain. Cancellation passes through.
+    /// </summary>
+    public async Task<DmsProvisioningFailure?> VerifyArtifactAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _staged.VerifyArtifactAsync(cancellationToken);
+            return null;
+        }
+        catch (TemplatePackageException exception)
+        {
+            return TemplateArtifactCatalog.FailureFor(exception, TemplateArtifactCatalog.VerifyArtifactStep);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return DmsProvisioningFailure.Create(
+                DmsProvisioningFailureCode.StagingFailed,
+                DmsProvisioningDiagnostic.From(exception, TemplateArtifactCatalog.VerifyArtifactStep)
+            );
+        }
+    }
 
     /// <summary>
     /// Extracts the declared artifact once into the operation directory while verifying its hash.

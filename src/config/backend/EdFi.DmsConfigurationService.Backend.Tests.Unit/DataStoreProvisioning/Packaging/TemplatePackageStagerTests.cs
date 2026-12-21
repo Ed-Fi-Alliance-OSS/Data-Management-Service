@@ -6,7 +6,6 @@
 using System.Text;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using FluentAssertions;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
@@ -48,9 +47,6 @@ public class TemplatePackageStagerTests
 
         [Test]
         public void It_hashes_the_private_copy() => _staged.PackageSha256.Should().Be(_package.PackageSha256);
-
-        [Test]
-        public void It_names_the_verifying_producer() => _staged.Producer.Should().Be(_package.ProducerName);
 
         [Test]
         public void It_reads_the_manifest()
@@ -101,6 +97,44 @@ public class TemplatePackageStagerTests
         [Test]
         public void It_extracts_only_once() =>
             _secondExtractionFailure.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [TestFixture]
+    public class Given_a_well_formed_package_whose_artifact_is_verified_before_extraction
+    {
+        private StagerWorkspace _workspace = null!;
+        private TestTemplatePackage _package = null!;
+        private StagedTemplatePackage _staged = null!;
+        private string[] _entriesAfterVerification = [];
+        private StagedArtifact _artifact = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new StagerWorkspace();
+            _package = _workspace.Build();
+            _staged = await _workspace.StageAsync(_package);
+            await _staged.VerifyArtifactAsync(CancellationToken.None);
+            _entriesAfterVerification = System.IO.Directory.GetFileSystemEntries(
+                _workspace.OperationDirectoryPath
+            );
+            _artifact = await _staged.ExtractArtifactAsync(CancellationToken.None);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _staged.Dispose();
+            _workspace.Dispose();
+        }
+
+        [Test]
+        public void It_writes_nothing_while_verifying() =>
+            _entriesAfterVerification.Should().Equal(_staged.PackageCopyPath);
+
+        [Test]
+        public void It_still_extracts_the_artifact_afterwards() =>
+            File.ReadAllBytes(_artifact.FilePath).Should().Equal(_package.ArtifactBytes);
     }
 
     [TestFixture]
@@ -171,6 +205,39 @@ public class TemplatePackageStagerTests
     }
 
     [TestFixture]
+    public class Given_an_unsigned_package_with_no_attestation_and_no_trust_policy
+    {
+        private StagerWorkspace _workspace = null!;
+        private TestTemplatePackage _package = null!;
+        private StagedTemplatePackage _staged = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new StagerWorkspace();
+            _package = _workspace.Build();
+            _staged = await _workspace.StageAsync(_package);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _staged.Dispose();
+            _workspace.Dispose();
+        }
+
+        [Test]
+        public void It_finds_only_the_package_beside_the_catalog_file() =>
+            Directory.GetFileSystemEntries(_workspace.CatalogDirectory).Should().Equal(_package.PackagePath);
+
+        [Test]
+        public void It_stages_the_package() => _staged.Manifest.PackageId.Should().Be(_package.PackageId);
+
+        [Test]
+        public void It_hashes_the_private_copy() => _staged.PackageSha256.Should().Be(_package.PackageSha256);
+    }
+
+    [TestFixture]
     public class Given_the_catalog_file_is_replaced_after_staging
     {
         private StagerWorkspace _workspace = null!;
@@ -185,7 +252,7 @@ public class TemplatePackageStagerTests
             _original = _workspace.Build();
             _staged = await _workspace.StageAsync(_original);
 
-            // A second, differently-signed package overwrites the catalog file and its attestation in place.
+            // A second, different package overwrites the catalog file in place.
             StagerWorkspace other = new();
             try
             {
@@ -193,7 +260,6 @@ public class TemplatePackageStagerTests
                     new TestTemplatePackageBuilder().WithArtifact(_otherArtifact)
                 );
                 File.Copy(replacement.PackagePath, _original.PackagePath, overwrite: true);
-                File.Copy(replacement.AttestationPath, _original.AttestationPath, overwrite: true);
             }
             finally
             {
@@ -215,7 +281,7 @@ public class TemplatePackageStagerTests
             File.ReadAllBytes(_artifact.FilePath).Should().Equal(_original.ArtifactBytes);
 
         [Test]
-        public void It_keeps_the_hash_of_the_bytes_it_authenticated() =>
+        public void It_keeps_the_hash_of_the_bytes_it_copied() =>
             _staged.PackageSha256.Should().Be(_original.PackageSha256);
 
         [Test]
@@ -231,6 +297,8 @@ public class TemplatePackageStagerTests
     {
         private StagerWorkspace _workspace = null!;
         private StagedTemplatePackage _staged = null!;
+        private Exception? _verificationFailure;
+        private string[] _entriesAfterVerification = [];
         private Exception? _extractionFailure;
 
         [SetUp]
@@ -243,6 +311,12 @@ public class TemplatePackageStagerTests
                 )
             );
             _staged = await _workspace.StageAsync(package);
+            _verificationFailure = await Record.ExceptionAsync(() =>
+                _staged.VerifyArtifactAsync(CancellationToken.None)
+            );
+            _entriesAfterVerification = System.IO.Directory.GetFileSystemEntries(
+                _workspace.OperationDirectoryPath
+            );
             _extractionFailure = await Record.ExceptionAsync(() =>
                 _staged.ExtractArtifactAsync(CancellationToken.None)
             );
@@ -257,6 +331,14 @@ public class TemplatePackageStagerTests
 
         [Test]
         public void It_stages_without_reading_the_artifact() => _staged.Should().NotBeNull();
+
+        [Test]
+        public void It_refuses_the_verification_as_tampered() =>
+            Refusal(_verificationFailure).Defect.Should().Be(TemplatePackageDefect.ArtifactTampered);
+
+        [Test]
+        public void It_writes_nothing_while_verifying() =>
+            _entriesAfterVerification.Should().Equal(_staged.PackageCopyPath);
 
         [Test]
         public void It_refuses_the_extraction_as_tampered() =>
@@ -451,8 +533,8 @@ public class TemplatePackageStagerTests
                 expectedPackageVersion: "1.0.123"
             );
 
-            // Published, attested and allowlisted as 1.0.123-beta, with only the manifest declaring 1.0.123-BETA:
-            // the manifest compares ignoring case, as the delivered consumer, the attestation and the nuspec do.
+            // Published and allowlisted as 1.0.123-beta, with only the manifest declaring 1.0.123-BETA:
+            // the manifest compares ignoring case, as the delivered consumer and the nuspec do.
             TestTemplatePackage prerelease = _workspace.Build(
                 new TestTemplatePackageBuilder()
                     .WithPackageVersion("1.0.123-beta")
@@ -570,62 +652,7 @@ public class TemplatePackageStagerTests
     }
 
     [TestFixture]
-    public class Given_the_attestation_does_not_verify
-    {
-        private StagerWorkspace _workspace = null!;
-        private Exception? _unknownKeyFailure;
-        private Exception? _hashMismatchFailure;
-        private Exception? _absentFailure;
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _workspace = new StagerWorkspace();
-
-            // Not even a zip: a refusal that names the key proves the archive was never opened.
-            _unknownKeyFailure = await _workspace.StagingFailureOf(
-                _workspace.Build(
-                    new TestTemplatePackageBuilder()
-                        .WithRawPackageBytes(Encoding.UTF8.GetBytes("not a zip"))
-                        .WithPolicyListingAnotherKey()
-                )
-            );
-            _hashMismatchFailure = await _workspace.StagingFailureOf(
-                _workspace.Build(
-                    new TestTemplatePackageBuilder().WithAttestedSha256(
-                        TestTemplatePackageBuilder.Sha256Hex(_otherArtifact)
-                    )
-                )
-            );
-            _absentFailure = await _workspace.StagingFailureOf(_workspace.Build(), attestationJson: "");
-        }
-
-        [TearDown]
-        public void TearDown() => _workspace.Dispose();
-
-        [Test]
-        public void It_refuses_before_opening_the_archive()
-        {
-            TemplatePackageException refusal = Refusal(_unknownKeyFailure);
-            refusal.Defect.Should().Be(TemplatePackageDefect.Untrusted);
-            refusal.TrustRefusal.Should().Be(TrustRefusalReason.UnknownKey);
-        }
-
-        [Test]
-        public void It_verifies_against_the_private_copy_hash() =>
-            Refusal(_hashMismatchFailure).TrustRefusal.Should().Be(TrustRefusalReason.PackageHashMismatch);
-
-        [Test]
-        public void It_treats_an_absent_document_as_malformed() =>
-            Refusal(_absentFailure).TrustRefusal.Should().Be(TrustRefusalReason.Malformed);
-
-        [Test]
-        public void It_cleans_up_the_operation_directory() =>
-            _workspace.OperationDirectoryExists.Should().BeFalse();
-    }
-
-    [TestFixture]
-    public class Given_a_trusted_package_that_is_not_a_zip_archive
+    public class Given_a_package_that_is_not_a_zip_archive
     {
         private StagerWorkspace _workspace = null!;
         private Exception? _failure;
@@ -659,12 +686,12 @@ public class TemplatePackageStagerTests
     }
 
     /// <summary>
-    /// Each package here authenticates (the attestation is signed over the corrupted bytes) and opens as a zip,
+    /// Each package here is copied and hashed as written, with its container corrupted, and opens as a zip,
     /// so the reader reports the defect only later: when the entries are enumerated, when an entry is opened,
     /// or when the artifact is decompressed.
     /// </summary>
     [TestFixture]
-    public class Given_an_authenticated_package_whose_container_is_malformed_past_the_archive_open
+    public class Given_a_package_whose_container_is_malformed_past_the_archive_open
     {
         private StagerWorkspace _workspace = null!;
         private Exception? _centralDirectoryFailure;
@@ -865,17 +892,15 @@ public class TemplatePackageStagerTests
         {
             _workspace = new StagerWorkspace();
             TestTemplatePackage package = _workspace.Build(
-                new TestTemplatePackageBuilder().WithPolicyListingAnotherKey()
+                new TestTemplatePackageBuilder().WithRawPackageBytes(Encoding.UTF8.GetBytes("not a zip"))
             );
             _directory = PrivateOperationDirectory.Create(_workspace.OperationsRoot, _workspace.OperationId);
             _refusal = await Record.ExceptionAsync(() =>
                 TemplatePackageStager.StageAsync(
                     _directory,
                     package.PackagePath,
-                    package.AttestationJson,
                     package.PackageId,
                     package.PackageVersion,
-                    package.Policy,
                     CancellationToken.None
                 )
             );
@@ -892,7 +917,7 @@ public class TemplatePackageStagerTests
 
         [Test]
         public void It_refuses_the_package() =>
-            Refusal(_refusal).Defect.Should().Be(TemplatePackageDefect.Untrusted);
+            Refusal(_refusal).Defect.Should().Be(TemplatePackageDefect.PackageInvalid);
 
         [Test]
         public void It_leaves_the_directory_to_its_owner() => _directoryLeftToOwner.Should().BeTrue();
