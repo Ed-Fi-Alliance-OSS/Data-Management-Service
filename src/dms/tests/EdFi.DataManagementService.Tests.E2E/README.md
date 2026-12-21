@@ -100,7 +100,7 @@ Any run can be narrowed with `-TestFilter 'Category=@<tag>'`. Common tags:
 | `Category=@MssqlRepresentative`     | The bounded SQL Server representative cross-section (a subset of DS 5.2).|
 | `Category!=@MssqlOnly`              | Excludes the SQL Server-only variant of an engine-paired scenario. Every PostgreSQL run adds it. |
 | `Category!=@PostgresqlOnly`         | Excludes the PostgreSQL-only variant of an engine-paired scenario. Every SQL Server run adds it. |
-| `Category=@StandardVersion-6_1`     | The DS 6.1 version-coupled scenarios (XSD metadata, Discovery, and a datastore round-trip smoke that proves a public data-plane request reaches the DS 6.1 datastore); run only against a DS 6.1 stack (`-DataStandardVersion 6.1`). |
+| `Category=@StandardVersion-6_1`     | The DS 6.1 version-coupled scenarios: XSD metadata, Discovery, a datastore round-trip smoke that proves a public data-plane request reaches the DS 6.1 datastore, and API Publisher Reader survey authorization (54 cases per engine covering namespace-filtered reads/changes and write denial). Run only against a DS 6.1 stack (`-DataStandardVersion 6.1`). |
 | `Category=@DocumentCacheHostedHappyPath` | The hosted DocumentCache fixture; run only with `-EnvironmentOverlayFile './.env.document-cache.e2e'`. |
 | `Category=@TokenContractProxy` | DMS-1606 provider-response fixtures; run only through the dedicated proxy launcher below. |
 | `Category=@TokenContractQualified` | DMS-1606 root and qualified token-route controls; run only through the dedicated proxy launcher below. |
@@ -147,6 +147,35 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -IdentityPr
 
 # SQL Server, DS 6.1:
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
+### DMS-1677 API Publisher Reader survey access (DS 6.1)
+
+`Features/Authorization/PublisherReaderSurveys61.feature` verifies the shipped Reader's namespace-filtered
+reads and changes, plus write denial, across all nine DS 6.1 survey routes. Rebuild images after changing
+containerized code. These commands validate a fresh catalog: the default local runner removes the Compose
+database volume before startup, so they do not exercise the in-place `0043` upgrade.
+
+```pwsh
+# PostgreSQL, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+
+# SQL Server, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
+For in-place upgrade coverage of an existing catalog, see the Configuration Service backend provider
+integration tests and
+[claims upgrade guidance](../../../../docs/CLAIMS-LOADING-GUIDE.md).
+
+#### DS 5.2 inheritance
+
+`Features/Authorization/PublisherReaderSurveys52.feature` verifies Reader inheritance through the real API
+on the six core DS 5.2 survey routes and two TPDM association routes. It runs on either database engine.
+
+```pwsh
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
 
 The hosted DocumentCache fixture has an explicit environment overlay so ordinary E2E runs retain

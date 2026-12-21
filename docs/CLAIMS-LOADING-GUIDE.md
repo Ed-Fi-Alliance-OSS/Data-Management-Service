@@ -377,28 +377,32 @@ success body.
 
 ### Get Current Claims
 
-Retrieve the currently active claims configuration:
+Retrieve the claims document held by the serving Configuration Service process:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims
 ```
 
-Returns the full Claims.json structure currently in use, along with an `X-Reload-Id` response header
-identifying the loaded claims. This is the only endpoint that sets that header, and the body is
-exactly the document the upload endpoint accepts, so the response can be uploaded again without
-modification.
+Returns the full Claims.json document that process currently holds, along with an `X-Reload-Id`
+response header identifying its load. This is the only endpoint that sets that header. A successful
+upload replaces that document, so it can differ from the configured claims source. It can also differ
+from the persisted hierarchy after database migrations or claim-management edits. The body has the
+format the upload endpoint accepts. Use `GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader` to
+verify the Reader's effective persisted grants; this endpoint lists resource leaves rather than domains.
 
 ### Round-Trip: Download and Re-Upload
 
-Because both endpoints use the same two-section document, a downloaded file can be uploaded as-is:
+Both endpoints use the same two-section document, so no format conversion is required. Before
+uploading, reconcile the source with any persisted policy corrections: uploading an older source can
+remove migrated grants, including the Reader survey grant described below.
 
 ```bash
-# Download the active claims
+# Download the claims document held by the serving process
 curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8081/management/current-claims > claims.json
 
-# Upload it unchanged (or after editing claims.json)
+# Review and update claims.json to retain persisted policy corrections, then upload
 curl -X POST -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
   --data-binary @claims.json \
@@ -468,6 +472,13 @@ and overrides. Defaults select strategies for granted actions, not new grants.
 Resolved metadata cannot be used as the input to resolve, verify, or upload.
 The existing `convert-ods-xml --input export.xml --output Claims.json` command also
 produces a complete document suitable for this workflow.
+
+For the bundled DS 6.1 survey policy, `merge` preserves an existing Reader assignment
+from a domain fragment, including its actions and overrides. When no fragment supplies
+that assignment, the bundled survey grant is added to the survey domain. If that grant
+would change the Reader's access to an extension leaf under the domain, it is added to each
+shipped survey leaf instead, so extension leaves keep their existing policy. Hybrid loading
+uses the same rule.
 
 All file-producing commands require an existing parent directory. Add `--force`
 only to permit replacement of an existing output. Validation and serialization
@@ -745,6 +756,137 @@ To confirm the claim can be granted, import a claim set that grants it and expor
 lacks, so the export shows whether the grant took effect. The claim set and credential the
 Configuration Service needs are described under
 [Provisioning the Configuration Service credential](./EDUCATION-ORGANIZATION-PROJECTION.md#provisioning-the-configuration-service-credential).
+
+### Upgrading an Existing Deployment: API Publisher Reader Survey Access
+
+The embedded DS 6.1 claims grant the shipped `EdFiAPIPublisherReader` claim set `Read` and
+`ReadChanges` on `http://ed-fi.org/identity/claims/domains/surveyDomain`, with no strategy
+overrides. The domain's `NamespaceBased` defaults therefore apply to all nine survey resources, so
+the Reader can read them and their changes only inside its namespaces, and still cannot create,
+update or delete. DS 5.2 is unchanged: its survey domain is nested under `relationshipBasedData`,
+from which the Reader already inherits `Read` and `ReadChanges`, and it exposes eight survey leaves
+(the two person-target associations are `tpdm` claims).
+
+The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
+adds the missing actions to compatible root survey-domain policies in existing catalogs with one
+unambiguous, system-reserved Reader identity. A claim set with the same name that is not
+system-reserved is left unchanged. Claim sets defined by Hybrid claims fragments are registered as
+system-reserved, so a fragment-defined `EdFiAPIPublisherReader` is treated as the shipped identity
+and can receive the grant. Conflicting identities under CMS or DMS name matching still stop a
+root-domain upgrade. It preserves
+other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+Existing action spelling is retained; required actions are matched as DMS matches them, after
+resolving defaults against each original action name.
+Resolved actions from resource URIs that DMS treats as equivalent are combined, using its
+`InvariantCultureIgnoreCase` comparison. Strategies from equivalent action spellings are also
+combined. An empty alias is compatible when another spelling supplies `NamespaceBased`, but any
+incompatible strategy still stops deployment.
+This resource matching also applies after completing the domain grant and when comparing extension
+access before and after the correction.
+A root edit requires compatible namespace defaults for the actions being added and no non-empty
+Reader override directly on the root survey domain, even one that specifies `NamespaceBased`.
+Defaults for retained actions are resolved using their original spelling. These edit prerequisites do not apply
+when every present survey leaf already has the required effective policy, using DMS's case-insensitive
+action matching; its hierarchy, token and audits remain unchanged. Overrides on descendant claims are
+accepted when the Reader's effective policy for each leaf is still exactly `NamespaceBased`.
+In a DS 6.1-identified catalog, every shipped survey resource claim that
+exists must be a leaf and is checked even if a custom hierarchy places it outside `surveyDomain`; the
+upgrade stops if its effective Reader policy is missing, grants writes, or uses incompatible
+strategies. A resource a custom catalog intentionally omits is left omitted. In such a catalog, a survey domain
+placed under a custom parent is never changed; it is accepted only when its effective Reader policy already
+passes that check. The upgrade does not move resources or add grants outside the root survey domain.
+Any other leaf under the root survey domain, such as a custom claim, is not checked as a survey
+resource, and its effective Reader actions and strategies, including their order, stay unchanged.
+Case variants of an existing namespace grant are accepted when the resulting policy is equivalent.
+If the domain grant would give such a leaf `Read`, `ReadChanges`, or a different effective strategy
+or strategy order by inheritance, the upgrade leaves the domain unchanged and adds the missing
+actions to each shipped survey leaf under the domain instead. A survey leaf that already has a
+Reader grant of an action below the domain keeps it. Because the domain is not edited in that case,
+its own defaults are not required; each survey leaf must still resolve both actions to
+`NamespaceBased` from the nearest defaults in its lineage. When equivalent claims with different
+spellings combine more than one strategy for an action, the order in which DMS combines them depends
+on the serving process's culture, so the leaf grants are used whenever the domain grant would change
+such a leaf's own policy. If the hierarchy contains policy that the
+runtime resolver cannot classify, such as a null strategy list, this comparison cannot run, and
+deployment stops with `reader-nonsurvey-leaf-gains-access` when the domain grant would give such a
+leaf `Read` or `ReadChanges`. Correct the malformed policy, or move the claim out of the survey
+domain or give it its own Reader grant of that action, then retry.
+Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
+empty hierarchy, without the survey domain or without the Reader identity, and recognizable DS 5.2
+policies, are left unchanged with a diagnostic. The upgrade edits or validates a catalog only when
+it is positively identified as DS 6.1 by one of the three survey claims that only DS 6.1 ships under
+`ed-fi` (the two person-target associations and `surveySectionAggregateResponse`); these take
+precedence when identifying the standard. A nested survey domain in such a catalog is validated like
+a custom placement. Otherwise, a `tpdm` survey person-target association identifies a DS 5.2 policy,
+which is preserved at any domain placement. A catalog with neither identifying claim could be either
+standard, so at any domain placement it is left unchanged with a `survey-standard-unidentified`
+diagnostic, whatever its Reader policy is. Only a DS 6.1-identified catalog must hold exactly one
+survey domain; a second one stops deployment with `survey-domain-duplicate`. DS 5.2 and
+unidentified catalogs are left unchanged even with more than one. A DS 6.1 catalog that intentionally omits all three
+DS 6.1-only survey claims is therefore not upgraded: verify its Reader policy and, if needed, add
+`Read` and `ReadChanges` through its claims source. On PostgreSQL
+the skip reason is returned as a result set (`Migration0043Skipped`), which the deployment log
+records.
+
+Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
+The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or
+incompatible namespace default. Review and correct that policy before retrying deployment; the upgrade
+never strips existing permissions or rewrites custom strategies. A changed hierarchy advances its
+concurrency token so a stale writer cannot overwrite the grant.
+
+**Run the database deployment.** With `DeployDatabaseOnStartup` enabled, starting the new
+Configuration Service version runs it. With it disabled, run the installer yourself, supplying the
+connection string from your own secret store (do not paste credentials into scripts or tickets):
+
+Set `CMS_DATABASE_CONNECTION_STRING` in your environment from that secret store, using the
+connection string for the selected CMS database. From a checkout of this release, with the .NET 10 SDK
+installed, run the example for your engine at the repository root:
+
+```powershell
+# PostgreSQL
+dotnet run --project src/config/backend/EdFi.DmsConfigurationService.Backend.Installer -- --engine postgresql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
+
+# SQL Server
+dotnet run --project src/config/backend/EdFi.DmsConfigurationService.Backend.Installer -- --engine mssql --connectionString "$env:CMS_DATABASE_CONNECTION_STRING"
+```
+
+**Keep the claims source current.** `POST /management/reload-claims` and
+`POST /management/upload-claims` replace the whole stored hierarchy with their source, and this
+one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
+that predates this change removes the Reader's survey grant when applied. Hybrid mode also preserves
+explicit domain Reader assignments from fragments, including their original actions and overrides:
+a `Read`-only fragment can remove `ReadChanges` added by the migration on the next reload.
+Reconcile Filesystem and uploaded sources and explicit Hybrid Reader assignments to carry the
+two-action assignment (and, for DS 6.1, the namespace defaults) before replacing.
+When no fragment supplies that assignment, the corrected embedded grant is applied. If a fragment adds
+an extension leaf under the DS 6.1 survey domain and the embedded domain grant would change that
+leaf's Reader access, the grant is added to each shipped survey leaf instead, so the extension keeps
+its existing policy. The offline `merge` command uses the same rule. Filesystem and uploaded
+documents remain under their owner's policy control. `GET /management/current-claims`
+returns the document held by the serving process, which may predate the database correction or differ
+from the configured source after an upload. Verify the persisted Reader policy with
+`GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. That endpoint lists leaf
+resources with their effective actions and strategies, and those are what to verify: every shipped
+survey leaf present in the shipped policy (nine on DS 6.1, eight on DS 5.2) should have exactly `Read`
+and `ReadChanges`, each with `NamespaceBased` authorization. The upgrade preserves policies recognized
+as DS 5.2 by the identifying claims described above, and policies it cannot identify, including a
+Reader policy with only `Read` and a `surveyDomain` moved to the root. Verify those against the
+deployment's intended policy.
+In the shipped DS 6.1 claims the grant is assigned directly on the survey domain; in the shipped DS 5.2
+claims it is inherited from `relationshipBasedData`. A compatible custom catalog may place grants
+elsewhere, and the endpoint does not show where.
+Reconcile any downloaded document before uploading it; a database upgrade does not update it.
+
+**Activation.** The Configuration Service reads the stored policy on every request, but the Data
+Management Service caches it per process and tenant. A changed Reader policy takes effect when that
+cache expires (600 seconds by default), when the process restarts, or after a reload
+on each relevant process and tenant: `POST /management/reload-claimsets` in single-tenant mode, or
+`POST /management/{tenant}/reload-claimsets` in multi-tenant mode (the unscoped route returns 404
+there for an authorized caller; missing credentials return 401, and an authenticated caller with the
+wrong role receives 403). The route requires `AppSettings:ManagementEndpoints:Enabled=true`, a valid
+single-role value in `AppSettings:ManagementEndpoints:RequiredRole`, and a nonblank `JwtAuthentication:RoleClaimType`
+for the route to be mapped. The bearer must carry that exact role under the configured role claim type;
+see [Configuration](./CONFIGURATION.md).
 
 ### Upgrading an Existing Deployment: Fragment Grant Names
 

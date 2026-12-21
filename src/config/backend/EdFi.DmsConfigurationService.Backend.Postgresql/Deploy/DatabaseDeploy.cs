@@ -49,11 +49,21 @@ public class DatabaseDeploy : IDatabaseDeploy
 
         UpgradeEngineBuilder builder = DeployChanges
             .To.PostgresqlDatabase(connectionString)
-            .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly(), ScriptFilter ?? (_ => true))
+            .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly(), name =>
+                !name.EndsWith(SurveyReaderMigrationPreparation.ScriptFileName, StringComparison.Ordinal)
+                && (ScriptFilter?.Invoke(name) ?? true)
+            )
             .JournalToPostgresqlTable("public", "dmscs_SchemaVersions")
             .WithVariablesDisabled()
             .LogScriptOutput()
             .LogToAutodetectedLog();
+
+        string surveyScriptName =
+            $"{typeof(SurveyReaderMigration).Namespace}.Scripts.{SurveyReaderMigrationPreparation.ScriptFileName}";
+        if (ScriptFilter?.Invoke(surveyScriptName) ?? true)
+        {
+            builder = builder.WithScript(surveyScriptName, new SurveyReaderMigration());
+        }
 
         if (ScriptOutputLog is not null)
         {
