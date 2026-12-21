@@ -894,9 +894,12 @@ evidence that those rules are mutation-tested. Keep this limitation visible when
 interpreting the full validation target; boundary regression tests provide ordinary
 test coverage without changing production code to accommodate the mutator.
 
-Stryker also attempts discovery in `Backend.Tests.Common`, a helper library referencing
-NUnit without a test adapter. Its no-tests warning is separate from discovery and
-execution of the owning Core suite. The helper library does not need a test adapter.
+During the Stryker 5.0.0 pilot, discovery in `Backend.Tests.Common` produced a
+no-tests warning. The helper references NUnit but has no test host, so it now sets
+`IsTestProject` to `false` to exclude it from discovery. Since Stryker 5.1.0,
+[discovery errors stop the run](https://github.com/stryker-mutator/stryker-net/pull/3902).
+[`MutationReport.Tests.ps1`](eng/ci/tests/MutationReport.Tests.ps1) checks the
+evaluated Release property.
 
 ### 10. DDL
 
