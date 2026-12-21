@@ -12,6 +12,7 @@ using EdFi.DataManagementService.Core.DocumentCache;
 using EdFi.DataManagementService.DocumentCacheAdmin;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.DocumentCacheAdmin.Tests.Unit;
 
@@ -124,125 +125,116 @@ public sealed class Given_DocumentCacheAdminStatusCommand
             .Be(DocumentCacheStatusEvaluationMode.StandaloneDirectObservation);
     }
 
-    [Test]
+    [TestCase(false, "timed out")]
+    [TestCase(true, "was cancelled")]
     [Category("Timeout")]
-    public async Task It_serializes_endpoint_timeout_status_data_after_the_cli_status_timeout_source_fires()
+    public async Task It_distinguishes_timeout_from_caller_cancellation_during_target_resolution(
+        bool cancelCaller,
+        string expectedReason
+    )
     {
-        ScriptedDocumentCacheStatusService statusService = new(
-            async (_, cancellationToken) =>
+        FakeTimeProvider clock = new();
+        using CancellationTokenSource caller = new();
+        bool cancelledBeforeSignal = false;
+        bool cancelledAfterSignal = false;
+        ScriptedTargetResolver resolver = new(token =>
+        {
+            cancelledBeforeSignal = token.IsCancellationRequested;
+            if (cancelCaller)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
-                return TimedOutStatusResponse(DocumentCacheStatusReason.StatusEndpointTimeout);
+                caller.Cancel();
             }
-        );
-        await using ServiceProvider serviceProvider = new ServiceCollection()
-            .AddSingleton<IDocumentCacheStatusService>(statusService)
-            .BuildServiceProvider();
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+            else
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+            }
+            cancelledAfterSignal = token.IsCancellationRequested;
+            token.ThrowIfCancellationRequested();
+        });
+        ScriptedDocumentCacheStatusService statusService = new(_ => Task.FromResult(StatusResponse()));
 
-        int exitCode = await DocumentCacheAdminCommandExecutor.ExecuteAsync(
-            ParseStatusCommand(
-                DocumentCacheAdminCommandSurface.DataStoreIdOptionName,
-                "1",
-                DocumentCacheAdminCommandSurface.StatusTimeoutSecondsOptionName,
-                "0.001",
-                DocumentCacheAdminCommandSurface.JsonOptionName
-            ),
-            InvocationTarget(),
-            serviceProvider,
-            stdout,
-            stderr
+        var result = await ExecuteStatusWithTimeoutAsync(
+            clock,
+            resolver,
+            statusService,
+            "0.001",
+            caller.Token
         );
 
-        exitCode.Should().Be(DocumentCacheAdminExitCodes.Success);
-        JsonObject root = JsonNode.Parse(stdout.ToString())!.AsObject();
-        JsonObject target = root["targets"]![0]!.AsObject();
-        target["operationalHealth"]!["reason"]!.GetValue<string>().Should().Be("statusEndpointTimeout");
-        stderr.ToString().Should().BeEmpty();
-        statusService
-            .EvaluationModes.Should()
-            .ContainSingle()
-            .Which.Should()
-            .Be(DocumentCacheStatusEvaluationMode.StandaloneDirectObservation);
-    }
-
-    [Test]
-    [Category("Timeout")]
-    public async Task It_applies_status_timeout_before_target_resolution_completes()
-    {
-        ScriptedDocumentCacheStatusService statusService = new(
-            (_, _) =>
-                throw new AssertionException(
-                    "Status pipeline must not run after target resolution times out."
-                )
-        );
-        await using ServiceProvider serviceProvider = new ServiceCollection()
-            .AddSingleton<IDocumentCacheAdminTargetResolver>(
-                new DelayingTargetResolver(TimeSpan.FromSeconds(5))
-            )
-            .AddSingleton<IDocumentCacheStatusService>(statusService)
-            .BuildServiceProvider();
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-
-        int exitCode = await DocumentCacheAdminCommandExecutor.ExecuteAsync(
-            ParseStatusCommand(
-                DocumentCacheAdminCommandSurface.DataStoreIdOptionName,
-                "1",
-                DocumentCacheAdminCommandSurface.StatusTimeoutSecondsOptionName,
-                "0.001",
-                DocumentCacheAdminCommandSurface.JsonOptionName
-            ),
-            InvocationTarget(),
-            serviceProvider,
-            stdout,
-            stderr
-        );
-
-        exitCode.Should().Be(DocumentCacheAdminExitCodes.FailedNoMutation);
-        stdout.ToString().Should().BeEmpty();
-        stderr.ToString().Should().Contain("status timed out");
+        cancelledBeforeSignal.Should().BeFalse();
+        cancelledAfterSignal.Should().BeTrue();
+        caller.IsCancellationRequested.Should().Be(cancelCaller);
+        result.ExitCode.Should().Be(DocumentCacheAdminExitCodes.FailedNoMutation);
+        result.Stdout.Should().BeEmpty();
+        result
+            .Stderr.Should()
+            .Be(
+                $"DocumentCache status {expectedReason} before a complete status document could be produced.{Environment.NewLine}"
+            );
         statusService.EvaluationModes.Should().BeEmpty();
     }
 
     [Test]
     [Category("Timeout")]
-    public async Task It_passes_the_remaining_status_timeout_after_target_resolution()
+    public async Task It_passes_the_remaining_budget_and_writes_endpoint_timeout_status_at_expiry()
     {
-        ScriptedDocumentCacheStatusService statusService = new(_ => Task.FromResult(StatusResponse()));
-        await using ServiceProvider serviceProvider = new ServiceCollection()
-            .AddSingleton<IDocumentCacheAdminTargetResolver>(
-                new DelayingTargetResolver(TimeSpan.FromMilliseconds(100))
-            )
-            .AddSingleton<IDocumentCacheStatusService>(statusService)
-            .BuildServiceProvider();
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-
-        int exitCode = await DocumentCacheAdminCommandExecutor.ExecuteAsync(
-            ParseStatusCommand(
-                DocumentCacheAdminCommandSurface.DataStoreIdOptionName,
-                "1",
-                DocumentCacheAdminCommandSurface.StatusTimeoutSecondsOptionName,
-                "5",
-                DocumentCacheAdminCommandSurface.JsonOptionName
-            ),
-            InvocationTarget(),
-            serviceProvider,
-            stdout,
-            stderr
+        FakeTimeProvider clock = new();
+        using CancellationTokenSource caller = new();
+        CancellationToken resolverToken = default;
+        CancellationToken serviceToken = default;
+        bool cancelledBeforeExpiry = false;
+        bool cancelledAtExpiry = false;
+        ScriptedTargetResolver resolver = new(token =>
+        {
+            resolverToken = token;
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+        });
+        ScriptedDocumentCacheStatusService statusService = new(
+            (_, token) =>
+            {
+                serviceToken = token;
+                clock.Advance(TimeSpan.FromMilliseconds(4899));
+                cancelledBeforeExpiry = resolverToken.IsCancellationRequested;
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+                cancelledAtExpiry = resolverToken.IsCancellationRequested;
+                return Task.FromResult(
+                    TimedOutStatusResponse(DocumentCacheStatusReason.StatusEndpointTimeout)
+                );
+            }
         );
 
-        exitCode.Should().Be(DocumentCacheAdminExitCodes.Success);
-        TimeSpan? endpointTimeoutOverride = statusService
-            .EndpointTimeoutOverrides.Should()
-            .ContainSingle()
-            .Which;
-        endpointTimeoutOverride.Should().NotBeNull();
-        endpointTimeoutOverride!.Value.Should().BeGreaterThan(TimeSpan.Zero);
-        endpointTimeoutOverride.Value.Should().BeLessThan(TimeSpan.FromSeconds(5));
-        stderr.ToString().Should().BeEmpty();
+        var result = await ExecuteStatusWithTimeoutAsync(clock, resolver, statusService, "5", caller.Token);
+
+        cancelledBeforeExpiry.Should().BeFalse();
+        cancelledAtExpiry.Should().BeTrue();
+        caller.IsCancellationRequested.Should().BeFalse();
+        serviceToken.Should().Be(caller.Token);
+        statusService
+            .EvaluationModes.Should()
+            .Equal(DocumentCacheStatusEvaluationMode.StandaloneDirectObservation);
+        statusService.EndpointTimeoutOverrides.Should().Equal(TimeSpan.FromMilliseconds(4900));
+        result.ExitCode.Should().Be(DocumentCacheAdminExitCodes.Success);
+        JsonObject root = JsonNode.Parse(result.Stdout)!.AsObject();
+        JsonObject target = root["targets"]![0]!.AsObject();
+        target["operationalHealth"]!["reason"]!.GetValue<string>().Should().Be("statusEndpointTimeout");
+        result.Stderr.Should().BeEmpty();
+    }
+
+    [Test]
+    [Category("Timeout")]
+    public async Task It_clamps_the_remaining_budget_to_zero_if_the_resolver_returns_after_expiry()
+    {
+        FakeTimeProvider clock = new();
+        ScriptedTargetResolver resolver = new(_ => clock.Advance(TimeSpan.FromSeconds(6)));
+        ScriptedDocumentCacheStatusService statusService = new(_ =>
+            Task.FromResult(TimedOutStatusResponse(DocumentCacheStatusReason.StatusEndpointTimeout))
+        );
+
+        var result = await ExecuteStatusWithTimeoutAsync(clock, resolver, statusService, "5");
+
+        statusService.EndpointTimeoutOverrides.Should().Equal(TimeSpan.Zero);
+        result.ExitCode.Should().Be(DocumentCacheAdminExitCodes.Success);
+        result.Stderr.Should().BeEmpty();
     }
 
     [TestCase(UnexpectedMembershipSnapshot.Empty)]
@@ -340,6 +332,39 @@ public sealed class Given_DocumentCacheAdminStatusCommand
             .Should()
             .Be("targetResolution");
         stderr.ToString().Should().BeEmpty();
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> ExecuteStatusWithTimeoutAsync(
+        TimeProvider clock,
+        IDocumentCacheAdminTargetResolver resolver,
+        IDocumentCacheStatusService statusService,
+        string timeoutSeconds,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using ServiceProvider serviceProvider = new ServiceCollection()
+            .AddSingleton<TimeProvider>(clock)
+            .AddSingleton<IDocumentCacheAdminTargetResolver>(resolver)
+            .AddSingleton<IDocumentCacheStatusService>(statusService)
+            .BuildServiceProvider();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int exitCode = await DocumentCacheAdminCommandExecutor.ExecuteAsync(
+            ParseStatusCommand(
+                DocumentCacheAdminCommandSurface.DataStoreIdOptionName,
+                "1",
+                DocumentCacheAdminCommandSurface.StatusTimeoutSecondsOptionName,
+                timeoutSeconds,
+                DocumentCacheAdminCommandSurface.JsonOptionName
+            ),
+            InvocationTarget(),
+            serviceProvider,
+            stdout,
+            stderr,
+            cancellationToken
+        );
+        return (exitCode, stdout.ToString(), stderr.ToString());
     }
 
     private static ParseResult ParseStatusCommand(params string[] args) =>
@@ -685,27 +710,19 @@ public sealed class Given_DocumentCacheAdminStatusCommand
         }
     }
 
-    private sealed class DelayingTargetResolver(TimeSpan delay) : IDocumentCacheAdminTargetResolver
+    private sealed class ScriptedTargetResolver(Action<CancellationToken> resolve)
+        : IDocumentCacheAdminTargetResolver
     {
-        public int ResolveCount { get; private set; }
-
-        public async Task<DocumentCacheAdminTargetResolutionResult> ResolveAsync(
+        public Task<DocumentCacheAdminTargetResolutionResult> ResolveAsync(
             DocumentCacheTargetKey targetKey,
             CancellationToken cancellationToken = default
         )
         {
-            ResolveCount++;
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-            return DocumentCacheAdminTargetResolutionResult.FromSnapshot(
-                targetKey,
-                new DocumentCacheTargetRegistrySnapshot(
-                    [
-                        DocumentCacheTargetObservation.Configured(
-                            targetKey,
-                            DocumentCacheTargetEffectiveSettings.FromOptions(new DocumentCacheOptions())
-                        ),
-                    ],
-                    ObservedAt
+            resolve(cancellationToken);
+            return Task.FromResult(
+                new DocumentCacheAdminTargetResolutionResult(
+                    DocumentCacheAdminTargetResolutionOutcome.Completed,
+                    null
                 )
             );
         }

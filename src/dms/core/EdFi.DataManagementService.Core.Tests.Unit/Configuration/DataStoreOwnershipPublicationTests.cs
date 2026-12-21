@@ -15,6 +15,7 @@ using EdFi.DataManagementService.Core.Tests.Unit.TestSupport;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Core.Tests.Unit.Configuration;
@@ -694,23 +695,30 @@ public class DataStoreOwnershipPublicationTests
         [Test]
         public async Task It_publishes_without_deadlocking()
         {
+            var time = new FakeTimeProvider();
             RecordingReconciler reconciler = new();
-            FakeTimeProvider time = new(new DateTimeOffset(2026, 8, 27, 12, 0, 0, TimeSpan.Zero));
-
+            var refreshEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRefresh = new TaskCompletionSource<ConfigurationServiceTokenLease>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            var lease = new ConfigurationServiceTokenLease("valid-token", 1);
             var tokenHandler = A.Fake<IConfigurationServiceTokenHandler>();
             A.CallTo(() =>
                     tokenHandler.GetTokenAsync(A<string>._, A<string>._, A<string>._, A<CancellationToken>._)
                 )
-                .Returns(new ConfigurationServiceTokenLease("valid-token", 1));
+                .Returns(lease)
+                .Once()
+                .Then.ReturnsLazily(() =>
+                {
+                    refreshEntered.TrySetResult();
+                    return releaseRefresh.Task;
+                });
 
-            HttpClient httpClient = new(
-                HandlerFor(
-                    new Dictionary<string, object>
-                    {
-                        ["tenant-a"] = new[] { DataStoreJson(1, "A", TenantAPrimary) },
-                    }
-                )
-            )
+            Dictionary<string, object> responses = new()
+            {
+                ["tenant-a"] = new[] { DataStoreJson(1, "A", TenantAPrimary) },
+            };
+            using HttpClient httpClient = new(HandlerFor(responses))
             {
                 BaseAddress = new Uri("https://api.example.com/"),
             };
@@ -730,25 +738,35 @@ public class DataStoreOwnershipPublicationTests
                 [reconciler]
             );
 
-            await provider.LoadDataStores("tenant-a");
-            time.Advance(TimeSpan.FromSeconds(61));
+            TimeSpan failsafe = TimeSpan.FromSeconds(10);
+            TimeSpan tick = TimeSpan.FromTicks(1);
+            await provider.LoadDataStores("tenant-a").WaitAsync(failsafe);
+            responses["tenant-a"] = new[] { DataStoreJson(1, "A", SnapshotConnection) };
 
-            Task refresh = provider.RefreshInstancesIfExpiredAsync("tenant-a");
+            // Force a real suspension inside the tenant lock. An immediately available token
+            // could let the load publish synchronously even if the refresh forgot to await it.
+            Task refresh;
+            try
+            {
+                time.Advance(TimeSpan.FromSeconds(60) - tick);
+                await provider.RefreshInstancesIfExpiredAsync("tenant-a").WaitAsync(failsafe);
+                refreshEntered.Task.IsCompleted.Should().BeFalse();
 
-            Task completed = await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(10)));
-            completed.Should().BeSameAs(refresh, "the nested locks must not deadlock");
-            await refresh;
+                time.Advance(tick);
+                refresh = provider.RefreshInstancesIfExpiredAsync("tenant-a");
+                await refreshEntered.Task.WaitAsync(failsafe);
+                refresh.IsCompleted.Should().BeFalse("the refresh must await the new configuration");
+                reconciler.Snapshots.Select(snapshot => snapshot.Version).Should().Equal(1L);
+                ConnectionStringsOf(reconciler.Snapshots[0]).Should().Equal(TenantAPrimary);
+            }
+            finally
+            {
+                releaseRefresh.TrySetResult(lease);
+            }
 
+            await refresh.WaitAsync(failsafe);
             reconciler.Snapshots.Select(snapshot => snapshot.Version).Should().Equal(1L, 2L);
-        }
-
-        private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
-        {
-            private DateTimeOffset _now = start;
-
-            public override DateTimeOffset GetUtcNow() => _now;
-
-            public void Advance(TimeSpan amount) => _now += amount;
+            ConnectionStringsOf(reconciler.Snapshots[1]).Should().Equal(SnapshotConnection);
         }
     }
 

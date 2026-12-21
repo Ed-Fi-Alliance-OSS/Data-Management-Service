@@ -388,6 +388,41 @@ internal sealed class Lane : IAsyncDisposable
     public static byte[] ShapedSql(string suffix = "") =>
         Encoding.UTF8.GetBytes(File.ReadAllText(FixturePath("dms-shaped-database.sql")) + suffix);
 
+    private const string ShapedOwnershipTransfer =
+        "ALTER FUNCTION \"dms\".\"TF_Document_EnqueueProjectionInsert\"() OWNER TO \"edfi_dms_enqueue_owner\";\n";
+
+    /// <summary>
+    /// The committed DMS-shaped fixture as the template build now finalizes a dump: the mid-file ownership
+    /// transfer removed and appended at the end inside the temporary <c>CREATE</c> grant on <c>dms</c>, in the
+    /// text <c>ConvertTo-PostgresqlTemplateOwnershipFinalizationSql</c> emits. The final ownership and privileges
+    /// match the fixture's, so its committed inventory still describes the replayed database.
+    /// <paramref name="beforeRevoke"/> goes between the transfer and the revoke, where a failure leaves the role's
+    /// <c>CREATE</c> on <c>dms</c> in effect unless the replay rolls back.
+    /// </summary>
+    public static byte[] FinalizedShapedSql(string beforeRevoke = "")
+    {
+        string fixture = File.ReadAllText(FixturePath("dms-shaped-database.sql")).ReplaceLineEndings("\n");
+        int transfer = fixture.IndexOf(ShapedOwnershipTransfer, StringComparison.Ordinal);
+        if (
+            transfer < 0
+            || fixture.IndexOf(ShapedOwnershipTransfer, transfer + 1, StringComparison.Ordinal) >= 0
+        )
+        {
+            throw new InvalidOperationException(
+                "The shaped fixture must hold exactly one enqueue-function ownership transfer."
+            );
+        }
+
+        return Encoding.UTF8.GetBytes(
+            fixture.Remove(transfer, ShapedOwnershipTransfer.Length)
+                + "\n-- Ownership the --no-owner dump does not carry (DMS template finalization).\n"
+                + "GRANT CREATE ON SCHEMA dms TO \"edfi_dms_enqueue_owner\";\n"
+                + "ALTER FUNCTION dms.\"TF_Document_EnqueueProjectionInsert\"() OWNER TO \"edfi_dms_enqueue_owner\";\n"
+                + beforeRevoke
+                + "REVOKE CREATE ON SCHEMA dms FROM \"edfi_dms_enqueue_owner\";\n"
+        );
+    }
+
     private static DmsTargetDatabaseName TargetName(string purpose) =>
         DmsTargetDatabaseName.TryCreate(
             $"dms1438_{purpose}_{DmsOperationId.New().Value}",
@@ -506,9 +541,14 @@ internal sealed class Lane : IAsyncDisposable
     /// <summary>
     /// The deployment after its allowlist was switched to another package built from <paramref name="artifactSql"/>
     /// under <paramref name="packageVersion"/>, with the same manifest content, in its own catalog directory; it
-    /// shares the lane's server, operations root and hooks, so it addresses the same target.
+    /// shares the lane's server, operations root and hooks, so it addresses the same target. It runs on
+    /// <paramref name="engine"/> when given, otherwise on the superuser engine.
     /// </summary>
-    public Task<Deployment> SwitchAllowlistAsync(byte[] artifactSql, string packageVersion) =>
+    public Task<Deployment> SwitchAllowlistAsync(
+        byte[] artifactSql,
+        string packageVersion,
+        IDmsTargetEngine? engine = null
+    ) =>
         DeployAsync(
             _root,
             _operations,
@@ -516,7 +556,8 @@ internal sealed class Lane : IAsyncDisposable
             packageVersion,
             _hooks,
             _restoreTimeout,
-            _lockHeartbeatInterval
+            _lockHeartbeatInterval,
+            engine
         );
 
     /// <summary>
@@ -586,7 +627,8 @@ internal sealed class Lane : IAsyncDisposable
         string? packageVersion,
         LaneHooks hooks,
         TimeSpan? restoreTimeout,
-        TimeSpan? lockHeartbeatInterval
+        TimeSpan? lockHeartbeatInterval,
+        IDmsTargetEngine? engine = null
     )
     {
         string artifacts = Path.Combine(root, "artifacts-" + DmsOperationId.New().Value);
@@ -632,7 +674,7 @@ internal sealed class Lane : IAsyncDisposable
             },
             operations,
             hooks,
-            null,
+            engine,
             restoreTimeout,
             lockHeartbeatInterval,
             null

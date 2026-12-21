@@ -535,6 +535,64 @@ Complete the following against the final release revision:
    PostgreSQL-only and cross-engine provisioning CI lanes to pass with the new version/checksum
    selections. A matching schema hash alone does not verify this physical layout.
 
+### Extension tables for inlined objects and required extension members (8.1.1)
+
+Release 8.1.1 changes two extension mappings
+([DMS-1726](https://edfi.atlassian.net/browse/DMS-1726)).
+
+When several extension sites of one project share a base table, each site inside an inlined
+object gets its own table that adds the object's name. Student Transcript, for example, stores
+`$.classRanking._ext.samplestudenttranscript` in
+`samplestudenttranscript.StudentAcademicRecordExtensionClassRanking`, beside
+`StudentAcademicRecordExtension`. A site that is alone at its base table keeps its 8.1.0 table and
+child table names.
+
+An extension column's requiredness now comes from `jsonSchemaForInsert` within its extension row,
+as reference columns already did. A member counts as required only when the `required` list of
+its extension project object (`_ext.{project}`), or of an object inside it, names the member. A
+required scalar or descriptor member is `NOT NULL`, and an optional `_ext`, project object or
+enclosing object only decides whether the row exists. Optional and `x-nullable` members, and
+members of an optional or `x-nullable` object inside the row, stay nullable. In the Sample
+extension, `OnBusRoute` becomes `NOT NULL` in `sample.ContactExtensionAddress` and
+`sample.StudentEducationOrganizationAssociationExtensionAddress`, because the address's
+`_ext.sample` object lists it as required.
+
+A `required` list outside the extension project object does not make a column `NOT NULL`. MetaEd
+lists the required properties that an extension adds directly to a resource in the root
+`required` list of the extension's `jsonSchemaForInsert`, not in the `_ext.{project}` object that
+holds them, so the database does not enforce them. In the Sample extension, `Contact` requires
+`isSportsFan`, yet `sample.ContactExtension.IsSportsFan` stays nullable on both engines. Required
+members of custom extensions become `NOT NULL` only where their own project object, or an object
+inside it, lists them.
+
+Neither change bumps `RelationalMappingVersion` (`v3`) or changes `EffectiveSchemaHash` for the
+same inputs, so startup validation accepts a database provisioned before 8.1.1, and
+[create-only](#create-only-guardrails-and-reruns) provisioning leaves its tables unchanged. To
+find what differs, run `ddl emit` for the database's engine and exact core and extension schema
+set with the 8.1.1 tool and with the build that provisioned the database. Then compare the
+`CREATE TABLE` statements of the extension tables. Two kinds of difference can appear:
+
+- **Nullability only.** A column is `NULL` in the old output and `NOT NULL` in the 8.1.1 output,
+  and is otherwise unchanged. The 8.1.1 runtime reads and writes it correctly, but the database
+  does not enforce the constraint. Check those columns for NULLs before carrying data forward.
+- **A removed presence flag.** A required member that shares storage with another member of its
+  row through an equality constraint is a computed alias of a shared canonical column. Before
+  8.1.1, an optional ancestor made the member nullable, so the old output has a synthetic
+  `<Member>_Present` column and gates the alias on it:
+  `CASE WHEN <Member>_Present IS NULL THEN NULL ELSE <Canonical> END`. The 8.1.1 output has no
+  `_Present` column for the member, its alias selects the canonical column directly, and the
+  canonical column can also change from `NULL` to `NOT NULL`. The 8.1.1 runtime does not write the
+  old flag. On the old database, every extension row it inserts leaves
+  the flag NULL, the alias returns NULL, and GET responses omit the required value without an
+  error.
+
+Do not run the 8.1.1 runtime against a database with a removed presence flag. Before upgrading,
+provision a fresh database from the 8.1.1 DDL, or restore a template rebuilt for 8.1.1 and
+verified against that DDL, and carry the data forward into it (see
+[reprovisioning](#reprovisioning-and-legacy-data-carry-forward)). For nullability-only
+differences, reprovision the same way to enforce the constraints. The bundled Sample extension
+has only nullability differences.
+
 ### Descriptor catalog checks and template handoff
 
 Use the reusable [compact descriptor catalog assertions](../eng/DatabaseTemplates/Compact-Descriptor.md)

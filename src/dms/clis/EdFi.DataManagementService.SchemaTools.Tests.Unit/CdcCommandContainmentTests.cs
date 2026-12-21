@@ -6,6 +6,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using EdFi.DataManagementService.Backend.Cdc;
@@ -700,27 +701,18 @@ public partial class Given_Cdc_command_configuration
         await RetainBindingAsync(bindings, request, true, clock);
         List<string> trace = [];
         using var caller = new CancellationTokenSource();
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, watchdog.Token);
         CancellationToken commandToken = default;
+        var stopStarted = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var http = new ContainmentHandler(request.Binding.ConnectorName, trace)
         {
             AfterStop = ct =>
             {
-                if (cancelCaller)
-                {
-                    caller.Cancel();
-                }
-                else
-                {
-                    // Stop has been accepted while its own call budget still has 600 ms left.
-                    // Expire the command first, then the independent stop call's remaining budget.
-                    clock.Advance(TimeSpan.FromMilliseconds(300));
-                    commandToken.IsCancellationRequested.Should().BeTrue();
-                    ct.IsCancellationRequested.Should().BeFalse();
-                    clock.Advance(TimeSpan.FromMilliseconds(300));
-                }
-                return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                var pending = releaseStop.Task.WaitAsync(ct);
+                stopStarted.SetResult(ct);
+                return pending;
             },
         };
         using var transportClient = new HttpClient(http, disposeHandler: false);
@@ -731,7 +723,6 @@ public partial class Given_Cdc_command_configuration
             {
                 commandToken = ct;
                 clock.Advance(TimeSpan.FromMilliseconds(700));
-                ct.IsCancellationRequested.Should().BeFalse();
                 return Task.FromResult(request);
             },
             CreateConnectClient = () => new HttpClient(http, disposeHandler: false),
@@ -759,22 +750,84 @@ public partial class Given_Cdc_command_configuration
             JsonSerializer.Serialize(_settings.AsEnumerable().ToDictionary(p => p.Key, p => p.Value))
         );
         using var output = new StringWriter();
-        async Task Run()
+        // Guard a missing stop or stalled pass without adding a deadline to containment.
+        var hangGuard = TimeSpan.FromSeconds(30);
+        var command = runner.RunAsync(
+            new(operation, settingsPath, _root, 3, 0, false, "", false),
+            output,
+            caller.Token
+        );
+        try
         {
-            var result = await runner.RunAsync(
-                new(operation, settingsPath, _root, 3, 0, false, "", false),
-                output,
-                lifetime.Token
-            );
+            (await Task.WhenAny(stopStarted.Task, command).WaitAsync(hangGuard))
+                .Should()
+                .BeSameAs(stopStarted.Task);
+            var stopToken = await stopStarted.Task;
+            command.IsCompleted.Should().BeFalse();
+            commandToken.IsCancellationRequested.Should().BeFalse();
+            stopToken.IsCancellationRequested.Should().BeFalse();
+            if (cancelCaller)
+            {
+                await caller.CancelAsync();
+                stopToken.IsCancellationRequested.Should().BeTrue();
+                var cancelled = await FluentActions
+                    .Awaiting(() => command.WaitAsync(hangGuard))
+                    .Should()
+                    .ThrowAsync<OperationCanceledException>();
+                cancelled.Which.CancellationToken.Should().Be(caller.Token);
+                trace.Should().NotContain("status");
+            }
+            else
+            {
+                // The command has 300 ms left. The accepted stop has its own 600 ms budget.
+                var tick = TimeSpan.FromTicks(1);
+                clock.Advance(TimeSpan.FromMilliseconds(300) - tick);
+                commandToken.IsCancellationRequested.Should().BeFalse();
+                clock.Advance(tick);
+                commandToken.IsCancellationRequested.Should().BeTrue();
+                clock.Advance(TimeSpan.FromMilliseconds(300) - tick);
+                stopToken.IsCancellationRequested.Should().BeFalse();
+                command.IsCompleted.Should().BeFalse();
+                clock.Advance(tick);
+                stopToken.IsCancellationRequested.Should().BeTrue();
+                AssertContainment(await command.WaitAsync(hangGuard));
+                caller.IsCancellationRequested.Should().BeFalse();
+            }
+            trace.Count(stage => stage == "stop").Should().Be(1);
+        }
+        finally
+        {
+            releaseStop.TrySetResult();
+            if (!command.IsCompleted)
+            {
+                await caller.CancelAsync();
+                try
+                {
+                    await command.WaitAsync(hangGuard);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Join a cancelled command before disposing its transport.
+                }
+            }
+        }
+        // The completed pass releases its controller lock, including when it outlives the command.
+        await using var session = await new LocalCdcWorkflowJournalStore(_root).AcquireAsync(
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromMilliseconds(1),
+            default
+        );
+
+        void AssertContainment(CdcCommandResult result)
+        {
             result.Succeeded.Should().BeFalse();
             var status = result.Data.Should().BeOfType<CdcControllerStatusResult>().Subject.Targets.Single();
             status.Status.SourceHistory.Continuity.Should().Be(CdcSourceHistoryContinuity.Lost);
             status.Status.Readiness.Should().Be(CdcReadiness.NotReady);
             status.IncidentPersistence.Should().Be(CdcIncidentPersistenceState.Persisted);
             status.Containment.Should().Be(CdcConnectorContainmentState.Stopped);
-            trace.Count(t => t == "stop").Should().Be(1);
             trace.Should().NotContain("runtime");
-            trace.Count(t => t == "status").Should().BeGreaterThan(0);
+            trace.IndexOf("status").Should().BeGreaterThan(trace.IndexOf("stop"));
             result
                 .Diagnostics.Should()
                 .Contain(d =>
@@ -789,23 +842,6 @@ public partial class Given_Cdc_command_configuration
                 output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(1);
             }
         }
-        if (cancelCaller)
-        {
-            await FluentActions.Awaiting(Run).Should().ThrowAsync<OperationCanceledException>();
-            trace.Should().NotContain("status");
-        }
-        else
-        {
-            await Run();
-        }
-        trace.Count(stage => stage == "stop").Should().Be(1);
-        watchdog.IsCancellationRequested.Should().BeFalse();
-        // The completed pass releases its controller lock, including when it outlives the command.
-        await using var session = await new LocalCdcWorkflowJournalStore(_root).AcquireAsync(
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromMilliseconds(1),
-            default
-        );
     }
 
     private static EffectiveSchemaSetBuilder SchemaBuilder() =>
@@ -2063,24 +2099,38 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         info.ArgumentList.Add(
             "$r = Invoke-Pester -Path eng/docker-compose/tests/CdcLifecycleOrdering.Tests.ps1 -FullName '*production controller session bridge*' -Output Detailed -PassThru; if ($r.PassedCount -ne 1 -or $r.FailedCount -ne 0) { exit 1 }"
         );
+        // The wrapper atomically moves each completed request into place. Arm the watcher before
+        // launching it and close the channel on exit, including when no request was published.
+        var requests = Channel.CreateUnbounded<string>();
+        using var watcher = new FileSystemWatcher(_root, Path.GetFileName(bridge) + ".request");
+        watcher.Created += (_, args) => requests.Writer.TryWrite(args.FullPath);
+        watcher.Renamed += (_, args) => requests.Writer.TryWrite(args.FullPath);
+        watcher.Error += (_, args) => requests.Writer.TryComplete(args.GetException());
+        watcher.EnableRaisingEvents = true;
         using var process = System.Diagnostics.Process.Start(info)!;
+        process.Exited += (_, _) => requests.Writer.TryComplete();
+        process.EnableRaisingEvents = true;
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEndAsync();
         int commands = 0;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        // One independent hang guard must cancel stalled bridge I/O and in-process commands even
+        // when the retirement clock is frozen. Expiry fails the test and tears down PowerShell.
+#pragma warning disable EDFI1001
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45), TimeProvider.System);
+#pragma warning restore EDFI1001
         try
         {
-            while (!process.HasExited)
+            await foreach (string request in requests.Reader.ReadAllAsync(timeout.Token))
             {
-                if (!File.Exists(bridge + ".request"))
+                // A single move can raise more than one notification.
+                if (!File.Exists(request))
                 {
-                    await Task.Delay(10, timeout.Token);
                     continue;
                 }
                 var arguments = JsonSerializer.Deserialize<string[]>(
-                    await File.ReadAllTextAsync(bridge + ".request", timeout.Token)
+                    await File.ReadAllTextAsync(request, timeout.Token)
                 )!;
-                File.Delete(bridge + ".request");
+                File.Delete(request);
                 var operation = arguments[1] switch
                 {
                     "retire" => CdcCommandOperation.Retire,
@@ -2135,6 +2185,7 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
             }
             await process.WaitForExitAsync(timeout.Token);
             process.ExitCode.Should().Be(0, await output + await error);
+            timeout.Token.ThrowIfCancellationRequested();
         }
         finally
         {
@@ -2143,6 +2194,7 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
                 process.Kill(true);
                 await process.WaitForExitAsync();
             }
+            await Task.WhenAll(output, error);
         }
         commands.Should().Be(reject || cleanup && !retryCleanup ? 1 : 2);
         if (reject)

@@ -261,6 +261,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_refuses_a_new_item_without_the_excluded_required_descriptor_and_changes_nothing() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_new_item_without_the_excluded_required_descriptor_and_changes_nothing(
+            Harness
+        );
+
+    [Test]
     public Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides() =>
         ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
             Harness
@@ -287,6 +293,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
     [Test]
     public Task It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides() =>
         ExcludeOnlyListedMembersProfileScenario.It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_the_required_members_of_a_performance_level_an_update_omits_when_the_profile_hides_its_reporting_method() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_required_members_of_a_performance_level_an_update_omits_when_the_profile_hides_its_reporting_method(
             Harness
         );
 

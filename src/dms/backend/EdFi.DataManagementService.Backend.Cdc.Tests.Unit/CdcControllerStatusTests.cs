@@ -119,16 +119,19 @@ internal partial class Given_CdcControllerStatus(Ddl.CdcProvider provider) : Cdc
 
     private async Task<CdcControllerTargetStatus> TargetStatusAsync()
     {
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var result = await RunStatusAsync(watchdog.Token);
-        watchdog.IsCancellationRequested.Should().BeFalse();
+        // Fail on a hang without cancelling the caller or supplying a status deadline.
+        var result = await RunStatusAsync().WaitAsync(TimeSpan.FromSeconds(30));
         return result.Targets.Single();
     }
 
-    private FakeTimeProvider UseStatusClock()
+    private FakeTimeProvider UseStatusClock(FakeTimeProvider? clock = null, Action? onLockContention = null)
     {
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        clock ??= new FakeTimeProvider(DateTimeOffset.UtcNow);
         ReplaceObservationTime(clock);
+        _store = new(_root, clock, boundary => _onWrite(boundary))
+        {
+            OnLockContention = onLockContention ?? (() => { }),
+        };
         _bindings = _services.GetRequiredService<ICdcBindingLifecycleService>();
         ResetStatus();
         return clock;

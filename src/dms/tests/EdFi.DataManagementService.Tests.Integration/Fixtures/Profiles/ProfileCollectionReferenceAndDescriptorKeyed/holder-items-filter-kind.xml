@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An items rule that leaves every member visible and filters items on kindDescriptor, which is part
+    of the item key, so an item of kind X is hidden.
+-->
+<Profile name="Holder-Items-Filter-Kind">
+    <Resource name="Holder">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="items" memberSelection="IncludeAll">
+                <Filter propertyName="kindDescriptor" filterMode="IncludeOnly">
+                    <Value>uri://ed-fi.org/KindDescriptor#A</Value>
+                    <Value>uri://ed-fi.org/KindDescriptor#B</Value>
+                </Filter>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

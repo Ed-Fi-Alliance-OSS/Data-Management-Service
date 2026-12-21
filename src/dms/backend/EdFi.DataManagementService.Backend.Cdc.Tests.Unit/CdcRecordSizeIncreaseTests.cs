@@ -191,6 +191,15 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         _increase = new(_store, bindings, _kafka, _sizes, _connect, _validation, ObservationTime);
     }
 
+    private CdcPollClock UseIncreaseClock()
+    {
+        ShortTiming(100);
+        var clock = new CdcPollClock(_request.Timing.PollInterval, _request.Timing.WaitTimeout);
+        ReplaceObservationTime(clock);
+        ResetIncrease();
+        return clock;
+    }
+
     private CdcKafkaBrokerEvidence Brokers() =>
         new(
             true,
@@ -1648,19 +1657,16 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
     [Test]
     public async Task It_cancels_an_unassignment_that_never_returns_to_stopped()
     {
-        using var timeout = new CancellationTokenSource();
-        bool waiting = false;
+        var clock = UseIncreaseClock();
+        using var caller = new CancellationTokenSource();
+        int unassignedReads = 0;
         _statusChange = status =>
         {
             if (_effects.LastOrDefault() != "buffer-after")
             {
                 return status;
             }
-            if (!waiting)
-            {
-                waiting = true;
-                timeout.CancelAfter(TimeSpan.FromMilliseconds(100));
-            }
+            unassignedReads++;
             return new(
                 status.Runtime with
                 {
@@ -1671,10 +1677,23 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
             );
         };
 
-        Func<Task> execute = () => Execute(timeout.Token);
-        await execute.Should().ThrowAsync<OperationCanceledException>();
+        var increase = Execute(caller.Token);
+        try
+        {
+            await clock.WaitForPollAsync(increase);
+            unassignedReads.Should().Be(1);
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
 
-        waiting.Should().BeTrue();
+        // Fail if the registered poll ignores caller cancellation while time is frozen.
+        Func<Task> finish = () => increase.WaitAsync(TimeSpan.FromSeconds(30));
+        (await finish.Should().ThrowAsync<OperationCanceledException>())
+            .Which.CancellationToken.Should()
+            .Be(caller.Token);
+        unassignedReads.Should().Be(1);
         _effects.Should().NotContain("request-before").And.NotContain("resume-before");
         ReadJournal().HasPendingRecordSizeIncrease.Should().BeTrue();
     }
@@ -1900,13 +1919,15 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         }
     }
 
-    [TestCase("provider")]
-    [TestCase("offset")]
-    [TestCase("worker")]
-    [TestCase("lag")]
-    [TestCase("projection")]
-    public async Task It_rejects_missing_fresh_evidence_without_completing_the_increase(string scenario)
+    [TestCase("provider", CdcIncidentFailureCategory.ProviderArtifactRecreated)]
+    [TestCase("offset", CdcIncidentFailureCategory.ConnectOffsetMissing)]
+    [TestCase("worker", null)]
+    public async Task It_rejects_missing_fresh_evidence_without_completing_the_increase(
+        string scenario,
+        CdcIncidentFailureCategory? incident
+    )
     {
+        UseIncreaseClock();
         _onCall = step =>
         {
             if (step == "resume-after")
@@ -1929,33 +1950,82 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                             _workerEvidence.ConnectWorkerId
                         );
                         break;
-                    case "lag":
-                        _lag = 2000;
-                        break;
-                    case "projection":
-                        _backlog = true;
-                        break;
                 }
             }
-            if (step == "metrics" && scenario is "lag" or "projection")
+        };
+
+        // The rejection must complete without advancing time or cancelling the caller.
+        var result = await Execute().WaitAsync(TimeSpan.FromSeconds(30));
+
+        _trace.Should().ContainInOrder("resume-after", scenario);
+        result
+            .Diagnostics.Should()
+            .NotBeEmpty()
+            .And.NotContain(d => d.Failure == CdcDeploymentFailure.Timeout);
+        result.Observation.Details.IncidentFailureCategory.Should().Be(incident);
+        result
+            .Observation.Status.PrimaryBlockingCategory.Should()
+            .Be(
+                incident is null
+                    ? CdcBlockingCategory.StatusObservationUnavailable
+                    : CdcBlockingCategory.SourceHistoryLost
+            );
+        AssertPendingIncrease(result);
+    }
+
+    [TestCase(CdcBlockingCategory.LagExceeded)]
+    [TestCase(CdcBlockingCategory.ProjectionBacklog)]
+    public async Task It_expires_while_waiting_for_fresh_evidence_after_resume(CdcBlockingCategory blocker)
+    {
+        var clock = UseIncreaseClock();
+        _onCall = step =>
+        {
+            if (step == "resume-after")
             {
-                // Prevent a long polling wait after the first rejecting evidence pass.
-                _onWrite = _ => throw new IOException("unexpected completion");
+                _lag = blocker == CdcBlockingCategory.LagExceeded ? 2000 : 1;
+                _backlog = blocker == CdcBlockingCategory.ProjectionBacklog;
             }
         };
-        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var caller = new CancellationTokenSource();
+        var increase = Execute(caller.Token);
         CdcRecordSizeIncreaseResult result;
         try
         {
-            result = await Execute(cancel.Token);
+            await clock.WaitForPollAsync(increase);
+            _trace.Should().ContainInOrder("resume-after", "projection-1", "metrics");
+            clock.OperationTimerRegistered.Should().BeTrue();
+
+            var tick = TimeSpan.FromTicks(1);
+            clock.Advance(_request.Timing.WaitTimeout - tick);
+            await clock.WaitForPollAsync(increase);
+            clock.OperationExpired.Should().BeFalse();
+            clock.Advance(tick);
+            clock.OperationExpired.Should().BeTrue();
+
+            // A hung poll must fail the test independently of the operation deadline.
+            result = await increase.WaitAsync(TimeSpan.FromSeconds(30));
+            caller.IsCancellationRequested.Should().BeFalse();
         }
-        catch (OperationCanceledException)
+        finally
         {
-            result = new(false, false, _scope.OperationId, []);
+            await caller.CancelAsync();
         }
+        result.Observation.Status.PrimaryBlockingCategory.Should().Be(blocker);
+        result.Diagnostics.Should().ContainSingle(d => d.Failure == CdcDeploymentFailure.Timeout);
+        AssertPendingIncrease(result);
+    }
+
+    private void AssertPendingIncrease(CdcRecordSizeIncreaseResult result)
+    {
+        result.OperationId.Should().Be(_scope.OperationId);
+        result.Succeeded.Should().BeFalse();
         result.Ready.Should().BeFalse();
-        ReadJournal().HasPendingRecordSizeIncrease.Should().BeTrue();
-        _onWrite = _ => { };
+        var journal = ReadJournal();
+        journal.HasPendingRecordSizeIncrease.Should().BeTrue();
+        journal
+            .Operations.Single(o => o.Effect == CdcWorkflowEffect.ResumeConnector)
+            .Completions.Should()
+            .BeEmpty();
     }
 
     [Test]

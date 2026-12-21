@@ -6,7 +6,6 @@
 using System.Collections.Immutable;
 using System.CommandLine;
 using System.CommandLine.Parsing;
-using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -38,6 +37,7 @@ internal static class DocumentCacheAdminCommandExecutor
         using var lockDiagnostics = CdcControllerLockDiagnostics.ReportTo(standardError ?? TextWriter.Null);
         string commandName = parseResult.CommandResult.Command.Name;
         bool jsonOutput = parseResult.GetValue<bool>(DocumentCacheAdminCommandSurface.JsonOptionName);
+        TimeProvider clock = serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
         IDocumentCacheAdminCliTelemetry telemetry =
             serviceProvider.GetService<IDocumentCacheAdminCliTelemetry>()
             ?? new DocumentCacheAdminCliTelemetry(
@@ -74,6 +74,7 @@ internal static class DocumentCacheAdminCommandExecutor
             using DocumentCacheAdminTimeoutScope statusTimeout = DocumentCacheAdminTimeoutScope.Start(
                 parseResult,
                 DocumentCacheAdminCommandSurface.StatusTimeoutSecondsOptionName,
+                clock,
                 cancellationToken
             );
 
@@ -215,6 +216,7 @@ internal static class DocumentCacheAdminCommandExecutor
             using DocumentCacheAdminTimeoutScope commandTimeout = DocumentCacheAdminTimeoutScope.Start(
                 parseResult,
                 DocumentCacheAdminCommandSurface.CommandTimeoutSecondsOptionName,
+                clock,
                 cancellationToken
             );
 
@@ -795,16 +797,21 @@ internal static class DocumentCacheAdminCommandExecutor
     private sealed class DocumentCacheAdminTimeoutScope : IDisposable
     {
         private readonly TimeSpan _timeout;
+        private readonly TimeProvider _clock;
         private readonly long _startedAt;
         private readonly CancellationTokenSource _timeoutSource;
         private readonly CancellationTokenSource _linkedSource;
 
-        private DocumentCacheAdminTimeoutScope(TimeSpan timeout, CancellationToken callerCancellationToken)
+        private DocumentCacheAdminTimeoutScope(
+            TimeSpan timeout,
+            TimeProvider clock,
+            CancellationToken callerCancellationToken
+        )
         {
             _timeout = timeout;
-            _startedAt = Stopwatch.GetTimestamp();
-            _timeoutSource = new CancellationTokenSource();
-            _timeoutSource.CancelAfter(timeout);
+            _clock = clock;
+            _startedAt = clock.GetTimestamp();
+            _timeoutSource = new CancellationTokenSource(timeout, clock);
             _linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
                 callerCancellationToken,
                 _timeoutSource.Token
@@ -819,7 +826,7 @@ internal static class DocumentCacheAdminCommandExecutor
         {
             get
             {
-                TimeSpan remaining = _timeout - Stopwatch.GetElapsedTime(_startedAt);
+                TimeSpan remaining = _timeout - _clock.GetElapsedTime(_startedAt);
                 return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
             }
         }
@@ -827,6 +834,7 @@ internal static class DocumentCacheAdminCommandExecutor
         public static DocumentCacheAdminTimeoutScope Start(
             ParseResult parseResult,
             string timeoutOptionName,
+            TimeProvider clock,
             CancellationToken callerCancellationToken
         )
         {
@@ -843,7 +851,7 @@ internal static class DocumentCacheAdminCommandExecutor
                 );
             }
 
-            return new(timeout, callerCancellationToken);
+            return new(timeout, clock, callerCancellationToken);
         }
 
         public void Dispose()

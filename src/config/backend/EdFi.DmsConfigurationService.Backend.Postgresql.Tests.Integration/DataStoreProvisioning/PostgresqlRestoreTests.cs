@@ -365,6 +365,58 @@ public class PostgresqlRestoreTests
         public void It_rolled_the_single_transaction_back() => _dmsSchemaExists.Should().BeFalse();
     }
 
+    /// <summary>
+    /// A finalized artifact that fails after its ownership transfer and before the revoke, while the enqueue owner
+    /// holds the temporary <c>CREATE</c> on <c>dms</c>: the single transaction takes the grant back with the rest
+    /// of the replay, so the retained staging database has no <c>dms</c> schema for the grant to remain on.
+    /// </summary>
+    [TestFixture]
+    public class Given_the_finalized_artifact_fails_between_the_ownership_transfer_and_the_revoke
+    {
+        private Replay? _replay;
+        private DmsCommandOutcome<DmsInstanceIdentity> _outcome = null!;
+        private bool _dmsSchemaExists;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            RequireConfiguredOrSkip();
+            RequirePsqlOrSkip();
+            _replay = await Replay.StartAsync(Lane.FinalizedShapedSql(beforeRevoke: "SELECT 1 / 0;\n"));
+            _outcome = await _replay.RestoreAsync();
+            _dmsSchemaExists = await _replay.SchemaExistsAsync("dms");
+        }
+
+        [OneTimeTearDown]
+        public async Task Teardown()
+        {
+            if (_replay is not null)
+            {
+                await _replay.DisposeAsync();
+            }
+        }
+
+        [Test]
+        public void It_reports_the_rejection_with_its_sqlstate() =>
+            _outcome
+                .Should()
+                .Be(
+                    new DmsCommandOutcome<DmsInstanceIdentity>.Failed(
+                        new DmsCommandFailure(
+                            DmsCommandFailureClass.Rejected,
+                            new DmsProvisioningDiagnostic(
+                                string.Empty,
+                                "22012",
+                                PsqlRestoreRunner.RestoreStep
+                            )
+                        )
+                    )
+                );
+
+        [Test]
+        public void It_rolled_the_transfer_and_the_grant_back() => _dmsSchemaExists.Should().BeFalse();
+    }
+
     [TestFixture]
     public class Given_the_replay_exceeds_the_restore_bound
     {

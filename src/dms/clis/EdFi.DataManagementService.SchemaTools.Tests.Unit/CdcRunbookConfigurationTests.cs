@@ -102,10 +102,10 @@ public partial class Given_Cdc_command_configuration
         using var process = Process.Start(info)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try
         {
-            await process.WaitForExitAsync(timeout.Token);
+            // Wait for PowerShell to finish writing the settings. A hung script fails the test.
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {
@@ -114,6 +114,7 @@ public partial class Given_Cdc_command_configuration
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync();
             }
+            await Task.WhenAll(stdout, stderr);
         }
         process.ExitCode.Should().Be(0, await stderr);
         (await stdout).Should().BeEmpty("settings construction must not disclose configuration");

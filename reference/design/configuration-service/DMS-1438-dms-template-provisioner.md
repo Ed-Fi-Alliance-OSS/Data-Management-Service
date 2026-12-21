@@ -80,10 +80,30 @@ NuGet package was added.
 
 These were raised during review and accepted. They are reflected in the code and the operator documentation.
 
-- **PostgreSQL requires a superuser administrator.** The template's final `ALTER FUNCTION … OWNER TO
-  "edfi_dms_enqueue_owner"` succeeds for a non-superuser only when that owner may create in `dms`, which the
-  template's security gate forbids. Readiness refuses a non-superuser (`Superuser`) and still names each
-  narrower privilege. Supporting a non-superuser needs a change in template production.
+- **PostgreSQL administrator without `SUPERUSER` (DMS-1715).** As first delivered, the provisioner required
+  a superuser. The template's final `ALTER FUNCTION … OWNER TO "edfi_dms_enqueue_owner"` succeeds for a
+  non-superuser only when the login can `SET ROLE` to that owner and the owner may create in `dms`, which
+  the template's security gate forbids. DMS-1715 removed the requirement. The template build now grants the
+  role `CREATE` on `dms` immediately before the transfers and revokes it immediately after them. Every
+  replay runs as one transaction with `ON_ERROR_STOP`, so a failure between the grant and the revoke leaves
+  nothing behind. After its existing refusals, the D-16 role block grants the login `SET`-only membership
+  when it cannot `SET ROLE` to the role yet. A login that created the role holds the admin-only membership
+  that authorizes the grant, and a superuser or a login that already has `SET` skips it. Readiness no
+  longer has the `Superuser` probe. `CreateDatabasePrivilege`, `SignalBackendPrivilege` and
+  `ReadAllStatsPrivilege` are unchanged. `EnqueueOwnerRole` also refuses, as `AdminPrivilegeMissing`
+  (operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`), a non-superuser login when the role already exists
+  and the login can neither `SET ROLE` to it (`pg_has_role(…, 'SET')`) nor grant itself that membership. The
+  grant needs `ADMIN OPTION` held by the login or by a role whose privileges it uses
+  (`pg_has_role(…, 'USAGE')`), which is where `GRANT` looks for authority. `MEMBER WITH ADMIN OPTION` is not
+  enough because it also follows a membership without inheritance. Requests are then refused before any name
+  is reserved; the operator grants the membership once and restarts CMS. Readiness runs only at startup.
+  After it, the block skips the grant while the login holds `SET`, grants it again while usable
+  `ADMIN OPTION` remains, and fails with `42501` only when both are gone, reported as
+  `AdminPrivilegeMissing` (`Permanent`) at `EnsureEnqueueOwner` before any replay. Packages built
+  before the change (8.1.0) still need a superuser. With one pinned, a non-superuser login is `Ready`, but
+  every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`. The target and relation trust
+  rules are unchanged, so a target that a non-superuser login owns is trusted only while that login is
+  configured.
 - **SQL Server floor and engine comparison.** The adapter's own floor is SQL Server 2022 (major 16). Startup
   also compares the server major with the `engineVersion` of both allowlisted manifests, for either
   provider, so a server too old for the packages is `NotReady` at startup instead of failing every create.
@@ -148,7 +168,9 @@ These were raised during review and accepted. They are reflected in the code and
 
 - **Runtime package acquisition.** Packages are placed in `ArtifactDirectory` by the deployment; a feed
   download behind the catalog seam is a possible follow-up.
-- **Non-superuser PostgreSQL administrator** needs a template-production change (Section 5).
+- **Non-superuser PostgreSQL administrator:** closed by DMS-1715 (Section 5). Two things remain unverified:
+  replay on managed services (Azure Database for PostgreSQL, Amazon RDS, Cloud SQL), and two non-superuser
+  sessions creating `edfi_dms_enqueue_owner` at the same time.
 - **Log event IDs** were once duplicated: `1438_20` and `1438_21` named events of both the artifact catalog
   and the target lock holder. The lock holder's `ReleaseFailed` and `ProbeFailed` are now `1438_15` and
   `1438_16`, and a Frontend unit test fails when any two provisioning events share an id.

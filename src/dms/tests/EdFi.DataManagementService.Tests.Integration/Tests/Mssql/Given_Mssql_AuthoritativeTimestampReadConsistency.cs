@@ -35,6 +35,14 @@ public sealed class Given_Mssql_AuthoritativeTimestampReadConsistency(bool readC
             ordering
         );
 
+    [TestCase(PageOrderingMode.DocumentId)]
+    [TestCase(PageOrderingMode.ContentVersion)]
+    public Task It_selects_no_descriptor_inserted_after_page_selection(PageOrderingMode ordering) =>
+        AuthoritativeTimestampReadConsistencyScenario.RunDescriptorPageSelectionInsertionAsync(
+            Harness,
+            ordering
+        );
+
     protected override async Task<string> LeaseDatabaseAsync(FixtureContext fixture)
     {
         string connectionString = await base.LeaseDatabaseAsync(fixture);

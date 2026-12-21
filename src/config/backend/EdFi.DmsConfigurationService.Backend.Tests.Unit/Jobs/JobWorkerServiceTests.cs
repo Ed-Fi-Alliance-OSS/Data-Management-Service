@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Jobs;
 using EdFi.DmsConfigurationService.Backend.ManagedDataStores;
@@ -23,6 +24,8 @@ public sealed class SimulatedJob(long id)
     public long FencingToken { get; set; }
     public string? LeaseOwner { get; set; }
     public string? ErrorCode { get; set; }
+    public TaskCompletionSource FirstClaimed { get; } = ScriptedLeaseRepository.NewSignal();
+    public TaskCompletionSource FirstOutcomeWritten { get; } = ScriptedLeaseRepository.NewSignal();
 }
 
 /// <summary>
@@ -123,6 +126,7 @@ public sealed class SimulatedJobTable : IJobLeaseRepository
             row.AttemptCount++;
             row.FencingToken++;
             row.LeaseOwner = owner;
+            row.FirstClaimed.TrySetResult();
             DateTime now = DateTime.UtcNow;
             return Task.FromResult<JobClaimResult>(
                 new JobClaimResult.Claimed(
@@ -248,6 +252,7 @@ public sealed class SimulatedJobTable : IJobLeaseRepository
             if (row.Status != JobStatuses.InProgress)
             {
                 row.LeaseOwner = null;
+                row.FirstOutcomeWritten.TrySetResult();
             }
             return Task.FromResult<JobWriteResult>(new JobWriteResult.Success(null, DateTime.UtcNow));
         }
@@ -258,6 +263,8 @@ public sealed class SimulatedJobTable : IJobLeaseRepository
 public sealed class WorkerHarness : IDisposable
 {
     private readonly ExecutorHarness _executor;
+    private readonly HostedServiceProbe _time;
+    private readonly Channel<string> _started = Channel.CreateUnbounded<string>();
 
     public WorkerHarness(
         SimulatedJobTable? table = null,
@@ -275,16 +282,18 @@ public sealed class WorkerHarness : IDisposable
         }
         Readiness = readiness;
         _executor = new ExecutorHarness(leaseRepository: Table);
+        _time = new HostedServiceProbe(_executor.Time);
         _executor.Settings.MaxConcurrentJobs = maxConcurrentJobs;
         _executor.Settings.MaxAttempts = maxAttempts;
         _executor.Script.Run = async (context, _, token) =>
         {
             int now = Interlocked.Increment(ref _concurrent);
             InterlockedMax(ref _maximumConcurrent, now);
-            Started.Enqueue(context.JobId);
             try
             {
-                await Handler(context, token);
+                Task execution = Handler(context, token);
+                _started.Writer.TryWrite(context.JobId);
+                await execution;
             }
             finally
             {
@@ -295,7 +304,7 @@ public sealed class WorkerHarness : IDisposable
             Table,
             _executor.Executor,
             Options.Create(_executor.Settings),
-            _executor.Time,
+            _time,
             Logger,
             policy ?? EdFi.DmsConfigurationService.Backend.Jobs.JobClaimPolicy.All,
             readiness
@@ -309,58 +318,30 @@ public sealed class WorkerHarness : IDisposable
     public DmsDataStoreProvisionerReadiness Readiness { get; }
     public JobWorkerService Worker { get; }
     public CapturingLogger<JobWorkerService> Logger { get; } = new();
-    public ConcurrentQueue<string> Started { get; } = new();
     public int MaximumConcurrent => Volatile.Read(ref _maximumConcurrent);
-    public TimeSpan PollInterval => _executor.Settings.PollInterval;
 
     /// <summary>What each execution's handler does; by default it runs until it is cancelled.</summary>
     public Func<JobExecutionContext, CancellationToken, Task> Handler { get; set; } =
         (_, token) => Task.Delay(Timeout.Infinite, token);
 
-    public void Advance(TimeSpan by) => _executor.Time.Advance(by);
-
-    /// <summary>Stops the worker, failing rather than hanging when an execution does not end.</summary>
-    public async Task StopAsync()
+    public async Task StartAsync()
     {
-        using CancellationTokenSource giveUp = new(TimeSpan.FromSeconds(10));
-        await Worker.StopAsync(giveUp.Token);
-        if (!Worker.ExecuteTask!.IsCompleted)
-        {
-            throw new TimeoutException("The worker did not stop within 10 seconds.");
-        }
+        await Worker.StartAsync(CancellationToken.None);
+        await WaitForPollAsync();
     }
 
-    public static async Task Until(Func<bool> condition, string because)
+    public Task<string> NextStartAsync() =>
+        _started.Reader.ReadAsync().AsTask().WaitAsync(HostedServiceProbe.HangGuard);
+
+    public Task WaitForPollAsync() => _time.WaitForTimerAsync(_executor.Settings.PollInterval);
+
+    public Task AdvancePollAsync()
     {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException($"Timed out waiting until {because}.");
-            }
-            await Task.Delay(TimeSpan.FromMilliseconds(10));
-        }
+        _time.AdvanceInterval(_executor.Settings.PollInterval, () => Table.Calls.Count);
+        return WaitForPollAsync();
     }
 
-    /// <summary>
-    /// Advances the clock one poll interval at a time until <paramref name="condition"/> holds. The worker may not have
-    /// registered its next delay yet when a poll is observed, so a single advance could be lost; each advance fires at
-    /// most the one pending delay, so polls are never skipped or doubled.
-    /// </summary>
-    public async Task AdvanceUntil(Func<bool> condition, string because)
-    {
-        DateTime giveUp = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > giveUp)
-            {
-                throw new TimeoutException($"Timed out advancing until {because}.");
-            }
-            Advance(PollInterval);
-            await Task.Delay(TimeSpan.FromMilliseconds(20));
-        }
-    }
+    public Task StopAsync() => HostedServiceProbe.StopAsync(Worker);
 
     public void Dispose()
     {
@@ -388,30 +369,45 @@ public class JobWorkerServiceTests
     public class Given_more_pending_jobs_than_the_concurrency_limit
     {
         private WorkerHarness _harness = null!;
-        private readonly ConcurrentDictionary<string, TaskCompletionSource> _finish = new();
-        private int _claimsAtCapacity;
+        private string[] _initialJobs = [];
+        private string _nextJob = "";
+        private string[] _callsAtCapacity = [];
 
         [SetUp]
         public async Task Setup()
         {
-            _finish.Clear();
             _harness = new WorkerHarness(maxConcurrentJobs: 2);
             for (int job = 0; job < 5; job++)
             {
                 _harness.Table.Add();
             }
+
+            Task thirdClaim = _harness.Table.Rows[2].FirstClaimed.Task;
+            TaskCompletionSource finishFirst = ScriptedLeaseRepository.NewSignal();
             _harness.Handler = (context, token) =>
-                _finish
-                    .GetOrAdd(context.JobId, _ => ScriptedLeaseRepository.NewSignal())
-                    .Task.WaitAsync(token);
+                context.JobId == "job-1"
+                    ? finishFirst.Task.WaitAsync(token)
+                    : Task.Delay(Timeout.Infinite, token);
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(() => _harness.Started.Count == 2, "two executions started");
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
-            _claimsAtCapacity = _harness.Table.Calls.Count(call => call == "ClaimNext");
+            try
+            {
+                await _harness.StartAsync();
+                _initialJobs = [await _harness.NextStartAsync(), await _harness.NextStartAsync()];
+                await _harness.AdvancePollAsync();
+                _callsAtCapacity = _harness.Table.Calls.ToArray();
+                thirdClaim.IsCompleted.Should().BeFalse();
+                _harness.Table.Rows.Take(2).Should().OnlyContain(row => row.Status == JobStatuses.InProgress);
+                _harness.Table.Rows.Skip(2).Should().OnlyContain(row => row.Status == JobStatuses.Pending);
+            }
+            finally
+            {
+                finishFirst.TrySetResult();
+            }
 
-            _finish.GetOrAdd("job-1", _ => ScriptedLeaseRepository.NewSignal()).SetResult();
-            await WorkerHarness.Until(() => _harness.Started.Count == 3, "a third execution started");
+            // Completing one job must wake the worker and free exactly one slot before the next tick.
+            await thirdClaim.WaitAsync(HostedServiceProbe.HangGuard);
+            await _harness.WaitForPollAsync();
+            _nextJob = await _harness.NextStartAsync();
         }
 
         [TearDown]
@@ -422,14 +418,17 @@ public class JobWorkerServiceTests
         }
 
         [Test]
-        public void It_claims_up_to_the_limit_then_waits() => _claimsAtCapacity.Should().Be(2);
+        public void It_sweeps_again_at_capacity_without_claiming_more_work() =>
+            _callsAtCapacity.Should().Equal("Exhaust", "ClaimNext", "ClaimNext", "Exhaust");
 
         [Test]
         public void It_claims_again_as_soon_as_an_execution_finishes()
         {
             // The first two run concurrently, so their handlers may start in either order.
-            _harness.Started.Take(2).Should().BeEquivalentTo("job-1", "job-2");
-            _harness.Started.ElementAt(2).Should().Be("job-3");
+            _initialJobs.Should().BeEquivalentTo("job-1", "job-2");
+            _nextJob.Should().Be("job-3");
+            _harness.Table.Rows[0].Status.Should().Be(JobStatuses.Completed);
+            _harness.Table.Calls.Count(call => call == "ClaimNext").Should().Be(3);
             _harness.MaximumConcurrent.Should().Be(2);
         }
     }
@@ -444,14 +443,48 @@ public class JobWorkerServiceTests
         public async Task Setup()
         {
             _harness = new WorkerHarness(maxConcurrentJobs: 2);
+            SimulatedJob first = _harness.Table.Add();
+            SimulatedJob second = _harness.Table.Add();
             _harness.Table.Add();
-            _harness.Table.Add();
-            _harness.Table.Add();
+            TaskCompletionSource cancelled = ScriptedLeaseRepository.NewSignal();
+            TaskCompletionSource finish = ScriptedLeaseRepository.NewSignal();
+            _harness.Handler = async (context, token) =>
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                finally
+                {
+                    if (context.JobId == first.JobId)
+                    {
+                        cancelled.TrySetResult();
+                        await finish.Task;
+                    }
+                }
+            };
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(() => _harness.Started.Count == 2, "two executions started");
-            _claimsBeforeStop = _harness.Table.Calls.Count(call => call == "ClaimNext");
-            await _harness.StopAsync();
+            Task? stopping = null;
+            try
+            {
+                await _harness.StartAsync();
+                string[] running = [await _harness.NextStartAsync(), await _harness.NextStartAsync()];
+                running.Should().BeEquivalentTo(first.JobId, second.JobId);
+                _claimsBeforeStop = _harness.Table.Calls.Count(call => call == "ClaimNext");
+                stopping = _harness.StopAsync();
+
+                await Task.WhenAll(cancelled.Task, second.FirstOutcomeWritten.Task)
+                    .WaitAsync(HostedServiceProbe.HangGuard);
+                second.Status.Should().Be(JobStatuses.Pending);
+                first.Status.Should().Be(JobStatuses.InProgress);
+                stopping.IsCompleted.Should().BeFalse();
+                _harness.Worker.ExecuteTask!.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                finish.TrySetResult();
+                await (stopping ?? _harness.StopAsync());
+            }
         }
 
         [TearDown]
@@ -484,11 +517,7 @@ public class JobWorkerServiceTests
             _harness = new WorkerHarness(maxAttempts: 3);
             _harness.Table.Add(attemptCount: 3);
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(
-                () => _harness.Table.Calls.Contains("ClaimNext"),
-                "the first poll claimed"
-            );
+            await _harness.StartAsync();
             await _harness.StopAsync();
         }
 
@@ -504,7 +533,8 @@ public class JobWorkerServiceTests
                 .Match<SimulatedJob>(row =>
                     row.Status == JobStatuses.Error && row.ErrorCode == JobErrorCode.AttemptsExhausted.Code
                 );
-            _harness.Started.Should().BeEmpty();
+            _harness.Table.Calls.Should().Equal("Exhaust", "ClaimNext");
+            _harness.MaximumConcurrent.Should().Be(0);
         }
 
         [Test]
@@ -528,20 +558,17 @@ public class JobWorkerServiceTests
             for (int shutdown = 0; shutdown < 3; shutdown++)
             {
                 using WorkerHarness harness = new(_table, maxAttempts: 3);
-                await harness.Worker.StartAsync(CancellationToken.None);
-                await WorkerHarness.Until(() => harness.Started.Count == 1, "the execution started");
+                await harness.StartAsync();
+                (await harness.NextStartAsync()).Should().Be("job-1");
                 await harness.StopAsync();
                 _attemptsAfterEachShutdown.Add(_table.Rows.Single().AttemptCount);
             }
 
             using WorkerHarness last = new(_table, maxAttempts: 3);
-            await last.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(
-                () => _table.Calls.Count(call => call == "Exhaust") >= 4,
-                "the next sweep ran"
-            );
+            await last.StartAsync();
             await last.StopAsync();
-            _executionsAfterTheLimit = last.Started.Count;
+            _table.Calls.Count(call => call == "Exhaust").Should().Be(4);
+            _executionsAfterTheLimit = last.MaximumConcurrent;
         }
 
         [Test]
@@ -566,18 +593,14 @@ public class JobWorkerServiceTests
         {
             _harness = new WorkerHarness();
             _harness.Table.ClaimsThatThrow = 1;
-            _harness.Table.Add();
+            SimulatedJob job = _harness.Table.Add();
             _harness.Handler = (_, _) => Task.CompletedTask;
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "WorkerPollFailed"),
-                "the failed poll was logged"
-            );
-            await _harness.AdvanceUntil(
-                () => _harness.Table.Rows.Single().Status == JobStatuses.Completed,
-                "the job completed on the next poll"
-            );
+            await _harness.StartAsync();
+            _harness.Logger.Entries.Should().ContainSingle(entry => entry.EventId.Name == "WorkerPollFailed");
+            job.Status.Should().Be(JobStatuses.Pending);
+            await _harness.AdvancePollAsync();
+            await job.FirstOutcomeWritten.Task.WaitAsync(HostedServiceProbe.HangGuard);
         }
 
         [TearDown]
@@ -588,8 +611,12 @@ public class JobWorkerServiceTests
         }
 
         [Test]
-        public void It_does_not_fault_the_service() =>
+        public void It_completes_the_job_on_the_next_poll_without_faulting_the_service()
+        {
             _harness.Worker.ExecuteTask!.IsFaulted.Should().BeFalse();
+            _harness.Table.Rows.Single().Status.Should().Be(JobStatuses.Completed);
+            _harness.Table.Calls.Count(call => call == "Exhaust").Should().Be(2);
+        }
 
         [Test]
         public void It_logs_the_failure_by_type_chain_only() =>
@@ -616,16 +643,10 @@ public class JobWorkerServiceTests
             _harness.Table.SweepsThatFail = 1;
             _stranded = _harness.Table.Add(attemptCount: 3);
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "WorkerPollFailed"),
-                "the failed sweep was logged"
-            );
+            await _harness.StartAsync();
+            _harness.Logger.Entries.Should().ContainSingle(entry => entry.EventId.Name == "WorkerPollFailed");
             _statusAfterTheFailedSweep = _stranded.Status;
-            await _harness.AdvanceUntil(
-                () => _stranded.Status == JobStatuses.Error,
-                "a later sweep exhausted the job"
-            );
+            await _harness.AdvancePollAsync();
         }
 
         [TearDown]
@@ -650,6 +671,7 @@ public class JobWorkerServiceTests
         public void It_exhausts_the_stranded_job_on_a_later_poll()
         {
             _statusAfterTheFailedSweep.Should().Be(JobStatuses.Pending);
+            _stranded.Status.Should().Be(JobStatuses.Error);
             _stranded.ErrorCode.Should().Be(JobErrorCode.AttemptsExhausted.Code);
             _harness.Worker.ExecuteTask!.IsFaulted.Should().BeFalse();
         }
@@ -666,11 +688,7 @@ public class JobWorkerServiceTests
             _harness = new WorkerHarness(maxAttempts: 3);
             _harness.Table.SettledOnNextSweep = 2;
 
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "ManagedJobsSettled"),
-                "the completed managed jobs were logged"
-            );
+            await _harness.StartAsync();
         }
 
         [TearDown]
@@ -703,10 +721,11 @@ public class JobWorkerServiceTests
         public async Task Setup()
         {
             _harness = new WorkerHarness();
-            await _harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(() => _harness.Table.Calls.Count == 2, "the first poll ran");
-            await _harness.AdvanceUntil(() => _harness.Table.Calls.Count == 4, "the second poll ran");
-            await _harness.AdvanceUntil(() => _harness.Table.Calls.Count == 6, "the third poll ran");
+            await _harness.StartAsync();
+            _harness.Table.Calls.Should().Equal("Exhaust", "ClaimNext");
+            await _harness.AdvancePollAsync();
+            _harness.Table.Calls.Should().Equal("Exhaust", "ClaimNext", "Exhaust", "ClaimNext");
+            await _harness.AdvancePollAsync();
             _sweeps = _harness.Table.Calls.Count(call => call == "Exhaust");
         }
 
@@ -741,8 +760,8 @@ public class JobWorkerServiceTests
         {
             var harness = new WorkerHarness(policy: policy, readiness: readiness);
             harness.Table.Add();
-            await harness.Worker.StartAsync(CancellationToken.None);
-            await WorkerHarness.Until(() => harness.Table.Calls.Count >= 2, "the first poll ran");
+            await harness.StartAsync();
+            harness.Table.Calls.Should().Equal("Exhaust", "ClaimNext", "ClaimNext");
             return harness;
         }
 
@@ -768,11 +787,13 @@ public class JobWorkerServiceTests
 
                 // Eligibility is read per poll, not captured when the worker was constructed or started.
                 readiness.Record(new DmsProvisionerReadiness.Ready("postgresql", DateTimeOffset.UnixEpoch));
-                await harness.AdvanceUntil(
-                    () => harness.Table.Policies.Skip(closed).Any(entry => entry.Call == "Exhaust"),
-                    "a poll ran after the verdict"
-                );
-                Polls(harness, closed).First().Should().BeSameAs(JobClaimPolicy.All);
+                await harness.AdvancePollAsync();
+                harness
+                    .Table.Policies.Skip(closed)
+                    .Select(entry => entry.Call)
+                    .Should()
+                    .Equal("Exhaust", "ClaimNext");
+                Polls(harness, closed).Should().OnlyContain(policy => policy == JobClaimPolicy.All);
             }
             finally
             {
@@ -789,14 +810,9 @@ public class JobWorkerServiceTests
             var harness = await Started(JobClaimPolicy.All, readiness);
             try
             {
-                await WorkerHarness.Until(
-                    () => harness.Started.Contains("job-1"),
-                    "the unrelated job started"
-                );
-                await harness.AdvanceUntil(
-                    () => harness.Table.Policies.Count(entry => entry.Call == "Exhaust") >= 2,
-                    "a second poll ran"
-                );
+                (await harness.NextStartAsync()).Should().Be("job-1");
+                await harness.AdvancePollAsync();
+                harness.Table.Policies.Count(entry => entry.Call == "Exhaust").Should().Be(2);
                 Polls(harness)
                     .Should()
                     .OnlyContain(policy => policy == JobClaimPolicy.ExcludeManagedDataStores);

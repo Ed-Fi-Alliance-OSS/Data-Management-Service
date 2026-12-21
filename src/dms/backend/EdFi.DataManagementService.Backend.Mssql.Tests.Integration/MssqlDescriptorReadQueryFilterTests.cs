@@ -371,6 +371,71 @@ public class Given_A_Mssql_DescriptorRead_Query_Request
         AssertDescriptorPage(result, [PagingSecondSeed], expectedTotalCount: 2);
     }
 
+    // A client's continuation is derived from HighestSelectedAnchor alone, so each traditional page shape
+    // pins the anchor it reports: the highest DocumentId an offset page returned, none when it returned none.
+    [Test]
+    public async Task It_reports_the_highest_returned_document_id_as_the_anchor_of_an_offset_page()
+    {
+        await SeedDescriptorsAsync(PagingDescriptorSeeds);
+        var documentIds = await ReadDocumentIdsByDocumentUuidAsync();
+
+        var result = await ExecuteQueryAsync(
+            [],
+            "mssql-descriptor-query-offset-anchor",
+            totalCount: true,
+            limit: 2,
+            offset: 1
+        );
+
+        AssertDescriptorPage(result, [PagingSecondSeed, PagingThirdSeed], expectedTotalCount: 3);
+        ((QueryResult.QuerySuccess)result)
+            .HighestSelectedAnchor.Should()
+            .Be(
+                Math.Max(
+                    documentIds[PagingSecondSeed.DocumentUuid.Value],
+                    documentIds[PagingThirdSeed.DocumentUuid.Value]
+                )
+            );
+    }
+
+    [Test]
+    public async Task It_reports_no_anchor_for_an_offset_page_past_the_end_of_the_descriptor_collection(
+        [Values(false, true)] bool totalCount
+    )
+    {
+        await SeedDescriptorsAsync(PagingDescriptorSeeds);
+
+        var result = await ExecuteQueryAsync(
+            [],
+            "mssql-descriptor-query-past-end",
+            totalCount: totalCount,
+            limit: 2,
+            offset: PagingDescriptorSeeds.Length
+        );
+
+        AssertEmptyPage(result, totalCount ? PagingDescriptorSeeds.Length : null);
+        ((QueryResult.QuerySuccess)result).HighestSelectedAnchor.Should().BeNull();
+    }
+
+    [Test]
+    public async Task It_reports_no_anchor_for_a_zero_limit_descriptor_page(
+        [Values(false, true)] bool totalCount
+    )
+    {
+        await SeedDescriptorsAsync(PagingDescriptorSeeds);
+
+        var result = await ExecuteQueryAsync(
+            [],
+            "mssql-descriptor-query-limit-0",
+            totalCount: totalCount,
+            limit: 0,
+            offset: 0
+        );
+
+        AssertEmptyPage(result, totalCount ? PagingDescriptorSeeds.Length : null);
+        ((QueryResult.QuerySuccess)result).HighestSelectedAnchor.Should().BeNull();
+    }
+
     [Test]
     public async Task It_excludes_a_corrupt_descriptor_document_from_the_page_and_total_count()
     {
@@ -709,6 +774,21 @@ public class Given_A_Mssql_DescriptorRead_Query_Request
         return rows.ToDictionary(
             row => (Guid)row["DocumentUuid"]!,
             row => Convert.ToInt64(row["ContentVersion"], System.Globalization.CultureInfo.InvariantCulture)
+        );
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, long>> ReadDocumentIdsByDocumentUuidAsync()
+    {
+        var rows = await _database.QueryRowsAsync(
+            """
+            SELECT [DocumentUuid], [DocumentId]
+            FROM [dms].[Document];
+            """
+        );
+
+        return rows.ToDictionary(
+            row => (Guid)row["DocumentUuid"]!,
+            row => Convert.ToInt64(row["DocumentId"], System.Globalization.CultureInfo.InvariantCulture)
         );
     }
 

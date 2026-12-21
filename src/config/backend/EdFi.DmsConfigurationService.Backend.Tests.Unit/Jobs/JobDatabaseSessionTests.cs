@@ -5,24 +5,47 @@
 
 using System.Data;
 using System.Data.Common;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using EdFi.DmsConfigurationService.Backend.Jobs;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.Jobs;
 
 public class JobDatabaseSessionTests
 {
-    /// <summary>An open connection that records when, and how often, it is disposed.</summary>
-    public sealed class RecordingConnection : DbConnection
+    // Real time only bounds hung tests. Capture the session outcome inside this guard so a guard failure
+    // can never be mistaken for the timeout under test.
+    private static readonly TimeSpan _hangGuard = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
+
+    private sealed class DeadlineClock : FakeTimeProvider
+    {
+        public TimeSpan? TimerDueTime { get; private set; }
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            TimerDueTime = dueTime;
+            return timer;
+        }
+    }
+
+    /// <summary>Checks the ownership conditions at disposal, even if cleanup finishes before the test resumes.</summary>
+    private sealed class RecordingConnection : DbConnection
     {
         private int _disposeCount;
-        private long _disposedAt;
 
         public int DisposeCount => Volatile.Read(ref _disposeCount);
 
-        public long DisposedAt => Interlocked.Read(ref _disposedAt);
+        public Func<bool> CanDispose { get; set; } = () => true;
+
+        public bool DisposedEarly { get; private set; }
 
         [AllowNull]
         public override string ConnectionString { get; set; } = string.Empty;
@@ -50,7 +73,7 @@ public class JobDatabaseSessionTests
         {
             if (disposing)
             {
-                Interlocked.Exchange(ref _disposedAt, Stopwatch.GetTimestamp());
+                DisposedEarly |= !CanDispose();
                 Interlocked.Increment(ref _disposeCount);
             }
 
@@ -59,7 +82,7 @@ public class JobDatabaseSessionTests
     }
 
     /// <summary>A session over a recording connection that collects every hand-over's cleanup.</summary>
-    public sealed class SessionUnderTest
+    private sealed class SessionUnderTest
     {
         private readonly List<Task<JobDatabaseSessionCleanup>> _cleanups = [];
 
@@ -84,6 +107,8 @@ public class JobDatabaseSessionTests
 
         public JobDatabaseSession Session { get; }
 
+        public DeadlineClock Clock { get; } = new();
+
         public int HandOverCount
         {
             get
@@ -95,6 +120,22 @@ public class JobDatabaseSessionTests
             }
         }
 
+        public async Task<Exception?> ExpireAsync(Task pending, TimeSpan remaining)
+        {
+            // RunAsync registers the wait before yielding to the test.
+            Clock.TimerDueTime.Should().Be(remaining);
+            Clock.Advance(remaining - _tick);
+            pending.IsCompleted.Should().BeFalse();
+            HandOverCount.Should().Be(0);
+            Connection.DisposeCount.Should().Be(0);
+
+            Clock.Advance(_tick);
+            Exception? thrown = await ThrownByAsync(() => pending).WaitAsync(_hangGuard);
+            HandOverCount.Should().Be(1);
+            Session.HandedOver.Should().BeTrue();
+            return thrown;
+        }
+
         public async Task<JobDatabaseSessionCleanup> CleanupAsync()
         {
             Task<JobDatabaseSessionCleanup> cleanup;
@@ -103,26 +144,8 @@ public class JobDatabaseSessionTests
                 cleanup = _cleanups.Single();
             }
 
-            return await cleanup.WaitAsync(TimeSpan.FromSeconds(10));
+            return await cleanup.WaitAsync(_hangGuard);
         }
-    }
-
-    /// <summary>
-    /// When one run's callback and operation ended. Each SetUp creates its own, so a callback still running from an
-    /// earlier run of the same fixture cannot write into a later one.
-    /// </summary>
-    public sealed class EndTimes
-    {
-        private long _callback;
-        private long _operation;
-
-        public long Callback => Interlocked.Read(ref _callback);
-
-        public long Operation => Interlocked.Read(ref _operation);
-
-        public void CallbackEnded() => Interlocked.Exchange(ref _callback, Stopwatch.GetTimestamp());
-
-        public void OperationEnded() => Interlocked.Exchange(ref _operation, Stopwatch.GetTimestamp());
     }
 
     private static async Task<Exception?> ThrownByAsync(Func<Task> operation)
@@ -148,16 +171,23 @@ public class JobDatabaseSessionTests
         public async Task Setup()
         {
             _subject = new SessionUnderTest();
-            _result = await _subject.Session.RunAsync(
+            TaskCompletionSource<int> operation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<int> pending = _subject.Session.RunAsync(
                 "Probe",
-                async _ =>
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(20), CancellationToken.None);
-                    return 42;
-                },
-                JobDeadline.Start(TimeSpan.FromSeconds(5)),
+                _ => operation.Task,
+                JobDeadline.Start(TimeSpan.FromSeconds(5), _subject.Clock),
                 CancellationToken.None
             );
+            try
+            {
+                pending.IsCompleted.Should().BeFalse();
+                operation.SetResult(42);
+                _result = await pending.WaitAsync(_hangGuard);
+            }
+            finally
+            {
+                operation.TrySetResult(42);
+            }
         }
 
         [Test]
@@ -186,8 +216,10 @@ public class JobDatabaseSessionTests
             _cases.Clear();
             using CancellationTokenSource cancelled = new();
             await cancelled.CancelAsync();
-            JobDeadline live = JobDeadline.Start(TimeSpan.FromSeconds(5));
-            JobDeadline expired = JobDeadline.Start(TimeSpan.Zero);
+            FakeTimeProvider clock = new();
+            JobDeadline expired = JobDeadline.Start(TimeSpan.FromSeconds(1), clock);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            JobDeadline live = JobDeadline.Start(TimeSpan.FromSeconds(5), clock);
 
             await Run("cancelled caller, synchronous operation", live, cancelled.Token, synchronous: true);
             await Run("cancelled caller, asynchronous operation", live, cancelled.Token, synchronous: false);
@@ -296,52 +328,62 @@ public class JobDatabaseSessionTests
     {
         private SessionUnderTest _subject = null!;
         private Exception? _thrown;
-        private TimeSpan _elapsed;
         private JobDatabaseSessionCleanup _cleanup = null!;
-        private long _callbackEndedWhenCleanupFinished;
-        private long _operationEndedWhenCleanupFinished;
 
         [SetUp]
         public async Task Setup()
         {
             _subject = new SessionUnderTest();
-            EndTimes ends = new();
+            TaskCompletionSource<int> operation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource callbackStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource callbackEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using ManualResetEventSlim releaseCallback = new();
+            _subject.Connection.CanDispose = () =>
+                operation.Task.IsCompleted && callbackEnded.Task.IsCompleted;
 
-            long started = Stopwatch.GetTimestamp();
-            _thrown = await ThrownByAsync(() =>
-                _subject.Session.RunAsync(
-                    "Probe",
-                    async token =>
+            JobDeadline deadline = JobDeadline.Start(TimeSpan.FromSeconds(5), _subject.Clock);
+            _subject.Clock.Advance(TimeSpan.FromSeconds(1));
+            Task<int> pending = _subject.Session.RunAsync(
+                "Probe",
+                token =>
+                {
+                    token.Register(() =>
                     {
-                        // A provider whose cancellation callback blocks past the end of the operation itself: the
-                        // callback runs from about 0.3 s to 1.5 s, and the operation ends at about 0.8 s.
-                        token.Register(() =>
+                        callbackStarted.SetResult();
+                        if (!releaseCallback.Wait(_hangGuard))
                         {
-                            Thread.Sleep(TimeSpan.FromMilliseconds(1200));
-                            ends.CallbackEnded();
-                        });
-                        await Task.Delay(TimeSpan.FromMilliseconds(800), CancellationToken.None);
-                        ends.OperationEnded();
-                        return 0;
-                    },
-                    JobDeadline.Start(TimeSpan.FromMilliseconds(300)),
-                    CancellationToken.None
-                )
-            );
-            _elapsed = Stopwatch.GetElapsedTime(started);
-            _cleanup = await _subject.CleanupAsync();
+                            throw new TimeoutException("The test did not release the cancellation callback.");
+                        }
 
-            // Read when cleanup has finished: an end that has not happened yet reads as zero.
-            _callbackEndedWhenCleanupFinished = ends.Callback;
-            _operationEndedWhenCleanupFinished = ends.Operation;
+                        callbackEnded.SetResult();
+                    });
+                    return operation.Task;
+                },
+                deadline,
+                CancellationToken.None
+            );
+
+            try
+            {
+                _thrown = await _subject.ExpireAsync(pending, TimeSpan.FromSeconds(4));
+                await callbackStarted.Task.WaitAsync(_hangGuard);
+                operation.SetResult(0);
+                callbackEnded.Task.IsCompleted.Should().BeFalse();
+                _subject.Connection.DisposeCount.Should().Be(0);
+            }
+            finally
+            {
+                operation.TrySetResult(0);
+                releaseCallback.Set();
+            }
+
+            _cleanup = await _subject.CleanupAsync();
+            callbackEnded.Task.IsCompletedSuccessfully.Should().BeTrue();
         }
 
         [Test]
-        public void It_returns_at_the_deadline_without_waiting_for_the_callback()
-        {
+        public void It_returns_at_the_deadline_without_waiting_for_the_callback() =>
             _thrown.Should().BeOfType<TimeoutException>();
-            _elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(900), "the callback blocks for 1.2 s");
-        }
 
         [Test]
         public void It_hands_the_session_over_once() => _subject.HandOverCount.Should().Be(1);
@@ -349,13 +391,8 @@ public class JobDatabaseSessionTests
         [Test]
         public void It_releases_the_connection_only_after_both_the_callback_and_the_operation_end()
         {
-            _callbackEndedWhenCleanupFinished.Should().BePositive("cleanup waited for the blocked callback");
-            _operationEndedWhenCleanupFinished.Should().BePositive("cleanup waited for the operation");
+            _subject.Connection.DisposedEarly.Should().BeFalse();
             _subject.Connection.DisposeCount.Should().Be(1);
-            _subject.Connection.DisposedAt.Should().BeGreaterThanOrEqualTo(_callbackEndedWhenCleanupFinished);
-            _subject
-                .Connection.DisposedAt.Should()
-                .BeGreaterThanOrEqualTo(_operationEndedWhenCleanupFinished);
         }
 
         [Test]
@@ -369,8 +406,6 @@ public class JobDatabaseSessionTests
         private readonly InvalidOperationException _callbackFailure = new("the cancellation callback failed");
         private SessionUnderTest _subject = null!;
         private Exception? _thrown;
-        private TimeSpan _elapsed;
-        private long _operationEndedWhenCleanupFinished;
         private JobDatabaseSessionCleanup _cleanup = null!;
         private Exception? _reuse;
 
@@ -378,47 +413,49 @@ public class JobDatabaseSessionTests
         public async Task Setup()
         {
             _subject = new SessionUnderTest();
-            EndTimes ends = new();
-
-            long started = Stopwatch.GetTimestamp();
-            _thrown = await ThrownByAsync(() =>
-                _subject.Session.RunAsync(
-                    "Probe",
-                    async token =>
+            TaskCompletionSource<int> operation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource callbackStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _subject.Connection.CanDispose = () => operation.Task.IsCompleted;
+            TimeSpan budget = TimeSpan.FromSeconds(5);
+            Task<int> pending = _subject.Session.RunAsync(
+                "Probe",
+                token =>
+                {
+                    token.Register(() =>
                     {
-                        token.Register(() => throw _callbackFailure);
-                        await Task.Delay(TimeSpan.FromMilliseconds(800), CancellationToken.None);
-                        ends.OperationEnded();
-                        return 0;
-                    },
-                    JobDeadline.Start(TimeSpan.FromMilliseconds(300)),
-                    CancellationToken.None
-                )
+                        callbackStarted.SetResult();
+                        throw _callbackFailure;
+                    });
+                    return operation.Task;
+                },
+                JobDeadline.Start(budget, _subject.Clock),
+                CancellationToken.None
             );
-            _elapsed = Stopwatch.GetElapsedTime(started);
+
+            try
+            {
+                _thrown = await _subject.ExpireAsync(pending, budget);
+                await callbackStarted.Task.WaitAsync(_hangGuard);
+                _subject.Connection.DisposeCount.Should().Be(0);
+            }
+            finally
+            {
+                operation.TrySetResult(0);
+            }
+
             _cleanup = await _subject.CleanupAsync();
-            _operationEndedWhenCleanupFinished = ends.Operation;
 
             // After the hand-over, the caller's own cleanup and any further use must not touch the session.
-            await _subject.Session.EndAsync(JobDeadline.Start(TimeSpan.FromSeconds(5)), _ =>
-                Task.CompletedTask
-            );
+            JobDeadline next = JobDeadline.Start(budget, _subject.Clock);
+            await _subject.Session.EndAsync(next, _ => Task.CompletedTask);
             _reuse = await ThrownByAsync(() =>
-                _subject.Session.RunAsync(
-                    "Probe",
-                    _ => Task.FromResult(0),
-                    JobDeadline.Start(TimeSpan.FromSeconds(5)),
-                    CancellationToken.None
-                )
+                _subject.Session.RunAsync("Probe", _ => Task.FromResult(0), next, CancellationToken.None)
             );
         }
 
         [Test]
-        public void It_returns_the_timeout_at_the_deadline_rather_than_the_callback_failure()
-        {
+        public void It_returns_the_timeout_at_the_deadline_rather_than_the_callback_failure() =>
             _thrown.Should().BeOfType<TimeoutException>();
-            _elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(700));
-        }
 
         [Test]
         public void It_observes_the_callback_failure_in_cleanup() =>
@@ -433,11 +470,8 @@ public class JobDatabaseSessionTests
         [Test]
         public void It_releases_the_connection_once_after_the_operation_ends()
         {
-            _operationEndedWhenCleanupFinished.Should().BePositive("cleanup waited for the operation");
+            _subject.Connection.DisposedEarly.Should().BeFalse();
             _subject.Connection.DisposeCount.Should().Be(1);
-            _subject
-                .Connection.DisposedAt.Should()
-                .BeGreaterThanOrEqualTo(_operationEndedWhenCleanupFinished);
         }
 
         [Test]
@@ -454,70 +488,124 @@ public class JobDatabaseSessionTests
     {
         private SessionUnderTest _subject = null!;
         private Exception? _thrown;
-        private TimeSpan _elapsed;
-        private bool _operationSawCancellation;
+        private CancellationToken _callerToken;
+        private bool _cancelledAfterHandOver;
 
         [SetUp]
         public async Task Setup()
         {
             _subject = new SessionUnderTest();
-            _operationSawCancellation = false;
-            using CancellationTokenSource caller = new(TimeSpan.FromMilliseconds(200));
-
-            long started = Stopwatch.GetTimestamp();
-            _thrown = await ThrownByAsync(() =>
-                _subject.Session.RunAsync(
-                    "Probe",
-                    async token =>
-                    {
-                        token.Register(() => _operationSawCancellation = true);
-                        await Task.Delay(TimeSpan.FromMilliseconds(600), CancellationToken.None);
-                        return 0;
-                    },
-                    JobDeadline.Start(TimeSpan.FromSeconds(5)),
-                    caller.Token
-                )
+            using CancellationTokenSource caller = new();
+            _callerToken = caller.Token;
+            TaskCompletionSource<int> operation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _subject.Connection.CanDispose = () => operation.Task.IsCompleted;
+            JobDeadline deadline = JobDeadline.Start(TimeSpan.FromSeconds(5), _subject.Clock);
+            Task<int> pending = _subject.Session.RunAsync(
+                "Probe",
+                token =>
+                {
+                    token.Register(() => cancelled.SetResult(_subject.Session.HandedOver));
+                    return operation.Task;
+                },
+                deadline,
+                _callerToken
             );
-            _elapsed = Stopwatch.GetElapsedTime(started);
+
+            try
+            {
+                pending.IsCompleted.Should().BeFalse();
+                await caller.CancelAsync().WaitAsync(_hangGuard);
+                _thrown = await ThrownByAsync(() => pending).WaitAsync(_hangGuard);
+                _cancelledAfterHandOver = await cancelled.Task.WaitAsync(_hangGuard);
+                deadline.Remaining.Should().Be(deadline.Budget);
+                _subject.Connection.DisposeCount.Should().Be(0);
+            }
+            finally
+            {
+                operation.TrySetResult(0);
+            }
+
             await _subject.CleanupAsync();
         }
 
         [Test]
-        public void It_stops_waiting_when_the_caller_cancels()
-        {
-            _thrown.Should().BeAssignableTo<OperationCanceledException>();
-            _elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(500));
-        }
+        public void It_stops_waiting_when_the_caller_cancels() =>
+            _thrown
+                .Should()
+                .BeAssignableTo<OperationCanceledException>()
+                .Which.CancellationToken.Should()
+                .Be(_callerToken);
 
         [Test]
         public void It_asks_the_pending_operation_to_cancel_from_cleanup()
         {
             _subject.HandOverCount.Should().Be(1);
-            _operationSawCancellation.Should().BeTrue();
+            _cancelledAfterHandOver.Should().BeTrue();
+            _subject.Connection.DisposedEarly.Should().BeFalse();
             _subject.Connection.DisposeCount.Should().Be(1);
+        }
+    }
+
+    [TestFixture]
+    public class Given_a_job_deadline
+    {
+        [Test]
+        public void It_uses_system_time_for_both_public_construction_paths()
+        {
+            JobDeadline deadline = JobDeadline.Start(TimeSpan.FromSeconds(5));
+            (long started, TimeSpan budget) = deadline;
+            JobDeadline reconstructed = new(started, budget);
+
+            deadline.Clock.Should().BeSameAs(TimeProvider.System);
+            reconstructed.Clock.Should().BeSameAs(TimeProvider.System);
+            reconstructed.Should().Be(deadline);
+        }
+
+        [Test]
+        public async Task It_cancels_the_linked_token_when_the_caller_cancels_before_expiry()
+        {
+            using CancellationTokenSource caller = new();
+            JobDeadline deadline = JobDeadline.Start(TimeSpan.FromSeconds(5), new FakeTimeProvider());
+            using JobDeadlineCancellation cancellation = deadline.CreateCancellation(caller.Token);
+            cancellation.Token.IsCancellationRequested.Should().BeFalse();
+
+            await caller.CancelAsync();
+
+            cancellation.Token.IsCancellationRequested.Should().BeTrue();
+            deadline.Remaining.Should().Be(deadline.Budget);
         }
     }
 
     [TestFixture]
     public class Given_a_deadline_cancellation_whose_callback_throws
     {
-        private bool _cancelled;
-
-        [SetUp]
-        public async Task Setup()
-        {
-            using JobDeadlineCancellation cancellation = JobDeadline
-                .Start(TimeSpan.FromMilliseconds(100))
-                .CreateCancellation(CancellationToken.None);
-            cancellation.Token.Register(() => throw new InvalidOperationException("the callback failed"));
-
-            // A timer-driven cancellation that rethrew the callback's exception would end the test process here.
-            await Task.Delay(TimeSpan.FromMilliseconds(500));
-            _cancelled = cancellation.IsCancellationRequested;
-        }
-
         [Test]
-        public void It_cancels_the_token_at_the_deadline_without_an_unhandled_exception() =>
-            _cancelled.Should().BeTrue();
+        public void It_cancels_the_token_at_the_deadline_without_an_unhandled_exception()
+        {
+            FakeTimeProvider clock = new();
+            JobDeadline deadline = JobDeadline.Start(TimeSpan.FromSeconds(3), clock);
+            clock.Advance(TimeSpan.FromMilliseconds(1500));
+            using JobDeadlineCancellation cancellation = deadline.CreateCancellation(CancellationToken.None);
+            int callbacks = 0;
+            cancellation.Token.Register(() =>
+            {
+                callbacks++;
+                throw new InvalidOperationException("the callback failed");
+            });
+
+            deadline.CommandTimeoutSeconds.Should().Be(2);
+            clock.Advance(TimeSpan.FromMilliseconds(1500) - _tick);
+            deadline.Remaining.Should().Be(_tick);
+            cancellation.IsCancellationRequested.Should().BeFalse();
+            callbacks.Should().Be(0);
+
+            // Fake time runs the timer inline, so a callback exception escaping the timer fails this test.
+            clock.Advance(_tick);
+            deadline.Expired.Should().BeTrue();
+            deadline.CommandTimeoutSeconds.Should().Be(1);
+            cancellation.IsCancellationRequested.Should().BeTrue();
+            callbacks.Should().Be(1);
+        }
     }
 }

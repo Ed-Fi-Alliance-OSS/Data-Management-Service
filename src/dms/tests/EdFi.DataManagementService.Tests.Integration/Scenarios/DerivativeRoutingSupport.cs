@@ -44,6 +44,10 @@ internal static class DerivativeRoutingSupport
     /// <summary>The Student unique id held only by the snapshot.</summary>
     public const string SnapshotStudentUniqueId = "derivative-routing-snapshot";
 
+    /// <summary>The namespace of the marker descriptors <see cref="PostSchoolTypeDescriptorAsync"/> writes.</summary>
+    public const string MarkerSchoolTypeDescriptorNamespace =
+        "uri://ed-fi.org/SchoolTypeDescriptor/DerivativeRouting";
+
     /// <summary>
     /// How many Students each database holds. The counts differ so that a surface which reports shape
     /// rather than documents - a partition token list, a change version - still names the database that
@@ -99,6 +103,28 @@ internal static class DerivativeRoutingSupport
             replicaConnectionString,
             snapshotConnectionString
         );
+    }
+
+    /// <summary>
+    /// Writes one School Type descriptor in <see cref="MarkerSchoolTypeDescriptorNamespace"/> through the
+    /// production HTTP write path, to whichever database the published configuration names as the parent.
+    /// </summary>
+    public static async Task PostSchoolTypeDescriptorAsync(ApiIntegrationHarness harness, string codeValue)
+    {
+        JsonObject payload = new()
+        {
+            ["namespace"] = MarkerSchoolTypeDescriptorNamespace,
+            ["codeValue"] = codeValue,
+            ["shortDescription"] = codeValue,
+        };
+
+        using StringContent content = new(payload.ToJsonString(), Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await harness.HttpClient.PostAsync(
+            SchoolTypeDescriptorsEndpoint,
+            content
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
     }
 
     public static void PublishFullArrangement(

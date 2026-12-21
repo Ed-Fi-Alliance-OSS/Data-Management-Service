@@ -58,10 +58,10 @@ public static class CompactDescriptorCatalogAssertions
             ?? throw new InvalidOperationException("Unable to start pwsh.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(1));
         try
         {
-            await process.WaitForExitAsync(timeout.Token);
+            // Only process exit signals completion. Fail and kill the tree if the external renderer hangs.
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
         }
         catch
         {

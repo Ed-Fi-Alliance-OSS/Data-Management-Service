@@ -3122,12 +3122,14 @@ public class Given_A_Postgresql_Generated_Ddl_Apply_Harness_With_The_Authoritati
             INSERT INTO "sample"."StudentEducationOrganizationAssociationExtensionAddress" (
                 "BaseCollectionItemId",
                 "StudentEducationOrganizationAssociation_DocumentId",
-                "Complex"
+                "Complex",
+                "OnBusRoute"
             )
             VALUES (
                 @baseCollectionItemId,
                 @studentEducationOrganizationAssociationDocumentId,
-                @complex
+                @complex,
+                false
             );
             """,
             new NpgsqlParameter("baseCollectionItemId", baseCollectionItemId),

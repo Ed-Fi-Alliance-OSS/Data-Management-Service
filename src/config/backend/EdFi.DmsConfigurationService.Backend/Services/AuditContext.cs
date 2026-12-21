@@ -17,6 +17,8 @@ namespace EdFi.DmsConfigurationService.Backend.Services;
 public class AuditContext(IHttpContextAccessor httpContextAccessor, ILogger<AuditContext> logger)
     : IAuditContext
 {
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// Gets the identifier of the current authenticated user or client.
     /// Checks JWT claims in the following order: "sub", "client_id", "name".
@@ -81,8 +83,5 @@ public class AuditContext(IHttpContextAccessor httpContextAccessor, ILogger<Audi
     /// <summary>
     /// Gets the current UTC timestamp for audit tracking.
     /// </summary>
-    public DateTime GetCurrentTimestamp()
-    {
-        return DateTime.UtcNow;
-    }
+    public DateTime GetCurrentTimestamp() => Clock.GetUtcNow().UtcDateTime;
 }

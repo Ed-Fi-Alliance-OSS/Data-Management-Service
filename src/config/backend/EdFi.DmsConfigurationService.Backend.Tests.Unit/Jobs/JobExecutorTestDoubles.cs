@@ -44,7 +44,8 @@ public sealed class HandlerScript
 
     public TenantContext? TenantAtResolution { get; set; }
 
-    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<CancellationToken> Started { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
 public sealed class ExecutorHandler : IJobHandler<ExecutorPayload>
@@ -64,7 +65,7 @@ public sealed class ExecutorHandler : IJobHandler<ExecutorPayload>
         CancellationToken cancellationToken
     )
     {
-        _script.Started.TrySetResult();
+        _script.Started.TrySetResult(cancellationToken);
         return _script.Run(context, payload, cancellationToken);
     }
 }
@@ -91,7 +92,7 @@ public sealed class RangeCheckedHandler : IJobHandler<RangeCheckedPayload>
         CancellationToken cancellationToken
     )
     {
-        _script.Started.TrySetResult();
+        _script.Started.TrySetResult(cancellationToken);
         return Task.CompletedTask;
     }
 }
@@ -139,6 +140,15 @@ public sealed class ScriptedLeaseRepository : IJobLeaseRepository
     public static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void ResetRenewSignal() => RenewCalled = NewSignal();
+
+    public TaskCompletionSource<JobWriteResult> HoldRenewal()
+    {
+        TaskCompletionSource<JobWriteResult> renewal = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        NextRenewal = () => renewal.Task;
+        return renewal;
+    }
 
     public IEnumerable<string> OutcomeWrites =>
         Calls.Where(call => call is not "Renew" and not "ClaimNext" and not "Exhaust");
@@ -278,6 +288,9 @@ public sealed class RecordingFenceFactory : IJobFenceFactory
 {
     public int DatabaseCalls;
 
+    public TaskCompletionSource<Task> GateRequested { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public bool LeaseLost { get; set; }
 
     /// <summary>The uncertainty reason a refusal records: a real fence records its deadline's limit.</summary>
@@ -292,7 +305,9 @@ public sealed class RecordingFenceFactory : IJobFenceFactory
             CancellationToken cancellationToken
         )
         {
-            using IDisposable gate = await ownership.EnterAsync(cancellationToken);
+            Task<IDisposable> entry = ownership.EnterAsync(cancellationToken);
+            factory.GateRequested.TrySetResult(entry);
+            using IDisposable gate = await entry;
             if (ownership.State != JobOwnershipState.Owned)
             {
                 throw new JobLeaseLostException();
@@ -435,6 +450,10 @@ public sealed class ExecutorHarness : IDisposable
     public const int MaxAttempts = 5;
 
     private readonly ServiceProvider _provider;
+    private readonly HostedServiceProbe _timers;
+    private readonly TaskCompletionSource<Task> _renewalStarted = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
 
     /// <param name="configure">Adds a test's own registrations, such as a real job handler and its fakes.</param>
     public ExecutorHarness(
@@ -462,6 +481,7 @@ public sealed class ExecutorHarness : IDisposable
         configure?.Invoke(services);
         _provider = services.BuildServiceProvider();
         Scopes = new TrackingScopeFactory(_provider.GetRequiredService<IServiceScopeFactory>());
+        _timers = new HostedServiceProbe(Time);
         Executor = new JobExecutor(
             Scopes,
             leaseRepository ?? Leases,
@@ -470,10 +490,16 @@ public sealed class ExecutorHarness : IDisposable
             _provider.GetRequiredService<IJobErrorCodeRegistry>(),
             Options.Create(Settings),
             new JobRuntimeEnvironment(multiTenancy),
-            Time,
+            _timers,
             Metrics,
             Logger
-        );
+        )
+        {
+            RenewalStarted = loop => _renewalStarted.TrySetResult(loop),
+            WaitingForRenewalStop = stop => RenewalStopping.TrySetResult(stop),
+            Finalizing = () =>
+                StoppedBeforeFinalization = RenewalStopping.Task.Unwrap().IsCompletedSuccessfully,
+        };
     }
 
     public HandlerScript Script { get; } = new();
@@ -487,6 +513,10 @@ public sealed class ExecutorHarness : IDisposable
     public JobOptions Settings { get; } = new() { MaxAttempts = MaxAttempts };
     public TrackingScopeFactory Scopes { get; }
     public JobExecutor Executor { get; }
+    public Task RenewalLoop => _renewalStarted.Task.Unwrap();
+    public TaskCompletionSource<Task> RenewalStopping { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool StoppedBeforeFinalization { get; private set; }
 
     public static ClaimedJob Job(
         int attemptCount = 1,
@@ -518,12 +548,17 @@ public sealed class ExecutorHarness : IDisposable
         );
     }
 
-    /// <summary>Advances the clock by one renewal interval and waits until the renewal it triggers has started.</summary>
+    public Task WaitForRenewalIntervalAsync() => _timers.WaitForTimerAsync(Settings.RenewalInterval);
+
+    public Task WaitForRenewalTimeoutAsync() => _timers.WaitForTimerAsync(Settings.RenewalTimeout);
+
+    /// <summary>Advance only after the interval is registered, then wait for the repository call.</summary>
     public async Task TriggerRenewalAsync()
     {
+        await WaitForRenewalIntervalAsync();
         Leases.ResetRenewSignal();
-        Time.Advance(Settings.RenewalInterval);
-        await Leases.RenewCalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _timers.AdvanceInterval(Settings.RenewalInterval, () => Leases.Calls.Count);
+        await Leases.RenewCalled.Task.WaitAsync(HostedServiceProbe.HangGuard);
     }
 
     public void Dispose()

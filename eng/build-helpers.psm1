@@ -224,6 +224,60 @@ function ConvertTo-SolutionFilterContent {
 
 <#
     .DESCRIPTION
+    Require one passing timing analyzer run among the fresh per-project TRX files. Other projects
+    can skip tests, so their counters must not affect this check.
+#>
+function Assert-TimingAnalyzerTestResult {
+    param (
+        [Parameter(Mandatory)]
+        [string]
+        $ResultsDirectory
+    )
+
+    $assembly = 'EdFi.TimingAnalyzers.Tests.Unit.dll'
+    $reportCount = 0
+    foreach ($file in Get-ChildItem -LiteralPath $ResultsDirectory -File -Filter '*.trx' -ErrorAction Stop) {
+        # VSTest writes one report per project. Stream to the first definition to identify the
+        # assembly without materializing the thousands of results in a large service report.
+        $reader = [System.Xml.XmlReader]::Create($file.FullName)
+        try {
+            if (-not $reader.ReadToFollowing('TestDefinitions') -or -not $reader.ReadToDescendant('UnitTest')) {
+                continue
+            }
+
+            $source = $reader.GetAttribute('storage')
+            if (-not $source -and $reader.ReadToDescendant('TestMethod')) {
+                $source = $reader.GetAttribute('codeBase')
+            }
+            if ([System.IO.Path]::GetFileName(([string]$source).Replace('\', '/')) -ine $assembly) {
+                continue
+            }
+
+            $reportCount++
+            if (-not $reader.ReadToFollowing('ResultSummary') -or -not $reader.ReadToDescendant('Counters')) {
+                throw "Timing analyzer tests reported no counters in '$($file.FullName)'."
+            }
+            $total = [int]$reader.GetAttribute('total')
+            $passed = [int]$reader.GetAttribute('passed')
+            if ($total -le 0) {
+                throw "Timing analyzer tests reported no tests in '$($file.FullName)'."
+            }
+            if ($passed -ne $total) {
+                throw "Timing analyzer tests passed $passed of $total in '$($file.FullName)'."
+            }
+        }
+        finally {
+            $reader.Dispose()
+        }
+    }
+
+    if ($reportCount -ne 1) {
+        throw "Expected exactly one TRX for '$assembly' in '$ResultsDirectory' but found $reportCount."
+    }
+}
+
+<#
+    .DESCRIPTION
     Assert that a collector run produced exactly one coverage.cobertura.xml per test project. A
     runtime datacollector failure does not fail dotnet test - the project's report just never
     exists - and the ReportGenerator merge only fails on zero reports, so without this check the

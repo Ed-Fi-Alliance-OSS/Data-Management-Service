@@ -12,6 +12,7 @@ using EdFi.DataManagementService.Core.External.Model;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -1355,17 +1356,20 @@ public class Given_DocumentCacheReadAccelerationCoordinator
             2,
             HighestSelectedAnchor: 346
         );
+        var timeout = TimeSpan.FromMilliseconds(25);
+        var fill = new PendingDirectFill();
+        var writer = new RecordingCacheWriter();
         var materializer = new RecordingMaterializer
         {
-            ResultFactory = async request =>
+            ResultFactory = request =>
             {
-                if (request.DocumentId == second.DocumentId)
+                if (request.DocumentId == first.DocumentId)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(30), request.CancellationToken)
-                        .ConfigureAwait(false);
+                    fill.Clock.Advance(TimeSpan.FromMilliseconds(5));
+                    return Task.FromResult<DocumentCacheMaterializationResult?>(null);
                 }
 
-                return null;
+                return fill.WaitAsync(request);
             },
         };
         var telemetry = new RecordingReadTelemetry();
@@ -1378,21 +1382,26 @@ public class Given_DocumentCacheReadAccelerationCoordinator
                     [first, second]
                 ),
             },
-            CreateRegistry(ExecutionContext(directFillTimeout: TimeSpan.FromMilliseconds(25))),
+            CreateRegistry(ExecutionContext(directFillTimeout: timeout)),
             materializer,
-            new RecordingCacheWriter(),
+            writer,
             telemetry,
+            timeProvider: fill.Clock,
             logger: logger
         );
 
-        QueryResult result = await sut.QueryAsync(
+        Task<QueryResult> query = sut.QueryAsync(
             CreateQueryRequest(
                 _ => Task.FromResult<QueryResult>(fallbackResult),
                 CandidatePage([first, second], totalCount: 2, highestSelectedDocumentId: 346)
             )
         );
 
+        QueryResult result = await fill.ExpireAsync(query, timeout);
+
         result.Should().BeSameAs(fallbackResult);
+        writer.Requests.Should().ContainSingle().Which.DocumentId.Should().Be(first.DocumentId);
+        materializer.Requests.Select(request => request.DocumentId).Should().Equal(345, 346);
         telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.Succeeded));
         telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.TimedOut));
         AssertSingleDirectFillDurationOutcome(telemetry, DocumentCacheReadTelemetryLabel.TimedOut);
@@ -1432,7 +1441,7 @@ public class Given_DocumentCacheReadAccelerationCoordinator
                 }
 
                 cancellationSource.Cancel();
-                throw new OperationCanceledException(cancellationSource.Token);
+                return Task.FromCanceled<DocumentCacheMaterializationResult?>(request.CancellationToken);
             },
         };
         var telemetry = new RecordingReadTelemetry();
@@ -1449,6 +1458,7 @@ public class Given_DocumentCacheReadAccelerationCoordinator
             materializer,
             new RecordingCacheWriter(),
             telemetry,
+            timeProvider: new FakeTimeProvider(ObservedAt),
             logger: logger
         );
 
@@ -2436,8 +2446,11 @@ public class Given_DocumentCacheReadAccelerationCoordinator
         using var cancellationSource = new CancellationTokenSource();
         var materializer = new RecordingMaterializer
         {
-            OnMaterialize = _ => cancellationSource.Cancel(),
-            ExceptionToThrow = new OperationCanceledException(cancellationSource.Token),
+            OnMaterialize = request =>
+            {
+                cancellationSource.Cancel();
+                request.CancellationToken.ThrowIfCancellationRequested();
+            },
         };
         var writer = new RecordingCacheWriter();
         var telemetry = new RecordingReadTelemetry();
@@ -2454,6 +2467,7 @@ public class Given_DocumentCacheReadAccelerationCoordinator
             materializer,
             writer,
             telemetry,
+            timeProvider: new FakeTimeProvider(ObservedAt),
             logger: logger
         );
 
@@ -2467,6 +2481,8 @@ public class Given_DocumentCacheReadAccelerationCoordinator
         writer.Requests.Should().BeEmpty();
         telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.Attempted));
         telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.CallerCanceled));
+        telemetry.Events.Should().NotContain(("directFill", DocumentCacheReadTelemetryLabel.TimedOut));
+        AssertSingleDirectFillDurationOutcome(telemetry, DocumentCacheReadTelemetryLabel.CallerCanceled);
         AssertDirectFillSkippedLog(
             logger.Entries.Should().ContainSingle().Subject,
             DocumentCacheReadTelemetryLabel.CallerCanceled
@@ -2516,7 +2532,8 @@ public class Given_DocumentCacheReadAccelerationCoordinator
             CreateRegistry(ExecutionContext()),
             materializer,
             writer,
-            telemetry
+            telemetry,
+            timeProvider: new FakeTimeProvider(ObservedAt)
         );
 
         QueryResult result = await sut.QueryAsync(
@@ -2530,6 +2547,7 @@ public class Given_DocumentCacheReadAccelerationCoordinator
         result.Should().BeSameAs(fallbackResult);
         materializer.Requests.Select(request => request.DocumentId).Should().Equal(345);
         writer.Requests.Select(request => request.DocumentId).Should().Equal(345);
+        writer.Requests.Single().CancellationToken.IsCancellationRequested.Should().BeTrue();
         telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.CallerCanceled));
         telemetry.Events.Should().NotContain(("directFill", DocumentCacheReadTelemetryLabel.TimedOut));
     }
@@ -2542,9 +2560,13 @@ public class Given_DocumentCacheReadAccelerationCoordinator
             1,
             HighestSelectedAnchor: 345
         );
-        var materializer = new RecordingMaterializer { DelayUntilCancellation = TimeSpan.FromSeconds(30) };
+        var timeout = TimeSpan.FromMilliseconds(10);
+        var fill = new PendingDirectFill();
+        var materializer = new RecordingMaterializer { ResultFactory = fill.WaitAsync };
         var writer = new RecordingCacheWriter();
+        var telemetry = new RecordingReadTelemetry();
         var logger = new CapturingLogger<DocumentCacheReadAccelerationCoordinator>();
+        using var caller = new CancellationTokenSource();
         var sut = CreateCoordinator(
             new RecordingLookupAdapter
             {
@@ -2553,19 +2575,28 @@ public class Given_DocumentCacheReadAccelerationCoordinator
                     [Candidate()]
                 ),
             },
-            CreateRegistry(ExecutionContext(directFillTimeout: TimeSpan.FromMilliseconds(10))),
+            CreateRegistry(ExecutionContext(directFillTimeout: timeout)),
             materializer,
             writer,
+            telemetry,
+            timeProvider: fill.Clock,
             logger: logger
         );
 
-        QueryResult result = await sut.QueryAsync(
-            CreateQueryRequest(_ => Task.FromResult<QueryResult>(fallbackResult))
+        Task<QueryResult> query = sut.QueryAsync(
+            CreateQueryRequest(_ => Task.FromResult<QueryResult>(fallbackResult)),
+            caller.Token
         );
 
+        QueryResult result = await fill.ExpireAsync(query, timeout);
+
+        caller.IsCancellationRequested.Should().BeFalse();
         result.Should().BeSameAs(fallbackResult);
         materializer.Requests.Should().ContainSingle();
         writer.Requests.Should().BeEmpty();
+        telemetry.Events.Should().Contain(("directFill", DocumentCacheReadTelemetryLabel.TimedOut));
+        telemetry.Events.Should().NotContain(("directFill", DocumentCacheReadTelemetryLabel.CallerCanceled));
+        AssertSingleDirectFillDurationOutcome(telemetry, DocumentCacheReadTelemetryLabel.TimedOut);
         AssertDirectFillSkippedLog(
             logger.Entries.Should().ContainSingle().Subject,
             DocumentCacheReadTelemetryLabel.TimedOut
@@ -3474,6 +3505,50 @@ public class Given_DocumentCacheReadAccelerationCoordinator
         }
     }
 
+    private sealed class PendingDirectFill
+    {
+        private readonly TaskCompletionSource<CancellationToken> _started = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        private readonly TaskCompletionSource _release = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public FakeTimeProvider Clock { get; } = new(ObservedAt);
+
+        public async Task<DocumentCacheMaterializationResult?> WaitAsync(
+            DocumentCacheMaterializationRequest request
+        )
+        {
+            Task pending = _release.Task.WaitAsync(request.CancellationToken);
+            _started.SetResult(request.CancellationToken);
+            await pending;
+            return null;
+        }
+
+        public async Task<QueryResult> ExpireAsync(Task<QueryResult> query, TimeSpan timeout)
+        {
+            // The real-time guard only fails a hung test. Fake time drives the shared query budget.
+            var guard = TimeSpan.FromSeconds(5);
+            try
+            {
+                CancellationToken token = await _started.Task.WaitAsync(guard);
+                TimeSpan remaining = ObservedAt + timeout - Clock.GetUtcNow();
+                Clock.Advance(remaining - TimeSpan.FromTicks(1));
+                token.IsCancellationRequested.Should().BeFalse();
+                query.IsCompleted.Should().BeFalse();
+
+                Clock.Advance(TimeSpan.FromTicks(1));
+                token.IsCancellationRequested.Should().BeTrue();
+                return await query.WaitAsync(guard);
+            }
+            finally
+            {
+                _release.TrySetResult();
+            }
+        }
+    }
+
     private sealed class RecordingMaterializer : IDocumentCacheMaterializer
     {
         public delegate Task<DocumentCacheMaterializationResult?> MaterializationResultFactory(
@@ -3487,8 +3562,6 @@ public class Given_DocumentCacheReadAccelerationCoordinator
         public Action<DocumentCacheMaterializationRequest>? OnMaterialize { get; init; }
 
         public MaterializationResultFactory? ResultFactory { get; init; }
-
-        public TimeSpan? DelayUntilCancellation { get; init; }
 
         public async Task<DocumentCacheMaterializationResult> MaterializeAsync(
             DocumentCacheMaterializationRequest request
@@ -3505,12 +3578,6 @@ public class Given_DocumentCacheReadAccelerationCoordinator
                 {
                     return result;
                 }
-            }
-
-            if (DelayUntilCancellation is { } delay)
-            {
-                await Task.Delay(delay, request.CancellationToken).ConfigureAwait(false);
-                return DocumentCacheMaterializationResult.MissingSource.Instance;
             }
 
             if (ExceptionToThrow is not null)

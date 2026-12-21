@@ -7,6 +7,8 @@ using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit;
@@ -27,16 +29,6 @@ public class Given_A_Test_Host_That_Served_Requests_And_Was_Disposed
     public async Task Setup()
     {
         _hostServices = await BootServeAndDisposeHost();
-
-#pragma warning disable S1215 // Forcing collection is the point: reachability is only observable after a GC
-        for (int attempt = 0; attempt < 5 && _hostServices.IsAlive; attempt++)
-        {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            await Task.Delay(100);
-        }
-#pragma warning restore S1215
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -48,20 +40,30 @@ public class Given_A_Test_Host_That_Served_Requests_And_Was_Disposed
             builder.ConfigureServices(collection => TestMockHelper.AddEssentialMocks(collection));
         });
 
-        using (HttpClient client = factory.CreateClient())
+        WeakReference hostServices;
+        CancellationToken stopped;
+        await using (factory)
         {
+            using HttpClient client = factory.CreateClient();
             (await client.GetAsync("/health")).Dispose();
             (await client.GetAsync("/")).Dispose();
+            hostServices = new WeakReference(factory.Services);
+            stopped = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopped;
         }
 
-        var hostServices = new WeakReference(factory.Services);
-        await factory.DisposeAsync();
+        stopped.IsCancellationRequested.Should().BeTrue();
         return hostServices;
     }
 
     [Test]
     public void It_releases_the_host_service_provider()
     {
+        // Collect after setup returns so its async disposal stack cannot itself root the host.
+#pragma warning disable S1215 // Forcing collection is the point: reachability is only observable after a GC
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+#pragma warning restore S1215
         _hostServices.IsAlive.Should().BeFalse();
     }
 }

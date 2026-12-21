@@ -1,0 +1,197 @@
+{
+  "apiSchemaVersion": "1.0.0",
+  "projectSchema": {
+    "projectName": "Ed-Fi",
+    "projectEndpointName": "ed-fi",
+    "projectVersion": "1.0.0",
+    "isExtensionProject": false,
+    "description": "A collection keyed by a document reference and a descriptor, with a nested collection",
+    "openApiBaseDocuments": {
+      "resources": { "paths": {}, "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } } },
+      "descriptors": { "paths": {}, "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } } }
+    },
+    "abstractResources": {},
+    "resourceNameMapping": {
+      "Target": "targets",
+      "KindDescriptor": "kindDescriptors",
+      "Holder": "holders"
+    },
+    "caseInsensitiveEndpointNameMapping": {
+      "targets": "targets",
+      "kinddescriptors": "kindDescriptors",
+      "holders": "holders"
+    },
+    "resourceSchemas": {
+      "targets": {
+        "resourceName": "Target",
+        "isDescriptor": false,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "allowIdentityUpdates": false,
+        "documentPathsMapping": {
+          "TargetCode": {
+            "isReference": false,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "path": "$.targetCode",
+            "type": "string"
+          }
+        },
+        "identityJsonPaths": ["$.targetCode"],
+        "arrayUniquenessConstraints": [],
+        "equalityConstraints": [],
+        "jsonSchemaForInsert": {
+          "type": "object",
+          "properties": {
+            "targetCode": { "type": "string", "maxLength": 30 }
+          },
+          "required": ["targetCode"]
+        }
+      },
+      "kindDescriptors": {
+        "resourceName": "KindDescriptor",
+        "isDescriptor": true,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "allowIdentityUpdates": false,
+        "documentPathsMapping": {
+          "Namespace": {
+            "isReference": false,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "path": "$.namespace",
+            "type": "string"
+          },
+          "CodeValue": {
+            "isReference": false,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "path": "$.codeValue",
+            "type": "string"
+          },
+          "ShortDescription": {
+            "isReference": false,
+            "isPartOfIdentity": false,
+            "isRequired": true,
+            "path": "$.shortDescription",
+            "type": "string"
+          },
+          "Description": {
+            "isReference": false,
+            "isPartOfIdentity": false,
+            "isRequired": false,
+            "path": "$.description",
+            "type": "string"
+          }
+        },
+        "identityJsonPaths": ["$.namespace", "$.codeValue"],
+        "arrayUniquenessConstraints": [],
+        "equalityConstraints": [],
+        "jsonSchemaForInsert": {
+          "type": "object",
+          "properties": {
+            "namespace": { "type": "string", "maxLength": 255, "minLength": 1 },
+            "codeValue": { "type": "string", "maxLength": 50, "minLength": 1 },
+            "shortDescription": { "type": "string", "maxLength": 75, "minLength": 1 },
+            "description": { "type": "string", "maxLength": 1024 }
+          },
+          "required": ["namespace", "codeValue", "shortDescription"]
+        }
+      },
+      "holders": {
+        "resourceName": "Holder",
+        "isDescriptor": false,
+        "isResourceExtension": false,
+        "isSchoolYearEnumeration": false,
+        "isSubclass": false,
+        "allowIdentityUpdates": false,
+        "documentPathsMapping": {
+          "HolderCode": {
+            "isReference": false,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "path": "$.holderCode",
+            "type": "string"
+          },
+          "Items.TargetReference": {
+            "isReference": true,
+            "isDescriptor": false,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "projectName": "Ed-Fi",
+            "resourceName": "Target",
+            "referenceJsonPaths": [
+              {
+                "identityJsonPath": "$.targetCode",
+                "referenceJsonPath": "$.items[*].targetReference.targetCode",
+                "type": "string"
+              }
+            ]
+          },
+          "Items.KindDescriptor": {
+            "isReference": true,
+            "isDescriptor": true,
+            "isPartOfIdentity": true,
+            "isRequired": true,
+            "path": "$.items[*].kindDescriptor",
+            "projectName": "Ed-Fi",
+            "resourceName": "KindDescriptor",
+            "type": "string"
+          }
+        },
+        "identityJsonPaths": ["$.holderCode"],
+        "arrayUniquenessConstraints": [
+          {
+            "paths": ["$.items[*].targetReference.targetCode", "$.items[*].kindDescriptor"],
+            "nestedConstraints": [
+              {
+                "basePath": "$.items[*]",
+                "paths": ["$.subItems[*].subCode"]
+              }
+            ]
+          }
+        ],
+        "equalityConstraints": [],
+        "jsonSchemaForInsert": {
+          "type": "object",
+          "properties": {
+            "holderCode": { "type": "string", "maxLength": 30 },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "targetReference": {
+                    "type": "object",
+                    "properties": {
+                      "targetCode": { "type": "string", "maxLength": 30 }
+                    },
+                    "required": ["targetCode"]
+                  },
+                  "kindDescriptor": { "type": "string", "maxLength": 306 },
+                  "itemNote": { "type": "string", "maxLength": 60 },
+                  "itemExtra": { "type": "string", "maxLength": 60 },
+                  "subItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "subCode": { "type": "string", "maxLength": 30 },
+                        "subNote": { "type": "string", "maxLength": 60 }
+                      },
+                      "required": ["subCode"]
+                    }
+                  }
+                },
+                "required": ["targetReference", "kindDescriptor"]
+              }
+            }
+          },
+          "required": ["holderCode"]
+        }
+      }
+    }
+  }
+}

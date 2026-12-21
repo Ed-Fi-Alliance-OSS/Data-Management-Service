@@ -23,11 +23,13 @@ using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
 internal static class DocumentCacheReadAccelerationScenario
 {
+    public static readonly TimeSpan DirectFillTimeout = TimeSpan.FromMilliseconds(10);
     private static readonly string OversizedCacheOnlyKey = new('x', 8_000);
 
     public static void ConfigureOversizedCacheCandidate(IServiceCollection services) =>
@@ -343,7 +345,8 @@ internal static class DocumentCacheReadAccelerationScenario
     }
 
     public static async Task It_times_out_direct_fill_without_replacing_relational_response(
-        ApiIntegrationHarness harness
+        ApiIntegrationHarness harness,
+        FakeTimeProvider clock
     )
     {
         await SetTrackingLifecycleAsync(harness);
@@ -360,7 +363,26 @@ internal static class DocumentCacheReadAccelerationScenario
             .Should()
             .Be(0, "the timeout scenario must begin with a true cache miss");
 
-        JsonObject fallback = await GetJsonObjectAsync(harness, locationPath);
+        Task<JsonObject> pending = GetJsonObjectAsync(harness, locationPath);
+        JsonObject fallback;
+        try
+        {
+            Task reached = await Task.WhenAny(recorder.MaterializationStarted, pending);
+            reached.Should().BeSameAs(recorder.MaterializationStarted, "the GET must attempt direct fill");
+            CancellationToken token = await recorder.MaterializationStarted;
+
+            clock.Advance(DirectFillTimeout - TimeSpan.FromTicks(1));
+            token.IsCancellationRequested.Should().BeFalse();
+            pending.IsCompleted.Should().BeFalse();
+
+            clock.Advance(TimeSpan.FromTicks(1));
+            token.IsCancellationRequested.Should().BeTrue();
+        }
+        finally
+        {
+            recorder.ReleaseMaterialization();
+            fallback = await pending;
+        }
 
         fallback["studentUniqueId"]!.GetValue<string>().Should().Be("cache-timeout-001");
         fallback["firstName"]!
@@ -376,6 +398,8 @@ internal static class DocumentCacheReadAccelerationScenario
         recorder.CountTelemetryRecords("RecordDirectFill", "Attempted").Should().Be(1);
         recorder.CountTelemetryRecords("RecordDirectFill", "TimedOut").Should().Be(1);
         recorder.CountTelemetryRecords("RecordDirectFillDuration", "TimedOut").Should().Be(1);
+        recorder.CountTelemetryRecords("RecordDirectFill", "CallerCanceled").Should().Be(0);
+        recorder.CountTelemetryRecords("RecordDirectFillDuration", "CallerCanceled").Should().Be(0);
         recorder.CountTelemetryRecords("RecordDirectFill", "Succeeded").Should().Be(0);
         recorder.CountTelemetryRecords("RecordDirectFill", "Failed").Should().Be(0);
     }

@@ -22,15 +22,15 @@ public sealed class Given_FixtureContextLoader
         fixture
             .Resources.Should()
             .Contain([
-                new("Ed-Fi", "SurveyResponse"),
-                new("TPDM", "SurveyResponse"),
-                new("Ed-Fi", "Survey"),
-                new("Ed-Fi", "Contact"),
-                new("Ed-Fi", "Staff"),
-                new("Ed-Fi", "Student"),
-                new("Ed-Fi", "School"),
-                new("Ed-Fi", "Session"),
-                new("Ed-Fi", "SchoolYearType"),
+                new("Ed-Fi", "SurveyResponse", "ed-fi"),
+                new("TPDM", "SurveyResponse", "tpdm"),
+                new("Ed-Fi", "Survey", "ed-fi"),
+                new("Ed-Fi", "Contact", "ed-fi"),
+                new("Ed-Fi", "Staff", "ed-fi"),
+                new("Ed-Fi", "Student", "ed-fi"),
+                new("Ed-Fi", "School", "ed-fi"),
+                new("Ed-Fi", "Session", "ed-fi"),
+                new("Ed-Fi", "SchoolYearType", "ed-fi"),
             ]);
     }
 

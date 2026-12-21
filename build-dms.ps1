@@ -14,8 +14,8 @@
         * Clean: runs `dotnet clean`
         * Build: runs `dotnet build` with several implicit steps
           (clean, restore, inject version information).
-        * UnitTest: executes NUnit tests in projects named `*.UnitTests`, which
-          do not connect to a database.
+        * UnitTest: executes NUnit tests in DMS `*.Tests.Unit` projects and the
+          shared timing analyzer test project.
         * E2ETest: executes NUnit tests in EdFi.DataManagementService.Tests.E2E, which
           runs the API in an isolated Docker environment and executes API Calls.
         * InstanceE2ETest: executes instance management E2E tests in
@@ -817,24 +817,6 @@ function RunTests {
 }
 
 function RunUnitTestsWithCoverage {
-    # One `dotnet test` over a generated solution filter covering every *.Tests.Unit project.
-    #
-    # What this replaces: each assembly was wrapped in coverlet.console, which rewrote every DLL in
-    # that project's output directory on disk, ran the tests, then restored the directory - once per
-    # assembly, accumulating into a coverage.json that grew each pass. The threshold was applied only
-    # to whichever assembly happened to sort last by name length, and a failure in any assembly
-    # aborted the run before the later ones executed. The collector instruments in-process instead,
-    # the whole set runs even when one project fails, and the threshold is applied once to the merged
-    # total.
-    $unitTestProjects = @(
-        Get-RequiredUnitTestProject -SolutionRoot $solutionRoot -Filter "*.Tests.Unit" |
-            Sort-Object -Property Name
-    )
-
-    Write-Output "Unit Test Projects List"
-    Write-Output $unitTestProjects
-    Write-Output "End Unit Test Projects List"
-
     if (-not (Test-Path $testResults)) {
         New-Item -ItemType Directory -Path $testResults -Force | Out-Null
     }
@@ -843,18 +825,29 @@ function RunUnitTestsWithCoverage {
     $mergedOutput = Join-Path $testResults "unit-coverage-merged"
 
     foreach ($staleDirectory in @($collectorOutput, $mergedOutput)) {
-        if (Test-Path $staleDirectory) {
-            # A report left by an earlier run would otherwise be merged into this one's total.
-            Remove-Item -LiteralPath $staleDirectory -Recurse -Force
+        if (Test-Path -LiteralPath $staleDirectory) {
+            # Only fresh TRX and coverage reports may satisfy the checks below.
+            Remove-Item -LiteralPath $staleDirectory -Recurse -Force -ErrorAction Stop
         }
     }
 
-    if (Test-Path $coverageOutputFile) {
+    if (Test-Path -LiteralPath $coverageOutputFile) {
         # Cleared up front so a run that fails before the merge cannot leave the previous run's
         # report behind, where the workflow's hashFiles check and Coverage would read it as this
         # run's result.
-        Remove-Item -LiteralPath $coverageOutputFile -Force
+        Remove-Item -LiteralPath $coverageOutputFile -Force -ErrorAction Stop
     }
+
+    # Require DMS projects independently so the shared suite cannot mask an empty service search.
+    $timingProject = "$PSScriptRoot/src/shared/EdFi.TimingAnalyzers.Tests.Unit/EdFi.TimingAnalyzers.Tests.Unit.csproj"
+    $unitTestProjects = @(
+        Get-RequiredUnitTestProject -SolutionRoot $solutionRoot -Filter "*.Tests.Unit"
+        Get-Item -LiteralPath $timingProject -ErrorAction Stop
+    ) | Sort-Object -Property FullName -Unique
+
+    Write-Output "Unit Test Projects List"
+    Write-Output $unitTestProjects
+    Write-Output "End Unit Test Projects List"
 
     $solutionFilterPath = Join-Path $testResults "dms-unit-tests.slnf"
     $solutionFilterContent = ConvertTo-SolutionFilterContent `
@@ -886,6 +879,8 @@ function RunUnitTestsWithCoverage {
             --nologo
     }
 
+    Assert-TimingAnalyzerTestResult -ResultsDirectory $collectorOutput
+
     # A runtime datacollector failure does not fail dotnet test - that project's report just never
     # exists - and the merge below only fails when it finds zero reports, so the count is asserted
     # here to keep the threshold from being evaluated against a silently shifted total.
@@ -901,9 +896,11 @@ function RunUnitTestsWithCoverage {
     # The reports glob is single-level for the same reason Assert-CoverageReportPerProject only
     # counts first-level directories: the trx logger copies every report a second time, deeper,
     # under <trx name>/In/<machine>/, and a recursive ** would merge each report twice.
+    # Retain raw analyzer coverage while applying the threshold to DMS assemblies only.
     Invoke-Execute {
         dotnet tool run reportgenerator -- `
             "-reports:$collectorOutput/*/coverage.cobertura.xml" `
+            "-assemblyfilters:-EdFi.TimingAnalyzers" `
             "-targetdir:$mergedOutput" `
             "-reporttypes:Cobertura"
     }
@@ -2795,7 +2792,7 @@ function Assert-DmsProjectionReaderKeycloakTrxResults {
         Keycloak fixture is present, under the project's Keycloak namespace, with outcome Passed. A run that
         selects the wrong category, or loses a case, cannot pass on a count alone.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Asserts over the test results one TRX file records; "results" names the TRX content, not a returned collection.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The DMS E2E guide names this guard for the complete set of Keycloak TRX results.')]
     param(
         [string]
         $TrxFile
@@ -2858,7 +2855,7 @@ function Assert-DmsProjectionReaderTrxResults {
         also fails if any result comes from the project's Keycloak namespace, whose fixture never belongs to an
         Instance run.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Asserts over the test results one TRX file records; "results" names the TRX content, not a returned collection.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The Instance Management E2E guide names this guard for the live and harness TRX results.')]
     param(
         [string]
         $TrxFile,

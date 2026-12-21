@@ -286,8 +286,8 @@ public sealed class CdcProviderArtifactCleanupAdapter : ICdcProviderArtifactClea
         CancellationToken token
     )
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(scope.Request.Timing.CallTimeout);
+        using var deadline = new CancellationTokenSource(scope.Request.Timing.CallTimeout, scope.Clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
         return await database.QueryAsync(sql, timeout.Token).WaitAsync(timeout.Token);
     }
 

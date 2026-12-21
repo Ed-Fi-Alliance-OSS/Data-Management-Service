@@ -616,9 +616,12 @@ public class OpenIddictServiceCollectionExtensionsTests
         [SetUp]
         public async Task Setup()
         {
-            KeyRepositoryHarness harness = new(TimeProvider.System);
+            FakeTimeProvider clock = SigningKeyTestSupport.NewTime();
+            KeyRepositoryHarness harness = new(clock);
             harness.ReturnsKeys("key-1");
-            _provider = BuildSigningKeyProvider(harness.Repository, registrations: 2);
+            _provider = BuildSigningKeyProvider(harness.Repository, registrations: 2, before: services =>
+                services.AddSingleton<TimeProvider>(clock)
+            );
 
             _refreshServices =
             [
@@ -627,20 +630,23 @@ public class OpenIddictServiceCollectionExtensionsTests
             _first = _provider.GetRequiredService<ISigningKeySnapshotProvider>();
             _second = _provider.GetRequiredService<ISigningKeySnapshotProvider>();
 
-            foreach (IHostedService service in _refreshServices)
+            Task published = _first.AttemptStateChanged;
+            try
             {
-                await service.StartAsync(CancellationToken.None);
+                foreach (IHostedService service in _refreshServices)
+                {
+                    await service.StartAsync(CancellationToken.None);
+                }
+
+                await published.Bounded();
+                _loadedByTheService = _first.Current;
             }
-
-            await SigningKeyTestSupport.WaitUntilAsync(
-                () => _first.Current is not null,
-                () => "The refresh service did not load into the shared provider."
-            );
-            _loadedByTheService = _first.Current;
-
-            foreach (IHostedService service in _refreshServices)
+            finally
             {
-                await service.StopAsync(CancellationToken.None);
+                foreach (IHostedService service in _refreshServices)
+                {
+                    await service.StopAsync(CancellationToken.None).Bounded();
+                }
             }
         }
 

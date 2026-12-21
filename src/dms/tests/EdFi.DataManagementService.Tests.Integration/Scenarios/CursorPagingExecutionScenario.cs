@@ -99,6 +99,109 @@ internal static class CursorPagingExecutionScenario
     }
 
     /// <summary>
+    /// A descriptor page at a positive offset hands out a continuation that resumes after the last row it
+    /// returned: the offset page and the page its token replays to are, in order, exactly the collection
+    /// after the skipped row.
+    /// </summary>
+    /// <remarks>
+    /// The expected order is the collection's own, read whole in the same test, so the assertion holds
+    /// whatever else the leased database contains.
+    /// </remarks>
+    public static async Task It_continues_a_descriptor_offset_page_after_its_last_returned_row(
+        ApiIntegrationHarness harness
+    )
+    {
+        ArgumentNullException.ThrowIfNull(harness);
+
+        var seededIds = await SeedDescriptorsAsync(harness, "offset-continuation");
+        string[] collection = await ReadWholeDescriptorCollectionAsync(harness);
+        collection.Should().Contain(seededIds);
+        string expectedTotalCount = collection.Length.ToString(CultureInfo.InvariantCulture);
+
+        var offsetPage = await ReadCountedPageAsync(
+            harness,
+            $"{DescriptorEndpoint}?offset=1&limit=2&totalCount=true"
+        );
+
+        offsetPage.PageIds.Should().Equal(collection[1..3]);
+        offsetPage.TotalCount.Should().Be(expectedTotalCount);
+        offsetPage.NextPageToken.Should().NotBeNull("an offset page that returned rows can be continued");
+
+        var continuation = await ReadCountedPageAsync(
+            harness,
+            $"{DescriptorEndpoint}?pageToken={Uri.EscapeDataString(offsetPage.NextPageToken!)}&pageSize={collection.Length}"
+        );
+
+        continuation
+            .PageIds.Should()
+            .Equal(collection[3..], "the continuation resumes after the last row the offset page returned");
+    }
+
+    /// <summary>
+    /// A descriptor page past the end of the collection selects nothing, so it is empty, still reports the
+    /// total it was asked for, and offers no continuation.
+    /// </summary>
+    public static async Task It_offers_no_continuation_for_a_descriptor_offset_page_past_the_end(
+        ApiIntegrationHarness harness
+    )
+    {
+        ArgumentNullException.ThrowIfNull(harness);
+
+        await SeedDescriptorsAsync(harness, "offset-past-end");
+        string[] collection = await ReadWholeDescriptorCollectionAsync(harness);
+
+        var pastTheEnd = await ReadCountedPageAsync(
+            harness,
+            $"{DescriptorEndpoint}?offset={collection.Length}&limit=2&totalCount=true"
+        );
+
+        pastTheEnd.PageIds.Should().BeEmpty();
+        pastTheEnd.TotalCount.Should().Be(collection.Length.ToString(CultureInfo.InvariantCulture));
+        pastTheEnd.NextPageToken.Should().BeNull("a page that selected nothing has no key to continue after");
+    }
+
+    /// <summary>
+    /// The descriptor collection in its own order, read as one page whose count proves nothing was left out.
+    /// </summary>
+    private static async Task<string[]> ReadWholeDescriptorCollectionAsync(ApiIntegrationHarness harness)
+    {
+        var whole = await ReadCountedPageAsync(
+            harness,
+            $"{DescriptorEndpoint}?offset=0&limit=500&totalCount=true"
+        );
+
+        whole.TotalCount.Should().Be(whole.PageIds.Count.ToString(CultureInfo.InvariantCulture));
+        whole.PageIds.Should().HaveCountGreaterThanOrEqualTo(SeededDocumentCount).And.OnlyHaveUniqueItems();
+
+        return [.. whole.PageIds];
+    }
+
+    private static async Task<(
+        List<string> PageIds,
+        string? TotalCount,
+        string? NextPageToken
+    )> ReadCountedPageAsync(ApiIntegrationHarness harness, string requestUri)
+    {
+        using HttpResponseMessage response = await harness.HttpClient.GetAsync(requestUri);
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        List<string> pageIds =
+        [
+            .. JsonNode.Parse(body)!.AsArray().Select(static document => document!["id"]!.GetValue<string>()),
+        ];
+        string? totalCount = response.Headers.TryGetValues("Total-Count", out var counts)
+            ? counts.Single()
+            : null;
+        string? nextPageToken = response.Headers.TryGetValues(NextPageTokenHeaderName, out var tokens)
+            ? tokens.Single()
+            : null;
+
+        return (pageIds, totalCount, nextPageToken);
+    }
+
+    /// <summary>
     /// A traditional <c>limit</c> response carries a continuation too, which is what lets a client enter
     /// a cursor walk without a separate call. The token is replayed here, so the assertion is that the
     /// walk it starts really continues rather than merely that a header was present.

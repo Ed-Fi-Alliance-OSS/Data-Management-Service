@@ -8,7 +8,6 @@ using System.Globalization;
 using EdFi.DmsConfigurationService.Backend.Jobs;
 using FluentAssertions;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Time.Testing;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.Jobs;
 
@@ -43,22 +42,38 @@ public sealed class ScriptedRetentionRepository : IJobRetentionRepository
 /// <summary>A retention service over a <see cref="ScriptedRetentionRepository"/>, with a fake clock.</summary>
 public sealed class RetentionHarness : IDisposable
 {
+    private readonly HostedServiceProbe _time = new();
+    private TaskCompletionSource _sweepFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public RetentionHarness()
     {
-        Service = new JobRetentionService(Repository, Metrics, Options.Create(Settings), Time, Logger);
+        Service = new JobRetentionService(Repository, Metrics, Options.Create(Settings), _time, Logger)
+        {
+            WaitingForNextSweep = () => _sweepFinished.SetResult(),
+        };
     }
 
     public ScriptedRetentionRepository Repository { get; } = new();
     public JobMetrics Metrics { get; } = new();
     public JobOptions Settings { get; } = new();
-    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 9, 24, 12, 0, 0, TimeSpan.Zero));
     public CapturingLogger<JobRetentionService> Logger { get; } = new();
     public JobRetentionService Service { get; }
 
     public int CallCount => Repository.Calls.Count;
 
-    public Task AdvanceUntil(Func<bool> condition, string because) =>
-        HostedServiceProbe.AdvanceUntil(Time, Settings.RetentionInterval, condition, because);
+    public async Task StartAsync()
+    {
+        await Service.StartAsync(CancellationToken.None);
+        await _time.WaitForTimerAsync(Settings.RetentionInterval, Settings.RetentionInterval);
+        await _sweepFinished.Task.WaitAsync(HostedServiceProbe.HangGuard);
+    }
+
+    public Task AdvanceSweepAsync()
+    {
+        _sweepFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _time.AdvanceInterval(Settings.RetentionInterval, () => CallCount);
+        return _sweepFinished.Task.WaitAsync(HostedServiceProbe.HangGuard);
+    }
 
     public void Dispose()
     {
@@ -82,11 +97,7 @@ public class JobRetentionServiceTests
             _harness = new RetentionHarness();
             _harness.Repository.Deletes(500, 500, 120);
 
-            await _harness.Service.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "RetentionDeleted"),
-                "the first sweep finished"
-            );
+            await _harness.StartAsync();
         }
 
         [TearDown]
@@ -137,8 +148,7 @@ public class JobRetentionServiceTests
                 "01:00:00.900",
                 CultureInfo.InvariantCulture
             );
-            await _harness.Service.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(() => _harness.CallCount == 1, "the first sweep ran");
+            await _harness.StartAsync();
             await HostedServiceProbe.StopAsync(_harness.Service);
         }
 
@@ -159,9 +169,9 @@ public class JobRetentionServiceTests
         public async Task Setup()
         {
             _harness = new RetentionHarness();
-            await _harness.Service.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(() => _harness.CallCount == 1, "the first sweep ran");
-            await _harness.AdvanceUntil(() => _harness.CallCount == 2, "the next sweep ran");
+            await _harness.StartAsync();
+            _harness.CallCount.Should().Be(1);
+            await _harness.AdvanceSweepAsync();
             await HostedServiceProbe.StopAsync(_harness.Service);
         }
 
@@ -203,14 +213,10 @@ public class JobRetentionServiceTests
             );
             _harness.Repository.Deletes(40);
 
-            await _harness.Service.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "RetentionFailed"),
-                "the failure was logged"
-            );
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            await _harness.StartAsync();
+            _harness.Logger.Entries.Should().ContainSingle(entry => entry.EventId.Name == "RetentionFailed");
             _callsInTheFirstSweep = _harness.CallCount;
-            await _harness.AdvanceUntil(() => _harness.CallCount == 3, "the next sweep ran");
+            await _harness.AdvanceSweepAsync();
         }
 
         [TearDown]
@@ -235,12 +241,15 @@ public class JobRetentionServiceTests
                 );
 
         [Test]
-        public void It_sweeps_again_at_the_next_interval() =>
+        public void It_sweeps_again_at_the_next_interval()
+        {
+            _harness.CallCount.Should().Be(3);
             _harness
                 .Logger.Entries.Where(entry => entry.EventId.Name == "RetentionDeleted")
                 .Select(entry => entry.Field("Count"))
                 .Should()
                 .Equal(500, 40);
+        }
     }
 
     [TestFixture]
@@ -257,15 +266,10 @@ public class JobRetentionServiceTests
             );
             _harness.Repository.Deletes(3);
 
-            await _harness.Service.StartAsync(CancellationToken.None);
-            await HostedServiceProbe.Until(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "RetentionFailed"),
-                "the failure was logged"
-            );
-            await _harness.AdvanceUntil(
-                () => _harness.Logger.Entries.Any(entry => entry.EventId.Name == "RetentionDeleted"),
-                "the next sweep deleted jobs"
-            );
+            await _harness.StartAsync();
+            _harness.Logger.Entries.Should().ContainSingle(entry => entry.EventId.Name == "RetentionFailed");
+            _harness.CallCount.Should().Be(1);
+            await _harness.AdvanceSweepAsync();
         }
 
         [TearDown]
@@ -276,8 +280,16 @@ public class JobRetentionServiceTests
         }
 
         [Test]
-        public void It_does_not_fault_the_service() =>
+        public void It_retries_on_the_next_sweep_without_faulting_the_service()
+        {
             _harness.Service.ExecuteTask!.IsFaulted.Should().BeFalse();
+            _harness.CallCount.Should().Be(2);
+            _harness
+                .Logger.Entries.Select(entry => entry.EventId.Name)
+                .Should()
+                .Equal("RetentionFailed", "RetentionDeleted");
+            _harness.Logger.Entries.Last().Field("Count").Should().Be(3);
+        }
 
         [Test]
         public void It_logs_the_type_chain_but_not_the_message() =>

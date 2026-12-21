@@ -27,7 +27,16 @@ public sealed class ManagedDataStoreWorkerProcess : IAsyncDisposable
     private readonly Process _runner;
     private readonly StreamReader _reader;
     private readonly StreamWriter _writer;
-    private readonly CancellationTokenSource _deadline = new(Deadline);
+    private readonly CancellationTokenSource _deadline = CreateHangGuard();
+
+    // Each end needs an independent guard to cancel blocked pipe I/O if the other process hangs.
+    // Cancellation fails the test. Only worker messages and process exit establish progress.
+    private static CancellationTokenSource CreateHangGuard()
+    {
+#pragma warning disable EDFI1001
+        return new CancellationTokenSource(Deadline, TimeProvider.System);
+#pragma warning restore EDFI1001
+    }
 
     // Deliberately not a record: its default ToString must not expose credentials.
     public sealed class Settings
@@ -109,6 +118,7 @@ public sealed class ManagedDataStoreWorkerProcess : IAsyncDisposable
         {
             var connected = pipe.WaitForConnectionAsync(worker._deadline.Token);
             await Task.WhenAny(connected, runner.WaitForExitAsync(worker._deadline.Token));
+            worker._deadline.Token.ThrowIfCancellationRequested();
             if (!connected.IsCompletedSuccessfully)
             {
                 throw new InvalidOperationException("Worker runner exited before connecting.");
@@ -185,7 +195,7 @@ public sealed class ManagedDataStoreWorkerProcess : IAsyncDisposable
         private readonly NamedPipeClientStream _pipe;
         private readonly StreamReader _reader;
         private readonly StreamWriter _writer;
-        private readonly CancellationTokenSource _deadline = new(Deadline);
+        private readonly CancellationTokenSource _deadline = CreateHangGuard();
         public Settings Configuration { get; private set; } = null!;
 
         private Channel(string name)

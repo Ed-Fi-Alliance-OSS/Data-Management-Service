@@ -16,6 +16,7 @@ internal static class LimitZeroCountReadScenario
     private const string GradeLevelEndpoint = "/data/ed-fi/gradeLevelDescriptors";
     private const string AcademicSubjectEndpoint = "/data/ed-fi/academicSubjectDescriptors";
     private const string TotalCountHeader = "Total-Count";
+    private const string NextPageTokenHeader = "Next-Page-Token";
     private const string StudentsEndpoint = "/data/ed-fi/students";
     private const string SchoolsEndpoint = "/data/ed-fi/schools";
 
@@ -41,21 +42,36 @@ internal static class LimitZeroCountReadScenario
         }
     }
 
+    // A zero-limit descriptor page selects no key, so it offers no continuation either.
     public static Task It_returns_an_empty_page_and_the_total_count_for_limit_zero_with_total_count(
         ApiIntegrationHarness harness
-    ) => AssertPageAsync(harness, $"{GradeLevelEndpoint}?limit=0&totalCount=true", 0, "2");
+    ) =>
+        AssertPageAsync(
+            harness,
+            $"{GradeLevelEndpoint}?limit=0&totalCount=true",
+            0,
+            "2",
+            expectNoNextPageToken: true
+        );
 
     public static Task It_returns_an_empty_page_without_a_total_count_header_for_limit_zero(
         ApiIntegrationHarness harness
-    ) => AssertPageAsync(harness, $"{GradeLevelEndpoint}?limit=0", 0, null);
+    ) => AssertPageAsync(harness, $"{GradeLevelEndpoint}?limit=0", 0, null, expectNoNextPageToken: true);
 
     public static Task It_returns_a_zero_total_count_for_limit_zero_on_an_empty_descriptor_collection(
         ApiIntegrationHarness harness
-    ) => AssertPageAsync(harness, $"{AcademicSubjectEndpoint}?limit=0&totalCount=true", 0, "0");
+    ) =>
+        AssertPageAsync(
+            harness,
+            $"{AcademicSubjectEndpoint}?limit=0&totalCount=true",
+            0,
+            "0",
+            expectNoNextPageToken: true
+        );
 
     public static Task It_returns_an_empty_page_without_a_total_count_header_for_limit_zero_on_an_empty_descriptor_collection(
         ApiIntegrationHarness harness
-    ) => AssertPageAsync(harness, $"{AcademicSubjectEndpoint}?limit=0", 0, null);
+    ) => AssertPageAsync(harness, $"{AcademicSubjectEndpoint}?limit=0", 0, null, expectNoNextPageToken: true);
 
     public static Task It_returns_one_item_and_the_total_count_for_limit_one_with_total_count(
         ApiIntegrationHarness harness
@@ -218,7 +234,8 @@ internal static class LimitZeroCountReadScenario
         ApiIntegrationHarness harness,
         string requestPath,
         int expectedItemCount,
-        string? expectedTotalCount
+        string? expectedTotalCount,
+        bool expectNoNextPageToken = false
     )
     {
         using HttpResponseMessage response = await harness.HttpClient.GetAsync(requestPath);
@@ -226,6 +243,11 @@ internal static class LimitZeroCountReadScenario
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         JsonNode.Parse(body)!.AsArray().Should().HaveCount(expectedItemCount, body);
+
+        if (expectNoNextPageToken)
+        {
+            response.Headers.Contains(NextPageTokenHeader).Should().BeFalse();
+        }
 
         if (expectedTotalCount is null)
         {

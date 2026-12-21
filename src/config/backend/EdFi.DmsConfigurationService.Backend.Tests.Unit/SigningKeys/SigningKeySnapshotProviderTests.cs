@@ -24,6 +24,15 @@ public class SigningKeySnapshotProviderTests
 {
     private sealed class FakeDbException(string message) : DbException(message);
 
+    // Await the invocation separately so the test knows the caller has entered and received its pending task.
+    private static Task<Task<SigningKeySnapshot>> InvokeGetUsableAsync(SigningKeySnapshotProvider provider) =>
+        Task.Factory.StartNew(
+            () => provider.GetUsableAsync(CancellationToken.None),
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            TaskScheduler.Default
+        );
+
     // (a): 32 callers arrive while the cold load runs and 32 more just after it publishes. Every caller must receive
     // the one published snapshot from the one load; a provider that loads on every call fails the second batch.
     [TestFixture]
@@ -41,17 +50,22 @@ public class SigningKeySnapshotProviderTests
             var gate = _harness.Gate();
             using var provider = Provider(_harness, time);
 
-            Task<SigningKeySnapshot>[] callers =
-            [
-                .. Enumerable
-                    .Range(0, 32)
-                    .Select(_ => Task.Run(() => provider.GetUsableAsync(CancellationToken.None))),
-            ];
-            await _harness.WaitForCallsAsync(1);
-            await Task.Delay(100);
-            _callsWhileGated = _harness.Calls.Count;
+            Task<SigningKeySnapshot>[] callers;
+            try
+            {
+                callers = await Task.WhenAll(
+                        Enumerable.Range(0, 32).Select(_ => InvokeGetUsableAsync(provider))
+                    )
+                    .Bounded();
+                await _harness.WaitForCallsAsync(1);
+                callers.Should().OnlyContain(caller => !caller.IsCompleted);
+                _callsWhileGated = _harness.Calls.Count;
+            }
+            finally
+            {
+                gate.SetResult([KeyRepositoryHarness.Row("key-1")]);
+            }
 
-            gate.SetResult([KeyRepositoryHarness.Row("key-1")]);
             SigningKeySnapshot[] duringTheLoad = await Task.WhenAll(callers).Bounded();
 
             Task<SigningKeySnapshot>[] lateCallers =
@@ -283,10 +297,16 @@ public class SigningKeySnapshotProviderTests
             time.Advance(TimeSpan.FromSeconds(3601));
             var gate = harness.Gate();
             Task<SigningKeySnapshot> caller = provider.GetUsableAsync(CancellationToken.None);
-            await Task.Delay(50);
-            _completedBeforeTheStoreAnswered = caller.IsCompleted;
+            try
+            {
+                await harness.WaitForCallsAsync(2);
+                _completedBeforeTheStoreAnswered = caller.IsCompleted;
+            }
+            finally
+            {
+                gate.SetResult([KeyRepositoryHarness.Row("key-2")]);
+            }
 
-            gate.SetResult([KeyRepositoryHarness.Row("key-2")]);
             _result = await caller.Bounded();
         }
 
@@ -1731,49 +1751,51 @@ public class SigningKeySnapshotProviderTests
     [TestFixture]
     public class Given_a_source_that_blocks_synchronously
     {
-        private ManualResetEventSlim _release = null!;
-        private bool _returnedPromptly;
+        private bool _pendingBeforeDeadline;
         private SigningKeysUnavailableException _exception = null!;
 
         [SetUp]
         public async Task Act()
         {
-            // A new event per test: TearDown disposes it, and NUnit reuses the fixture instance across tests.
-            _release = new ManualResetEventSlim();
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
             FakeTimeProvider time = NewTime();
             KeyRepositoryHarness harness = new(time);
             harness.Behavior = _ =>
             {
-                _release.Wait(TimeSpan.FromSeconds(30));
+                // Deliberately block the source thread until the caller has seen the fake deadline.
+                release.Task.GetAwaiter().GetResult();
                 return Task.FromResult<IEnumerable<PublicKeyInfo>>([KeyRepositoryHarness.Row("key-1")]);
             };
             using var provider = Provider(harness, time);
 
-            // StartNew keeps the outer task: it completes when GetUsableAsync returns, not when its task completes.
-            Task<Task<SigningKeySnapshot>> invocation = Task.Factory.StartNew(
-                () => provider.GetUsableAsync(CancellationToken.None),
-                CancellationToken.None,
-                TaskCreationOptions.None,
-                TaskScheduler.Default
-            );
-            _returnedPromptly =
-                await Task.WhenAny(invocation, Task.Delay(TimeSpan.FromSeconds(5))) == invocation;
+            Task released;
+            try
+            {
+                Task<SigningKeySnapshot> caller = await InvokeGetUsableAsync(provider).Bounded();
+                await harness.WaitForCallsAsync(1);
+                TimeSpan tick = TimeSpan.FromTicks(1);
+                time.Advance(TimeSpan.FromSeconds(10) - tick);
+                _pendingBeforeDeadline =
+                    !caller.IsCompleted && !harness.Calls.Single().Token.IsCancellationRequested;
 
-            await harness.WaitForCallsAsync(1);
-            time.Advance(TimeSpan.FromSeconds(10));
-            Func<Task> wait = () => invocation.Result.Bounded();
-            _exception = (await wait.Should().ThrowAsync<SigningKeysUnavailableException>()).Which;
-        }
+                time.Advance(tick);
+                Func<Task> wait = () => caller.Bounded();
+                _exception = (await wait.Should().ThrowAsync<SigningKeysUnavailableException>()).Which;
+                provider.Status.StoreOperationOutstanding.Should().BeTrue();
+                released = provider.AttemptStateChanged;
+            }
+            finally
+            {
+                release.SetResult();
+            }
 
-        [TearDown]
-        public void TearDown()
-        {
-            _release.Set();
-            _release.Dispose();
+            await released.Bounded();
+            provider.Status.StoreOperationOutstanding.Should().BeFalse();
         }
 
         [Test]
-        public void It_does_not_run_the_source_on_the_callers_thread() => _returnedPromptly.Should().BeTrue();
+        public void It_returns_a_pending_task_while_the_source_is_blocked() =>
+            _pendingBeforeDeadline.Should().BeTrue();
 
         [Test]
         public void It_fails_the_caller_at_the_deadline() =>

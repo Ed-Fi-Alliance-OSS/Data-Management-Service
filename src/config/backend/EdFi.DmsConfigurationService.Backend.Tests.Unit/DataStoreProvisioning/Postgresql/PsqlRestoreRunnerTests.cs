@@ -32,9 +32,6 @@ internal sealed class ReplayWorkspace : IAsyncDisposable
     public const string ConnectionString =
         "Host=primary.example.test:5433;Port=5432;Username=dms_admin;Password=" + Password + ";Timeout=20";
 
-    private static readonly TimeSpan _removalBound = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan _removalRetryInterval = TimeSpan.FromMilliseconds(200);
-
     public ReplayWorkspace()
     {
         Root = Path.Combine(Path.GetTempPath(), "dms-1438-replay-" + Guid.NewGuid().ToString("N"));
@@ -121,26 +118,7 @@ internal sealed class ReplayWorkspace : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         OperationDirectory.Dispose();
-        long started = Stopwatch.GetTimestamp();
-        while (true)
-        {
-            try
-            {
-                if (Directory.Exists(Root))
-                {
-                    Directory.Delete(Root, recursive: true);
-                }
-
-                return;
-            }
-            catch (Exception exception)
-                when (exception is IOException or UnauthorizedAccessException
-                    && Stopwatch.GetElapsedTime(started) < _removalBound
-                )
-            {
-                await Task.Delay(_removalRetryInterval);
-            }
-        }
+        await FakePsql.DeleteDirectoryAsync(Root);
     }
 }
 
@@ -157,6 +135,40 @@ internal sealed class ReplayWorkspace : IAsyncDisposable
 public class PsqlRestoreRunnerTests
 {
     private static readonly TimeSpan _bound = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _terminationBound = TimeSpan.FromSeconds(2);
+
+    // The runner arms this second deadline only after the parent exits or a kill is attempted.
+    private sealed class TerminationClock : FakeTimeProvider
+    {
+        private readonly TaskCompletionSource _armed = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            if (dueTime == _terminationBound && period == Timeout.InfiniteTimeSpan)
+            {
+                _armed.TrySetResult();
+            }
+            return timer;
+        }
+
+        public async Task ExpireAsync(Task run)
+        {
+            await Task.WhenAny(_armed.Task, run).WaitAsync(_bound);
+            _armed.Task.IsCompleted.Should().BeTrue("the runner must wait for exit and closed pipes");
+            TimeSpan tick = TimeSpan.FromTicks(1);
+            Advance(_terminationBound - tick);
+            run.IsCompleted.Should().BeFalse("termination is still pending");
+            Advance(tick);
+        }
+    }
 
     [TestFixture]
     public class Given_the_start_info_of_a_replay
@@ -668,9 +680,10 @@ public class PsqlRestoreRunnerTests
             );
 
             await FakePsql.WaitForFileAsync(signal, _bound);
-            time.Advance(_restoreTimeout - TimeSpan.FromSeconds(1));
+            TimeSpan tick = TimeSpan.FromTicks(1);
+            time.Advance(_restoreTimeout - tick);
             run.IsCompleted.Should().BeFalse("the bound has not elapsed");
-            time.Advance(TimeSpan.FromSeconds(1));
+            time.Advance(tick);
             _result = await run.WaitAsync(_bound);
         }
 
@@ -705,39 +718,41 @@ public class PsqlRestoreRunnerTests
     [TestFixture]
     public class Given_a_replay_whose_process_exits_while_a_child_keeps_its_pipes
     {
-        private static readonly TimeSpan _terminationBound = TimeSpan.FromSeconds(2);
-
         private ReplayWorkspace _workspace = null!;
-        private FakePsql _fake = null!;
         private PsqlRunResult _result = null!;
+        private bool _exitedAtReturn;
 
-        [SetUp]
+        [OneTimeSetUp]
         public async Task Setup()
         {
             _workspace = new ReplayWorkspace();
             string signal = Path.Combine(_workspace.Root, "started");
-            _fake = FakePsql.HoldingPipeAfterExit(signal);
+            await using FakePsql fake = FakePsql.HoldingPipeAfterExit(signal);
+            TerminationClock time = new();
             Task<PsqlRunResult> run = _workspace.RunAsync(
-                _workspace.Runner(_fake.ExecutablePath, terminationBound: _terminationBound)
+                _workspace.Runner(
+                    fake.ExecutablePath,
+                    timeProvider: time,
+                    terminationBound: _terminationBound
+                )
             );
             await FakePsql.WaitForFileAsync(signal, _bound);
+            await time.ExpireAsync(run);
             _result = await run.WaitAsync(_bound);
+            _exitedAtReturn =
+                _result is PsqlRunResult.Unconfirmed unconfirmed
+                && !ReplayWorkspace.IsRunning(unconfirmed.ProcessId);
         }
 
-        [TearDown]
-        public async Task TearDown()
-        {
-            await _fake.DisposeAsync();
-            await _workspace.DisposeAsync();
-        }
+        [OneTimeTearDown]
+        public async Task TearDown() => await _workspace.DisposeAsync();
 
         [Test]
         public void It_returns_within_the_termination_bound_with_the_termination_unconfirmed() =>
             _result.Should().BeOfType<PsqlRunResult.Unconfirmed>().Which.Reason.Should().BeNull();
 
         [Test]
-        public void It_observed_the_process_itself_exit() =>
-            ReplayWorkspace.IsRunning(((PsqlRunResult.Unconfirmed)_result).ProcessId).Should().BeFalse();
+        public void It_observed_the_process_itself_exit() => _exitedAtReturn.Should().BeTrue();
 
         [Test]
         public void It_logs_the_unconfirmed_termination_without_a_stop_reason()
@@ -745,6 +760,7 @@ public class PsqlRestoreRunnerTests
             LogEntry unconfirmed = _workspace.Logger.Entries.Last();
             unconfirmed.EventId.Should().Be(PsqlRestoreRunner.ReplayUnconfirmed);
             unconfirmed.Field("Reason").Should().Be("none");
+            unconfirmed.Field("Elapsed").Should().Be(_terminationBound);
         }
 
         [Test]
@@ -755,46 +771,46 @@ public class PsqlRestoreRunnerTests
     [TestFixture]
     public class Given_a_kill_that_fails_after_cancellation
     {
-        private static readonly TimeSpan _terminationBound = TimeSpan.FromSeconds(2);
-
         private ReplayWorkspace _workspace = null!;
-        private FakePsql _fake = null!;
         private PsqlRunResult _result = null!;
-        private Exception? _exception;
         private bool _stillRunningAtReturn;
+        private int? _failedKillPid;
+        private string _fakeDirectory = null!;
 
-        [SetUp]
+        [OneTimeSetUp]
         public async Task Setup()
         {
             _workspace = new ReplayWorkspace();
             string signal = Path.Combine(_workspace.Root, "started");
-            _fake = FakePsql.Blocking(signal);
+            await using FakePsql fake = FakePsql.Blocking(signal);
+            _fakeDirectory = fake.Directory;
+            TerminationClock time = new();
             using CancellationTokenSource cancellation = new();
             Task<PsqlRunResult> run = _workspace.RunAsync(
-                _workspace.Runner(_fake.ExecutablePath, terminationBound: _terminationBound, kill: _ =>
-                    throw new Win32Exception(5, "Access is denied.")
+                _workspace.Runner(
+                    fake.ExecutablePath,
+                    timeProvider: time,
+                    terminationBound: _terminationBound,
+                    kill: fake.FailKill
                 ),
                 cancellation.Token
             );
             await FakePsql.WaitForFileAsync(signal, _bound);
             await cancellation.CancelAsync();
-            _exception = await Record.ExceptionAsync(async () => _result = await run.WaitAsync(_bound));
+            await time.ExpireAsync(run);
+            _result = await run.WaitAsync(_bound);
+            _failedKillPid = fake.FailedKillPid;
             _stillRunningAtReturn =
                 _result is PsqlRunResult.Unconfirmed unconfirmed
                 && ReplayWorkspace.IsRunning(unconfirmed.ProcessId);
         }
 
-        [TearDown]
-        public async Task TearDown()
-        {
-            await _fake.DisposeAsync();
-            await _workspace.DisposeAsync();
-        }
+        [OneTimeTearDown]
+        public async Task TearDown() => await _workspace.DisposeAsync();
 
         [Test]
         public void It_returns_an_unconfirmed_termination_with_the_stop_reason_instead_of_throwing()
         {
-            _exception.Should().BeNull();
             _result
                 .Should()
                 .BeOfType<PsqlRunResult.Unconfirmed>()
@@ -803,8 +819,18 @@ public class PsqlRestoreRunnerTests
         }
 
         [Test]
-        public void It_reported_honestly_while_the_process_was_still_running() =>
+        public void It_reported_honestly_while_the_process_was_still_running()
+        {
+            _failedKillPid.Should().Be(((PsqlRunResult.Unconfirmed)_result).ProcessId);
             _stillRunningAtReturn.Should().BeTrue();
+        }
+
+        [Test]
+        public void It_stops_the_surviving_process_and_removes_its_directory_during_cleanup()
+        {
+            ReplayWorkspace.IsRunning(((PsqlRunResult.Unconfirmed)_result).ProcessId).Should().BeFalse();
+            Directory.Exists(_fakeDirectory).Should().BeFalse();
+        }
 
         [Test]
         public void It_logs_the_unconfirmed_termination_with_the_stop_reason()
@@ -812,6 +838,7 @@ public class PsqlRestoreRunnerTests
             LogEntry unconfirmed = _workspace.Logger.Entries.Last();
             unconfirmed.EventId.Should().Be(PsqlRestoreRunner.ReplayUnconfirmed);
             unconfirmed.Field("Reason").Should().Be("Cancelled");
+            unconfirmed.Field("Elapsed").Should().Be(_terminationBound);
         }
 
         [Test]

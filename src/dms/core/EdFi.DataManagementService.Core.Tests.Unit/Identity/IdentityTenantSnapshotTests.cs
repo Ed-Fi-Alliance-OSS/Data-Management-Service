@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Identity;
 using FakeItEasy;
@@ -20,13 +19,59 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Identity;
 /// shared refresh for cold or expired callers, the 5-second failure cooldown, the 30-second refresh
 /// budget linked to
 /// <see cref="TimeProvider.CreateTimer" /> and <see cref="IHostApplicationLifetime.ApplicationStopping" />,
-/// and the datastore independence of the tenant lookup. Every scenario runs on a
-/// <see cref="FakeTimeProvider" /> so no test sleeps for the windows themselves; the handful of
-/// interleaving waits between two concurrent callers use a short real-time delay, matching sibling
-/// concurrency fixtures such as <c>CachedApplicationContextProviderTests</c>.
+/// and the datastore independence of the tenant lookup. A <see cref="FakeTimeProvider" /> controls
+/// the windows and a blocked tenant load coordinates concurrent requests.
 /// </summary>
 public class IdentityTenantSnapshotTests
 {
+    private static readonly TimeSpan Failsafe = TimeSpan.FromSeconds(2);
+
+    // Record the refresh token but keep the provider blocked even if it is cancelled. The
+    // snapshot must bound its own wait on shutdown or expiry without help from the provider.
+    private sealed class GatedTenantLoad
+    {
+        private readonly TaskCompletionSource<CancellationToken> _entered = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        private readonly TaskCompletionSource<IList<string>> _response = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task<CancellationToken> Entered => _entered.Task;
+
+        public Task<IList<string>> Load(CancellationToken token)
+        {
+            _entered.TrySetResult(token);
+            return _response.Task;
+        }
+
+        public void Release(IList<string> tenants) => _response.TrySetResult(tenants);
+
+        public async Task<(TenantExistenceOutcome First, TenantExistenceOutcome Second)> CheckPairAsync(
+            IdentityTenantSnapshot snapshot,
+            string firstTenant,
+            string secondTenant,
+            IList<string> tenants
+        )
+        {
+            Task<TenantExistenceOutcome> first = snapshot.CheckAsync(firstTenant, CancellationToken.None);
+            Task<TenantExistenceOutcome> second;
+            try
+            {
+                await Entered.WaitAsync(Failsafe);
+                second = snapshot.CheckAsync(secondTenant, CancellationToken.None);
+                first.IsCompleted.Should().BeFalse();
+                second.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                Release(tenants);
+            }
+
+            return (await first.WaitAsync(Failsafe), await second.WaitAsync(Failsafe));
+        }
+    }
+
     private static IHostApplicationLifetime CreateLifetime(CancellationToken stoppingToken = default)
     {
         var lifetime = A.Fake<IHostApplicationLifetime>();
@@ -46,7 +91,16 @@ public class IdentityTenantSnapshotTests
             NullLogger<IdentityTenantSnapshot>.Instance
         );
 
-    private static IDataStoreProvider CreateDataStoreProvider() => A.Fake<IDataStoreProvider>();
+    private static IDataStoreProvider CreateDataStoreProvider(GatedTenantLoad? gate = null)
+    {
+        var provider = A.Fake<IDataStoreProvider>();
+        if (gate is not null)
+        {
+            A.CallTo(() => provider.LoadTenants(A<CancellationToken>._))
+                .ReturnsLazily((CancellationToken token) => gate.Load(token));
+        }
+        return provider;
+    }
 
     [TestFixture]
     public class Given_A_Fresh_Snapshot_Answering_Multiple_Names : IdentityTenantSnapshotTests
@@ -241,25 +295,23 @@ public class IdentityTenantSnapshotTests
         public async Task Setup()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
+            var gate = new GatedTenantLoad();
             _dataStoreProvider = CreateDataStoreProvider();
             A.CallTo(() => _dataStoreProvider.LoadTenants(A<CancellationToken>._))
                 .Returns(Task.FromResult<IList<string>>(["North"]))
                 .Once()
-                .Then.ReturnsLazily(_ => gate.Task);
+                .Then.ReturnsLazily((CancellationToken token) => gate.Load(token));
             var snapshot = CreateSnapshot(_dataStoreProvider, timeProvider);
 
             await snapshot.CheckAsync("North", CancellationToken.None);
             timeProvider.Advance(TimeSpan.FromSeconds(5));
 
-            Task<TenantExistenceOutcome> south = snapshot.CheckAsync("South", CancellationToken.None);
-            Task<TenantExistenceOutcome> west = snapshot.CheckAsync("West", CancellationToken.None);
-            await Task.Delay(50);
-
-            gate.SetResult(["North", "South"]);
-
-            _southOutcome = await south;
-            _westOutcome = await west;
+            (_southOutcome, _westOutcome) = await gate.CheckPairAsync(
+                snapshot,
+                "South",
+                "West",
+                ["North", "South"]
+            );
         }
 
         [Test]
@@ -349,20 +401,16 @@ public class IdentityTenantSnapshotTests
         public async Task Setup()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
-            _dataStoreProvider = CreateDataStoreProvider();
-            A.CallTo(() => _dataStoreProvider.LoadTenants(A<CancellationToken>._))
-                .ReturnsLazily(_ => gate.Task);
+            var gate = new GatedTenantLoad();
+            _dataStoreProvider = CreateDataStoreProvider(gate);
             var snapshot = CreateSnapshot(_dataStoreProvider, timeProvider);
 
-            Task<TenantExistenceOutcome> first = snapshot.CheckAsync("North", CancellationToken.None);
-            Task<TenantExistenceOutcome> second = snapshot.CheckAsync("South", CancellationToken.None);
-            await Task.Delay(50);
-
-            gate.SetResult(["North"]);
-
-            _firstOutcome = await first;
-            _secondOutcome = await second;
+            (_firstOutcome, _secondOutcome) = await gate.CheckPairAsync(
+                snapshot,
+                "North",
+                "South",
+                ["North"]
+            );
         }
 
         [Test]
@@ -582,10 +630,8 @@ public class IdentityTenantSnapshotTests
         public async Task It_completes_the_cancelled_waiter_promptly_while_the_live_waiter_still_receives_Exists()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
-            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider();
-            A.CallTo(() => dataStoreProvider.LoadTenants(A<CancellationToken>._))
-                .ReturnsLazily(_ => gate.Task);
+            var gate = new GatedTenantLoad();
+            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider(gate);
             var snapshot = CreateSnapshot(dataStoreProvider, timeProvider);
 
             using var cancelledCallerCts = new CancellationTokenSource();
@@ -593,27 +639,29 @@ public class IdentityTenantSnapshotTests
                 "North",
                 cancelledCallerCts.Token
             );
-            Task<TenantExistenceOutcome> liveCallerTask = snapshot.CheckAsync(
-                "North",
-                CancellationToken.None
-            );
-            await Task.Delay(50);
+            Task<TenantExistenceOutcome> liveCallerTask;
+            try
+            {
+                CancellationToken refreshToken = await gate.Entered.WaitAsync(Failsafe);
+                liveCallerTask = snapshot.CheckAsync("North", CancellationToken.None);
+                cancelledCallerTask.IsCompleted.Should().BeFalse();
+                liveCallerTask.IsCompleted.Should().BeFalse();
 
-            var stopwatch = Stopwatch.StartNew();
-            await cancelledCallerCts.CancelAsync();
+                await cancelledCallerCts.CancelAsync();
+                Func<Task> act = () => cancelledCallerTask.WaitAsync(Failsafe);
+                var cancellation = await act.Should().ThrowAsync<OperationCanceledException>();
+                cancellation.Which.CancellationToken.Should().Be(cancelledCallerCts.Token);
+                refreshToken.IsCancellationRequested.Should().BeFalse();
+                liveCallerTask.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                gate.Release(["North"]);
+            }
 
-            Func<Task> act = async () => await cancelledCallerTask;
-            await act.Should().ThrowAsync<OperationCanceledException>();
-            stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
-
-            // The cancelled caller leaving did not abort the refresh the live caller still needs.
-            liveCallerTask.IsCompleted.Should().BeFalse();
-
-            gate.SetResult(["North"]);
-
-            (await liveCallerTask.WaitAsync(TimeSpan.FromSeconds(2)))
-                .Should()
-                .Be(TenantExistenceOutcome.Exists);
+            (await liveCallerTask.WaitAsync(Failsafe)).Should().Be(TenantExistenceOutcome.Exists);
+            A.CallTo(() => dataStoreProvider.LoadTenants(A<CancellationToken>._))
+                .MustHaveHappenedOnceExactly();
         }
     }
 
@@ -621,44 +669,47 @@ public class IdentityTenantSnapshotTests
     public class Given_The_Only_Waiter_Leaving_An_In_Flight_Refresh : IdentityTenantSnapshotTests
     {
         private IDataStoreProvider _dataStoreProvider = null!;
-        private Exception? _waiterException;
+        private CancellationToken _observedCancellationToken;
+        private CancellationToken _waiterToken;
         private TenantExistenceOutcome _nextCallerOutcome;
 
         [SetUp]
         public async Task Setup()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
-            _dataStoreProvider = CreateDataStoreProvider();
-            A.CallTo(() => _dataStoreProvider.LoadTenants(A<CancellationToken>._))
-                .ReturnsLazily(_ => gate.Task);
+            var gate = new GatedTenantLoad();
+            _dataStoreProvider = CreateDataStoreProvider(gate);
             var snapshot = CreateSnapshot(_dataStoreProvider, timeProvider);
 
             using var waiterCts = new CancellationTokenSource();
-            Task<TenantExistenceOutcome> waiterTask = snapshot.CheckAsync("North", waiterCts.Token);
-            await Task.Delay(50);
-
-            await waiterCts.CancelAsync();
+            _waiterToken = waiterCts.Token;
+            Task<TenantExistenceOutcome> waiterTask = snapshot.CheckAsync("North", _waiterToken);
+            Task<TenantExistenceOutcome> nextCaller;
             try
             {
-                await waiterTask.WaitAsync(TimeSpan.FromSeconds(2));
+                CancellationToken refreshToken = await gate.Entered.WaitAsync(Failsafe);
+                waiterTask.IsCompleted.Should().BeFalse();
+                await waiterCts.CancelAsync();
+                Func<Task> act = () => waiterTask.WaitAsync(Failsafe);
+                var cancellation = await act.Should().ThrowAsync<OperationCanceledException>();
+                _observedCancellationToken = cancellation.Which.CancellationToken;
+                refreshToken.IsCancellationRequested.Should().BeFalse();
+
+                nextCaller = snapshot.CheckAsync("North", CancellationToken.None);
+                nextCaller.IsCompleted.Should().BeFalse();
             }
-            catch (OperationCanceledException exception)
+            finally
             {
-                _waiterException = exception;
+                gate.Release(["North"]);
             }
 
-            gate.SetResult(["North"]);
-
-            _nextCallerOutcome = await snapshot
-                .CheckAsync("North", CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(2));
+            _nextCallerOutcome = await nextCaller.WaitAsync(Failsafe);
         }
 
         [Test]
         public void It_ends_the_waiter_with_its_own_cancellation()
         {
-            _waiterException.Should().BeAssignableTo<OperationCanceledException>();
+            _observedCancellationToken.Should().Be(_waiterToken);
         }
 
         [Test]
@@ -684,20 +735,27 @@ public class IdentityTenantSnapshotTests
         public async Task Setup()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
-            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider();
-            A.CallTo(() => dataStoreProvider.LoadTenants(A<CancellationToken>._))
-                .ReturnsLazily(_ => gate.Task);
+            var gate = new GatedTenantLoad();
+            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider(gate);
             using var stoppingCts = new CancellationTokenSource();
             IHostApplicationLifetime lifetime = CreateLifetime(stoppingCts.Token);
             var snapshot = CreateSnapshot(dataStoreProvider, timeProvider, lifetime);
 
             Task<TenantExistenceOutcome> checkTask = snapshot.CheckAsync("North", CancellationToken.None);
-            await Task.Delay(50);
+            try
+            {
+                CancellationToken refreshToken = await gate.Entered.WaitAsync(Failsafe);
+                refreshToken.IsCancellationRequested.Should().BeFalse();
+                checkTask.IsCompleted.Should().BeFalse();
 
-            await stoppingCts.CancelAsync();
-
-            _outcome = await checkTask.WaitAsync(TimeSpan.FromSeconds(2));
+                await stoppingCts.CancelAsync();
+                refreshToken.IsCancellationRequested.Should().BeTrue();
+                _outcome = await checkTask.WaitAsync(Failsafe);
+            }
+            finally
+            {
+                gate.Release(["North"]);
+            }
         }
 
         [Test]
@@ -716,21 +774,27 @@ public class IdentityTenantSnapshotTests
         public async Task Setup()
         {
             var timeProvider = new FakeTimeProvider();
-            var gate = new TaskCompletionSource<IList<string>>();
-            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider();
-            // Deliberately ignores the cancellation token DMS passes it, so the assertion proves the
-            // snapshot's own linked timeout - scheduled through TimeProvider.CreateTimer - is what
-            // bounds the call, not cooperative cancellation inside LoadTenants.
-            A.CallTo(() => dataStoreProvider.LoadTenants(A<CancellationToken>._))
-                .ReturnsLazily(_ => gate.Task);
+            var gate = new GatedTenantLoad();
+            IDataStoreProvider dataStoreProvider = CreateDataStoreProvider(gate);
             var snapshot = CreateSnapshot(dataStoreProvider, timeProvider);
 
             Task<TenantExistenceOutcome> checkTask = snapshot.CheckAsync("North", CancellationToken.None);
-            await Task.Delay(50);
+            try
+            {
+                CancellationToken refreshToken = await gate.Entered.WaitAsync(Failsafe);
+                TimeSpan tick = TimeSpan.FromTicks(1);
+                timeProvider.Advance(TimeSpan.FromSeconds(30) - tick);
+                refreshToken.IsCancellationRequested.Should().BeFalse();
+                checkTask.IsCompleted.Should().BeFalse();
 
-            timeProvider.Advance(TimeSpan.FromSeconds(30));
-
-            _outcome = await checkTask.WaitAsync(TimeSpan.FromSeconds(2));
+                timeProvider.Advance(tick);
+                refreshToken.IsCancellationRequested.Should().BeTrue();
+                _outcome = await checkTask.WaitAsync(Failsafe);
+            }
+            finally
+            {
+                gate.Release(["North"]);
+            }
         }
 
         [Test]

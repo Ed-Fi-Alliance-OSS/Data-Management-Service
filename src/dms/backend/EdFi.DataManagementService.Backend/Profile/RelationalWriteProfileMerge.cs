@@ -1373,7 +1373,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="RootBindingDisposition.HiddenPreserved"/> has no source to preserve from
     /// and <see cref="RootBindingDisposition.ClearOnVisibleAbsent"/> is meaningless (there
     /// is nothing to clear). The flattener already honors the profile's visible request
-    /// view, so the buffer values are exactly what should be inserted.
+    /// view, so the buffer values are exactly what should be inserted. The profiled flattener
+    /// leaves the non-nullable key-unification check of an extension row to the merge, so the
+    /// inserted row is checked here.
     /// </summary>
     private static RelationalWriteMergedTableState BuildInsertState(
         TableWritePlan tablePlan,
@@ -1388,6 +1390,14 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 parentPhysicalIdentityValues
             )
             .ToArray();
+        foreach (var keyUnificationPlan in tablePlan.KeyUnificationPlans)
+        {
+            ProfileKeyUnificationGuardrails.ValidateNonNullableCanonical(
+                tablePlan,
+                keyUnificationPlan,
+                ((FlattenedWriteValue.Literal)mergedValues[keyUnificationPlan.CanonicalBindingIndex]).Value
+            );
+        }
         var comparableValues = RelationalWriteMergeSupport.ProjectComparableValues(tablePlan, mergedValues);
         var mergedRow = new RelationalWriteMergedTableRow(mergedValues, comparableValues);
         return new RelationalWriteMergedTableState(tablePlan, currentRows: [], mergedRows: [mergedRow]);
@@ -2728,9 +2738,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                         + $"'{ProfileBindingClassificationCore.FormatTable(tablePlan)}' could not be "
                         + "matched against current rows. "
                         + "This can happen when the reference natural-key contains a descriptor URI absent "
-                        + "from the request-cycle cache, scalar-parts-only matching is ambiguous or absent, "
-                        + "and the current-row count differs from the stored-row count so positional "
-                        + "correspondence does not hold. "
+                        + "from the request-cycle cache, the current rows matching its scalar parts are absent "
+                        + "or disagree on the referenced document id, and the current-row count differs from "
+                        + "the stored-row count so positional correspondence does not hold. "
                         + $"Current rows count: {currentRows.Length}, stored rows count: {storedRowsLength}, stored row index: {storedRowIndex}."
                 );
             }
@@ -2757,14 +2767,18 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     ///   stored row's reference natural-key.</item>
     ///   <item>Scalar-parts-only match: when a descriptor URI cache miss makes Strategy 1
     ///   fail, match on the non-DescriptorFk natural-key parts and skip the descriptor parts
-    ///   entirely. If the remaining scalar parts uniquely identify a current row, the
-    ///   document id is read directly from that row's FK column. Mirrors the Strategy-1
+    ///   entirely. If every current row the remaining scalar parts match carries the same
+    ///   document id in its FK column, that id resolves the reference. Mirrors the Strategy-1
     ///   scalar fallback that <see cref="TryResolveDescriptorIdFromCurrentRows"/> uses for
     ///   direct descriptor identity in the duplicate-scalar/different-descriptor shape.</item>
     ///   <item>Positional fallback: when neither full-match nor scalar-only match yields a
-    ///   unique row, fall back to <c>currentRows[storedRowIndex]</c> when
+    ///   shared document id, fall back to <c>currentRows[storedRowIndex]</c> when
     ///   <c>currentRows.Length == storedRowsLength</c> (no hidden rows interleaved).</item>
     /// </list>
+    ///
+    /// <para>Both matches accept several current rows when they agree on the document id
+    /// (<see cref="TryGetSharedDocumentId"/>), as sibling items that reference the same
+    /// document do.</para>
     ///
     /// <para>Returns <c>null</c> when no strategy resolves; the caller throws.</para>
     /// </summary>
@@ -2790,10 +2804,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             )
             .ToArray();
 
-        // Strategy 1: full natural-key match. Returns null on no-match or ambiguous match —
-        // the latter is rare for natural-key matching (natural-key uniqueness should
-        // disambiguate) but the helper guards it explicitly. Cache miss on any descriptor
-        // part also surfaces here as no-match.
+        // Strategy 1: full natural-key match. Returns null on no match, or when the matching
+        // rows disagree on the document id. Sibling items that reference the same document
+        // all match and agree on its id. Cache miss on any descriptor part also surfaces
+        // here as no-match.
         var fullMatchId = TryResolveByReferenceFullMatch(
             identity,
             sameReferenceParts,
@@ -2810,8 +2824,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
         // Strategy 2: scalar-parts-only match. When Strategy 1 fails because a descriptor URI
         // is absent from the request-cycle cache, the remaining scalar parts of the reference
-        // natural-key may still uniquely identify the row. Skip every DescriptorFk part and
-        // match only on the scalar parts; if a unique row is found, use its FK column.
+        // natural-key may still identify the document. Skip every DescriptorFk part and
+        // match only on the scalar parts; if the matching rows agree on the FK column, use it.
         var scalarMatchId = TryResolveByReferenceScalarMatch(
             identity,
             sameReferenceParts,
@@ -2836,11 +2850,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
-    /// Strategy 1 of <see cref="TryResolveDocumentIdFromCurrentRows"/>: locate a unique
-    /// current row that matches every reference natural-key part (scalar + descriptor) in
-    /// <paramref name="identity"/>, then return that row's FK column value. Returns
-    /// <c>null</c> when no row matches, when more than one row matches, or when a stored
-    /// descriptor URI cannot be resolved against the request-cycle cache.
+    /// Strategy 1 of <see cref="TryResolveDocumentIdFromCurrentRows"/>: return the document id
+    /// in the FK column of every current row that matches every reference natural-key part
+    /// (scalar + descriptor) in <paramref name="identity"/>. Returns <c>null</c> when no row
+    /// matches, when the matching rows do not agree on one readable id
+    /// (<see cref="TryGetSharedDocumentId"/>), or when a stored descriptor URI cannot be
+    /// resolved against the request-cycle cache.
     /// </summary>
     private static long? TryResolveByReferenceFullMatch(
         ImmutableArray<SemanticIdentityPart> identity,
@@ -2849,44 +2864,28 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         TableWritePlan tablePlan,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         ImmutableArray<CurrentCollectionRowSnapshot> currentRows
-    )
-    {
-        CurrentCollectionRowSnapshot? matched = null;
-
-        foreach (var currentRow in currentRows)
-        {
-            if (
-                !DocumentReferenceIdentityPartsMatch(
+    ) =>
+        TryGetSharedDocumentId(
+            currentRows.Where(currentRow =>
+                DocumentReferenceIdentityPartsMatch(
                     identity,
                     sameReferenceParts,
                     tablePlan,
                     resolvedReferenceLookups,
                     currentRow
                 )
-            )
-            {
-                continue;
-            }
-
-            if (matched is not null)
-            {
-                return null;
-            }
-
-            matched = currentRow;
-        }
-
-        return matched is null ? null : TryGetInt64CurrentRowValue(matched, targetPart.Binding.FkColumn);
-    }
+            ),
+            targetPart.Binding.FkColumn
+        );
 
     /// <summary>
-    /// Strategy 2 of <see cref="TryResolveDocumentIdFromCurrentRows"/>: locate a unique
-    /// current row that matches every NON-descriptor reference natural-key part in
-    /// <paramref name="identity"/>, ignoring any DescriptorFk parts whose URI may be absent
-    /// from the request-cycle cache. Returns the matched row's FK column value, or
-    /// <c>null</c> when there are no scalar parts to match on, when no row matches, or when
-    /// more than one row matches (in which case the caller falls through to positional
-    /// matching).
+    /// Strategy 2 of <see cref="TryResolveDocumentIdFromCurrentRows"/>: return the document id
+    /// in the FK column of every current row that matches every NON-descriptor reference
+    /// natural-key part in <paramref name="identity"/>, ignoring any DescriptorFk parts whose
+    /// URI may be absent from the request-cycle cache. Returns <c>null</c> when there are no
+    /// scalar parts to match on, when no row matches, or when the matching rows do not agree
+    /// on one readable id (<see cref="TryGetSharedDocumentId"/>); the caller then falls
+    /// through to positional matching.
     /// </summary>
     private static long? TryResolveByReferenceScalarMatch(
         ImmutableArray<SemanticIdentityPart> identity,
@@ -2913,20 +2912,17 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             return null;
         }
 
-        CurrentCollectionRowSnapshot? matched = null;
+        return TryGetSharedDocumentId(currentRows.Where(AllScalarsMatch), targetPart.Binding.FkColumn);
 
-        foreach (var currentRow in currentRows)
+        bool AllScalarsMatch(CurrentCollectionRowSnapshot currentRow)
         {
-            var allScalarsMatch = true;
-
             foreach (var (scalarPart, scalarColumn) in scalarParts)
             {
                 var storedPart = identity[scalarPart.IdentityIndex];
 
                 if (!storedPart.IsPresent)
                 {
-                    allScalarsMatch = false;
-                    break;
+                    return false;
                 }
 
                 if (
@@ -2936,8 +2932,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     )
                 )
                 {
-                    allScalarsMatch = false;
-                    break;
+                    return false;
                 }
 
                 var storedJson = storedPart.Value?.ToJsonString() ?? "null";
@@ -2945,25 +2940,42 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
                 if (!string.Equals(storedJson, currentJson, StringComparison.Ordinal))
                 {
-                    allScalarsMatch = false;
-                    break;
+                    return false;
                 }
             }
 
-            if (!allScalarsMatch)
-            {
-                continue;
-            }
+            return true;
+        }
+    }
 
-            if (matched is not null)
+    /// <summary>
+    /// Returns the document id that every row in <paramref name="matchingRows"/> carries in
+    /// <paramref name="fkColumn"/>, or <c>null</c> when there is no row, a row's id is missing
+    /// or unreadable, or two rows carry different ids. A reference natural key identifies one
+    /// document, so rows that match it and agree on the id are not ambiguous: sibling items
+    /// that reference the same document match together. Rows that disagree point to
+    /// inconsistent data, so the caller falls through to positional pairing or fails closed.
+    /// </summary>
+    private static long? TryGetSharedDocumentId(
+        IEnumerable<CurrentCollectionRowSnapshot> matchingRows,
+        DbColumnName fkColumn
+    )
+    {
+        long? sharedDocumentId = null;
+
+        foreach (var matchingRow in matchingRows)
+        {
+            var documentId = TryGetInt64CurrentRowValue(matchingRow, fkColumn);
+
+            if (documentId is null || (sharedDocumentId is not null && documentId != sharedDocumentId))
             {
                 return null;
             }
 
-            matched = currentRow;
+            sharedDocumentId = documentId;
         }
 
-        return matched is null ? null : TryGetInt64CurrentRowValue(matched, targetPart.Binding.FkColumn);
+        return sharedDocumentId;
     }
 
     private static bool DocumentReferenceIdentityPartsMatch(
@@ -3868,28 +3880,32 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// helpers (<see cref="CanonicalizeRequestDocumentReferenceIdentityParts"/>,
     /// <see cref="CanonicalizeIdentityParts"/>) use for the row's own identity.</para>
     ///
-    /// <para>For descriptor parts, the URI cache (<see cref="FlatteningResolvedReferenceLookupSet.TryGetDescriptorIdByUri"/>)
-    /// is the primary resolution path. URIs absent from the cache fall back to scanning all
-    /// current rows for the ancestor's table (passed in <paramref name="currentRowsByJsonScope"/>)
-    /// for a row whose semantic identity matches all non-descriptor parts; if that match is
-    /// unique, its descriptor id at the same index position is used. Same-shape fallback as
-    /// the per-row helpers, narrowed to scope-wide current rows because ancestor canonicalization
-    /// happens at index-build time without per-(scope, parent-instance) partitioning.</para>
+    /// <para>Document-reference parts resolve before descriptor parts, as the walker's
+    /// <c>CanonicalizeStoredRowIdentities</c> does for a row's own identity, so a descriptor
+    /// that falls back to matching current rows compares resolved document ids rather than
+    /// reference natural keys. For descriptor parts, the URI cache
+    /// (<see cref="FlatteningResolvedReferenceLookupSet.TryGetDescriptorIdByUri"/>) is the
+    /// primary resolution path. URIs absent from the cache fall back to the current rows of
+    /// the ancestor's parent partition (<paramref name="currentRowsByJsonScopeAndParent"/>):
+    /// a unique row whose semantic identity matches all non-descriptor parts supplies its
+    /// descriptor id at the same index position, and otherwise the ancestor pairs with the
+    /// current row at its stored position when the partition's visible stored and current
+    /// row counts agree. Positional pairing locates the ancestor by Core's raw identity.</para>
     ///
     /// <para>Document-reference ancestor parts are also canonicalized deterministically.
     /// The per-row request/stored helpers use <c>(bindingIndex, ordinalPath)</c> via
     /// <see cref="FlatteningResolvedReferenceLookupSet.GetDocumentId"/> for request-side
     /// resolution; the ancestor pass mirrors that on the request side via the child's
-    /// derived ordinal-path prefix and otherwise scans the current rows for a unique row
-    /// whose natural-key columns match the stored natural-key parts and reads the resolved
-    /// backend document id directly from the matched row's FK column. The current-row scan
-    /// is restricted to the target parent partition (looked up in
+    /// derived ordinal-path prefix and otherwise scans the current rows for rows whose
+    /// natural-key columns match the stored natural-key parts and reads the backend document
+    /// id they all carry in their FK column; siblings that reference the same document agree
+    /// on it. The current-row scan is restricted to the target parent partition (looked up in
     /// <paramref name="currentRowsByJsonScopeAndParent"/> by <c>(ancestor scope, canonical
     /// target parent address)</c>) so siblings in different parent instances are not
     /// treated as ambiguous matches, mirroring the descriptor pass's partitioning. When
-    /// the natural-key parts match more than one row in that partition, as for siblings
-    /// that reference the same document, the ancestor pairs with the current row at its
-    /// stored position if the partition's visible stored and current row counts agree.
+    /// the rows the natural-key parts match in that partition disagree on the document id,
+    /// the ancestor pairs with the current row at its stored position if the partition's
+    /// visible stored and current row counts agree.
     /// When neither resolves (and the request-side cache also misses), the helper fails
     /// closed rather than leaving the URI/natural-key in place silently, avoiding the same
     /// lookup-miss-via-form-mismatch shape the descriptor pass closes.</para>
@@ -4049,21 +4065,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
             var identity = ancestor.SemanticIdentityInOrder;
 
-            if (descriptorIndices.Count > 0)
-            {
-                identity = CanonicalizeAncestorDescriptorParts(
-                    identity,
-                    ancestorTablePlan,
-                    descriptorIndices,
-                    resolvedReferenceLookups,
-                    ancestorRows,
-                    storedRowPositions,
-                    rawParentAddress,
-                    canonicalParentAddress,
-                    currentRowsByJsonScopeAndParent
-                );
-            }
-
+            // References resolve first, as for a row's own identity, so a descriptor that
+            // falls back to matching current rows compares resolved document ids.
             if (documentReferenceParts.Count > 0)
             {
                 // For the request-side path, derive the ancestor's ordinal path within the
@@ -4096,9 +4099,24 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     currentRowsByJsonScopeAndParent,
                     ancestorRequestOrdinalPath,
                     ancestorHasRequestOrdinalPath,
-                    rawIdentity: ancestor.SemanticIdentityInOrder,
                     storedRowPositions: storedRowPositions,
                     rawTargetParentAddress: rawParentAddress
+                );
+            }
+
+            if (descriptorIndices.Count > 0)
+            {
+                identity = CanonicalizeAncestorDescriptorParts(
+                    identity,
+                    rawIdentity: ancestor.SemanticIdentityInOrder,
+                    ancestorTablePlan,
+                    descriptorIndices,
+                    resolvedReferenceLookups,
+                    ancestorRows,
+                    storedRowPositions,
+                    rawParentAddress,
+                    canonicalParentAddress,
+                    currentRowsByJsonScopeAndParent
                 );
             }
 
@@ -4150,17 +4168,21 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <summary>
     /// Canonicalizes descriptor-URI parts of an ancestor's
     /// <see cref="AncestorCollectionInstance.SemanticIdentityInOrder"/>. URI cache hits are
-    /// preferred; URI cache misses fall back to scanning <paramref name="currentRows"/> for a
-    /// scalar-match row whose descriptor id is then copied at the same index position. If
-    /// neither the resolver cache nor scalar-match yields a unique descriptor id and
-    /// count-equal positional pairing cannot resolve the URI, the helper fails closed via
-    /// <see cref="InvalidOperationException"/> rather than leaving the URI form in place,
-    /// because a URI-form ancestor identity silently mis-buckets the row in the walker's
-    /// address-keyed visible-stored index — recursion looks up by canonical Int32 and a
-    /// URI-form bucket and the lookup key would carry different forms.
+    /// preferred; URI cache misses fall back to matching the target parent partition's
+    /// current rows on the non-descriptor parts of <paramref name="identity"/>, whose
+    /// document-reference parts the reference pass has already resolved, and then to
+    /// count-equal positional pairing, which locates <paramref name="rawIdentity"/>, Core's
+    /// form, among the visible stored rows. If neither the resolver cache nor scalar-match
+    /// yields a unique descriptor id and count-equal positional pairing cannot resolve the
+    /// URI, the helper fails closed via <see cref="InvalidOperationException"/> rather than
+    /// leaving the URI form in place, because a URI-form ancestor identity silently
+    /// mis-buckets the row in the walker's address-keyed visible-stored index — recursion
+    /// looks up by canonical Int32 and a URI-form bucket and the lookup key would carry
+    /// different forms.
     /// </summary>
     private static ImmutableArray<SemanticIdentityPart> CanonicalizeAncestorDescriptorParts(
         ImmutableArray<SemanticIdentityPart> identity,
+        ImmutableArray<SemanticIdentityPart> rawIdentity,
         TableWritePlan ancestorTablePlan,
         IReadOnlyList<int> descriptorIndices,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
@@ -4237,6 +4259,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             // ancestor scenarios where the URI was never resolved as part of the current request.
             var fallbackId = TryResolveAncestorDescriptorIdFromCurrentRows(
                 identity,
+                rawIdentity,
                 descriptorIndices,
                 idx,
                 currentRows,
@@ -4294,17 +4317,18 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// and the reference natural-key bindings on the ancestor's table. Resolution scans
     /// the current rows scoped to the target parent partition (looked up in
     /// <paramref name="currentRowsByJsonScopeAndParent"/> by
-    /// <c>(ancestorJsonScope, canonicalTargetParentAddress)</c>) for a unique row whose
+    /// <c>(ancestorJsonScope, canonicalTargetParentAddress)</c>) for rows whose
     /// natural-key columns match the stored identity parts (Strategy-2 scalar match
-    /// adapted from <see cref="TryResolveByReferenceScalarMatch"/>); the matched row's
-    /// FK column yields the backend document id.
+    /// adapted from <see cref="TryResolveByReferenceScalarMatch"/>); the backend document id
+    /// the matched rows all carry in their FK column resolves the part.
     /// <para>
     /// Parent-partitioned resolution — and the descriptor-pass mirror at
     /// <see cref="TryResolveAncestorDescriptorIdFromCurrentRows"/> — require the scan
     /// to be parent-partitioned, not scope-wide. A valid nested shape can have the same
     /// referenced document natural key under two different parent instances; a scope-wide
-    /// scan would treat that as ambiguous and fail closed even though each parent
-    /// partition has exactly one valid match. When the partition map has no entry for the
+    /// scan would also match the other parent's rows, so the match would fail whenever their
+    /// document ids differ, even though each parent partition resolves on its own. When the
+    /// partition map has no entry for the
     /// target (e.g., extension-child parents whose containing-scope address could not be
     /// derived), the partition lookup returns empty and the row scan resolves to null —
     /// the request-cycle reference cache may still resolve (inserted parents), otherwise
@@ -4322,14 +4346,15 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="DocumentReferenceIdentityPartsMatch"/>.
     /// </para>
     /// <para>
-    /// When the natural-key match is ambiguous, the helper falls back to count-equal
-    /// positional pairing within the same partition, the way the collection planner's row
-    /// resolver (<see cref="TryResolveDocumentIdFromCurrentRows"/>) and the descriptor pass
-    /// do. This matters when two sibling rows reference the same document and differ only
-    /// in another semantic identity member: the reference natural key matches both rows.
-    /// The pairing locates <paramref name="rawIdentity"/> among the visible stored rows
-    /// under <paramref name="rawTargetParentAddress"/>, so it compares Core's form with
-    /// Core's form even after the descriptor pass rewrote <paramref name="identity"/>.
+    /// Sibling rows that reference the same document and differ only in another semantic
+    /// identity member all match the reference natural key, and they agree on the document
+    /// id, which resolves the part. When the matched rows disagree on the id, or none match,
+    /// the helper falls back to count-equal positional pairing within the same partition, the
+    /// way the collection planner's row resolver
+    /// (<see cref="TryResolveDocumentIdFromCurrentRows"/>) and the descriptor pass do.
+    /// The pairing locates <paramref name="identity"/> among the visible stored rows
+    /// under <paramref name="rawTargetParentAddress"/>. This pass runs before the descriptor
+    /// pass, so <paramref name="identity"/> is still Core's form, as the stored rows are.
     /// </para>
     /// <para>
     /// When deterministic resolution fails — no partition rows, no scalar parts, ambiguous
@@ -4353,7 +4378,6 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         > currentRowsByJsonScopeAndParent,
         ReadOnlySpan<int> ancestorRequestOrdinalPath,
         bool hasRequestOrdinalPath,
-        ImmutableArray<SemanticIdentityPart> rawIdentity,
         VisibleStoredRowPositions storedRowPositions,
         ScopeInstanceAddress rawTargetParentAddress
     )
@@ -4438,7 +4462,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             {
                 positionalCurrentRow ??= TryPairAncestorWithCurrentRowByPosition(
                     ancestorJsonScope,
-                    rawIdentity,
+                    identity,
                     storedRowPositions,
                     rawTargetParentAddress,
                     partitionCurrentRows
@@ -4479,12 +4503,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
-    /// Scans <paramref name="currentRows"/> for a unique row whose natural-key columns match
-    /// the reference natural-key parts in <paramref name="identity"/>, then returns the
-    /// matched row's FK column value at <paramref name="targetPart"/>. Mirrors
+    /// Scans <paramref name="currentRows"/> for rows whose natural-key columns match the
+    /// reference natural-key parts in <paramref name="identity"/>, then returns the document
+    /// id they all carry in the FK column of <paramref name="targetPart"/>. Mirrors
     /// <see cref="TryResolveDocumentIdFromCurrentRows"/>'s full-match then scalar-fallback
     /// strategies. Callers (the ancestor canonicalization path) restrict
-    /// <paramref name="currentRows"/> to a single parent partition so the uniqueness checks
+    /// <paramref name="currentRows"/> to a single parent partition so the agreement checks
     /// here do not conflate siblings in different parent instances; the caller applies the
     /// positional fallback (<see cref="TryPairAncestorWithCurrentRowByPosition"/>).
     /// <para>
@@ -4600,12 +4624,14 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     ///   <item>Strategy 1 — scalar match scoped to the target partition's current rows.
     ///   Looks up <c>(ancestorJsonScope, canonicalTargetParentAddress)</c> in
     ///   <paramref name="currentRowsByJsonScopeAndParent"/> and applies
-    ///   <see cref="TryResolveByScalarMatch"/> within that partition only. Scope-wide scalar
-    ///   matching would falsely treat siblings in different parent partitions as ambiguous
-    ///   (e.g., two parents each with a <c>code = "A"</c> row).</item>
+    ///   <see cref="TryResolveByScalarMatch"/> within that partition only, on the
+    ///   non-descriptor parts of <paramref name="identity"/>, whose document-reference parts
+    ///   the caller has already resolved to the document ids the current rows carry.
+    ///   Scope-wide scalar matching would falsely treat siblings in different parent
+    ///   partitions as ambiguous (e.g., two parents each with a <c>code = "A"</c> row).</item>
     ///   <item>Strategy 2 — count-equal positional within the same partition, through
     ///   <see cref="TryPairAncestorWithCurrentRowByPosition"/>, which the document-reference
-    ///   pass shares. It locates <paramref name="identity"/> in
+    ///   pass shares. It locates <paramref name="rawIdentity"/>, Core's form, in
     ///   <paramref name="storedRowPositions"/> under
     ///   <paramref name="rawTargetParentAddress"/> by raw-value match; this pass copies the
     ///   descriptor id from the same-position current row.</item>
@@ -4621,6 +4647,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// </summary>
     internal static int? TryResolveAncestorDescriptorIdFromCurrentRows(
         ImmutableArray<SemanticIdentityPart> identity,
+        ImmutableArray<SemanticIdentityPart> rawIdentity,
         IReadOnlyList<int> descriptorIndices,
         int descriptorIdx,
         ImmutableArray<CurrentCollectionRowSnapshot> currentRows,
@@ -4673,11 +4700,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             }
         }
 
-        // Strategy 2: count-equal positional pairing within the same partition. identity is
-        // still Core's raw form here, because the caller rewrites parts into a separate builder.
+        // Strategy 2: count-equal positional pairing within the same partition. The stored
+        // rows carry Core's form, so the pairing locates the raw identity, not identity, whose
+        // document-reference parts are already resolved.
         var positionalRow = TryPairAncestorWithCurrentRowByPosition(
             ancestorJsonScope,
-            identity,
+            rawIdentity,
             storedRowPositions,
             rawTargetParentAddress,
             partitionCurrent

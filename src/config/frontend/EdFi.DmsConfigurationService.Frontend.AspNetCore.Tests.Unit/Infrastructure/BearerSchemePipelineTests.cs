@@ -82,23 +82,9 @@ public class BearerSchemePipelineTests
         {
             _host = new BearerPipelineHost();
             _host.Store.AddKey("key-1");
-            TaskCompletionSource gate = _host.Store.GateKeyReads();
-            await _host.StartAsync();
-
-            Task<HttpResponseMessage>[] requests =
-            [
-                .. Enumerable
-                    .Range(0, Requests)
-                    .Select(_ => _host.GetProfileAsync(_host.Store.Mint("key-1").Token)),
-            ];
-            await BearerPipelineHost.WaitUntilAsync(
-                () => _host.Provider.UsableRequests >= Requests,
-                () => $"Only {_host.Provider.UsableRequests} requests reached the provider."
+            (_completedBeforeTheLoad, _responses) = await _host.SendDuringStartupAsync(Requests, () =>
+                _host.GetProfileAsync(_host.Store.Mint("key-1").Token)
             );
-            _completedBeforeTheLoad = requests.Count(request => request.IsCompleted);
-
-            gate.SetResult();
-            _responses = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(30));
             _bodies = await Task.WhenAll(_responses.Select(BodyOf));
         }
 
@@ -503,12 +489,8 @@ public class BearerSchemePipelineTests
             _beforeRetirement = await _host.GetProfileAsync(token);
 
             _host.Store.RetireKey("key-1");
-            // Past the latest jittered refresh deadline (300 s + 10 %), within the maximum staleness.
-            _host.Time.Advance(TimeSpan.FromSeconds(331));
-            await BearerPipelineHost.WaitUntilAsync(
-                () => _host.Provider.Current is { } current && !current.ContainsKeyId("key-1"),
-                () => "The refresh service never published the retirement."
-            );
+            await _host.AdvanceToFirstRefreshAsync();
+            _host.Provider.Current!.ContainsKeyId("key-1").Should().BeFalse();
 
             _afterRetirement = await _host.GetProfileAsync(token);
         }
@@ -516,8 +498,8 @@ public class BearerSchemePipelineTests
         [TearDown]
         public void TearDown()
         {
-            _beforeRetirement.Dispose();
-            _afterRetirement.Dispose();
+            _beforeRetirement?.Dispose();
+            _afterRetirement?.Dispose();
             _host.Dispose();
         }
 

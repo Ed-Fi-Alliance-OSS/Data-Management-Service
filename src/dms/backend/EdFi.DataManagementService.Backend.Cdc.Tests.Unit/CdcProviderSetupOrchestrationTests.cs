@@ -204,11 +204,9 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
         ) => writer.WriteStringValue(value.Value);
     }
 
-    private async Task<CdcTransportResult<CdcProviderSetupHandoff>> RunAsync()
-    {
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        return await _controller.SetupAsync(_request, _runtime, watchdog.Token);
-    }
+    // A hang fails the test without triggering provider or caller cancellation.
+    private Task<CdcTransportResult<CdcProviderSetupHandoff>> RunAsync(CancellationToken token = default) =>
+        _controller.SetupAsync(_request, _runtime, token).WaitAsync(TimeSpan.FromSeconds(30));
 
     private FakeTimeProvider UseClock(Action onLockContention = null!)
     {
@@ -560,7 +558,10 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
                     entered.Add(r.Mode);
                     if (r.Mode == stalledMode)
                     {
-                        clock.Advance(_request.Timing.CallTimeout);
+                        clock.Advance(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
+                        token.IsCancellationRequested.Should().BeFalse();
+                        clock.Advance(TimeSpan.FromTicks(1));
+                        token.IsCancellationRequested.Should().BeTrue();
                         await Task.Delay(Timeout.InfiniteTimeSpan, token);
                     }
                     return ProviderResult(r);
@@ -632,12 +633,7 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
     {
         ConfigureTiming(1000, 1500);
         var clock = UseClock();
-        using var cancellation = new CancellationTokenSource();
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var caller = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellation.Token,
-            watchdog.Token
-        );
+        using var caller = new CancellationTokenSource();
         List<Ddl.CdcProviderSetupMode> entered = [];
         CancellationToken rereadToken = CancellationToken.None;
         A.CallTo(() => _provider.SetupAsync(A<Ddl.CdcProviderSetupRequest>._, A<CancellationToken>._))
@@ -651,14 +647,17 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
                         token.IsCancellationRequested.Should().BeFalse();
                         if (enclosingDeadline)
                         {
-                            await cancellation.CancelAsync();
+                            await caller.CancelAsync();
                         }
                         else
                         {
-                            // Setup consumed 850 ms; the shared budget expires 650 ms into reread,
+                            // Setup consumed 850 ms. The shared budget expires 650 ms into reread,
                             // before the reread's independent 1000 ms call deadline.
-                            clock.Advance(TimeSpan.FromMilliseconds(650));
+                            clock.Advance(TimeSpan.FromMilliseconds(650) - TimeSpan.FromTicks(1));
+                            token.IsCancellationRequested.Should().BeFalse();
+                            clock.Advance(TimeSpan.FromTicks(1));
                         }
+                        token.IsCancellationRequested.Should().BeTrue();
                         await Task.Delay(Timeout.InfiniteTimeSpan, token);
                     }
                     clock.Advance(TimeSpan.FromMilliseconds(850));
@@ -669,12 +668,12 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
 
         if (enclosingDeadline)
         {
-            Func<Task> run = () => _controller.SetupAsync(_request, _runtime, caller.Token);
+            Func<Task> run = () => RunAsync(caller.Token);
             await run.Should().ThrowAsync<OperationCanceledException>();
         }
         else
         {
-            var result = (await RunAsync())
+            var result = (await RunAsync(caller.Token))
                 .Should()
                 .BeOfType<CdcTransportResult<CdcProviderSetupHandoff>.Unavailable>()
                 .Subject;
@@ -686,7 +685,7 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
             .Should()
             .Equal(Ddl.CdcProviderSetupMode.InitialCreateOrExactMatch, Ddl.CdcProviderSetupMode.ValidateOnly);
         rereadToken.IsCancellationRequested.Should().BeTrue();
-        watchdog.IsCancellationRequested.Should().BeFalse();
+        caller.IsCancellationRequested.Should().Be(enclosingDeadline);
         _calls
             .Should()
             .ContainSingle()

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Contact profile whose rule for the Sample extension is ExcludeOnly and lists the optional
+    luckyNumber, so the rest of the extension, its required members and collections included, stays
+    visible.
+-->
+<Profile name="Contact-Extension-Excludes-LuckyNumber">
+    <Resource name="Contact">
+        <ReadContentType memberSelection="IncludeAll">
+            <Extension name="sample" memberSelection="ExcludeOnly">
+                <Property name="luckyNumber" />
+            </Extension>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Extension name="sample" memberSelection="ExcludeOnly">
+                <Property name="luckyNumber" />
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>

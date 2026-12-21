@@ -224,15 +224,18 @@ internal static class DocumentCacheWriterCacheAheadIncidentFlow
     public static async Task<DocumentCacheWriterResult> ExecuteAsync(
         DocumentCacheWriterCacheAheadIncidentRequest request,
         Func<CancellationToken, Task<DocumentCacheWriterResult>> incidentTransaction,
-        ILogger logger
+        ILogger logger,
+        TimeProvider? timeProvider = null
     )
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(incidentTransaction);
         ArgumentNullException.ThrowIfNull(logger);
 
-        using CancellationTokenSource incidentTimeout = new();
-        incidentTimeout.CancelAfter(request.IncidentTimeout);
+        using CancellationTokenSource incidentTimeout = new(
+            request.IncidentTimeout,
+            timeProvider ?? TimeProvider.System
+        );
 
         try
         {

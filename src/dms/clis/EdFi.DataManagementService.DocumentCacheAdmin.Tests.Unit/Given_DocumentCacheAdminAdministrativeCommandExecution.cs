@@ -283,8 +283,10 @@ public sealed class Given_DocumentCacheAdminAdministrativeCommandExecution
     [Category("Timeout")]
     public async Task It_passes_command_timeout_to_mutating_dispatcher_and_writes_shared_timeout_result()
     {
-        TimeoutAwareMutatingCommandDispatcher dispatcher = new();
+        using CancellationTokenSource caller = new();
+        TimeoutAwareMutatingCommandDispatcher dispatcher = new(WorkflowTimeoutResult());
         await using ServiceProvider serviceProvider = new ServiceCollection()
+            .AddSingleton<TimeProvider>(dispatcher.Clock)
             .AddSingleton<IDocumentCacheAdminMutatingCommandDispatcher>(dispatcher)
             .BuildServiceProvider();
         using var stdout = new StringWriter();
@@ -304,11 +306,14 @@ public sealed class Given_DocumentCacheAdminAdministrativeCommandExecution
             InvocationTarget(),
             serviceProvider,
             stdout,
-            stderr
+            stderr,
+            caller.Token
         );
 
+        dispatcher.CancelledBeforeExpiry.Should().BeFalse();
+        dispatcher.CancelledAtExpiry.Should().BeTrue();
+        caller.IsCancellationRequested.Should().BeFalse();
         exitCode.Should().Be(DocumentCacheAdminExitCodes.FailedNoMutation);
-        dispatcher.CancellationObserved.Should().BeTrue();
         string json = stdout.ToString();
         json.Should().Contain("\"classification\":\"workflowTimeout\"");
         json.Should().Contain("\"currentPhase\":\"resolveTarget\"");
@@ -459,45 +464,23 @@ public sealed class Given_DocumentCacheAdminAdministrativeCommandExecution
         }
     }
 
-    private sealed class TimeoutAwareMutatingCommandDispatcher : IDocumentCacheAdminMutatingCommandDispatcher
-    {
-        public bool CancellationObserved { get; private set; }
-
-        public async Task<DocumentCacheAdministrativeCommandResult> ExecuteAsync(
-            DocumentCacheAdminMutatingCommandRequest commandRequest,
-            CancellationToken cancellationToken = default
-        )
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
-                throw new AssertionException("Dispatcher should observe the command timeout.");
-            }
-            catch (OperationCanceledException)
-            {
-                CancellationObserved = true;
-                return WorkflowTimeoutResult();
-            }
-        }
-
-        private static DocumentCacheAdministrativeCommandResult WorkflowTimeoutResult() =>
-            new(
-                DocumentCacheAdministrativeCommand.OnlineCacheRebuild,
-                new DocumentCacheAdministrativeTargetKey("", 1),
-                DocumentCacheAdministrativeCommandStatus.FailedNoMutation,
-                DocumentCacheAdministrativeCommandClassification.WorkflowTimeout,
-                mutated: false,
-                phaseDiagnostics:
-                [
-                    new DocumentCacheAdministrativePhaseDiagnostic(
-                        DocumentCacheAdministrativeCommandPhase.ResolveTarget,
-                        lastCompletedPhase: null,
-                        retryable: false,
-                        DocumentCacheAdministrativeDiagnosticCategory.WorkflowTimeout,
-                        ImmutableArray<long>.Empty,
-                        "Administrative workflow timeout expired before durable mutation."
-                    ),
-                ]
-            );
-    }
+    private static DocumentCacheAdministrativeCommandResult WorkflowTimeoutResult() =>
+        new(
+            DocumentCacheAdministrativeCommand.OnlineCacheRebuild,
+            new DocumentCacheAdministrativeTargetKey("", 1),
+            DocumentCacheAdministrativeCommandStatus.FailedNoMutation,
+            DocumentCacheAdministrativeCommandClassification.WorkflowTimeout,
+            mutated: false,
+            phaseDiagnostics:
+            [
+                new DocumentCacheAdministrativePhaseDiagnostic(
+                    DocumentCacheAdministrativeCommandPhase.ResolveTarget,
+                    lastCompletedPhase: null,
+                    retryable: false,
+                    DocumentCacheAdministrativeDiagnosticCategory.WorkflowTimeout,
+                    ImmutableArray<long>.Empty,
+                    "Administrative workflow timeout expired before durable mutation."
+                ),
+            ]
+        );
 }

@@ -2678,7 +2678,7 @@ function Invoke-RestoreSmokePackageInspection {
             if ($copied.ExitCode -ne 0) {
                 throw "docker cp of the artifact exited $($copied.ExitCode): $(Get-RestoreSmokeDockerFailureText -Result $copied)"
             }
-            $replayed = Invoke-RestoreSmokeDockerCommand -ArgumentList @("exec", $ContainerName, "psql", "-U", "postgres", "-d", $databaseName, "-v", "ON_ERROR_STOP=1", "-f", $cleanup.ContainerFile)
+            $replayed = Invoke-RestoreSmokeDockerCommand -ArgumentList @("exec", $ContainerName, "psql", "-U", "postgres", "-d", $databaseName, "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", $cleanup.ContainerFile)
             if ($replayed.ExitCode -ne 0) {
                 throw "the replay into $databaseName exited $($replayed.ExitCode): $(Get-RestoreSmokeDockerFailureText -Result $replayed)"
             }

@@ -224,19 +224,25 @@ public class Given_A_Mssql_DocumentCacheProjector
             targetKey,
             materializer: barrierMaterializer
         );
-        using CancellationTokenSource cancellationSource = new(TimeSpan.FromSeconds(30));
+
+        // The materializer waits for both replicas. This independent watchdog cancels hung
+        // database work even while the projector clock is frozen.
+        using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(30), TimeProvider.System);
 
         DocumentCacheProjectionDrainPageResult[] results = await Task.WhenAll(
-                ProcessPageAsync(processor, firstReplica, cancellationSource.Token),
-                ProcessPageAsync(processor, secondReplica, cancellationSource.Token)
+                ProcessPageAsync(processor, firstReplica, watchdog.Token),
+                ProcessPageAsync(processor, secondReplica, watchdog.Token)
             )
             .WaitAsync(TimeSpan.FromSeconds(35));
+        watchdog.Token.ThrowIfCancellationRequested();
 
         results
             .Select(result => result.Outcome)
             .Should()
             .OnlyContain(outcome => outcome == DocumentCacheProjectionDrainPageOutcome.PageProcessed);
         results.Select(result => result.ProcessedItemCount).Should().OnlyContain(count => count == 1);
+        results.Sum(result => result.AcknowledgedOrRemovedItemCount).Should().Be(1);
+        results.Should().OnlyContain(result => result.DocumentScopedFailureCount == 0);
         barrierMaterializer.MaterializationCallCount.Should().Be(2);
         (await ReadCacheCountAsync(_database, source.DocumentId)).Should().Be(1);
         (await ReadWorkCountAsync(_database, source.DocumentId)).Should().Be(0);

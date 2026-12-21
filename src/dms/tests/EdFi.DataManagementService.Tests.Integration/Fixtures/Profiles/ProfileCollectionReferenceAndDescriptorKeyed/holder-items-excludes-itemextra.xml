@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An items rule that excludes itemExtra and filters out items of kind X on kindDescriptor, which is
+    part of the item key.
+-->
+<Profile name="Holder-Items-Excludes-ItemExtra">
+    <Resource name="Holder">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="items" memberSelection="ExcludeOnly">
+                <Property name="itemExtra" />
+                <Filter propertyName="kindDescriptor" filterMode="ExcludeOnly">
+                    <Value>uri://ed-fi.org/KindDescriptor#X</Value>
+                </Filter>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

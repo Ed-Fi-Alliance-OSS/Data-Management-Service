@@ -11,11 +11,11 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 
 /// <summary>
 /// Step 3.9 reason codes: the server rules of 7.3 item 4 over read facts (floors as
-/// <c>EngineIncompatible</c>; a non-superuser administrator as <c>AdminPrivilegeMissing</c> under
-/// <c>Superuser</c>, because the artifact's ownership statements need one; <c>CREATEDB</c>, <c>pg_signal_backend</c> and <c>pg_read_all_stats</c> as
-/// <c>AdminPrivilegeMissing</c>, each excused by superuser; the enqueue owner missing without
-/// <c>CREATEROLE</c> as <c>AdminPrivilegeMissing</c> and present but unsafe as <c>RoleStateUnsafe</c>, which
-/// superuser does not excuse), every failing rule reported; and the <c>psql</c> rule of item 5.
+/// <c>EngineIncompatible</c>; <c>CREATEDB</c>, <c>pg_signal_backend</c> and <c>pg_read_all_stats</c> as
+/// <c>AdminPrivilegeMissing</c>, each excused by superuser, which is not itself required; the enqueue owner
+/// missing without <c>CREATEROLE</c> as <c>AdminPrivilegeMissing</c> and present but unsafe as
+/// <c>RoleStateUnsafe</c>, which superuser does not excuse), every failing rule reported; and the <c>psql</c>
+/// rule of item 5.
 /// </summary>
 public class PostgresqlEnvironmentRulesTests
 {
@@ -25,8 +25,20 @@ public class PostgresqlEnvironmentRulesTests
         bool createRole = false,
         bool signalBackend = true,
         bool readAllStats = true,
-        PostgresqlEnqueueOwnerState owner = PostgresqlEnqueueOwnerState.LockedDown
-    ) => new(superuser, createDatabase, createRole, signalBackend, readAllStats, owner);
+        PostgresqlEnqueueOwnerState owner = PostgresqlEnqueueOwnerState.LockedDown,
+        bool canSetOwner = true,
+        bool canGrantOwner = false
+    ) =>
+        new(
+            superuser,
+            createDatabase,
+            createRole,
+            signalBackend,
+            readAllStats,
+            owner,
+            canSetOwner,
+            canGrantOwner
+        );
 
     private static PostgresqlEnvironmentFacts Facts(
         PostgresqlAdminPrivileges? privileges,
@@ -39,14 +51,6 @@ public class PostgresqlEnvironmentRulesTests
         string probe,
         string? operation = null
     ) => new(code, probe, DmsProvisioningDiagnostic.ForOperation(operation ?? probe));
-
-    /// <summary>The reasons other than the superuser requirement, which a dedicated fixture pins.</summary>
-    private static IReadOnlyList<DmsReadinessReason> Operational(PostgresqlEnvironmentFacts facts) =>
-        [
-            .. PostgresqlEnvironment
-                .Evaluate(facts)
-                .Where(reason => reason.Probe != PostgresqlEnvironment.SuperuserProbe),
-        ];
 
     [TestFixture]
     public class Given_server_facts
@@ -64,8 +68,8 @@ public class PostgresqlEnvironmentRulesTests
         [SetUp]
         public void Setup()
         {
-            _granted = Operational(Facts(Privileges()));
-            _superuserWithNothingElse = Operational(
+            _granted = PostgresqlEnvironment.Evaluate(Facts(Privileges()));
+            _superuserWithNothingElse = PostgresqlEnvironment.Evaluate(
                 Facts(
                     Privileges(
                         superuser: true,
@@ -76,19 +80,19 @@ public class PostgresqlEnvironmentRulesTests
                     )
                 )
             );
-            _noCreateDatabase = Operational(Facts(Privileges(createDatabase: false)));
-            _noSignalBackend = Operational(Facts(Privileges(signalBackend: false)));
-            _noReadAllStats = Operational(Facts(Privileges(readAllStats: false)));
-            _nothingGranted = Operational(
+            _noCreateDatabase = PostgresqlEnvironment.Evaluate(Facts(Privileges(createDatabase: false)));
+            _noSignalBackend = PostgresqlEnvironment.Evaluate(Facts(Privileges(signalBackend: false)));
+            _noReadAllStats = PostgresqlEnvironment.Evaluate(Facts(Privileges(readAllStats: false)));
+            _nothingGranted = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(createDatabase: false, signalBackend: false, readAllStats: false))
             );
-            _belowFloor = Operational(Facts(null, serverVersionNum: 179999));
-            _latin1 = Operational(Facts(Privileges(), template0Encoding: "LATIN1"));
-            _noTemplate0 = Operational(Facts(Privileges(), template0Encoding: null));
+            _belowFloor = PostgresqlEnvironment.Evaluate(Facts(null, serverVersionNum: 179999));
+            _latin1 = PostgresqlEnvironment.Evaluate(Facts(Privileges(), template0Encoding: "LATIN1"));
+            _noTemplate0 = PostgresqlEnvironment.Evaluate(Facts(Privileges(), template0Encoding: null));
         }
 
         [Test]
-        public void It_raises_nothing_operational_for_a_granted_admin() => _granted.Should().BeEmpty();
+        public void It_raises_nothing_for_a_granted_admin() => _granted.Should().BeEmpty();
 
         [Test]
         public void It_lets_superuser_stand_in_for_every_privilege_and_for_create_role() =>
@@ -172,32 +176,33 @@ public class PostgresqlEnvironmentRulesTests
             PostgresqlEnvironment.Template0EncodingProbe.Should().Be("Template0Encoding");
     }
 
+    /// <summary>
+    /// The superuser attribute is not required: a non-superuser holding <c>CREATEDB</c>, <c>CREATEROLE</c>,
+    /// <c>pg_signal_backend</c> and <c>pg_read_all_stats</c> is ready whether the enqueue owner exists or not,
+    /// and a superuser stays ready; below the floor neither role is judged.
+    /// </summary>
     [TestFixture]
-    public class Given_the_artifact_ownership_requirement
+    public class Given_the_superuser_attribute
     {
-        private IReadOnlyList<DmsReadinessReason> _nonSuperuserWithEverything = null!;
+        private IReadOnlyList<DmsReadinessReason> _qualifiedNonSuperuser = null!;
+        private IReadOnlyList<DmsReadinessReason> _qualifiedNonSuperuserOnFirstUse = null!;
         private IReadOnlyList<DmsReadinessReason> _superuser = null!;
         private IReadOnlyList<DmsReadinessReason> _belowFloor = null!;
 
         [SetUp]
         public void Setup()
         {
-            _nonSuperuserWithEverything = PostgresqlEnvironment.Evaluate(Facts(Privileges(createRole: true)));
+            _qualifiedNonSuperuser = PostgresqlEnvironment.Evaluate(Facts(Privileges(createRole: true)));
+            _qualifiedNonSuperuserOnFirstUse = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, owner: PostgresqlEnqueueOwnerState.Absent))
+            );
             _superuser = PostgresqlEnvironment.Evaluate(Facts(Privileges(superuser: true)));
             _belowFloor = PostgresqlEnvironment.Evaluate(Facts(null, serverVersionNum: 170000));
         }
 
         [Test]
-        public void It_refuses_a_non_superuser_holding_every_other_privilege() =>
-            _nonSuperuserWithEverything
-                .Should()
-                .Equal(
-                    Reason(
-                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
-                        PostgresqlEnvironment.SuperuserProbe,
-                        PostgresqlEnvironment.ArtifactOwnershipOperation
-                    )
-                );
+        public void It_accepts_a_qualified_non_superuser() =>
+            _qualifiedNonSuperuser.Concat(_qualifiedNonSuperuserOnFirstUse).Should().BeEmpty();
 
         [Test]
         public void It_accepts_a_superuser_on_a_supported_server() => _superuser.Should().BeEmpty();
@@ -306,19 +311,19 @@ public class PostgresqlEnvironmentRulesTests
         [SetUp]
         public void Setup()
         {
-            _absentCreatable = Operational(
+            _absentCreatable = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(createRole: true, owner: PostgresqlEnqueueOwnerState.Absent))
             );
-            _absentNotCreatable = Operational(
+            _absentNotCreatable = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(createRole: false, owner: PostgresqlEnqueueOwnerState.Absent))
             );
-            _unsafeAttributes = Operational(
+            _unsafeAttributes = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(createRole: true, owner: PostgresqlEnqueueOwnerState.UnsafeAttributes))
             );
-            _unsafeMemberships = Operational(
+            _unsafeMemberships = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(owner: PostgresqlEnqueueOwnerState.UnsafeMemberships))
             );
-            _unsafeUnderSuperuser = Operational(
+            _unsafeUnderSuperuser = PostgresqlEnvironment.Evaluate(
                 Facts(Privileges(superuser: true, owner: PostgresqlEnqueueOwnerState.UnsafeAttributes))
             );
         }
@@ -369,6 +374,95 @@ public class PostgresqlEnvironmentRulesTests
                 .ContainSingle()
                 .Which.Code.Should()
                 .Be(DmsProvisioningFailureCode.RoleStateUnsafe);
+    }
+
+    /// <summary>
+    /// An existing, locked-down enqueue owner: the artifact's ownership transfers need the login to
+    /// <c>SET ROLE</c> to it, which the D-16 block grants only when the login holds that membership already or
+    /// may grant it. A non-superuser with neither is refused at startup, before any request reserves names;
+    /// either one, or superuser, is enough. An absent role needs only <c>CREATEROLE</c>, whose creator holds the
+    /// admin option, and an unsafe role stays <c>RoleStateUnsafe</c> whatever the login's authority.
+    /// </summary>
+    [TestFixture]
+    public class Given_SET_ROLE_authority_over_an_existing_enqueue_owner
+    {
+        private IReadOnlyList<DmsReadinessReason> _neither = null!;
+        private IReadOnlyList<DmsReadinessReason> _setOnly = null!;
+        private IReadOnlyList<DmsReadinessReason> _grantOnly = null!;
+        private IReadOnlyList<DmsReadinessReason> _superuserWithNeither = null!;
+        private IReadOnlyList<DmsReadinessReason> _absentWithNeither = null!;
+        private IReadOnlyList<DmsReadinessReason> _unsafeWithNeither = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _neither = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: false, canGrantOwner: false))
+            );
+            _setOnly = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: true, canGrantOwner: false))
+            );
+            _grantOnly = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(createRole: true, canSetOwner: false, canGrantOwner: true))
+            );
+            _superuserWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(Privileges(superuser: true, canSetOwner: false, canGrantOwner: false))
+            );
+            _absentWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(
+                    Privileges(
+                        createRole: true,
+                        owner: PostgresqlEnqueueOwnerState.Absent,
+                        canSetOwner: false,
+                        canGrantOwner: false
+                    )
+                )
+            );
+            _unsafeWithNeither = PostgresqlEnvironment.Evaluate(
+                Facts(
+                    Privileges(
+                        owner: PostgresqlEnqueueOwnerState.UnsafeMemberships,
+                        canSetOwner: false,
+                        canGrantOwner: false
+                    )
+                )
+            );
+        }
+
+        [Test]
+        public void It_refuses_a_non_superuser_that_can_neither_SET_ROLE_nor_grant_it() =>
+            _neither
+                .Should()
+                .Equal(
+                    Reason(
+                        DmsProvisioningFailureCode.AdminPrivilegeMissing,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        PostgresqlEnvironment.EnqueueOwnerSetRoleOperation
+                    )
+                );
+
+        [Test]
+        public void It_accepts_SET_or_the_authority_to_grant_it() =>
+            _setOnly.Concat(_grantOnly).Should().BeEmpty();
+
+        [Test]
+        public void It_lets_superuser_stand_in_for_both() => _superuserWithNeither.Should().BeEmpty();
+
+        [Test]
+        public void It_does_not_judge_an_absent_role_the_admin_will_create() =>
+            _absentWithNeither.Should().BeEmpty();
+
+        [Test]
+        public void It_keeps_an_unsafe_role_a_role_state_refusal() =>
+            _unsafeWithNeither
+                .Should()
+                .Equal(
+                    Reason(
+                        DmsProvisioningFailureCode.RoleStateUnsafe,
+                        PostgresqlEnvironment.EnqueueOwnerProbe,
+                        PostgresqlEnvironment.EnqueueOwnerMembershipsOperation
+                    )
+                );
     }
 
     [TestFixture]

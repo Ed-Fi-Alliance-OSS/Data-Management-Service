@@ -118,15 +118,40 @@ internal partial class Given_CdcControllerStatus
     public async Task It_bounds_lock_contention_without_issuing_external_calls()
     {
         ShortTiming(40);
+        var lastMillisecond = TimeSpan.FromMilliseconds(1);
+        var clock = new CdcPollClock(_request.Timing.PollInterval, TimeSpan.FromMilliseconds(200));
+        int contentions = 0;
+        UseStatusClock(clock, () =>
+        {
+            // The journal computes the remaining poll delay after reporting contention.
+            if (++contentions == 1)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(39));
+            }
+        });
         await using var session = await _store.AcquireAsync(
             TimeSpan.FromSeconds(1),
             TimeSpan.FromMilliseconds(5),
             CancellationToken.None
         );
-        var target = await TargetStatusAsync();
+        var pending = TargetStatusAsync();
+        await clock.WaitForPollAsync(pending, lastMillisecond);
+        clock.OperationTimerRegistered.Should().BeTrue();
+        (clock.GetUtcNow() - clock.Start).Should().Be(TimeSpan.FromMilliseconds(39));
+        pending.IsCompleted.Should().BeFalse();
+
+        clock.Advance(lastMillisecond);
+        var target = await pending;
+        (clock.GetUtcNow() - clock.Start).Should().Be(TimeSpan.FromMilliseconds(40));
+        clock.OperationExpired.Should().BeFalse();
         target.Status.Readiness.Should().Be(CdcReadiness.NotReady);
-        target.Diagnostics.Should().ContainSingle().Which.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+        var diagnostic = target.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Component.Should().Be(CdcDeploymentComponent.WorkflowState);
+        diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
         _trace.Should().BeEmpty();
+        Fake.GetCalls(_runtime).Should().BeEmpty();
+        Fake.GetCalls(_connect).Should().BeEmpty();
+        Fake.GetCalls(_kafka).Should().BeEmpty();
     }
 
     [TestCase(false)]

@@ -128,8 +128,11 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
     {
         ArgumentNullException.ThrowIfNull(request);
         var boundary = new Boundary();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(request.Timing.WaitTimeout);
+        using var deadline = new CancellationTokenSource(request.Timing.WaitTimeout, _time);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
         var token = timeout.Token;
         try
         {
@@ -317,6 +320,7 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
                 var creation = await CallAsync(
                     request,
                     ct => _kafka.CreateMissingTopicAsync(request, topic, ct),
+                    _time,
                     token
                 );
                 waitForMetadata =
@@ -331,6 +335,7 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
             var live = await CallAsync(
                 request,
                 ct => _kafka.InspectTopicAsync(request, topic.Name, ct),
+                _time,
                 token
             );
             // Kafka can acknowledge creation before metadata exposes the new topic. Wait only for
@@ -338,10 +343,11 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
             // drift, contradictory metadata and unavailable inspection still reject immediately.
             while (waitForMetadata && live is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
             {
-                await Task.Delay(request.Timing.PollInterval, token);
+                await Task.Delay(request.Timing.PollInterval, _time, token);
                 live = await CallAsync(
                     request,
                     ct => _kafka.InspectTopicAsync(request, topic.Name, ct),
+                    _time,
                     token
                 );
             }
@@ -360,14 +366,19 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
                 boundary.Component = CdcDeploymentComponent.Kafka;
             }
         }
-        var acls = await CallAsync(request, ct => _kafka.InspectAclsAsync(request, ct), token);
+        var acls = await CallAsync(request, ct => _kafka.InspectAclsAsync(request, ct), _time, token);
         var aclPolicy = CdcDeploymentKafkaPolicy.ValidateAcls(request, acls, shared);
         if (aclPolicy.CanAddMissingGrants)
         {
             boundary.Component = CdcDeploymentComponent.WorkflowState;
             journal = await session.WriteKafkaAsync(journal with { GrantsReconciled = false }, false, token);
             boundary.Component = CdcDeploymentComponent.Kafka;
-            await CallAsync(request, ct => _kafka.ReconcileMissingGrantsAsync(request, shared, ct), token);
+            await CallAsync(
+                request,
+                ct => _kafka.ReconcileMissingGrantsAsync(request, shared, ct),
+                _time,
+                token
+            );
         }
         else
         {
@@ -477,8 +488,8 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
             _time.GetUtcNow()
         );
         boundary.Component = CdcDeploymentComponent.Projection;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(request.Timing.CallTimeout);
+        using var deadline = new CancellationTokenSource(request.Timing.CallTimeout, _time);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
         InitialCdcEligibilityObservation eligibility;
         try
         {
@@ -504,7 +515,7 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
         bool shared,
         bool includeProducer,
         CancellationToken token
-    ) => InspectAsync(_kafka, _producer, request, shared, includeProducer, token);
+    ) => InspectAsync(_kafka, _producer, request, shared, includeProducer, token, _time);
 
     internal static async Task<CdcKafkaDeploymentEvidence> InspectAsync(
         ICdcKafkaAdminAdapter kafka,
@@ -512,9 +523,11 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
         CdcDeploymentRequest request,
         bool shared,
         bool includeProducer,
-        CancellationToken token
+        CancellationToken token,
+        TimeProvider? clock = null
     )
     {
+        clock ??= TimeProvider.System;
         var plan = CdcDeploymentKafkaPolicy.Build(request);
         Dictionary<string, CdcTransportResult<CdcKafkaTopicEvidence>> topics = new(StringComparer.Ordinal);
         var names = (shared ? [plan.OffsetStore] : plan.BindingTopics.Append(plan.OffsetStore)).Select(
@@ -524,20 +537,20 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
         {
             topics.Add(
                 name,
-                await CallAsync(request, ct => kafka.InspectTopicAsync(request, name, ct), token)
+                await CallAsync(request, ct => kafka.InspectTopicAsync(request, name, ct), clock, token)
             );
         }
-        var acls = await CallAsync(request, ct => kafka.InspectAclsAsync(request, ct), token);
+        var acls = await CallAsync(request, ct => kafka.InspectAclsAsync(request, ct), clock, token);
         var brokers = shared
             ? Unknown<CdcKafkaBrokerEvidence>()
-            : await CallAsync(request, ct => kafka.InspectBrokersAsync(request, ct), token);
+            : await CallAsync(request, ct => kafka.InspectBrokersAsync(request, ct), clock, token);
         var producer = includeProducer
-            ? await CallAsync(request, ct => producerInspection.InspectAsync(request, ct), token)
+            ? await CallAsync(request, ct => producerInspection.InspectAsync(request, ct), clock, token)
             : Unknown<CdcKafkaProducerCapacityEvidence>();
         return new(topics, brokers, producer, acls);
     }
 
-    private static void CheckSetupPolicy(
+    private void CheckSetupPolicy(
         CdcDeploymentRequest request,
         bool shared,
         IReadOnlyList<CdcKafkaTopicIntent> topics,
@@ -565,7 +578,7 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
             var offset = CdcDeploymentKafkaPolicy.ObserveOffsetStore(
                 request,
                 Guid.NewGuid().ToString("D"),
-                DateTimeOffset.UtcNow,
+                _time.GetUtcNow(),
                 evidence
             );
             RequirePolicy(
@@ -583,12 +596,13 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
     private static async Task<CdcTransportResult<T>> CallAsync<T>(
         CdcDeploymentRequest request,
         Func<CancellationToken, Task<CdcTransportResult<T>>> action,
+        TimeProvider clock,
         CancellationToken token
     )
         where T : notnull
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(request.Timing.CallTimeout);
+        using var deadline = new CancellationTokenSource(request.Timing.CallTimeout, clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
         try
         {
             return await action(timeout.Token).WaitAsync(timeout.Token);

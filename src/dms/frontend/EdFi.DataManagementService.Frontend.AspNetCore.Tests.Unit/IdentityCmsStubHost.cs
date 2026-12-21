@@ -64,7 +64,7 @@ internal static class IdentityCmsStubHost
         Func<HttpRequestMessage, HttpResponseMessage>? tenantsResponse = null
     ) : HttpMessageHandler
     {
-        private readonly TaskCompletionSource _gateReached = new(
+        private readonly TaskCompletionSource<CancellationToken> _gateReached = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         private readonly TaskCompletionSource _gateReleased = new(
@@ -73,8 +73,8 @@ internal static class IdentityCmsStubHost
 
         public ConcurrentQueue<string> RequestPaths { get; } = new();
 
-        /// <summary>Completes the first time a request matching the gate substring arrives.</summary>
-        public Task GateReached => _gateReached.Task;
+        /// <summary>The first blocked CMS call's own cancellation token.</summary>
+        public Task<CancellationToken> GateReached => _gateReached.Task;
 
         /// <summary>Releases every request currently blocked at the gate, and every later one.</summary>
         public void ReleaseGate() => _gateReleased.TrySetResult();
@@ -89,7 +89,7 @@ internal static class IdentityCmsStubHost
 
             if (gateUrlSubstring is not null && path.Contains(gateUrlSubstring, StringComparison.Ordinal))
             {
-                _gateReached.TrySetResult();
+                _gateReached.TrySetResult(cancellationToken);
                 await _gateReleased.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -187,7 +187,10 @@ internal static class IdentityCmsStubHost
     /// </summary>
     public sealed class ServerOutcomeRecorder : IStartupFilter
     {
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _entries = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<ServerOutcome>> _outcomes = new();
+
+        public Task EnteredPipeline(string caller) => EntryFor(caller).Task;
 
         public Task<ServerOutcome> OutcomeOf(string caller) => SourceFor(caller).Task;
 
@@ -207,7 +210,9 @@ internal static class IdentityCmsStubHost
                         Exception? escaped = null;
                         try
                         {
-                            await nextMiddleware();
+                            Task pipeline = nextMiddleware();
+                            EntryFor(caller).TrySetResult();
+                            await pipeline;
                         }
                         catch (Exception exception)
                         {
@@ -229,6 +234,9 @@ internal static class IdentityCmsStubHost
                 );
                 next(app);
             };
+
+        private TaskCompletionSource EntryFor(string caller) =>
+            _entries.GetOrAdd(caller, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
 
         private TaskCompletionSource<ServerOutcome> SourceFor(string caller) =>
             _outcomes.GetOrAdd(caller, _ => new TaskCompletionSource<ServerOutcome>(

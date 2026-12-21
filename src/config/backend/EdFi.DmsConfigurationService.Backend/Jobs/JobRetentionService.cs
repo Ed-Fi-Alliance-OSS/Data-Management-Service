@@ -27,16 +27,22 @@ public sealed class JobRetentionService(
     internal static readonly EventId RetentionDeleted = new(1437_30, nameof(RetentionDeleted));
     internal static readonly EventId RetentionFailed = new(1437_31, nameof(RetentionFailed));
 
+    // The periodic timer is created only once. Tests observe each completed sweep at its next wait.
+    internal Action? WaitingForNextSweep { get; init; }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         JobOptions settings = options.Value;
         using PeriodicTimer timer = new(settings.RetentionInterval, timeProvider);
         try
         {
+            ValueTask<bool> nextTick;
             do
             {
                 await SweepAsync(settings, stoppingToken);
-            } while (await timer.WaitForNextTickAsync(stoppingToken));
+                nextTick = timer.WaitForNextTickAsync(stoppingToken);
+                WaitingForNextSweep?.Invoke();
+            } while (await nextTick);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

@@ -91,8 +91,11 @@ internal static class CdcSqlServerFixtureStartup
         {
             cancellationToken.ThrowIfCancellationRequested();
             overall.Token.ThrowIfCancellationRequested();
-            using var startup = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
-            startup.CancelAfter(budgets.Attempt);
+            using var attemptDeadline = new CancellationTokenSource(budgets.Attempt, budgets.Clock);
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(
+                overall.Token,
+                attemptDeadline.Token
+            );
             try
             {
                 await launchContainer(startup.Token);
@@ -139,12 +142,15 @@ internal static class CdcSqlServerFixtureStartup
                     throw;
                 }
 
-                using var removal = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
-                removal.CancelAfter(budgets.Removal);
+                using var removalDeadline = new CancellationTokenSource(budgets.Removal, budgets.Clock);
+                using var removal = CancellationTokenSource.CreateLinkedTokenSource(
+                    overall.Token,
+                    removalDeadline.Token
+                );
                 await removeContainer(removal.Token);
                 cancellationToken.ThrowIfCancellationRequested();
                 removal.Token.ThrowIfCancellationRequested();
-                await Task.Delay(budgets.RecoveryDelay, overall.Token);
+                await Task.Delay(budgets.RecoveryDelay, budgets.Clock, overall.Token);
             }
         }
         throw new InvalidOperationException("SQL Server startup attempts exhausted.");

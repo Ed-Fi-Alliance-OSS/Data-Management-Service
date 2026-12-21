@@ -78,15 +78,14 @@ BeforeAll {
             [string]$WorkspaceRoot
         )
 
+        # Keep the SDK's per-project obj directories. The harness and its analyzer reference
+        # target different frameworks and each needs its own project.assets.json.
         $publishDirectory = Join-Path $WorkspaceRoot "publish"
-        $intermediateDirectory = Join-Path $WorkspaceRoot "obj"
         $output = & dotnet publish $ProjectPath `
             --nologo `
             -v:minimal `
             -o $publishDirectory `
-            "/p:PkgEdFi_DataStandard52_ApiSchema=$PackageCacheRoot" `
-            "/p:BaseIntermediateOutputPath=$intermediateDirectory/" `
-            "/p:IntermediateOutputPath=$intermediateDirectory/" 2>&1
+            "/p:PkgEdFi_DataStandard52_ApiSchema=$PackageCacheRoot" 2>&1
 
         return [pscustomobject]@{
             ExitCode         = $LASTEXITCODE
@@ -207,8 +206,9 @@ Describe "DMS-1154 bundled ApiSchema manifest materialization" {
     ) {
         param(
             [string]$FieldName,
-            [AllowNull()][string]$DiscoverySpecPath,
-            [AllowNull()][string]$XsdDirectory
+            # A [string] parameter would turn the unused path into an invalid empty string.
+            [AllowNull()]$DiscoverySpecPath,
+            [AllowNull()]$XsdDirectory
         )
 
         $workspaceRoot = Join-Path $TestDrive "missing-$FieldName"
@@ -228,7 +228,9 @@ Describe "DMS-1154 bundled ApiSchema manifest materialization" {
             -WorkspaceRoot $workspaceRoot
 
         $result.ExitCode | Should -Not -Be 0
-        ($result.Output -join [Environment]::NewLine) | Should -Match $FieldName
+        # The workspace path also contains the field name, even when restore fails.
+        ($result.Output -join [Environment]::NewLine) |
+            Should -Match "manifest field $FieldName declares .+, but that (file|directory) does not exist"
         Test-Path -LiteralPath (Join-Path $result.PublishDirectory "ApiSchema/bootstrap-api-schema-manifest.json") |
             Should -BeFalse
     }

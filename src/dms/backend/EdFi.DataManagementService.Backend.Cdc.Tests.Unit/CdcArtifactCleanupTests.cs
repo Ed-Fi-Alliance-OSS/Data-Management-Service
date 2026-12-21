@@ -7,6 +7,7 @@ using System.Text.Json;
 using EdFi.DataManagementService.Backend.Ddl;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using CoreCdc = EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using Kind = EdFi.DataManagementService.Core.DocumentCache.Cdc.CdcGovernedArtifactKind;
@@ -141,6 +142,7 @@ public class Given_CdcArtifactCleanupScope(CdcProvider provider)
 [TestFixture(CdcProvider.SqlServer, Kind.SqlServerCdcGatingRole)]
 public class Given_CdcArtifactCleanupProvider(CdcProvider provider, Kind kind)
 {
+    private FakeTimeProvider _clock = null!;
     private ICdcProviderDatabaseExecutor _database = null!;
     private CdcProviderArtifactCleanupAdapter _adapter = null!;
     private CdcArtifactCleanupScope _scope = null!;
@@ -154,8 +156,10 @@ public class Given_CdcArtifactCleanupProvider(CdcProvider provider, Kind kind)
     [SetUp]
     public void Setup()
     {
+        _clock = new();
         _scope = CdcArtifactCleanupTestData.Scope(
-            CdcArtifactCleanupTestData.WithTiming(CdcDeploymentRequestTestData.Request(provider))
+            CdcArtifactCleanupTestData.WithTiming(CdcDeploymentRequestTestData.Request(provider)),
+            _clock
         );
         _database = A.Fake<ICdcProviderDatabaseExecutor>(options => options.Strict());
         _adapter = new(_database);
@@ -321,22 +325,65 @@ public class Given_CdcArtifactCleanupProvider(CdcProvider provider, Kind kind)
         _trace.Should().BeEmpty();
     }
 
-    [Test]
-    public async Task It_bounds_a_stalled_catalog_call()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_bounds_a_stalled_catalog_call_and_preserves_caller_cancellation(bool cancelCaller)
     {
-        var pending = new TaskCompletionSource<IReadOnlyList<IReadOnlyDictionary<string, string?>>>();
-        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._)).Returns(pending.Task);
+        using var caller = new CancellationTokenSource();
+        var entered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var pending = new TaskCompletionSource<IReadOnlyList<IReadOnlyDictionary<string, string?>>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        A.CallTo(() =>
+                _database.QueryAsync(A<string>.That.Contains("cdc:cleanup:source"), A<CancellationToken>._)
+            )
+            .Invokes(
+                (string _, CancellationToken token) =>
+                {
+                    _trace.Add("source");
+                    entered.SetResult(token);
+                }
+            )
+            .Returns(pending.Task);
         try
         {
-            (await Delete())
-                .Diagnostics.Should()
-                .ContainSingle()
-                .Which.Failure.Should()
-                .Be(CdcDeploymentFailure.Timeout);
+            // Only guard against a hang if cleanup never enters or abandons the stalled query.
+            var running = Delete(caller.Token).WaitAsync(TimeSpan.FromSeconds(30));
+            (await Task.WhenAny(entered.Task, running)).Should().BeSameAs(entered.Task);
+            var call = await entered.Task;
+            call.IsCancellationRequested.Should().BeFalse();
+            if (cancelCaller)
+            {
+                await caller.CancelAsync();
+                call.IsCancellationRequested.Should().BeTrue();
+                Func<Task> act = () => running;
+                (await act.Should().ThrowAsync<OperationCanceledException>())
+                    .Which.CancellationToken.Should()
+                    .Be(caller.Token);
+            }
+            else
+            {
+                var timing = _scope.Request.Timing;
+                timing.CallTimeout.Should().BeLessThan(timing.WaitTimeout);
+                _clock.Advance(timing.CallTimeout - TimeSpan.FromTicks(1));
+                running.IsCompleted.Should().BeFalse();
+                call.IsCancellationRequested.Should().BeFalse();
+                _clock.Advance(TimeSpan.FromTicks(1));
+                call.IsCancellationRequested.Should().BeTrue();
+                caller.IsCancellationRequested.Should().BeFalse();
+                var result = await running;
+                result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
+                var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+                diagnostic.Component.Should().Be(CdcDeploymentComponent.ProviderSetup);
+                diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+            }
+            _trace.Should().Equal("source");
         }
         finally
         {
-            pending.SetResult([]);
+            pending.TrySetResult([]);
         }
     }
 
@@ -359,31 +406,6 @@ public class Given_CdcArtifactCleanupProvider(CdcProvider provider, Kind kind)
         );
         (await Delete()).State.Should().Be(CdcTransportEvidenceState.Unavailable);
         A.CallTo(() => factory.CreateConnection()).MustNotHaveHappened();
-    }
-
-    [Test]
-    public async Task It_preserves_cancellation_during_inspection()
-    {
-        var entered = new TaskCompletionSource();
-        var pending = new TaskCompletionSource<IReadOnlyList<IReadOnlyDictionary<string, string?>>>();
-        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._))
-            .Invokes(() => entered.SetResult())
-            .Returns(pending.Task);
-        using var cancellation = new CancellationTokenSource();
-        Task<CdcTransportResult<CoreCdc.CdcGovernedArtifact>> running = Delete(cancellation.Token);
-        await entered.Task;
-        await cancellation.CancelAsync();
-        try
-        {
-            Func<Task> act = () => running;
-            (await act.Should().ThrowAsync<OperationCanceledException>())
-                .Which.CancellationToken.Should()
-                .Be(cancellation.Token);
-        }
-        finally
-        {
-            pending.SetResult([]);
-        }
     }
 
     [Test]

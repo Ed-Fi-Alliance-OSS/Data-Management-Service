@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Threading.Channels;
 using EdFi.DataManagementService.Backend.Cdc;
 using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.Mssql;
@@ -10,6 +11,7 @@ using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using CoreCdc = EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using DdlCdcProvider = EdFi.DataManagementService.Backend.Ddl.CdcProvider;
@@ -45,7 +47,7 @@ public class Given_MssqlCdcSourcePositionAdapterTests
 
     private MssqlGeneratedDdlFixture _fixture = null!;
     private MssqlGeneratedDdlTestDatabase _database = null!;
-    private MutableTimeProvider _timeProvider = null!;
+    private BarrierClock _timeProvider = null!;
     private MssqlCdcSourcePositionAdapter _adapter = null!;
     private string _connectorPrincipalName = null!;
 
@@ -58,7 +60,7 @@ public class Given_MssqlCdcSourcePositionAdapterTests
 
         _fixture = MssqlGeneratedDdlFixtureLoader.LoadFromRepositoryRelativePath(FixtureRelativePath);
         _database = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(_fixture.GeneratedDdl);
-        _timeProvider = new MutableTimeProvider(ProjectionCaughtUpObservedAt.AddSeconds(1));
+        _timeProvider = new BarrierClock(ProjectionCaughtUpObservedAt.AddSeconds(1));
         _adapter = new MssqlCdcSourcePositionAdapter(
             new MssqlDocumentCacheProviderCommandTimeoutClassifier(),
             _timeProvider,
@@ -143,6 +145,69 @@ public class Given_MssqlCdcSourcePositionAdapterTests
             );
 
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Test]
+    public async Task It_times_out_only_when_the_next_heartbeat_poll_is_past_the_capture_deadline()
+    {
+        CoreCdc.CdcBinding binding = await BuildBindingAsync();
+        await CreateProviderArtifactsAsync(binding, BuildInventory());
+        TimeSpan interval = TimeSpan.FromSeconds(1);
+        DateTimeOffset start = _timeProvider.GetUtcNow();
+        using CancellationTokenSource caller = new();
+        var capture = _adapter.CaptureBarrierAsync(
+            new(_database.ConnectionString, binding)
+            {
+                CaptureWaitTimeout = interval,
+                PollInterval = interval,
+            },
+            caller.Token
+        );
+
+        try
+        {
+            // No heartbeat is written. The poll exactly at the deadline still gets a final read.
+            (await _timeProvider.WaitForPollAsync(capture, interval)).Should().BeTrue();
+            _timeProvider.Advance(interval);
+            (await _timeProvider.WaitForPollAsync(capture, interval)).Should().BeTrue();
+            _timeProvider.Advance(interval - TimeSpan.FromTicks(1));
+            capture.IsCompleted.Should().BeFalse();
+            _timeProvider.Advance(TimeSpan.FromTicks(1));
+
+            var result = await capture.WaitAsync(TimeSpan.FromSeconds(10));
+            result.Succeeded.Should().BeFalse();
+            result.BarrierCapturedAt.Should().Be(start + interval + interval);
+            var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+            diagnostic.Category.Should().Be(CoreCdc.CdcDiagnosticCategory.LocalStateUnavailable);
+            diagnostic.Path.Should().Be("$.sqlServerHeartbeatSequence");
+            diagnostic.Message.Should().Contain("timed out waiting for heartbeat after-image");
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_propagates_caller_cancellation_during_the_heartbeat_poll_without_advancing_time()
+    {
+        CoreCdc.CdcBinding binding = await BuildBindingAsync();
+        await CreateProviderArtifactsAsync(binding, BuildInventory());
+        var request = new CoreCdc.CdcProviderBarrierCaptureRequest(_database.ConnectionString, binding);
+        using CancellationTokenSource caller = new();
+        var capture = _adapter.CaptureBarrierAsync(request, caller.Token);
+        try
+        {
+            (await _timeProvider.WaitForPollAsync(capture, request.PollInterval)).Should().BeTrue();
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
+
+        Func<Task> act = () => capture.WaitAsync(TimeSpan.FromSeconds(10));
+        var cancellation = await act.Should().ThrowAsync<OperationCanceledException>();
+        cancellation.Which.CancellationToken.Should().Be(caller.Token);
     }
 
     [Test]
@@ -796,39 +861,33 @@ public class Given_MssqlCdcSourcePositionAdapterTests
         string heartbeatActionSql
     )
     {
-        using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(60));
-        Task<CoreCdc.CdcProviderBarrierCaptureResult> captureTask = _adapter.CaptureBarrierAsync(
-            new(_database.ConnectionString, binding)
-            {
-                CaptureWaitTimeout = TimeSpan.FromSeconds(30),
-                PollInterval = TimeSpan.FromMilliseconds(250),
-            },
-            cancellation.Token
-        );
-        Task heartbeatTask = ExecuteHeartbeatUntilCaptureCompletesAsync(
-            heartbeatActionSql,
-            captureTask,
-            cancellation.Token
-        );
-
-        CoreCdc.CdcProviderBarrierCaptureResult capture = await captureTask;
-        await heartbeatTask;
-        capture.Diagnostics.Should().BeEmpty();
-
-        return capture;
-    }
-
-    private async Task ExecuteHeartbeatUntilCaptureCompletesAsync(
-        string heartbeatActionSql,
-        Task captureTask,
-        CancellationToken cancellationToken
-    )
-    {
-        while (!captureTask.IsCompleted)
+        // The independent watchdog fails the fixture if SQL Server Agent stops making progress.
+        using CancellationTokenSource watchdog = new(TimeSpan.FromSeconds(60), TimeProvider.System);
+        var request = new CoreCdc.CdcProviderBarrierCaptureRequest(_database.ConnectionString, binding)
         {
-            _timeProvider.Advance(TimeSpan.FromSeconds(1));
-            await ExecuteNonQueryAsync(heartbeatActionSql);
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+            CaptureWaitTimeout = TimeSpan.FromSeconds(30),
+            PollInterval = TimeSpan.FromMilliseconds(250),
+        };
+        var capture = _adapter.CaptureBarrierAsync(request, watchdog.Token);
+        try
+        {
+            while (await _timeProvider.WaitForPollAsync(capture, request.PollInterval))
+            {
+                // The first poll proves capture read the starting sequence. Pace writes to the
+                // external CDC job on real time, then release the adapter's registered fake timer.
+                await ExecuteNonQueryAsync(heartbeatActionSql, watchdog.Token);
+                await Task.Delay(request.PollInterval, TimeProvider.System, watchdog.Token);
+                _timeProvider.Advance(request.PollInterval);
+            }
+
+            var result = await capture;
+            watchdog.Token.ThrowIfCancellationRequested();
+            result.Diagnostics.Should().BeEmpty();
+            return result;
+        }
+        finally
+        {
+            await watchdog.CancelAsync();
         }
     }
 
@@ -1159,13 +1218,13 @@ public class Given_MssqlCdcSourcePositionAdapterTests
         return new(retainedStart!.Value.ToString(), retainedEnd!);
     }
 
-    private async Task ExecuteNonQueryAsync(string sql)
+    private async Task ExecuteNonQueryAsync(string sql, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_database.ConnectionString);
-        await connection.OpenAsync();
+        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<string> ReadDataStoreIdentityAsync(SqlConnection connection)
@@ -1275,20 +1334,34 @@ public class Given_MssqlCdcSourcePositionAdapterTests
             )
         );
 
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    private sealed class BarrierClock(DateTimeOffset utcNow) : FakeTimeProvider(utcNow)
     {
-        private DateTimeOffset _utcNow = utcNow;
+        private readonly Channel<TimeSpan> _polls = Channel.CreateUnbounded<TimeSpan>();
 
-        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Set(DateTimeOffset value) => AdjustTime(value);
 
-        public void Set(DateTimeOffset utcNowValue)
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
         {
-            _utcNow = utcNowValue.ToUniversalTime();
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            _polls.Writer.TryWrite(dueTime);
+            return timer;
         }
 
-        public void Advance(TimeSpan value)
+        public async Task<bool> WaitForPollAsync(Task capture, TimeSpan interval)
         {
-            _utcNow = _utcNow.Add(value).ToUniversalTime();
+            Task<TimeSpan> poll = _polls.Reader.ReadAsync().AsTask();
+            if (await Task.WhenAny(capture, poll).WaitAsync(TimeSpan.FromSeconds(60)) == capture)
+            {
+                return false;
+            }
+
+            (await poll).Should().Be(interval);
+            return true;
         }
     }
 

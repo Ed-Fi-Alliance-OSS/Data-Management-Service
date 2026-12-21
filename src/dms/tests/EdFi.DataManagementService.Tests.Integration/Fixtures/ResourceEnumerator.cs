@@ -39,6 +39,11 @@ internal static class ResourceEnumerator
                     $"ApiSchema file '{filePath}' is missing 'projectSchema.projectName'."
                 );
 
+            string projectEndpointName = projectSchema["projectEndpointName"]?.GetValue<string>()
+                ?? throw new InvalidOperationException(
+                    $"ApiSchema file '{filePath}' is missing 'projectSchema.projectEndpointName'."
+                );
+
             JsonObject? resourceSchemas = projectSchema["resourceSchemas"]?.AsObject();
             if (resourceSchemas is null)
             {
@@ -59,7 +64,7 @@ internal static class ResourceEnumerator
                     continue;
                 }
 
-                var qualified = new QualifiedResourceName(projectName, resourceName);
+                var qualified = new QualifiedResourceName(projectName, resourceName, projectEndpointName);
                 if (seen.Add(qualified))
                 {
                     resources.Add(qualified);

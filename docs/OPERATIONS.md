@@ -251,9 +251,9 @@ services:
   fetch-plugins:
     # Pinned by digest, as every third-party image in this directory already is. An operator may
     # re-pin to an image they have approved; a mutable tag would leave the step that verifies the
-    # package digest running on bytes nobody pinned. This one is alpine:3.24.4, carrying BusyBox
-    # 1.37.0, which supplies wget, sha256sum and unzip.
-    image: alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    # package digest running on bytes nobody pinned. This one is alpine:3.25.0, carrying BusyBox
+    # 1.38.0, which supplies wget, sha256sum and unzip.
+    image: alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     environment:
       PLUGIN_PACKAGE_URL: ${PLUGIN_PACKAGE_URL:?set the .nupkg download address}
       PLUGIN_PACKAGE_SHA256: ${PLUGIN_PACKAGE_SHA256:?set the SHA-256 of the pinned .nupkg}
@@ -368,7 +368,7 @@ spec:
   initContainers:
     - name: fetch-plugins
       # Pinned by digest for the same reason the Compose recipe pins it.
-      image: alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      image: alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
       env:
         # Supply these from a ConfigMap, or from a Secret when the feed address
         # carries credentials. They are the deployment's own values, exactly as the
@@ -1605,7 +1605,7 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | `TargetServer` | The server can be reached and its facts read. | Network, credentials, TLS settings. |
 | `ServerVersion`, `EngineCompatibility.<template>` | PostgreSQL 18 or later. SQL Server 2025 (17) or later with a physical-v2 template package. The server's major version must also be at least the version used to build each package. | Upgrade the server or select a compatible package. |
 | `Template0Encoding` | PostgreSQL: `template0`, from which every staging database is created, uses `UTF8`. `template1` is not checked or used. | Initialize the cluster again with UTF-8 encoding; see [PostgreSQL](#postgresql). |
-| `Superuser`, `CreateDatabasePrivilege`, `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, `EnqueueOwnerRole` | PostgreSQL privileges; see [PostgreSQL](#postgresql). | Grant them to the administrative login. |
+| `CreateDatabasePrivilege`, `SignalBackendPrivilege`, `ReadAllStatsPrivilege`, `EnqueueOwnerRole` | PostgreSQL privileges; see [PostgreSQL](#postgresql). | Grant them to the administrative login. |
 | `CreateDatabasePrivilege`, `AlterAnyDatabasePrivilege`, `AlterAnyConnectionPrivilege`, `ViewServerStatePrivilege`, `FileCatalogVisibility`, `DefaultDataPath`, `DefaultLogPath` | SQL Server privileges and default file locations; see [SQL Server](#sql-server). | Grant them, or set the instance default paths. |
 | `PsqlVersion` | `Postgresql:PsqlPath` runs and reports major version 18 or later. | Install `psql` 18, or correct the path. |
 | `ClientCertificate` | The Configuration Service's own PostgreSQL connections would send no client certificate: `PGSSLCERT` is unset and the home directory holds no `.postgresql/postgresql.crt` (`%APPDATA%\postgresql\postgresql.crt` on Windows), unless `SSL Mode` is `Disable`. `psql` never sends one. | Remove the variable or the file; client-certificate authentication of the administrative login is not supported. |
@@ -1620,7 +1620,9 @@ DMSPROV-<Code>: DMS data store provisioning is not ready for target provider <pr
 | --- | --- |
 | The Configuration Service (container or host) with `psql` 18 or later, reaching the server over TCP. The published Configuration Service image includes `psql` 18 at `/usr/bin/psql`. | Yes |
 | No `psql` in the Configuration Service runtime | No (`NotReady`, `PsqlVersion`) |
-| A non-superuser administrative login | No (`NotReady`, `Superuser`) |
+| A superuser administrative login | Yes |
+| A non-superuser administrative login with the privileges and the `edfi_dms_enqueue_owner` membership below, with a PostgreSQL template package that supports it (see [Template packages](#template-packages-for-a-non-superuser-login)). Managed services that withhold `SUPERUSER`, such as Azure Database for PostgreSQL, Amazon RDS, and Cloud SQL, need this setup. | Yes. Restores on those managed services have not been verified yet. |
+| A non-superuser administrative login with an 8.1.0 PostgreSQL template package | No (`Ready`, but every create fails with `AdminPrivilegeMissing` at `RestoreIntoStaging`) |
 | The Configuration Service reaching the server directly, or through a pooler in session mode (one server backend per client connection for the connection's whole life) | Yes |
 | A pooler in transaction or statement mode between the Configuration Service and the server | No (not detected) |
 
@@ -1639,30 +1641,127 @@ operation `InspectTarget`. Inside a database those roles own, the identity, effe
 document tables are read only when each is a table owned by such a role with built-in column types;
 otherwise the identity read is `TargetUnverifiable` and the facts read `SecurityStateViolation`
 (operation `RelationTrust`). Reading an object another role created could run that role's code with the
-administrator's privileges. A target created under an earlier superuser login stays readable after the
-secret is switched to another superuser login, as long as that earlier login remains a superuser.
+administrator's privileges. The configured administrative login, superuser or not, reads and reconciles the
+targets it owns. After the secret is switched to another login, the database and the objects in it keep the
+earlier login as their owner; nothing transfers ownership. Those targets are then trusted only while the
+server reports their owner as a superuser, whatever it was when it created them; see
+[rotating the administrative login](#a-refused-administrative-login-and-rotating-its-password).
 
-The database and the objects in it keep the earlier login as their owner; nothing transfers ownership. A
-retry of the create therefore reconciles such a target only while the server still reports the earlier login
-as a superuser, which it reads from `pg_roles` for every reconcile. Making the earlier login `NOLOGIN` is
-supported: it can no longer connect, but it stays trusted as an owner. Removing its `SUPERUSER` attribute is
+A retry of the create reconciles such a target under the same rule: the owner's superuser attribute is read
+from `pg_roles` for every reconcile. An owner that is currently a superuser satisfies only this trust check; it
+gives the configured login no access. A non-superuser configured login still needs `CONNECT` on the database
+and read access to the `dms` schema and the tables a reconcile reads. Without it, the reconcile fails with
+`TargetUnverifiable` at operation `Reconcile.OpenSession`, `Reconcile.Identity`, or `Reconcile.ReadTargetFacts`,
+provider error `42501`.
+Making the earlier login `NOLOGIN` is supported: it disables the login's
+connections and leaves this trust rule unchanged, so its targets stay trusted only while it keeps
+`SUPERUSER`. Removing its `SUPERUSER` attribute is
 not: its targets are then refused with `TargetUnverifiable` at `InspectTarget` and need an operator to transfer
 their ownership. Objects owned by any other role that is not a superuser are still refused with
 `SecurityStateViolation` at `Ownership`, and a newly restored database must still be owned entirely by the login
 that restored it.
 
-The administrative login must be a **superuser**. The PostgreSQL template ends by making
-`edfi_dms_enqueue_owner` the owner of its enqueue functions. PostgreSQL allows that for a non-superuser only
-when the new owner may create objects in the `dms` schema, which the template's own security rules forbid.
-The narrower privileges are still checked and named individually, so one startup shows all of them:
+The administrative login can be a superuser or a non-superuser. Startup checks each of these privileges and
+names every missing one separately, so one startup shows all of them. A superuser holds the first three:
 
 - `CREATEDB` (`CreateDatabasePrivilege`) to create, rename, and drop databases;
-- the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target;
+- the privileges of `pg_signal_backend` (`SignalBackendPrivilege`) to end other sessions on a target. A
+  non-superuser login with these privileges ends ordinary sessions only: PostgreSQL never lets it end a
+  superuser's session. While a superuser session stays connected to a target, a delete cannot establish
+  exclusive access, and the service tries to reopen the target. When CMS confirms that the target reopened,
+  it reports `ExclusiveAccessNotEstablished` at `Fence.Exclusivity`. The managed record becomes
+  `DeleteFailed` if attempts remain, or `DeleteError` if they are exhausted. Close the superuser session and
+  let the existing job retry while it has attempts left; another `DELETE` request is refused for that
+  record and does not retry it. If the service
+  cannot confirm that the target reopened, or the record reaches `DeleteError`, follow
+  [Recovery](#recovery);
 - the privileges of `pg_read_all_stats` (`ReadAllStatsPrivilege`) to identify those sessions;
 - `CREATEROLE` while `edfi_dms_enqueue_owner` does not exist yet (`EnqueueOwnerRole`). Once it exists it
-  must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, with no
-  membership that carries the admin, inherit, or set option; otherwise operations fail with
-  `RoleStateUnsafe`.
+  must be `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, and must not
+  itself be a member of another role with the admin, inherit, or set option (an outgoing membership);
+  otherwise operations fail with `RoleStateUnsafe`. Memberships that other roles hold in
+  `edfi_dms_enqueue_owner`, such as the administrative login's `SET` membership below, are allowed. This
+  rule applies to a superuser too. A non-superuser login must also be able to `SET ROLE` to the existing
+  role, or have the authority to grant itself that membership; otherwise startup reports
+  `AdminPrivilegeMissing` under `EnqueueOwnerRole` (operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`).
+  See the membership section below.
+
+**Membership in `edfi_dms_enqueue_owner`.** The PostgreSQL template ends by making `edfi_dms_enqueue_owner`
+the owner of its two enqueue functions. PostgreSQL lets a non-superuser make that transfer only when it can
+`SET ROLE` to the new owner and the new owner may create objects in the `dms` schema. The template grants
+the role `CREATE` on `dms` immediately before the transfers and revokes it immediately after them. The
+whole replay is one transaction, so the role never keeps `CREATE` on `dms`. Before each replay, the check
+that creates or validates the role also gives the administrative login `SET`-only membership in it, when
+the login cannot `SET ROLE` to it yet:
+
+```sql
+GRANT "edfi_dms_enqueue_owner" TO SESSION_USER WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+```
+
+- A login that creates the role on first use receives the admin-only membership PostgreSQL gives the
+  creator of a role. That membership authorizes the grant, so nothing else is needed.
+- A superuser, and a login that can already `SET ROLE` to the role, skip the grant.
+- When another login created the role, the administrative login can grant itself the membership only if
+  it holds `ADMIN OPTION` on the role. Otherwise, before its first create, have a superuser, or a role
+  with `ADMIN OPTION` on `edfi_dms_enqueue_owner` (such as the login that created it), grant the
+  membership once. The administrative login needs `SET` only, not `ADMIN OPTION`:
+
+  ```sql
+  GRANT "edfi_dms_enqueue_owner" TO "<administrative login>" WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+  ```
+
+Startup checks this membership. When the role already exists and a non-superuser administrative login
+can neither `SET ROLE` to it nor grant itself the membership, provisioning is `NotReady` with
+`AdminPrivilegeMissing` under `EnqueueOwnerRole`, operation `EnqueueOwnerRole.NoSetRoleOrGrantAuthority`.
+The authority to grant counts only when the login, or a role whose privileges it inherits, holds
+`ADMIN OPTION` on `edfi_dms_enqueue_owner`. Create and delete requests are then refused with `503` before
+any name is reserved (see [the readiness gate](./CMS-MANAGED-DATA-STORES.md)). Grant the membership once,
+as shown above, then restart the Configuration Service: readiness is checked only at startup, so a grant
+made while it runs does not reopen the gate.
+
+The membership is granted to `SESSION_USER`, the login, while the template's ownership transfers run as
+`current_user`. When a role setting such as `ALTER ROLE "<administrative login>" SET role = ...` makes them
+differ, startup reports `StartupValidationFailed` under `EnqueueOwnerRole`, operation
+`EnqueueOwnerRole.SessionUserIsNotCurrentUser`. Remove the setting
+(`ALTER ROLE "<administrative login>" RESET role;`) and restart the Configuration Service.
+
+After startup, every create runs the role block again. It skips the grant while the login can `SET ROLE` to
+the role, and grants the membership again while the login, or a role whose privileges it inherits, still
+holds `ADMIN OPTION` on it. Only when both are gone does the create fail at operation `EnsureEnqueueOwner`; a
+superuser never fails this way. The failure is `AdminPrivilegeMissing`
+(`Permanent`), provider error `42501`. The staging database already exists at that point. The replay never
+starts and no target is created. The service then tries to drop the staging database with the bounded cleanup of any failed
+operation, and reports anything it cannot remove as described in
+[Leftovers after a crash](#leftovers-after-a-crash). A permanent failure is not retried: the create job ends
+in `Error` and the managed record in `CreateError`. That record keeps its name and its physical database
+name reserved.
+The managed API has no retry or reset endpoint, and `DELETE` accepts only a `Created` record (see
+[Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)).
+After such a failure, grant the membership, then submit a new create whose name and template derive a
+different physical database name. The membership is in place when
+`SELECT pg_has_role('<administrative login>', 'edfi_dms_enqueue_owner', 'SET');` returns `true`.
+
+**Shared clusters.** `edfi_dms_enqueue_owner` is one role for the whole cluster, and the membership stays in
+place after a create, so later creates use it again without a new grant. A login that cannot grant itself the
+membership depends on that. Any role that can `SET ROLE` to `edfi_dms_enqueue_owner` has its owner's
+authority over the enqueue functions in every database it can connect to, including targets that another
+deployment's administrative login created on the same cluster. Deployments that share a cluster, and with it
+the role, must therefore trust one another's administrators. Where administrative isolation is required, give
+each deployment its own PostgreSQL cluster.
+
+#### Template packages for a non-superuser login
+
+Only PostgreSQL template packages built with the temporary `CREATE` grant above (DMS-1715) restore for a
+non-superuser login. Packages built without it, including the published 8.1.0 packages, transfer the
+functions without the grant, so they need a superuser administrative login. To check a package, look in its
+`.sql` artifact: a compatible package has `GRANT CREATE ON SCHEMA dms TO "edfi_dms_enqueue_owner";` before
+its `ALTER FUNCTION ... OWNER TO "edfi_dms_enqueue_owner";` statements, and the matching `REVOKE` after them.
+Readiness does not inspect the replay script, so a qualified non-superuser login with an incompatible
+package pinned, such as 8.1.0, is still `Ready`. However, every create then fails with
+`AdminPrivilegeMissing` at operation `RestoreIntoStaging` and leaves no target. Superuser deployments can
+keep using 8.1.0 packages.
+
+#### `template0` encoding
 
 `template0` must use `UTF8` encoding; `template1` is not used. Every staging database is created with
 `CREATE DATABASE ... TEMPLATE template0 ENCODING 'UTF8'`, so objects added to `template1` never reach it and
@@ -1801,7 +1900,8 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
 
 - **Without failed operations:** neither PostgreSQL nor SQL Server keeps an old and a new password for one
   login, so switch logins instead. The second login must be a supported administrative login too: a superuser
-  on PostgreSQL, a member of `sysadmin` on SQL Server. Point the secret at it, and disable the first login only
+  on PostgreSQL (for a non-superuser login, see the next item), a member of `sysadmin` on SQL Server. Point the
+  secret at it, and disable the first login only
   once both hold: the cache window has passed (or the Configuration Service was restarted, which clears its
   cache), and every create or delete that started before the switch has finished. Each operation keeps the
   credential it resolved when it started for its whole run, cleanup and recovery included, so disabling the
@@ -1813,11 +1913,30 @@ restart. See [How a rotation propagates](./SECRETS.md#how-a-rotation-propagates)
   `ALTER ANY CONNECTION`, and `VIEW SERVER STATE` let a login alter and drop a database, but not open one it
   does not own, so the target's identity could not be verified
   ([server-level roles](https://learn.microsoft.com/en-us/sql/relational-databases/security/authentication-access/server-level-roles)).
+- **PostgreSQL with a non-superuser login:** switching to or from a non-superuser login leaves the existing
+  targets owned by the previous login, so decide separately how they will be owned. Do not treat the switch
+  as a routine rotation. The trust rule under [PostgreSQL](#postgresql) reads a target only when a superuser
+  or the configured login owns it, and checks the superuser attribute on every read. The new login therefore
+  refuses targets owned by a previous login that is not currently a superuser, with `TargetUnverifiable` at
+  `InspectTarget`. A previous owner that is still a superuser passes that check, but a non-superuser new
+  login reads its targets only with the database and relation access described there; a refused identity
+  read fails with `TargetUnverifiable` at `Reconcile.Identity`, provider error `42501`. Before switching to a
+  non-superuser login, plan how each existing target will be owned or made readable under these rules, and
+  verify, connected as the new login, that it can connect to each target and read its `dms` tables. Once it
+  holds the privileges and the
+  `edfi_dms_enqueue_owner` membership, a new
+  non-superuser login can provision new databases, which it owns. Only a database's owner or a superuser can
+  fence and drop it, so deleting the databases a previous login owns still needs that ownership authority,
+  whether or not that login was a superuser. To rotate the password of a non-superuser login without that
+  ownership decision, change it in place.
 - **Changing the password in place:** update the secret and the login together, then restart the
   Configuration Service or wait out the cache window. Operations in between fail as described above, and so
   can an operation already running with the old password when it opens its next connection.
-- **After a failure:** correct the credential, wait until the Configuration Service resolves the updated value
-  (the cache window, or a restart), then rerun the failed job.
+- **After a failure:** correct the credential, and wait until the Configuration Service resolves the updated
+  value (the cache window, or a restart). The refused job is not retried and its record stays in
+  `CreateError` or `DeleteError`; follow
+  [Retry, recovery and operator investigation](./CMS-MANAGED-DATA-STORES.md#retry-recovery-and-operator-investigation)
+  for those records.
 
 ### Recovery
 

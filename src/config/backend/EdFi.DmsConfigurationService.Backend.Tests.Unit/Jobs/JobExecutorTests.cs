@@ -81,9 +81,16 @@ public class JobExecutorTests
                 ExecutorHarness.Job(),
                 CancellationToken.None
             );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            finish.SetResult();
+            try
+            {
+                await _harness.Script.Started.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                await _harness.WaitForRenewalIntervalAsync();
+            }
+            finally
+            {
+                finish.TrySetResult();
+            }
             _result = await running.WaitAsync(_wait);
         }
 
@@ -131,6 +138,9 @@ public class JobExecutorTests
                     throw;
                 }
             };
+            TaskCompletionSource<JobWriteResult> renewal = new(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
             _harness.Leases.NextRenewal = failure switch
             {
                 "ownership lost" => () => Task.FromResult<JobWriteResult>(new JobWriteResult.OwnershipLost()),
@@ -138,20 +148,34 @@ public class JobExecutorTests
                 "result unknown" => () => Task.FromResult<JobWriteResult>(ResultUnknown()),
                 "exception" => () => Task.FromException<JobWriteResult>(new InvalidOperationException()),
                 "synchronous exception" => () => throw new InvalidOperationException(),
-                _ => () => new TaskCompletionSource<JobWriteResult>().Task,
+                _ => () => renewal.Task,
             };
 
+            using CancellationTokenSource stopping = new();
             Task<JobExecutionResult> running = _harness.Executor.ExecuteAsync(
                 ExecutorHarness.Job(),
-                CancellationToken.None
+                stopping.Token
             );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            if (failure == "timeout")
+            try
             {
-                _harness.Time.Advance(_harness.Settings.RenewalTimeout);
+                CancellationToken handler = await _harness.Script.Started.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                if (failure == "timeout")
+                {
+                    await _harness.WaitForRenewalTimeoutAsync();
+                    TimeSpan tick = TimeSpan.FromTicks(1);
+                    _harness.Time.Advance(_harness.Settings.RenewalTimeout - tick);
+                    handler.IsCancellationRequested.Should().BeFalse();
+                    running.IsCompleted.Should().BeFalse();
+                    _harness.Time.Advance(tick);
+                }
+                _result = await running.WaitAsync(_wait);
             }
-            _result = await running.WaitAsync(_wait);
+            finally
+            {
+                renewal.TrySetResult(FailureUnknown());
+                await stopping.CancelAsync();
+            }
         }
 
         [TearDown]
@@ -218,10 +242,16 @@ public class JobExecutorTests
                 ExecutorHarness.Job(),
                 CancellationToken.None
             );
-            await firstFenceDone.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            await cancelled.Task.WaitAsync(_wait);
-            secondFence.SetResult();
+            try
+            {
+                await firstFenceDone.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                await cancelled.Task.WaitAsync(_wait);
+            }
+            finally
+            {
+                secondFence.TrySetResult();
+            }
             _result = await running.WaitAsync(_wait);
         }
 
@@ -255,11 +285,11 @@ public class JobExecutorTests
         {
             _callbackFence = null;
             _harness = new ExecutorHarness();
+            TaskCompletionSource callbackFinished = ScriptedLeaseRepository.NewSignal();
             _harness.Leases.NextRenewal = () =>
                 Task.FromResult<JobWriteResult>(new JobWriteResult.OwnershipLost());
             _harness.Script.Run = async (context, _, token) =>
             {
-                TaskCompletionSource callbackFinished = ScriptedLeaseRepository.NewSignal();
                 // A consumer's callback that blocks until a fence with its own token finishes. Were the renewal
                 // loop to run callbacks while it holds the gate, this fence could never enter it.
                 using CancellationTokenRegistration registration = token.Register(() =>
@@ -268,6 +298,7 @@ public class JobExecutorTests
                     {
                         context
                             .Fence.ExecuteAsync((_, _) => Task.CompletedTask, CancellationToken.None)
+                            .WaitAsync(_wait)
                             .GetAwaiter()
                             .GetResult();
                     }
@@ -290,9 +321,17 @@ public class JobExecutorTests
                 ExecutorHarness.Job(),
                 CancellationToken.None
             );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            _result = await running.WaitAsync(_wait);
+            try
+            {
+                await _harness.Script.Started.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                _result = await running.WaitAsync(_wait);
+                _callbackFence.Should().NotBeOfType<TimeoutException>();
+            }
+            finally
+            {
+                callbackFinished.TrySetResult();
+            }
         }
 
         [TearDown]
@@ -313,6 +352,59 @@ public class JobExecutorTests
         }
     }
 
+    private static async Task<JobExecutionResult> FailRenewalDuringFinalizationAsync(
+        ExecutorHarness harness,
+        JobWriteResult failure,
+        bool shutdown
+    )
+    {
+        TaskCompletionSource<JobWriteResult> renewal = harness.Leases.HoldRenewal();
+        TaskCompletionSource finish = ScriptedLeaseRepository.NewSignal();
+        harness.Script.Run = (_, _, token) => finish.Task.WaitAsync(token);
+        using CancellationTokenSource stopping = new();
+        Task<JobExecutionResult> running = harness.Executor.ExecuteAsync(
+            ExecutorHarness.Job(),
+            stopping.Token
+        );
+        CancellationToken handler;
+        try
+        {
+            handler = await harness.Script.Started.Task.WaitAsync(_wait);
+            await harness.TriggerRenewalAsync();
+            await harness.WaitForRenewalTimeoutAsync();
+            handler.IsCancellationRequested.Should().BeFalse();
+            if (shutdown)
+            {
+                await stopping.CancelAsync();
+            }
+            else
+            {
+                finish.SetResult();
+            }
+
+            // The handler has exited and the executor has asked the renewal loop to stop.
+            Task stop = await harness.RenewalStopping.Task.WaitAsync(_wait);
+            stop.IsCompleted.Should().BeFalse("the in-flight renewal still owns the gate");
+            handler.IsCancellationRequested.Should().Be(shutdown);
+            running.IsCompleted.Should().BeFalse();
+            harness.Scopes.Disposed.Should().Be(0);
+            harness.Leases.Calls.Should().Equal("Renew");
+        }
+        finally
+        {
+            finish.TrySetResult();
+            renewal.TrySetResult(failure);
+        }
+
+        JobExecutionResult result = await running.WaitAsync(_wait);
+        harness
+            .StoppedBeforeFinalization.Should()
+            .BeTrue("the stop must finish before finalization requests the gate");
+        handler.IsCancellationRequested.Should().BeTrue();
+        harness.Scopes.Disposed.Should().Be(1);
+        return result;
+    }
+
     [TestFixture]
     public class Given_a_renewal_that_fails_while_the_execution_finalizes
     {
@@ -323,30 +415,11 @@ public class JobExecutorTests
         public async Task Setup()
         {
             _harness = new ExecutorHarness();
-            TaskCompletionSource<JobWriteResult> renewal = new(
-                TaskCreationOptions.RunContinuationsAsynchronously
+            _result = await FailRenewalDuringFinalizationAsync(
+                _harness,
+                new JobWriteResult.OwnershipLost(),
+                shutdown: false
             );
-            TaskCompletionSource finish = ScriptedLeaseRepository.NewSignal();
-            TaskCompletionSource finished = ScriptedLeaseRepository.NewSignal();
-            _harness.Leases.NextRenewal = () => renewal.Task;
-            _harness.Script.Run = async (_, _, _) =>
-            {
-                await finish.Task;
-                finished.SetResult();
-            };
-
-            Task<JobExecutionResult> running = _harness.Executor.ExecuteAsync(
-                ExecutorHarness.Job(),
-                CancellationToken.None
-            );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            finish.SetResult();
-            await finished.Task.WaitAsync(_wait);
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
-            running.IsCompleted.Should().BeFalse("finalization waits for the in-flight renewal");
-            renewal.SetResult(new JobWriteResult.OwnershipLost());
-            _result = await running.WaitAsync(_wait);
         }
 
         [TearDown]
@@ -372,23 +445,7 @@ public class JobExecutorTests
         public async Task Setup()
         {
             _harness = new ExecutorHarness();
-            TaskCompletionSource<JobWriteResult> renewal = new(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
-            _harness.Leases.NextRenewal = () => renewal.Task;
-            _harness.Script.Run = (_, _, token) => Task.Delay(Timeout.Infinite, token);
-            using CancellationTokenSource stopping = new();
-
-            Task<JobExecutionResult> running = _harness.Executor.ExecuteAsync(
-                ExecutorHarness.Job(),
-                stopping.Token
-            );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            await stopping.CancelAsync();
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
-            renewal.SetResult(FailureUnknown());
-            _result = await running.WaitAsync(_wait);
+            _result = await FailRenewalDuringFinalizationAsync(_harness, FailureUnknown(), shutdown: true);
         }
 
         [TearDown]
@@ -415,11 +472,8 @@ public class JobExecutorTests
         public async Task Setup()
         {
             _harness = new ExecutorHarness();
-            TaskCompletionSource<JobWriteResult> renewal = new(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
+            TaskCompletionSource<JobWriteResult> renewal = _harness.Leases.HoldRenewal();
             TaskCompletionSource callFence = ScriptedLeaseRepository.NewSignal();
-            _harness.Leases.NextRenewal = () => renewal.Task;
             _harness.Script.Run = async (context, _, token) =>
             {
                 await callFence.Task;
@@ -430,13 +484,26 @@ public class JobExecutorTests
                 ExecutorHarness.Job(),
                 CancellationToken.None
             );
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await _harness.TriggerRenewalAsync();
-            callFence.SetResult();
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
-            _fenceCallsWhileRenewalPending = _harness.Fences.DatabaseCalls;
-            renewal.SetResult(new JobWriteResult.Success(null, DateTime.UtcNow));
+            CancellationToken handler;
+            try
+            {
+                handler = await _harness.Script.Started.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                await _harness.WaitForRenewalTimeoutAsync();
+                callFence.SetResult();
+                Task gate = await _harness.Fences.GateRequested.Task.WaitAsync(_wait);
+                gate.IsCompleted.Should().BeFalse("the fence must queue behind the pending renewal");
+                _fenceCallsWhileRenewalPending = _harness.Fences.DatabaseCalls;
+                running.IsCompleted.Should().BeFalse();
+                _harness.Leases.Calls.Should().Equal("Renew");
+            }
+            finally
+            {
+                callFence.TrySetResult();
+                renewal.TrySetResult(new JobWriteResult.Success(null, _harness.Time.GetUtcNow().UtcDateTime));
+            }
             _result = await running.WaitAsync(_wait);
+            handler.IsCancellationRequested.Should().BeFalse();
         }
 
         [TearDown]
@@ -449,6 +516,7 @@ public class JobExecutorTests
         public void It_runs_the_fence_and_completes_once_the_renewal_finishes()
         {
             _harness.Fences.DatabaseCalls.Should().Be(1);
+            _harness.Leases.Calls.Should().Equal("Renew", "Complete");
             _result.Outcome.Should().Be(JobExecutionOutcome.Completed);
         }
     }
@@ -939,16 +1007,6 @@ public class JobExecutorTests
         };
     }
 
-    /// <summary>Moves the fake clock one second at a time, letting the renewal loop run after each step.</summary>
-    private static async Task AdvanceSecondsAsync(ExecutorHarness harness, int seconds)
-    {
-        for (int second = 0; second < seconds; second++)
-        {
-            harness.Time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Delay(TimeSpan.FromMilliseconds(5));
-        }
-    }
-
     [TestFixture]
     public class Given_a_tenant_lookup_that_outlasts_a_renewal_interval
     {
@@ -979,15 +1037,29 @@ public class JobExecutorTests
                 ExecutorHarness.Job(tenantId: 7),
                 CancellationToken.None
             );
-            await lookupStarted.Task.WaitAsync(_wait);
+            try
+            {
+                await lookupStarted.Task.WaitAsync(_wait);
+                // Renew at 12 s and 24 s, then complete the lookup at 28 s.
+                await _harness.TriggerRenewalAsync();
+                await _harness.TriggerRenewalAsync();
+                await _harness.WaitForRenewalIntervalAsync();
+                _harness.Time.Advance(TimeSpan.FromSeconds(4));
+                _renewalsDuringLookup = _harness.Leases.Calls.Count(call => call == "Renew");
+                _harness.Script.Resolutions.Should().Be(0);
+                lookup.SetResult();
 
-            // The lookup takes 28 s; the handler then runs until 47 s, past the claim's 46 s lease.
-            await AdvanceSecondsAsync(_harness, 28);
-            _renewalsDuringLookup = _harness.Leases.Calls.Count(call => call == "Renew");
-            lookup.SetResult();
-            await _harness.Script.Started.Task.WaitAsync(_wait);
-            await AdvanceSecondsAsync(_harness, 19);
-            finish.TrySetResult();
+                // Renew at 36 s and run until 47 s, past the claim's original 46 s lease.
+                await _harness.Script.Started.Task.WaitAsync(_wait);
+                _harness.Time.Advance(TimeSpan.FromSeconds(8));
+                await _harness.WaitForRenewalIntervalAsync();
+                _harness.Time.Advance(TimeSpan.FromSeconds(11));
+            }
+            finally
+            {
+                lookup.TrySetResult();
+                finish.TrySetResult();
+            }
             _result = await running.WaitAsync(_wait);
         }
 
@@ -1041,9 +1113,19 @@ public class JobExecutorTests
                 ExecutorHarness.Job(tenantId: 7),
                 CancellationToken.None
             );
-            await lookupStarted.Task.WaitAsync(_wait);
-            await AdvanceSecondsAsync(_harness, 13);
-            lookup.SetResult();
+            try
+            {
+                await lookupStarted.Task.WaitAsync(_wait);
+                await _harness.TriggerRenewalAsync();
+                // The repository returning a failure precedes the loop recording lost ownership.
+                await _harness.RenewalLoop.WaitAsync(_wait);
+                _harness.Leases.Calls.Should().Equal("Renew");
+                running.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                lookup.TrySetResult();
+            }
             _result = await running.WaitAsync(_wait);
         }
 
@@ -1089,7 +1171,10 @@ public class JobExecutorTests
                 _failure = exception;
             }
 
-            await AdvanceSecondsAsync(_harness, (int)_harness.Settings.RenewalInterval.TotalSeconds * 2);
+            _harness
+                .RenewalLoop.IsCompletedSuccessfully.Should()
+                .BeTrue("the executor must stop renewing even on an exception");
+            _harness.Time.Advance(_harness.Settings.RenewalInterval * 2);
             _renewalsAfterwards = _harness.Leases.Calls.Count(call => call == "Renew");
         }
 

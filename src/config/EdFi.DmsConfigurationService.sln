@@ -63,6 +63,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EdFi.DmsConfigurationServic
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EdFi.DmsConfigurationService.Upgrade811.Tests.Integration", "clis\EdFi.DmsConfigurationService.Upgrade811.Tests.Integration\EdFi.DmsConfigurationService.Upgrade811.Tests.Integration.csproj", "{B95D1006-AA30-417A-A1D0-4FBAFB41BD4D}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "shared", "shared", "{4F52FD11-658E-A102-6CD3-7D7C16FFA15B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EdFi.TimingAnalyzers", "..\shared\EdFi.TimingAnalyzers\EdFi.TimingAnalyzers.csproj", "{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -349,6 +353,18 @@ Global
 		{B95D1006-AA30-417A-A1D0-4FBAFB41BD4D}.Release|x64.Build.0 = Release|Any CPU
 		{B95D1006-AA30-417A-A1D0-4FBAFB41BD4D}.Release|x86.ActiveCfg = Release|Any CPU
 		{B95D1006-AA30-417A-A1D0-4FBAFB41BD4D}.Release|x86.Build.0 = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|x64.Build.0 = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Debug|x86.Build.0 = Debug|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|x64.ActiveCfg = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|x64.Build.0 = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|x86.ActiveCfg = Release|Any CPU
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -377,6 +393,7 @@ Global
 		{BC7ED457-9493-4A18-AE2A-50831457DA84} = {82B01A63-4B8A-4965-9806-001128050FB5}
 		{1E505C56-A007-4146-AD04-3EE2AAECF6D6} = {32EC9992-1EFE-B12A-889D-DD8FB2A3AD9F}
 		{B95D1006-AA30-417A-A1D0-4FBAFB41BD4D} = {32EC9992-1EFE-B12A-889D-DD8FB2A3AD9F}
+		{2D0E3144-C027-4B1D-BB8B-7D1B54E80662} = {4F52FD11-658E-A102-6CD3-7D7C16FFA15B}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {BB22426B-6AA8-4C58-9557-376F107B547B}

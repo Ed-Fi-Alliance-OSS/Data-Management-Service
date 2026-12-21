@@ -198,13 +198,8 @@ public class JwksEndpointModuleTests
             _snapshotVersion = _host.Provider.Current!.Version;
             _host.Store.FailKeyReads(new TimeoutException("key store down"));
 
-            // Past the latest jittered refresh deadline (300 s + 10 %), within the maximum staleness: the refresh
-            // service's timer load runs and fails.
-            _host.Time.Advance(TimeSpan.FromSeconds(331));
-            await BearerPipelineHost.WaitUntilAsync(
-                () => _host.Provider.Status.LastOutcome is SigningKeyRefreshOutcome.Failed,
-                () => "The refresh service's timer load never failed."
-            );
+            await _host.AdvanceToFirstRefreshAsync();
+            _host.Provider.Status.LastOutcome.Should().BeOfType<SigningKeyRefreshOutcome.Failed>();
 
             _response = await _host.GetJwksAsync();
             _body = await BodyOf(_response);
@@ -213,7 +208,7 @@ public class JwksEndpointModuleTests
         [TearDown]
         public void TearDown()
         {
-            _response.Dispose();
+            _response?.Dispose();
             _host.Dispose();
         }
 
@@ -368,25 +363,16 @@ public class JwksEndpointModuleTests
         {
             _host = new BearerPipelineHost();
             _host.Store.AddKey("key-1");
-            TaskCompletionSource gate = _host.Store.GateKeyReads();
-            await _host.StartAsync();
-
-            Task<HttpResponseMessage> request = _host.GetJwksAsync();
-            await BearerPipelineHost.WaitUntilAsync(
-                () => _host.Provider.UsableRequests >= 1,
-                () => "The request never reached the provider."
-            );
-            _completedBeforeTheLoad = request.IsCompleted;
-
-            gate.SetResult();
-            _response = await request.WaitAsync(TimeSpan.FromSeconds(30));
+            var (completed, responses) = await _host.SendDuringStartupAsync(1, _host.GetJwksAsync);
+            _completedBeforeTheLoad = completed != 0;
+            _response = responses.Single();
             _body = await BodyOf(_response);
         }
 
         [TearDown]
         public void TearDown()
         {
-            _response.Dispose();
+            _response?.Dispose();
             _host.Dispose();
         }
 

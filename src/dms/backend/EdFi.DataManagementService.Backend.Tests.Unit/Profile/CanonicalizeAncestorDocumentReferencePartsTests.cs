@@ -28,6 +28,7 @@ internal static class AncestorDocumentReferencePartsFixtures
         DocumentReferenceBackedNestedTopologyBuilders.ParentReferenceParentIdRelativePath;
     public const string ParentNaturalKey = DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey;
     public const long ResolvedParentDocumentId = 999L;
+    public const long OtherResolvedParentDocumentId = 998L;
     public const string OuterScope = "$.grandparents[*]";
 
     public static ScopeInstanceAddress GrandparentAddress(long grandparentId) =>
@@ -108,10 +109,10 @@ internal static class AncestorDocumentReferencePartsFixtures
 /// <summary>
 /// Slice 5 review fix: when the same referenced document natural key appears under two
 /// different parent instances (a valid nested shape), ancestor canonicalization must
-/// resolve each occurrence within its own parent partition. A scope-wide scan would treat
-/// the two rows as ambiguous and fail closed even though each partition has exactly one
-/// match. This fixture seeds two partitions sharing the same natural key and verifies
-/// canonicalization succeeds within each.
+/// resolve each occurrence within its own parent partition. This fixture seeds two
+/// partitions sharing the same natural key and verifies canonicalization succeeds within
+/// each. The two rows carry different document ids so that a scope-wide scan would find
+/// them ambiguous and fail closed; rows that agree on the id would resolve either way.
 /// </summary>
 [TestFixture]
 public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_key_under_two_parent_instances
@@ -151,10 +152,10 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
         _grandparentA = AncestorDocumentReferencePartsFixtures.GrandparentAddress(1L);
         _grandparentB = AncestorDocumentReferencePartsFixtures.GrandparentAddress(2L);
 
-        // Two parent rows in two partitions, sharing the same natural key and resolving to
-        // the same backend document id. A scope-wide scan would see both and report
+        // Two parent rows in two partitions, sharing the same natural key but carrying
+        // different backend document ids. A scope-wide scan would see both and report
         // ambiguity; the fix requires the canonicalization to consult only the partition
-        // belonging to the target parent address.
+        // belonging to the target parent address, which each test observes through the id.
         var rowInA = AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(
             stableRowIdentity: 100L,
             AncestorDocumentReferencePartsFixtures.ParentNaturalKey,
@@ -163,7 +164,7 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
         var rowInB = AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(
             stableRowIdentity: 200L,
             AncestorDocumentReferencePartsFixtures.ParentNaturalKey,
-            AncestorDocumentReferencePartsFixtures.ResolvedParentDocumentId
+            AncestorDocumentReferencePartsFixtures.OtherResolvedParentDocumentId
         );
 
         _partitionMap = AncestorDocumentReferencePartsFixtures.PartitionMap(
@@ -196,7 +197,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: _identity,
             storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentA
         );
@@ -225,7 +225,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: _identity,
             storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentB
         );
@@ -234,7 +233,7 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             .Value!.GetValue<long>()
             .Should()
             .Be(
-                AncestorDocumentReferencePartsFixtures.ResolvedParentDocumentId,
+                AncestorDocumentReferencePartsFixtures.OtherResolvedParentDocumentId,
                 "the partition for grandparent B is independent of grandparent A; "
                     + "both partitions resolve their own copy of the same natural key"
             );
@@ -256,7 +255,6 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
                 currentRowsByJsonScopeAndParent: _partitionMap,
                 ancestorRequestOrdinalPath: default,
                 hasRequestOrdinalPath: false,
-                rawIdentity: _identity,
                 storedRowPositions: VisibleStoredRowPositions.Empty,
                 rawTargetParentAddress: unknownPartition
             );
@@ -271,17 +269,21 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
 }
 
 /// <summary>
-/// DMS-1742 review fix: two sibling rows in one parent partition carry the same reference
-/// natural key and differ only in <c>code</c>, so the natural-key match is ambiguous. The
-/// helper then pairs the ancestor with the current row at its visible stored position, but only
-/// when the partition's visible stored and current row counts agree. The two current rows carry
-/// different FK values only so these tests can observe which row the pairing chose.
+/// Sibling rows in one parent partition carry the same reference natural key and differ only in
+/// <c>code</c>, so the natural key matches every current row. Each current row carries the
+/// referenced document id in <c>currentDocumentIds</c>, in stored order.
+/// <para>DMS-1753: when the matching rows agree on the id, it resolves the ancestor. DMS-1742
+/// review fix: when they disagree, the match is ambiguous, and the helper pairs the ancestor
+/// with the current row at its visible stored position, but only when the partition's visible
+/// stored and current row counts agree. Real rows that share a natural key reference one
+/// document, so the differing ids let these tests observe which row the pairing chose.</para>
 /// </summary>
 public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
 {
     private static readonly ScopeInstanceAddress _rootAddress = new("$", []);
 
     protected static ImmutableArray<SemanticIdentityPart> Canonicalize(
+        long[] currentDocumentIds,
         string code,
         params string[] visibleStoredCodes
     )
@@ -292,8 +294,14 @@ public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNatural
                 SharedReferenceSiblings.ParentsScope,
                 _rootAddress,
                 [
-                    AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(100L, "nk-p1", 901L),
-                    AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(200L, "nk-p1", 902L),
+                    .. currentDocumentIds.Select(
+                        (documentId, index) =>
+                            AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(
+                                100L * (index + 1),
+                                AncestorDocumentReferencePartsFixtures.ParentNaturalKey,
+                                documentId
+                            )
+                    ),
                 ]
             )
         );
@@ -309,7 +317,6 @@ public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNatural
             currentRowsByJsonScopeAndParent: partitionMap,
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
-            rawIdentity: identity,
             storedRowPositions: new VisibleStoredRowPositions([
                 .. visibleStoredCodes.Select(SharedReferenceSiblings.StoredRow),
             ]),
@@ -318,19 +325,27 @@ public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNatural
     }
 }
 
+/// <summary>
+/// Both siblings are visible and their current rows disagree on the referenced document id, so
+/// the helper pairs each with the current row at its stored position.
+/// </summary>
 [TestFixture]
 public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_that_are_all_visible
     : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
 {
     [Test]
     public void It_pairs_the_second_sibling_with_the_second_current_row() =>
-        Canonicalize("B", "A", "B")[0].Value!.GetValue<long>().Should().Be(902L);
+        Canonicalize([901L, 902L], "B", "A", "B")[0].Value!.GetValue<long>().Should().Be(902L);
 
     [Test]
     public void It_keeps_the_other_semantic_identity_member() =>
-        Canonicalize("B", "A", "B")[1].Value!.GetValue<string>().Should().Be("B");
+        Canonicalize([901L, 902L], "B", "A", "B")[1].Value!.GetValue<string>().Should().Be("B");
 }
 
+/// <summary>
+/// The current rows disagree on the referenced document id, and the hidden sibling rules out
+/// positional pairing.
+/// </summary>
 [TestFixture]
 public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_with_a_hidden_sibling
     : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
@@ -338,7 +353,45 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural
     [Test]
     public void It_fails_closed_because_positions_do_not_correspond()
     {
-        var act = () => Canonicalize("A", "A");
+        var act = () => Canonicalize([901L, 902L], "A", "A");
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*count-equal positional pairing cannot resolve*");
+    }
+}
+
+/// <summary>
+/// DMS-1753: siblings A and B are visible and hidden sibling H sits between them. All three
+/// reference the same document, so their current rows agree on its id, which resolves each
+/// visible sibling even though the hidden sibling rules out positional pairing.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_referencing_one_document_beside_a_hidden_sibling
+    : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
+{
+    [Test]
+    public void It_resolves_the_first_sibling_to_the_shared_document_id() =>
+        Canonicalize([901L, 901L, 901L], "A", "A", "B")[0].Value!.GetValue<long>().Should().Be(901L);
+
+    [Test]
+    public void It_resolves_the_second_sibling_to_the_shared_document_id() =>
+        Canonicalize([901L, 901L, 901L], "B", "A", "B")[0].Value!.GetValue<long>().Should().Be(901L);
+}
+
+/// <summary>
+/// DMS-1753: siblings A and B are visible beside a hidden sibling, and the first two current rows
+/// agree on the referenced document id but the last row carries another. The rows do not all
+/// agree, and the hidden sibling rules out positional pairing, so the helper fails closed.
+/// </summary>
+[TestFixture]
+public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_whose_last_current_row_carries_another_document_id
+    : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
+{
+    [Test]
+    public void It_fails_closed()
+    {
+        var act = () => Canonicalize([901L, 901L, 902L], "A", "A", "B");
 
         act.Should()
             .Throw<InvalidOperationException>()
