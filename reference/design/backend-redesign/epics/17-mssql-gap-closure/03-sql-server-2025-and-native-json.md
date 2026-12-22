@@ -98,10 +98,11 @@ defines the engine eligibility. Record the actual SQL Server build and SqlClient
 DMS now ships a cache projector and cache-backed reads. Their native-v2 admission and
 binding, and standalone CDC admission, require separate verification before rollout.
 
-The shipped CDC worker loses native `DocumentJson` during JDBC column discovery. The
-locally qualified JDBC 13.4.0 worker and column-specific converter preserve the existing
-Connect `STRING` contract. The shipped worker pin and package publication follow the
-separate release process. See the [relational backend rollout guide](../../../../../docs/RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout).
+The JDBC driver bundled with the Debezium 3.6 base image loses native `DocumentJson`
+during column discovery. The shipped CDC worker, pinned by
+[`DMS-1776`](https://edfi.atlassian.net/browse/DMS-1776), replaces it with JDBC 13.6.3 and
+adds the column-specific converter, which together preserve the existing Connect `STRING`
+contract. Package publication follows the separate release process. See the [relational backend rollout guide](../../../../../docs/RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout).
 
 ### July 2026 evaluation spike
 

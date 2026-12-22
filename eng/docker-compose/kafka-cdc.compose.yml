@@ -23,7 +23,7 @@ services:
   # A general compose up, including UI, must never activate this profile.
   kafka-cdc-worker:
     profiles: [cdc-managed-worker]
-    image: ${CDC_CONNECT_IMAGE:-edfialliance/ed-fi-kafka-connect@sha256:bfabcabfd28868d32ab0271b42b7d147b9566c89bfe1747716368208e8291921}
+    image: ${CDC_CONNECT_IMAGE:-edfialliance/ed-fi-kafka-connect@sha256:72f7f8bd0f9fddd9515e650720c4cf1830c8efd1c12cb9630e18d6e32c40875b}
     labels:
       org.edfi.cdc.worker: ${CDC_WORKER_KEY:-local-worker}
     environment:

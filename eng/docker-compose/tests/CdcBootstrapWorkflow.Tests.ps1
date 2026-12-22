@@ -745,6 +745,18 @@ exit 1
             $_.Exception.Message | Should -Not -Match 'private-secret'
         }
     }
+    It 'tells the operator to reprovision a SQL Server DocumentCache older than native json' {
+        @'
+'{"diagnostics":[{"component":"ProviderSetup","failure":"IncompatibleDocumentCachePhysicalSchema","message":"private-secret"}]}'
+exit 1
+'@ | Set-Content $script:tool
+        try { Invoke-BootstrapCdcEnable @script:enableArgs; throw 'Expected failure' }
+        catch {
+            $_.Exception.Data['CdcFailureCodes'] | Should -Be @('ProviderSetup/IncompatibleDocumentCachePhysicalSchema')
+            $_.Exception.Message | Should -BeLike '*drop and reprovision incompatible databases before enabling CDC.'
+            $_.Exception.Message | Should -Not -Match 'private-secret'
+        }
+    }
 
 }
 

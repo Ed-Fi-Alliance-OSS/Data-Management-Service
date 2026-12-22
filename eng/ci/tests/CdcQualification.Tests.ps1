@@ -681,37 +681,28 @@ Describe 'CDC qualification CI scheduling' {
         $script:gate | Should -Match '(?m)^      - run-cdc-qualification$'
         $script:gate | Should -Not -Match 'nightly-cdc|run-cdc-heavy-qualification'
     }
-    It 'selects the shipped worker qualification matrix without Contract or duplicates' {
+    It 'selects all seventeen live jobs by default without Contract or duplicates' {
         $matrix = & $script:matrixScript | ConvertFrom-Json
         $pairs = @($matrix.include | ForEach-Object { $_.lane + '/' + $_.suite })
-        $expected = @('Kafka/All', 'Mssql/Admission', 'Mssql/History', 'Mssql/MessageContract')
-        $expected += @('Admission', 'Lifecycle', 'Recovery', 'RecordSize', 'Telemetry', 'History', 'MessageContract', 'ApiE2E') |
-            ForEach-Object { "Postgresql/$_" }
-        if ([object]::Equals((Get-CdcQualificationWorkerImage)['mssqlNativeDocumentCache'], $true)) {
-            $expected += @('Mssql/Lifecycle', 'Mssql/Recovery', 'Mssql/RecordSize', 'Mssql/Telemetry', 'Mssql/ApiE2E')
+        $expected = @('Kafka/All')
+        foreach ($provider in @('Postgresql', 'Mssql')) {
+            foreach ($suite in @('Admission', 'Lifecycle', 'Recovery', 'RecordSize', 'Telemetry', 'History', 'MessageContract', 'ApiE2E')) {
+                $expected += "$provider/$suite"
+            }
         }
         @($pairs | Sort-Object) | Should -Be @($expected | Sort-Object)
-    }
-    It 'requires the native-worker refusal and defers only dependent SQL Server suites until the worker supports native JSON' {
-        $deferred = Get-CdcQualificationProviderSuite -Provider Mssql -MssqlNativeDocumentCache $false
-        @($deferred.Keys) | Should -Be @('Admission', 'History', 'MessageContract')
-        $deferred.Admission | Should -Be 'Category=CdcMssqlNativeWorkerRefusal&Category=MssqlIntegration'
-        $deferred.MessageContract | Should -Be 'Category=CdcMessageContractSerialized&Category=MssqlIntegration'
-        $qualified = Get-CdcQualificationProviderSuite -Provider Mssql -MssqlNativeDocumentCache $true
-        $qualified.Keys.Count | Should -Be 8
-        $qualified.Admission | Should -Be 'Category=CdcControllerAdmission&Category=MssqlIntegration'
-        $qualified.Telemetry | Should -Be 'Category=CdcConnectorTelemetryQualification&Category=MssqlIntegration'
-        $qualified.MessageContract | Should -Be '(Category=CdcMessageContractSerialized|Category=CdcMessageContractKafka)&Category=MssqlIntegration'
     }
     It 'selects <Lane>/<Suite> for a targeted manual run' -ForEach @(
         @{ Lane = 'Kafka'; Suite = 'All'; Count = 1 }
         @{ Lane = 'Postgresql'; Suite = 'All'; Count = 8 }
+        @{ Lane = 'Mssql'; Suite = 'All'; Count = 8 }
         @{ Lane = 'Postgresql'; Suite = 'RecordSize'; Count = 1 }
         @{ Lane = 'Mssql'; Suite = 'Admission'; Count = 1 }
         @{ Lane = 'Mssql'; Suite = 'History'; Count = 1 }
         @{ Lane = 'Postgresql'; Suite = 'MessageContract'; Count = 1 }
         @{ Lane = 'Mssql'; Suite = 'MessageContract'; Count = 1 }
         @{ Lane = 'Postgresql'; Suite = 'ApiE2E'; Count = 1 }
+        @{ Lane = 'Mssql'; Suite = 'ApiE2E'; Count = 1 }
     ) {
         $matrix = & $script:matrixScript -Lane $Lane -Suite $Suite | ConvertFrom-Json
         $matrix.include.GetType().IsArray | Should -BeTrue
@@ -722,16 +713,6 @@ Describe 'CDC qualification CI scheduling' {
         }
         @($matrix.include | Where-Object lane -ne $Lane).Count | Should -Be 0
         if ($Suite -ne 'All') { @($matrix.include | Where-Object suite -ne $Suite).Count | Should -Be 0 }
-    }
-    It 'rejects explicitly requested SQL Server <Suite> while the shipped worker is unqualified' -ForEach @(
-        @{ Suite = 'ApiE2E' }
-        @{ Suite = 'Telemetry' }
-    ) {
-        if ([object]::Equals((Get-CdcQualificationWorkerImage)['mssqlNativeDocumentCache'], $true)) {
-            (& $script:matrixScript -Lane Mssql -Suite $Suite | ConvertFrom-Json).include.Count | Should -Be 1
-        } else {
-            { & $script:matrixScript -Lane Mssql -Suite $Suite } | Should -Throw '*requires a shipped worker qualified for native DocumentJson*'
-        }
     }
     It 'rejects ambiguous <Lane> suite selection instead of silently selecting different tests' -ForEach @(
         @{ Lane = 'All' }
@@ -763,13 +744,12 @@ Describe 'CDC qualification CI scheduling' {
         try {
             foreach ($lane in @('All', 'Postgresql', 'Mssql')) {
                 $env:SELECTED_LANE = $lane
-                $env:SELECTED_SUITE = if ($lane -eq 'All') { 'All' } else { 'Admission' }
+                $env:SELECTED_SUITE = if ($lane -eq 'All') { 'All' } else { 'ApiE2E' }
                 $env:GITHUB_OUTPUT = Join-Path $TestDrive "selection-$lane"
                 & ([scriptblock]::Create($selection))
                 $output = Get-Content $env:GITHUB_OUTPUT
                 $selected = $output[0].Substring('matrix='.Length) | ConvertFrom-Json
-                $expectedCount = if ($lane -ne 'All') { 1 } elseif ([object]::Equals((Get-CdcQualificationWorkerImage)['mssqlNativeDocumentCache'], $true)) { 17 } else { 12 }
-                $selected.include.Count | Should -Be $expectedCount
+                $selected.include.Count | Should -Be $(if ($lane -eq 'All') { 17 } else { 1 })
                 $output[1] | Should -Be "suite-count=$($selected.include.Count)"
             }
         } finally {
@@ -820,6 +800,49 @@ Describe 'CDC qualification CI scheduling' {
         finally {
             Pop-Location
             $env:GITHUB_ENV = $savedGithubEnv
+        }
+    }
+    Context 'smoke Connect image' {
+        BeforeAll {
+            $workflow = Get-Content (Join-Path $PSScriptRoot '../../../.github/workflows/on-dms-pullrequest.yml') -Raw
+            $script:smokeJob = [regex]::Match($workflow, '(?ms)^  run-backend-cdc-connector-template-smoke-tests:.*?(?=^  [a-z][a-z0-9-]+:|\z)').Value
+            $script:configureConnect = [regex]::Match($script:smokeJob, '(?ms)^      - name: Configure Connect image\r?\n        env:\r?\n          CANDIDATE_IMAGE: \$\{\{ inputs.cdc_connect_image \}\}\r?\n        run: \|\r?\n(?<run>(?:          [^\r\n]*\r?\n)+)').Groups['run'].Value
+            $script:savedGithubEnv = $env:GITHUB_ENV
+            $script:savedCandidate = $env:CANDIDATE_IMAGE
+            Push-Location (Join-Path $PSScriptRoot '../../..')
+        }
+        BeforeEach {
+            $env:GITHUB_ENV = Join-Path $TestDrive "connect-env-$([guid]::NewGuid().ToString('N'))"
+        }
+        AfterAll {
+            Pop-Location
+            $env:GITHUB_ENV = $script:savedGithubEnv
+            $env:CANDIDATE_IMAGE = $script:savedCandidate
+        }
+        It 'is configured before validation and never comes from a repository variable' {
+            $script:configureConnect | Should -Not -BeNullOrEmpty
+            $script:smokeJob | Should -Not -Match 'vars.CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE'
+            $script:smokeJob.IndexOf('Configure Connect image') | Should -BeLessThan $script:smokeJob.IndexOf('Validate CDC Connector Template Smoke Settings')
+        }
+        It 'defaults to the checked-out qualification record' {
+            $env:CANDIDATE_IMAGE = ''
+            $qualified = Get-Content 'src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcQualifiedWorkerImage.json' -Raw | ConvertFrom-Json
+            & ([scriptblock]::Create($script:configureConnect))
+            (Get-Content $env:GITHUB_ENV) | Should -Be "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE=$($qualified.image)"
+        }
+        It 'uses a candidate image when one is given' {
+            $env:CANDIDATE_IMAGE = 'example/candidate@sha256:' + ('a' * 64)
+            & ([scriptblock]::Create($script:configureConnect))
+            (Get-Content $env:GITHUB_ENV) | Should -Be "CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE=$env:CANDIDATE_IMAGE"
+        }
+        It 'rejects <Case> without writing to the job environment' -ForEach @(
+            @{ Case = 'a tag without a digest'; Image = 'example/candidate:latest' },
+            @{ Case = 'a truncated digest'; Image = 'example/candidate@sha256:' + ('a' * 63) },
+            @{ Case = 'a second line'; Image = 'example/candidate@sha256:' + ('a' * 64) + "`nINJECTED=1" }
+        ) {
+            $env:CANDIDATE_IMAGE = $Image
+            { & ([scriptblock]::Create($script:configureConnect)) } | Should -Throw '*pinned by digest*'
+            Test-Path -LiteralPath $env:GITHUB_ENV | Should -BeFalse
         }
     }
     It 'configures the <Workflow> PostgreSQL image from the checked-in Compose pin' -ForEach @(
@@ -971,7 +994,7 @@ Describe 'CDC documentation qualification boundary' {
     }
     It 'selects the shared live setup fixture for each owned provider Admission path' {
         $runner = Get-Content (Join-Path $PSScriptRoot '../Invoke-CdcQualification.ps1') -Raw
-        $runner | Should -Match "if \(\`$phase -in @\('Admission', 'Lifecycle'\) -and -not \`$nativeWorkerDeferred\)"
+        $runner | Should -Match "if \(\`$phase -eq 'Admission' -or \(\`$phase -eq 'Lifecycle'\)\) \{\s+\`$procedure = if \(\`$phase -eq 'Admission'\) \{ 'Setup' \} else \{ 'Lifecycle' \}"
         $runner | Should -Match 'New-PesterContainer.*RunbookSetup.Live.Tests.ps1.*Provider = \$selected'
         $runner | Should -Match 'Mssql Admission/Lifecycle/ApiE2E requires CDC_RUNBOOK_OWNED_STACK=1'
         $runner | Should -Match 'Get-CdcRunbookPesterReport.*-QualificationProfile "\$selected\$procedure"'
@@ -1797,7 +1820,6 @@ function global:docker { $global:LASTEXITCODE = 0 }
 }
 
 Describe 'CDC API E2E prerequisite summary' {
-    BeforeAll { Import-Module (Join-Path $PSScriptRoot '../cdc-qualification.psm1') -Force }
     It 'retains sanitized evidence for always-upload after the workflow runner fails for <Provider>' -ForEach @(
         @{ Provider = 'Postgresql' }; @{ Provider = 'Mssql' }
     ) {
@@ -1837,16 +1859,7 @@ exit $LASTEXITCODE
         try { $env:RUNNER_TEMP = $workspace; & ([scriptblock]::Create($fallback)) }
         finally { $env:RUNNER_TEMP = $savedRunnerTemp; Pop-Location }
         (Get-FileHash (Join-Path $destination 'qualification.json')).Hash | Should -Be $summaryHash
-        $reports = @(Get-Content (Join-Path $destination 'qualification.json') -Raw | ConvertFrom-Json)
-        if ($Provider -eq 'Mssql' -and -not [object]::Equals((Get-CdcQualificationWorkerImage)['mssqlNativeDocumentCache'], $true)) {
-            $deferred = @($reports | Where-Object Name -eq 'prerequisites-or-runner')[0]
-            $deferred.Status | Should -Be 'EnvironmentUnavailable'
-            $deferred.Reason | Should -Match 'requires a shipped worker qualified for native DocumentJson'
-            @($reports | Where-Object Name -eq 'Mssql-ApiE2E').Count | Should -Be 0
-            Test-Path (Join-Path $destination 'Mssql-ApiE2E/cdc-api-e2e.json') | Should -BeFalse
-            return
-        }
-        $report = @($reports | Where-Object Name -eq "$Provider-ApiE2E")[0]
+        $report = @(Get-Content (Join-Path $destination 'qualification.json') -Raw | ConvertFrom-Json | Where-Object Name -eq "$Provider-ApiE2E")[0]
         $report.InvocationId | Should -Match '^[a-f0-9-]{36}$'
         $report.Stages.Setup | Should -Be Failed
         $report.Stages.Test | Should -Be NotRun

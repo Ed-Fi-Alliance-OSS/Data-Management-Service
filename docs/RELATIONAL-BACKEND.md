@@ -722,13 +722,10 @@ in the same transaction. Both engines retain the physical source. Follow the
 [8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md#pilot-eligibility), including its publication
 hold for established or uncertain CDC.
 
-Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires a
-compatible, qualified worker. Managed CDC enablement rejects native SQL Server targets
-until the DMS release qualifies its pinned worker for native `DocumentJson`. Coordinate
-the worker pin and native database rollout in the same release to retain managed CDC
-availability. Shipping native SQL Server before that worker is available requires an
-explicit release decision on SQL Server CDC availability. Template-backed
-rollout requires a matching, verified `v2` package and compatible restore tools.
+Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires the
+worker image that the same DMS release pins, because older workers cannot read the native
+column. Template-backed rollout requires a matching, verified `v2` package and compatible
+restore tools.
 The [adoption record](../reference/design/backend-redesign/epics/17-mssql-gap-closure/03-sql-server-2025-and-native-json.md#dms-1328-adoption-scope)
 tracks these boundaries.
 
@@ -768,7 +765,7 @@ Complete the restore-consumer gate against the four published packages before sw
    Repeat with the other Data Standard's pair in a separate directory; placing both standards together is ambiguous because package selection is by engine and template kind.
 
 Record the publishing run URLs, commit, package versions, SHA-256 digests, physical catalog checks, authenticated probe results and both restore-consumer results for all four packages in the release record.
-Switch consumers only after all four packages pass these gates and the CDC release decision is recorded.
+Switch consumers only after all four packages pass these gates.
 Coordinate the restore-job package and allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
 Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool images that only support format 1.
 Outside the qualified 8.1.0 to 8.1.1 upgrade above, moving a legacy SQL Server database to `v2` requires fresh provisioning on SQL Server 2025 or later.

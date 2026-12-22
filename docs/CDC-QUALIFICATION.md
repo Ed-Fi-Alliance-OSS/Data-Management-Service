@@ -51,13 +51,11 @@ See the [procedure-to-test mappings](../reference/cdc-documentation/cdc-inv-evid
 for the consumer unit/broker split. Store generated reports outside the repository
 and link retained artifacts from the relevant PR or release record with their tested revision.
 
-The [Nightly CDC Qualification](../.github/workflows/nightly-cdc-qualification.yml) matrix runs daily at 08:17 UTC, including Saturday. The full matrix contains Kafka plus Admission, Lifecycle, Recovery, RecordSize, Telemetry, History, MessageContract and ApiE2E for each provider. These jobs run independently of the regular DMS CI gate. Nightly provides post-merge integration evidence. Pre-merge live results require a run on the PR revision. Nightly posts the selected job count on success and the selection and qualification status on failure. Raw diagnostic logs stay private.
+The [Nightly CDC Qualification](../.github/workflows/nightly-cdc-qualification.yml) matrix runs daily at 08:17 UTC, including Saturday. The full matrix contains 17 jobs: Kafka plus Admission, Lifecycle, Recovery, RecordSize, Telemetry, History, MessageContract and ApiE2E for each provider. These jobs run independently of the regular DMS CI gate. Nightly provides post-merge integration evidence. Pre-merge live results require a run on the PR revision. Nightly posts the selected job count on success and the selection and qualification status on failure. Raw diagnostic logs stay private.
 
-Until the shipped worker qualifies for native SQL Server `DocumentJson`, the SQL Server Admission job verifies refusal on a freshly provisioned native datastore before provider setup or writer publication. The SQL Server MessageContract job runs the serialized cases against the shipped worker. Packaged History and provider artifact cleanup also continue to run. Successful native admission, the SQL Server live wrapper, Lifecycle, Recovery, RecordSize, Telemetry, live MessageContract cases, ApiE2E and the managed retirement case within History require the qualified worker. The default nightly matrix runs 12 jobs during the hold and returns to 17 when the shipped qualification record enables native support.
+For targeted pre-merge validation, manually dispatch Nightly CDC Qualification on the desired branch with `lane` set to `Postgresql` or `Mssql` and a specific `suite`. `suite: All` runs the provider's eight jobs. `lane: Kafka` with `suite: All` selects the Kafka job. A specific suite requires a provider lane.
 
-For targeted pre-merge validation, manually dispatch Nightly CDC Qualification on the desired branch with `lane` set to `Postgresql` or `Mssql` and a specific `suite`. `suite: All` runs the provider's available jobs. `lane: Kafka` with `suite: All` selects the Kafka job. A specific suite requires a provider lane and any required native worker capability.
-
-The nightly workflow loads `CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE` from the checked-out `CdcQualifiedWorkerImage.json` record. The nightly workflow and the manually dispatched CDC connector-template smoke job load `CDC_CONNECTOR_TEMPLATE_POSTGRES_IMAGE` from the checked-in default in `eng/docker-compose/postgresql.compose.yml`, using `eng/ci/Get-CdcQualificationPostgresqlImage.ps1`. The qualification runner and smoke workflow select the shipped Apache Kafka image through `eng/ci/Get-CdcQualificationKafkaImage.ps1`, which requires matching digest pins in Compose and `CdcComposeBrokerSizeDeployment.BrokerImage`. SQL Server still uses the `CDC_CONNECTOR_TEMPLATE_SQLSERVER_2025_IMAGE` repository variable. No Redpanda image or compatibility lane is required.
+The nightly workflow and the manually dispatched CDC connector-template smoke job load `CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE` from the checked-out `CdcQualifiedWorkerImage.json` record. To smoke-test another worker, dispatch On DMS Pull Request with the `cdc_connect_image` input set to a candidate image pinned by digest (`name@sha256:<digest>`); the job rejects any other form. Both workflows also load `CDC_CONNECTOR_TEMPLATE_POSTGRES_IMAGE` from the checked-in default in `eng/docker-compose/postgresql.compose.yml`, using `eng/ci/Get-CdcQualificationPostgresqlImage.ps1`. The qualification runner and smoke workflow select the shipped Apache Kafka image through `eng/ci/Get-CdcQualificationKafkaImage.ps1`, which requires matching digest pins in Compose and `CdcComposeBrokerSizeDeployment.BrokerImage`. SQL Server still uses the `CDC_CONNECTOR_TEMPLATE_SQLSERVER_2025_IMAGE` repository variable. No Redpanda image or compatibility lane is required.
 
 `Get-CdcQualificationPostgresqlImage.ps1` requires a digest-pinned PostgreSQL 18 or later default and fails before image pulls when the pin is missing, malformed, or too old. A stale GitHub PostgreSQL image variable cannot override it. Direct local qualification still requires `CDC_CONNECTOR_TEMPLATE_POSTGRES_IMAGE`; set it from the same script to match CI. SchemaTools also rejects older servers before provisioning (see [Database versions](OPERATIONS.md#database-versions)). The move to PostgreSQL 18 follows the [DMS-1447 closure checklist](../reference/design/backend-redesign/epics/21-storage-reduction/05-postgresql-18-and-descriptor-collation-upgrade.md#post-merge-closure-checklist).
 
@@ -67,7 +65,7 @@ persistence case. See [Kafka startup and persistence](KAFKA-UPGRADE.md) and the
 [dated image security assessment](KAFKA-IMAGE-SECURITY.md). Retained managed
 startup requires the deployment's original Compose fingerprint.
 
-Both workflows call [Invoke-CdcQualification.ps1](../eng/ci/Invoke-CdcQualification.ps1). Its default `All` selection runs Contract and the available live jobs sequentially. `-Lane` selects a lane, and a provider `-Suite` selects one CI job. Results default to a unique system temporary directory. An explicit `-ResultsDirectory` must be new and outside the checkout. CI uploads sanitized results from the runner temporary directory with 14-day retention. Keep generated diagnostics outside the repository.
+Both workflows call [Invoke-CdcQualification.ps1](../eng/ci/Invoke-CdcQualification.ps1). Its default `All` selection runs Contract and all 17 live jobs sequentially. `-Lane` selects a lane, and a provider `-Suite` selects one CI job. Results default to a unique system temporary directory. An explicit `-ResultsDirectory` must be new and outside the checkout. CI uploads sanitized results from the runner temporary directory with 14-day retention. Keep generated diagnostics outside the repository.
 
 Qualification requires PowerShell 7.5 or newer, including direct Pester runs of the CDC lifecycle and qualification tests. Retained Compose input checks distinguish empty environment variables from absent ones; PowerShell 7.4 removes variables assigned an empty string. Check `$PSVersionTable.PSVersion` before running locally.
 
@@ -78,43 +76,6 @@ runs. Controller/admission paths using `CdcComposeKafkaAuthorizationInspection`
 require the exact shipped Kafka image; overriding it can start the candidate broker
 but then return authorization `Unavailable`. The qualification runner always selects
 the shipped pin.
-
-### Preparing the native SQL Server worker cutover
-
-The DMS SQL Server template already renders the column-specific native JSON converter.
-The companion worker must contain that converter and a SQL Server JDBC driver that
-discovers the native column. Until the exact replacement image is qualified, leave
-`mssqlNativeDocumentCache` false and retain the current fail-closed admission behavior.
-The local candidate is not a substitute for a published, qualified worker.
-
-When the companion change is ready, use the Kafka Connect repository's
-[`Docker build and publish` workflow](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Kafka-Connect/actions/workflows/docker-publish.yml)
-with an immutable DMS fixture commit to produce a candidate and record its image digest,
-companion commit, DMS commit, and workflow evidence. Its packaging and telemetry checks
-alone do not establish native `DocumentJson` compatibility.
-
-For pre-release qualification, use a disposable, isolated checkout of the intended DMS
-revision and an exclusively owned test environment. In that checkout only, update the
-embedded `CdcQualifiedWorkerImage.json` and the Connect Compose default to the exact
-candidate digest, and set `mssqlNativeDocumentCache` to true so the production admission
-path and full SQL Server qualification matrix exercise the candidate. Build all DMS and
-SchemaTools artifacts from that checkout; do not use this temporary qualification change
-as evidence that the image is already approved for production. Use the same digest as
-`CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE`, the pinned Kafka image, and the normal provider
-prerequisites in this guide.
-
-Run the full SQL Server qualification, including managed initial admission, lifecycle,
-recovery, record-size, telemetry, history, message-contract and API E2E suites. Require
-the native `DocumentCache` snapshot and live messages to retain the required Connect
-`STRING` field and the existing downstream contract; exercise the legacy text control
-and PostgreSQL compatibility as well. Record the exact image digest, source revisions,
-engine and driver versions, test results, and any skips or failures. A smoke test, a
-temporarily enabled flag, or telemetry-only evidence is not sufficient qualification.
-
-After the required checks pass, update the real DMS worker record and Connect Compose pin
-together to that same published digest, set the capability to true, and rerun the release
-qualification from the intended DMS revision. Until then, native SQL Server managed CDC
-remains unavailable; do not remove the refusal guard or claim this dependency is closed.
 
 The live Admission and Lifecycle wrappers also require `CDC_RUNBOOK_OWNED_STACK=1` and a disposable, exclusively owned
 local/published Compose environment with no retained containers, volumes or bootstrap
@@ -246,6 +207,32 @@ Operator runbooks and documentation checks belong to E19-S07; plugin publication
 Compose persistence qualification starts with newly provisioned Kafka volumes. The storage change does not migrate logs from older containers' writable layers.
 
 Workflow journal version 2 retains its creation-time purpose before CREATE DATABASE. Ordinary managed provisioning defaults to `SourceHistoryOnly`; the offline CDC bootstrap selects `InitialCdcProvisioning` after ownership checks. Purpose cannot be changed on retry. Journals with missing purpose or an older version fail closed; surviving databases cannot gain initial CDC eligibility through a state upgrade.
+
+## Qualifying a new worker image
+
+`CdcQualifiedWorkerImage.json` names the one Kafka Connect worker image DMS ships, and the
+Connect default in `eng/docker-compose/kafka-cdc.compose.yml` must name the same image. To
+change it:
+
+1. Publish a candidate from the Kafka Connect branch with that repository's
+   [`Docker build and publish` workflow](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Kafka-Connect/actions/workflows/docker-publish.yml),
+   setting `dms_fixture_ref` to a full DMS commit hash. Use the candidate for testing only.
+   Do not pin it: the squash merge removes its commit.
+2. After the Kafka Connect change merges, publish from its `main` the same way. Keep
+   `qualification.json` from the run's `cdc-image-qualification` artifact.
+3. In the DMS branch, copy the image and every field that both files share from that
+   `qualification.json` into `CdcQualifiedWorkerImage.json`, set `qualificationRunUrl` to the
+   run, and set the Compose Connect default to the same image.
+4. Before the DMS pull request merges, dispatch Nightly CDC Qualification on the branch with
+   `lane: All`, and require all 17 jobs to pass. Also run the SQL Server text-column control:
+   `Given_MessageContractSqlServer` from `f7a910b51`, the last DMS revision that stored
+   `DocumentJson` as `nvarchar(max)`, with `CDC_CONNECTOR_TEMPLATE_CONNECT_IMAGE` set to the
+   pinned image. The 17 jobs test only the native `json` column.
+
+Record the image digest, the Kafka Connect and DMS commits, the engine versions, the results
+and any skips or failures in the pull request, and name the commit that was qualified. The
+publish workflow's packaging and telemetry checks, or a smoke test, are not qualification on
+their own.
 
 ## Kafka Connect fixture readiness recovery
 

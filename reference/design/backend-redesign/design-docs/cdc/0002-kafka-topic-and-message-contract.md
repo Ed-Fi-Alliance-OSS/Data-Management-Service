@@ -426,9 +426,7 @@ unavailable-marker check above.
 
 Native v2 capture requires an exact worker digest qualified with this converter and its
 SQL Server JDBC driver. Rendering the converter configuration alone does not establish
-that qualification. Until the shipped worker's `mssqlNativeDocumentCache` capability is
-qualified and enabled, native SQL Server CDC admission remains closed; see the
-[worker qualification procedure](../../../../../docs/CDC-QUALIFICATION.md#preparing-the-native-sql-server-worker-cutover).
+that qualification.
 
 `ContentVersion` is the
 pinned `INT64`/Java `Long` shape. `ProjectName`, `ResourceName`, `ResourceVersion`, and

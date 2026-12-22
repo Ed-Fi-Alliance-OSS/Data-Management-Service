@@ -31,8 +31,57 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
     private string _settingsPath = null!;
     private bool _failRuntimePreparation;
     private ICdcWorkerStartupTransport _infrastructure = null!;
+    private Ddl.ICdcProviderDatabaseExecutor _database = null!;
+    private string? _cacheVersion;
+    private Exception? _cacheVersionFailure;
     private string JournalPath =>
         Directory.GetFiles(Path.Combine(_root, "workflows"), "*.json", SearchOption.AllDirectories).Single();
+
+    // A SQL Server request expects the native json DocumentCache, as DMS emits it, and enable reads the
+    // cache's physical schema version before opening the projection runtime.
+    protected override CdcDeploymentRequest CreateRequest()
+    {
+        _cacheVersion = "v2";
+        _cacheVersionFailure = null;
+        _database = A.Fake<Ddl.ICdcProviderDatabaseExecutor>();
+        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._))
+            .ReturnsLazily(() =>
+            {
+                if (_cacheVersionFailure is not null)
+                {
+                    throw _cacheVersionFailure;
+                }
+                // The query always returns one row; an unverifiable marker reads as a null version.
+                IReadOnlyList<IReadOnlyDictionary<string, string?>> rows =
+                [
+                    new Dictionary<string, string?> { ["physical_schema_version"] = _cacheVersion },
+                ];
+                return rows;
+            });
+        var sources = CdcConnectorTemplateTestData
+            .BuildRequiredSourceTableInventory(Provider)
+            .Select(table =>
+                Provider == Ddl.CdcProvider.SqlServer
+                && table.TableKind == Ddl.CdcSourceTableKind.DocumentCache
+                    ? new Ddl.CdcSourceTableInventory(
+                        table.TableKind,
+                        table.TableName,
+                        table.EmittedQuotedTableName,
+                        [
+                            .. table.Columns,
+                            CdcConnectorTemplateTestData.BuildColumn(Provider, "DocumentJson", 2, "json"),
+                        ]
+                    )
+                    : table
+            )
+            .ToArray();
+        return CdcDeploymentRequestTestData.Request(
+            Provider,
+            worker: CdcDeploymentRequestTestData.Worker(digest: CdcQualifiedWorkerImage.Digests.Single()),
+            sourceInventory: sources,
+            databaseExecutor: _database
+        );
+    }
 
     [SetUp]
     public void SetupCommand()
@@ -97,6 +146,7 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
             )
         );
         Fake.ClearRecordedCalls(_runtime);
+        Fake.ClearRecordedCalls(_database);
     }
 
     private Task<CdcCommandResult> CommandAsync(CancellationToken token = default)
@@ -208,6 +258,10 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
     )
     {
         await InterruptAfterEstablishmentAsync();
+        // An established connector may already have consumed history, so containment comes first and an
+        // incompatible cache must not refuse the retry before it.
+        _cacheVersion = "v1";
+        Fake.ClearRecordedCalls(_database);
         var healthy = _change;
         ConfigureInitialProviderLoss(failure);
         ConfigureInitialStop();
@@ -237,6 +291,60 @@ internal class Given_Cdc_command_enable_retry(Ddl.CdcProvider provider) : CdcRea
             .State!.Incident.Should()
             .BeEquivalentTo(state.State.Incident);
         ReadJournal().WriterPublicationAuthorized.Should().BeFalse();
+        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [TestCase("v1", CdcDeploymentFailure.IncompatibleDocumentCachePhysicalSchema)]
+    [TestCase("unreadable", CdcDeploymentFailure.IncompatibleDocumentCachePhysicalSchema)]
+    [TestCase("timeout", CdcDeploymentFailure.Timeout)]
+    public async Task It_refuses_a_legacy_SQL_Server_cache_before_opening_the_projection_runtime(
+        string evidence,
+        CdcDeploymentFailure expected
+    )
+    {
+        switch (evidence)
+        {
+            case "v1":
+                _cacheVersion = "v1";
+                break;
+            case "unreadable":
+                _cacheVersion = null;
+                break;
+            case "timeout":
+                _cacheVersionFailure = new TimeoutException("private-query-timeout Host=private-source");
+                break;
+        }
+        var journal = await File.ReadAllBytesAsync(JournalPath);
+
+        var result = await CommandAsync();
+
+        if (Provider == Ddl.CdcProvider.Postgresql)
+        {
+            result.Succeeded.Should().BeTrue(JsonSerializer.Serialize(result.Diagnostics));
+            A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+            return;
+        }
+        result.Succeeded.Should().BeFalse();
+        result
+            .Diagnostics.Select(d => (d.Component, d.Failure))
+            .Should()
+            .Equal((CdcDeploymentComponent.ProviderSetup, expected));
+        JsonSerializer.Serialize(result).Should().NotContain("private-");
+        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        _trace.Should().NotContain("prepare-runtime").And.NotContain("provider");
+        (await File.ReadAllBytesAsync(JournalPath)).Should().Equal(journal);
+    }
+
+    [Test]
+    public async Task It_opens_the_projection_runtime_for_a_native_cache()
+    {
+        var result = await CommandAsync();
+
+        result.Succeeded.Should().BeTrue(JsonSerializer.Serialize(result.Diagnostics));
+        _trace.Should().Contain("prepare-runtime");
+        A.CallTo(() => _database.QueryAsync(A<string>._, A<CancellationToken>._))
+            .MustHaveHappened(Provider == Ddl.CdcProvider.SqlServer ? 1 : 0, Times.Exactly);
     }
 
     [TestCase("provider-missing")]

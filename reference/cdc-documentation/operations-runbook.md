@@ -490,10 +490,6 @@ Configuration Service selection rules in [shared preparation](#prepare-the-owned
 the [SQL Server contract](../design/backend-redesign/design-docs/cdc/cdc-streaming.md#sql-server)
 and [initial-admission owner](../design/backend-redesign/design-docs/cdc/cdc-streaming.md#enablement-and-initial-readiness-sequence).
 
-For a fresh native SQL Server `v2` database, use a DMS release whose pinned worker is
-qualified for native `DocumentJson`. Check the [native DocumentCache rollout](../../docs/RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout)
-before starting this procedure.
-
 | Record | Value |
 | --- | --- |
 | Target/generation | Default tenant, SQL Server, fresh selected Configuration Service target `1` / `datastore-1`, generation `1`, dedicated new `edfi_cdc`. The original managed CREATE supplies source identity and receipt. |
@@ -754,6 +750,7 @@ schema history; raw Connect mutation is not the managed handoff.
 | `CDC_SQLSERVER_CONNECTOR_LOGIN_MISSING`, `CDC_SQLSERVER_CONNECTOR_LOGIN_UNSUPPORTED`, `CDC_SQLSERVER_CONNECTOR_LOGIN_ELEVATED` | Deployment owner reviews the prepared login, type and effective server access; keep writers excluded. No automatic login/credential management or access broadening. Retry only if original workflow classification permits it. |
 | `CDC_SQLSERVER_CONNECTOR_USER_MAPPING_MISMATCH`, elevated database-access rejection, or `CDC_SQLSERVER_CONNECTOR_USER_MISSING` | Preserve identity/access evidence privately and escalate. Existing users must match login SID/type and narrow effective access. Once provider completion is durable, even pre-registration retry is validation-only and must not recreate or remap a missing/conflicting user. |
 | `CDC_SQLSERVER_SETUP_PRINCIPAL_FAILURE` | Setup administrator needs principal-definition visibility (`VIEW ANY DEFINITION`, implied by `sa` here), user-creation and provider setup authority. Correct setup authority without elevating the connector; retain state and follow initial retry classification. |
+| SQL Server error 7139, `Length of LOB data ... to be replicated exceeds configured maximum`, on a `DocumentCache` write | The instance setting `max text repl size` caps each captured large value, 65,536 stored bytes by default: about 65,400 ASCII characters in native `json`, fewer for non-ASCII text, and 32,768 characters in a legacy `nvarchar(max)` cache. The API write succeeds, but the cache update fails and is retried after `Projector:FailureBackoff` (30 seconds by default), and Kafka keeps the document's previous version. The setting covers every database on the instance. Raise it with `sp_configure` only when documents that large are expected, then confirm the cache catches up. |
 
 The owning [SQL Server contract](../design/backend-redesign/design-docs/cdc/cdc-streaming.md#sql-server)
 defines the mapping/retry boundary. The [user-mapping test index](cdc-inv-evidence.md#sql-server-initial-user-mapping)

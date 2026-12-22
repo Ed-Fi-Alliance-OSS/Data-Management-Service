@@ -320,6 +320,7 @@ internal abstract class CdcRegistrationTestBase(Ddl.CdcProvider provider)
         var result = CdcConnectorTemplateTestData.BuildProviderSetupResult(
             Provider,
             mode: r.Mode,
+            sourceTableInventory: r.ExpectedSourceInventory,
             binding: _request.Binding
         );
         bool created = !_exists && r.Mode == Ddl.CdcProviderSetupMode.InitialCreateOrExactMatch;

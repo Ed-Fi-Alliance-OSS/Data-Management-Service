@@ -6,5 +6,5 @@
 # Only these fixed codes may cross from controller output into operator diagnostics.
 function Test-CdcControllerFailureCode {
     param($Code)
-    return $Code -is [string] -and $Code -cmatch '^(Request|WorkflowState|Projection|ProviderSetup|Kafka|Connect|Worker|Metrics|WriterPublication)/(InvalidInput|Unavailable|Timeout|AuthenticationFailed|Conflict|ValidationFailed|NativeDocumentCacheWorkerRequired|IncompatibleDocumentCachePhysicalSchema)\z'
+    return $Code -is [string] -and $Code -cmatch '^(Request|WorkflowState|Projection|ProviderSetup|Kafka|Connect|Worker|Metrics|WriterPublication)/(InvalidInput|Unavailable|Timeout|AuthenticationFailed|Conflict|ValidationFailed|IncompatibleDocumentCachePhysicalSchema)\z'
 }

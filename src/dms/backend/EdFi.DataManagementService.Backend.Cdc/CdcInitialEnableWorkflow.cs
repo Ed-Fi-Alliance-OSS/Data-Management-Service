@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using EdFi.DataManagementService.Backend.Ddl;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.DocumentCache.Cdc;
 
 namespace EdFi.DataManagementService.Backend.Cdc;
@@ -93,11 +94,9 @@ public sealed class CdcInitialEnableWorkflow(
                 established = journal.Operations.Any(o =>
                     o.Effect == CdcWorkflowEffect.EstablishConnector && o.Completions.Length == 1
                 );
-                if (!established && !CdcQualifiedWorkerImage.CanServe(request))
+                if (!established && await RefuseLegacyDocumentCacheAsync(request, token) is { } refusal)
                 {
-                    return new CdcTransportResult<CdcWriterPublicationResult>.Unavailable(
-                        await CdcQualifiedWorkerImage.DiagnoseNativeRefusalAsync(request, Clock, token)
-                    );
+                    return new CdcTransportResult<CdcWriterPublicationResult>.Unavailable(refusal);
                 }
 
                 if (established)
@@ -220,6 +219,62 @@ public sealed class CdcInitialEnableWorkflow(
                     ? result.Diagnostics
                     : [new(CdcDeploymentComponent.WorkflowState, CdcDeploymentFailure.ValidationFailed)]
             );
+        }
+    }
+
+    /// <summary>
+    /// SQL Server CDC captures only the native <c>json</c> DocumentCache. An older cache would otherwise
+    /// fail later, when the projection runtime opens, with a diagnostic that never says to reprovision.
+    /// Returns null when the cache is compatible or the check does not apply.
+    /// </summary>
+    private async Task<CdcDeploymentDiagnostic?> RefuseLegacyDocumentCacheAsync(
+        CdcDeploymentRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            request.Binding.Provider != Core.DocumentCache.Cdc.CdcProvider.SqlServer
+            || !request.ProviderSetup.ExpectedSourceInventory.Any(
+                CdcConnectorTemplateSharedRules.IsNativeSqlServerDocumentCache
+            )
+        )
+        {
+            return null;
+        }
+
+        using var deadline = new CancellationTokenSource(request.Timing.CallTimeout, Clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
+        try
+        {
+            if (request.ProviderSetup.DatabaseExecutor is not { } executor)
+            {
+                return new(CdcDeploymentComponent.ProviderSetup, CdcDeploymentFailure.Unavailable);
+            }
+
+            var rows = await executor
+                .QueryAsync(MssqlDocumentCachePhysicalSchema.ObservedVersionSql, timeout.Token)
+                .WaitAsync(timeout.Token);
+            return
+                rows.Count == 1
+                && rows[0].TryGetValue("physical_schema_version", out var version)
+                && version == MssqlDocumentCachePhysicalSchema.Version
+                ? null
+                : new(
+                    CdcDeploymentComponent.ProviderSetup,
+                    CdcDeploymentFailure.IncompatibleDocumentCachePhysicalSchema
+                );
+        }
+        catch (OperationCanceledException)
+            when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            return new(CdcDeploymentComponent.ProviderSetup, CdcDeploymentFailure.Timeout);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return CdcDeploymentDiagnostic.FromException(CdcDeploymentComponent.ProviderSetup, exception);
         }
     }
 

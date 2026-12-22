@@ -266,10 +266,7 @@ function Invoke-BootstrapCdcEnable {
             } | Select-Object -Unique)
         }
         catch { $codes = @() }
-        $message = if ('Worker/NativeDocumentCacheWorkerRequired' -cin $codes) {
-            "SQL Server native DocumentCache CDC requires a DMS release with a qualified Kafka Connect worker. Retain the original state and update DMS and its pinned worker together before retrying."
-        }
-        elseif ('ProviderSetup/IncompatibleDocumentCachePhysicalSchema' -cin $codes) {
+        $message = if ('ProviderSetup/IncompatibleDocumentCachePhysicalSchema' -cin $codes) {
             "SQL Server CDC requires a verified native DocumentCache v2 baseline. Retain the original state, verify setup-principal access, and drop and reprovision incompatible databases before enabling CDC."
         }
         else {
