@@ -172,6 +172,48 @@ public class IdentityHandlerResponseMappingTests
 
     [TestFixture]
     [Parallelizable]
+    public class Given_A_Create_Success_With_A_String_Payload_Built_From_A_Char
+    {
+        private IFrontendResponse _response = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            // Reports JsonValueKind.String and serializes as "A", but GetValue<string>() throws on it.
+            var provider = new ScriptedIdentityService
+            {
+                NextResult = new IdentityResult
+                {
+                    Status = IdentityResultStatus.Success,
+                    Payload = JsonValue.Create('A'),
+                },
+            };
+            var requestInfo = CreateRequestInfo(IdentityOperation.Create, provider);
+
+            _response = await Execute(requestInfo);
+        }
+
+        [Test]
+        public void It_returns_201()
+        {
+            _response.StatusCode.Should().Be(201);
+        }
+
+        [Test]
+        public void It_returns_the_payload_as_a_json_string()
+        {
+            _response.Body!.ToJsonString().Should().Be("\"A\"");
+        }
+
+        [Test]
+        public void It_locates_the_issued_identity_at_its_get_by_id_path()
+        {
+            _response.LocationHeaderPath.Should().Be($"{IdentitiesPath}/A");
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
     public class Given_A_Create_Success_With_No_Payload
     {
         private IFrontendResponse _response = null!;

@@ -378,8 +378,11 @@ internal sealed class IdentityHandler(
         // For create, FrontendRequest.Path is the route-qualified ".../identity/v2/identities"
         // collection path, so the get-by-id URL is that path plus the escaped UniqueId.
         string identitiesPath = requestInfo.FrontendRequest.Path;
+        // Read through the payload's JSON form rather than GetValue<string>: a provider may build the
+        // string node from a non-string CLR value (for example a char), which reports
+        // JsonValueKind.String and serializes as a JSON string but cannot be read back as a string.
         IdentityRequestTokenEvaluation location = IdentityRequestTokenRule.Evaluate(
-            payload.GetValue<string>(),
+            payload.Deserialize<string>(),
             identitiesPath,
             requestInfo.FrontendRequest.MaxRequestLineSize ?? _maxRequestLineSize
         );
