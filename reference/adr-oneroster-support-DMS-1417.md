@@ -15,9 +15,9 @@ Keep the OneRoster protocol, the rules that turn Ed-Fi data into a roster, and t
 database independent of one another.
 
 Use versioned mappings that name Ed-Fi resources and properties. Bind them to the installed model
-on PostgreSQL and SQL Server. Start with live reads from the authorized data store's primary
-database. Allow operators to direct OneRoster to a separate read target once DMS can verify its
-origin and the freshness of the data used to authorize access.
+on PostgreSQL and SQL Server. Publish a complete roster snapshot on a configurable schedule.
+During each synchronization window, serve every page and related endpoint from the same snapshot
+while ordinary Ed-Fi writes continue on the primary database.
 
 **Only authorized facts may influence a caller's roster.** When a student attends two schools,
 changes visible only to the second school must leave the first school's results unchanged,
@@ -26,10 +26,9 @@ including values, totals, sort order and page boundaries.
 OneRoster permissions are independent of direct Ed-Fi API permissions. An application can
 retrieve an authorized roster without receiving access to the underlying Ed-Fi API endpoints.
 
-Guarantee consistency within each live response. Clients can page through a roster, but a live
-scan cannot reliably identify removals during concurrent changes. Defer consistency across
-requests, incremental synchronization and deletion tracking until consumer requirements
-justify the added complexity.
+Clients can reconcile removals after retrieving their complete authorized roster within one
+window. Reauthorize every request. Stop the affected retrieval if a change in access makes
+the snapshot unsafe to serve. Defer incremental synchronization and deletion notifications.
 
 ## Context and decision drivers
 
@@ -42,8 +41,16 @@ with SQL for each combination of Data Standard and database engine.
 Both the [ODS/API application][ods-paging] and the [DMS port][port-paging] serve relatively
 stable pages between projection refreshes. Neither guarantees a consistent roster across
 multiple requests, complete incremental change detection or reliable deletion notifications.
-Live reads improve freshness by removing the wait for a refresh. They also allow each
-committed change to affect the next page a client retrieves.
+
+An instructional application may remove students missing from a full roster import. With live
+reads, a withdrawal on the first page can shift a student from the second page into the first.
+A client advancing by `offset` skips that student and may unenroll them by mistake. A new
+enrollment can also reference a user added after the client finished reading users. A consistent
+response to each request still allows both errors.
+
+This decision assumes clients that remove missing records can schedule a complete import within
+an agreed window. A shared snapshot trades some freshness for a consistent roster across requests
+without requiring each client to manage a snapshot identifier.
 
 DMS already resolves tenants and data stores, enforces resource and relationship permissions,
 and compiles a relational model for each installed schema. Reusing those capabilities lets an
@@ -109,7 +116,7 @@ extensions. Bind references, presence conditions and storage to the selected [Ma
 Reject missing or ambiguous bindings before serving the affected definition. A mapping error must
 leave ordinary Ed-Fi endpoints available.
 
-Recheck descriptor translations when the data changes. A [Class][binding] requires a course,
+Recheck descriptor translations for each snapshot. A [Class][binding] requires a course,
 a school and at least one term. If an unmapped term descriptor leaves a class with no visible
 term, withhold the class. If two translations compete for one value, apply a declared precedence
 rule or reject the ambiguity. Never emit a dangling reference or duplicate a `sourcedId` within
@@ -118,8 +125,9 @@ a collection.
 Key reusable plans by effective schema hash, SQL dialect, relational mapping version, definition
 revision and the identity and revision of any policy compiled into the plan. Keep caller data
 and store-specific translations out of shared plans. Scope cached translations and projections
-to the tenant, store and target, and invalidate them when their inputs change. An edit confined
-to a OneRoster definition leaves the [DMS relational mapping version][cadence] unchanged.
+to the tenant, store, target and snapshot. Isolate caller-specific results by effective permissions.
+An edit confined to a OneRoster definition leaves the [DMS relational mapping version][cadence]
+unchanged.
 
 ### Separate OneRoster permissions from source data authorization
 
@@ -190,60 +198,90 @@ must leave the record, order and pages unchanged for an A-only caller. Removing 
 after sorting comes too late. In 5.2, Staff email has no organization key. Omit it unless
 an explicit policy permits sharing it as a person-level value.
 
-### Select the database after authorizing the logical store
+### Select the roster snapshot after authorizing the logical store
 
 Keep [Ed-Fi replica, snapshot and write routing][routing] unchanged. A regular replica affects
 all eligible Ed-Fi reads. Give OneRoster its own policy keyed by tenant, authorized parent store
 and API. The host identifies the API. Clients cannot choose a connection or override the parent.
 The Ed-Fi `Use-Snapshot` header cannot change the OneRoster target.
 
-Start with an explicit primary policy. For independent routing, extend the CMS catalog with named
-read targets under the parent and bind the API to one target. Use read-only access. Before
-serving a copy, verify engine, schema, resource keys, expected origin and access-data freshness.
-For copies that preserve [`dms.DataStoreIdentity.SourceIdentity`][origin], compare it with an
-independently trusted parent identity. Require separate evidence of which committed changes
-reached the copy, such as a trusted publication record tied to the copied data. Checking a
-membership against the same stale copy cannot detect a revocation.
+The snapshot is the fixed set of roster data for one publication. It can reside in a read-only
+database copy or in materialized roster tables. If it uses a separate database, extend the CMS
+catalog with named read targets under the parent and bind OneRoster to the approved target.
+Use read-only access when serving requests.
 
-Limit how long DMS may reuse a routing decision, including an explicit choice of primary.
-Fail the roster request if an expired assignment cannot be refreshed or a required target is
-missing, incompatible, unreachable or too old. Never silently switch databases. Bind origin
-and freshness checks to the tenant, parent and actual copy being read. A replacement at
-the same address must pass its own checks.
+Verify the engine, schema, resource keys and origin of the actual data being read. For copies
+that preserve [`dms.DataStoreIdentity.SourceIdentity`][origin], compare it with an independently
+trusted parent identity. Bind the snapshot to a trusted publication record identifying the
+tenant, parent, committed source data included in the snapshot and mapping revision.
+A replacement at the same address must pass its own checks.
 
-### Start with live reads and full roster retrieval
+Expire cached routing decisions when the assignment expires or the synchronization window ends,
+whichever comes first. Fail the request if DMS cannot refresh an expired assignment or the
+required snapshot is missing, incompatible, unreachable or too old. Never fall back to live
+data or another snapshot during a window.
 
-Support full roster retrieval through standard OneRoster collection endpoints. The initial
-implementation provides the following guarantees.
+### Publish scheduled snapshots for full roster reconciliation
+
+Use the standard OneRoster item and collection endpoints. Agree with consumers on the refresh
+schedule, the start and end of each synchronization window and the maximum age of the source data.
 
 | Capability | Initial guarantee |
 | --- | --- |
-| Data freshness | Read directly from the authorized primary database. |
-| Response consistency | Return records, references and totals from a single point in time within each request. |
+| Data freshness | Measure age from capture. Include ordinary roster changes in the next successful refresh. |
+| Consistency | Serve records and references across endpoints from one snapshot. Keep totals and page boundaries stable for a given scope, filter and sort order. |
 | Identifier stability | Produce stable `sourcedId` values according to each resource's identity rules. |
 | Pagination | Order results deterministically with `sourcedId` as the final tie-breaker. |
 | Authorization | Reauthorize every request. Limit token and cache lifetimes to meet the agreed revocation deadline. |
-| Cross-request consistency | No guaranteed snapshot across pages or endpoints. |
+| Reconciliation | Compare complete authorized rosters by stable ID to identify removals from the client's roster. |
 | Incremental synchronization | Deferred. |
 | Deletion notification | Deferred. |
 
-Read authorization relationships, filtered totals, page rows and references from the same
-target at one point in time. If several statements are needed, use a transaction that
-preserves that view or fail the request. [PostgreSQL Read Committed][pg-isolation] and
-[SQL Server Read Committed Snapshot][ms-isolation] give each statement its own view.
-A membership change between statements could leave a count of one and an empty first page.
+#### Build and publish the snapshot
 
-Concurrent changes can move records between pages. A client using `offset` and `limit` may
-receive a record twice or skip it entirely. An enrollment can refer to a user added after the
-client fetched the users collection. **Absence from a live scan does not establish removal.**
-Use live scans for consumers that can tolerate this drift. If a consumer must reconcile
-withdrawals from a full roster, require a consistent retrieval mechanism before rollout.
+1. Capture all enabled resources, relationships and descriptor translations from one committed
+   point in time in the authorized store. Use one mapping revision. If the build runs several
+   queries against a changing source, preserve the same view across them or abort the build.
+   [PostgreSQL Read Committed][pg-isolation] and [SQL Server Read Committed Snapshot][ms-isolation]
+   give each statement its own view.
+2. Build the next snapshot separately. Validate completeness, identifiers, required references
+   and origin before publication. Preserve the information needed to enforce each caller's
+   restrictions before combining facts.
+3. Publish all resources together in one atomic switch between windows. All DMS instances must
+   agree on the snapshot for a window. A late refresh must wait until the window closes.
+   If a build fails, retain the last complete snapshot. Use it for another window only if it
+   meets freshness and access requirements throughout that window. Otherwise fail roster reads.
+
+#### Keep authorization current
+
+Check current grants, profiles, memberships and consent on every request within the agreed
+revocation deadline. Use trusted access data independent of the frozen roster. A snapshot
+cannot reveal a membership revoked after capture.
+
+If a change to the caller's access would alter the visible roster during a window, reject the
+affected client's roster requests for the rest of that window, even after token renewal.
+Fail closed if DMS cannot verify continued access. Silently filtering later pages could shift
+offsets and cause false removals.
+
+#### Reconcile only complete imports
+
+The client must track the window deadline and stage every page of all required collections
+for the same authorized scope. If the client cannot complete all requests before the deadline
+or DMS invalidates access, discard the partial import and restart from the first page in a
+valid window. Never resume an old offset in a new window.
+
+**Only a complete import within one window can justify removals.** The client may remove
+missing `sourcedId` values from its local roster for the scope it retrieved. The underlying
+Ed-Fi records may still exist.
+
+#### Preserve visible modification times
 
 Treat a roster record as the result of all its visible dependencies. A Course change can affect
 one class and leave another unchanged. A membership removal can remove a person from one caller's
 roster while the person still exists. A mapping revision can change output without any source write.
 
 The [OneRoster information model][model] requires a UTC `dateLastModified` even for full reads.
+Republishing an unchanged record must preserve its timestamp.
 Before enabling a mapping, show how it determines when the caller's visible record last
 changed. An edit to a hidden field can advance a [source timestamp][stamps] while leaving
 the visible record unchanged. Deleting a visible email can change a user while leaving
@@ -255,10 +293,9 @@ complete change history.
 
 #### Future synchronization capabilities
 
-If consumers require authoritative reconciliation across requests, evaluate a consistent
-roster snapshot or a mechanism that detects changes during retrieval and requires the client
-to restart. Both approaches must reauthorize each request and prevent continued access after
-revocation. Independent read targets leave room for materialized projections or snapshots.
+If consumers need to start imports at arbitrary times or run across refreshes, evaluate
+retaining multiple snapshots and binding each import to one version. Continue to reauthorize
+each request and invalidate affected imports when access changes.
 
 Defer incremental synchronization until there is a contract for committed change boundaries,
 old and new dependencies, deletions, loss of visibility and client resynchronization. Never
@@ -302,19 +339,22 @@ behavior separately. No OneRoster endpoint was deployed.
   a simplified model with one client. Production throughput remains unmeasured.
 
 Identity, application context and catalog inputs used test doubles. The study simulated
-independent routing with distinguishable records. Real token issuance, CMS propagation,
-operator-managed replication, extension-specific access and OneRoster conformance remain unverified.
+independent routing with distinguishable records. It did not test scheduled publication or
+complete imports across refreshes. Real token issuance, CMS propagation, operator-managed
+replication, extension-specific access and OneRoster conformance remain unverified.
 
 ## Consequences and implementation strategy
 
-Operators can start with one deployment and no refresh job. Mapping authors can revise rules
-without maintaining a SQL implementation per engine. DMS takes on another protocol, more complex
-authorization and additional load on the primary. Measure the impact on ordinary Ed-Fi traffic
-before rollout. Revisit separate hosting if workload isolation or independent releases become
-requirements.
+Operators must schedule and monitor refreshes, provide storage for the published snapshot and
+the next build, and communicate synchronization windows to clients. The [existing DMS snapshot
+routing][routing] leaves creation and refresh to operators. Mapping authors can revise rules
+without maintaining a SQL implementation per engine. DMS takes on another protocol and must
+enforce current access against older roster data. Revisit separate hosting if workload isolation
+or independent releases become requirements.
 
 1. **Prove the complete class read.** Implement `GET /ims/oneroster/rostering/v1p2/classes`
-   and its `/{sourcedId}` item route with real tokens, discovery, query handling and errors.
+   and its `/{sourcedId}` item route against a published snapshot with real tokens, discovery,
+   query handling and errors.
    Exercise both engines, the two tested standards, extensions, missing and conflicting term
    translations, required references and reversed insertion order for class periods.
 2. **Prove authorization isolation.** With OpenIddict and Keycloak, test omitted, mixed,
@@ -326,20 +366,30 @@ requirements.
    callers with either district, both or neither, conflicting facts and ambiguous profiles.
    Vary source permissions while holding OAuth scopes fixed. Compare complete authorized
    results by stable ID on fixed datasets, including timestamps, references, totals and pages.
-4. **Test concurrent writes.** Verify response consistency on both engines. Where the count
-   and page use separate statements, attempt a membership change between them. Test SQL Server
-   targets without snapshot isolation. Measure writer blocking and skipped or duplicated records.
-   Compare live scans with periodically refreshed projections against consumer requirements.
-5. **Prove independent routing.** Test an actual copy, a wrong source, stale access data,
-   replacement at the same address and a CMS outage after caching the primary assignment.
+4. **Prove reconciliation on both engines.** Insert, withdraw and reorder records during capture
+   and between pages of users, classes and enrollments. For unchanged permissions, verify that
+   each expected ID appears exactly once, totals match and references resolve across endpoints.
+   Confirm that a withdrawal after capture appears as a removal after the next successful refresh.
+   An interrupted import or one spanning two windows must cause no local removals.
+5. **Test publication and revocation.** Exercise incomplete builds, late refreshes, expired
+   snapshots and requests served by different DMS instances across a window boundary. Revoke
+   a grant, membership or consent between pages. Verify that affected reads stop within the
+   deadline and a client cannot continue the import by renewing its token.
+6. **Prove independent routing.** Test an actual copy, a wrong source, stale access data,
+   replacement at the same address and a CMS outage after caching the target assignment.
    Verify ordinary Ed-Fi reads and writes retain their destinations.
-6. **Expand and qualify.** Use the [reference service's 24 read operations][endpoints] as a
-   compatibility baseline. Decide separately which nested routes to include. Measure full
-   scans through the last page at realistic tenant sizes under concurrent writes. Consider
-   materialization only if live reads miss an agreed performance or synchronization requirement
-   and refresh can meet the access revocation deadline.
+7. **Expand and qualify.** Use the [reference service's 24 read operations][endpoints] as a
+   compatibility baseline. Decide separately which nested routes to include. Compare database
+   copies and materialized roster tables on both engines at realistic tenant sizes. Measure build
+   time, storage, writer blocking, impact on Ed-Fi traffic and time to complete a full import.
+   Include SQL Server installations without snapshot isolation.
 
 ## Open decisions and scope boundaries
+
+Before rollout, confirm that intended consumers can complete and restart full imports within
+scheduled windows. Agree on window length, refresh frequency, maximum snapshot age and who
+operates the refresh job. Choose the physical snapshot implementation after measuring both
+options against these requirements and the access revocation deadline.
 
 Before enabling a resource, agree on identifier stability across roles, stores and migrations,
 conflicting organization values, consent, descriptor overrides and behavior for hidden records.
