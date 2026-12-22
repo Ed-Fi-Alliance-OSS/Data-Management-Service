@@ -994,7 +994,7 @@ Describe 'CDC documentation qualification boundary' {
     }
     It 'selects the shared live setup fixture for each owned provider Admission path' {
         $runner = Get-Content (Join-Path $PSScriptRoot '../Invoke-CdcQualification.ps1') -Raw
-        $runner | Should -Match "if \(\`$phase -eq 'Admission' -or"
+        $runner | Should -Match "if \(\`$phase -eq 'Admission' -or \(\`$phase -eq 'Lifecycle'\)\) \{\s+\`$procedure = if \(\`$phase -eq 'Admission'\) \{ 'Setup' \} else \{ 'Lifecycle' \}"
         $runner | Should -Match 'New-PesterContainer.*RunbookSetup.Live.Tests.ps1.*Provider = \$selected'
         $runner | Should -Match 'Mssql Admission/Lifecycle/ApiE2E requires CDC_RUNBOOK_OWNED_STACK=1'
         $runner | Should -Match 'Get-CdcRunbookPesterReport.*-QualificationProfile "\$selected\$procedure"'
