@@ -164,8 +164,8 @@ public sealed class Given_TheProviderSucceedsWithoutWhatItOwesOrThrows
     }
 
     [Test]
-    public void It_answers_an_ordinary_create_with_200_so_the_mappings_are_not_blanket_errors()
+    public void It_answers_an_ordinary_create_with_201_so_the_mappings_are_not_blanket_errors()
     {
-        _outcomes[Key("create", "ordinary")].Status.Should().Be(HttpStatusCode.OK);
+        _outcomes[Key("create", "ordinary")].Status.Should().Be(HttpStatusCode.Created);
     }
 }

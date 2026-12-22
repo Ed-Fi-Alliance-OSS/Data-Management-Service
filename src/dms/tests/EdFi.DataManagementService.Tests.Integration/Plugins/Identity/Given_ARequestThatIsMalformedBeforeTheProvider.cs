@@ -462,12 +462,15 @@ public sealed class Given_ARequestThatIsMalformedBeforeTheProvider
         _invocationsByOperation[operation].Should().Be(0);
     }
 
-    [TestCase("create")]
-    [TestCase("find")]
-    [TestCase("search")]
-    public void It_accepts_a_well_formed_request_of_the_operation(string operation)
+    [TestCase("create", HttpStatusCode.Created)]
+    [TestCase("find", HttpStatusCode.OK)]
+    [TestCase("search", HttpStatusCode.OK)]
+    public void It_accepts_a_well_formed_request_of_the_operation(
+        string operation,
+        HttpStatusCode expectedStatus
+    )
     {
-        _controls[operation].Should().Be(HttpStatusCode.OK);
+        _controls[operation].Should().Be(expectedStatus);
     }
 
     [TestCase("create")]

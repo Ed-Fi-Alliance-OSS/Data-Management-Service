@@ -399,7 +399,7 @@ public class IdentityPipelineOrderingTests
                 CancellationToken.None
             );
 
-            response.StatusCode.Should().Be(200);
+            response.StatusCode.Should().Be(201);
             response.Body!.GetValue<string>().Should().Be("issued-id");
         }
     }

@@ -104,6 +104,19 @@ public class IdentityOpenApiOdsCompatibilityTests
                 && AddedProblemStatusCodes.Contains(status)
         ),
         (
+            "D-2: create declares 201 with Location, which the ODS 7.3.2 controller returns at runtime, where the ODS fixture declares 200",
+            difference =>
+                difference
+                    is {
+                            Kind: DifferenceKind.Removed,
+                            Path: ["paths", "/identities", "post", "responses", "200"],
+                        }
+                        or {
+                            Kind: DifferenceKind.Added,
+                            Path: ["paths", "/identities", "post", "responses", "201"],
+                        }
+        ),
+        (
             "D-10 and no-store: DMS declares Location and Cache-Control response headers where the ODS fixture declares none",
             difference =>
                 difference

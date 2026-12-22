@@ -1075,7 +1075,7 @@ Package/release verification in story 04 covers compatibility in both the client
 | # | Subject | ODS/API behavior | DMS behavior | Reason |
 | --- | --- | --- | --- | --- |
 | D-1 | Capability miss | `501` on all operations | `404` with identity-specific problem type | Jira requires unsupported operations to return `404` |
-| D-2 | Create success | code returns `201` with `Location`; document declares `200` | `200`, unique-id string body, no `Location` | Jira and published document agree on `200` |
+| D-2 | Create success | code returns `201` with `Location`; document declares `200` | `201`, unique-id string body, `Location` = the identity's get-by-id URL, omitted only when the UniqueId cannot form a usable get-by-id URL within the request-line limit | DMS-1678 follows the 7.3.2 runtime rather than its published document, so integrations built against 7.3.2 keep working |
 | D-3 | GetById score | filters on `Score == 100` | no score inspection | matching/scoring is plugin-owned |
 | D-4 | `502` body | may return exception object | problem+json without exception detail, with separate problem types for failed polling and known terminal job failure | avoid leaking implementation details and distinguish an unanswered poll from a terminal job |
 | D-5 | Error body shape | ODS-specific error response shapes | DMS problem+json | one host failure shape |

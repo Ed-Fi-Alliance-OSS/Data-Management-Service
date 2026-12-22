@@ -63,7 +63,7 @@ public sealed class Given_TheProviderThrowsPersonShapedText
     [Test]
     public void It_answers_the_same_host_an_ordinary_create()
     {
-        _ordinary.Status.Should().Be(HttpStatusCode.OK);
+        _ordinary.Status.Should().Be(HttpStatusCode.Created);
     }
 
     [TestCase(PersonText)]

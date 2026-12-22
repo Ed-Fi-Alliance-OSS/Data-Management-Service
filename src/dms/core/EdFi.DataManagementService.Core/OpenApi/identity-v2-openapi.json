@@ -25,9 +25,17 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "The identity was created. The response body is the new UniqueId as a JSON string; no Location header is returned.",
+          "201": {
+            "description": "The identity was created. The response body is the new UniqueId as a JSON string, and Location is the URL of that identity.",
             "headers": {
+              "Location": {
+                "required": false,
+                "description": "The URL of the created identity's get-by-id route, with the UniqueId as one percent-encoded path segment. Omitted when the UniqueId cannot form a usable get-by-id URL, or when that URL would exceed this deployment's request-line limit.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
               }

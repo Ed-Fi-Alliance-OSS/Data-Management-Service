@@ -31,11 +31,12 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit.Modules;
 
 /// <summary>
-/// Drives the identity async find/results round trip through the real IApiService and Core identity
-/// pipelines, with only the plugin boundary (IIdentityService) and the CMS providers faked. Proves the
-/// emitted Location is fetchable end to end and that a provider-supplied token DMS cannot safely
-/// compose into a poll path is refused before the 202 rather than surfacing a transport 414 on the
-/// follow-up request.
+/// Drives the identity create/get-by-id and async find/results round trips through the real
+/// IApiService and Core identity pipelines, with only the plugin boundary (IIdentityService) and the
+/// CMS providers faked. Proves the emitted Location is fetchable end to end, that a provider-supplied
+/// token DMS cannot safely compose into a poll path is refused before the 202 rather than surfacing a
+/// transport 414 on the follow-up request, and that a created identity whose UniqueId cannot form a
+/// get-by-id URL still answers 201 with its UniqueId.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -1069,6 +1070,152 @@ public class IdentityLocationRoundTripTests
         }
     }
 
+    [TestFixture]
+    public class Given_A_Create_Under_A_PathBase_Tenant_And_Route_Qualifiers_Followed_By_Its_Location
+    {
+        // Not from the guaranteed repertoire, so the Location must percent-encode it as one segment.
+        private const string IssuedId = "a b+c";
+
+        private WebApplicationFactory<Program> _factory = null!;
+        private HttpClient _client = null!;
+        private HttpResponseMessage _createResponse = null!;
+        private HttpResponseMessage _getResponse = null!;
+        private CreatingIdentityService _identityService = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            _identityService = new CreatingIdentityService(IssuedId);
+            _factory = CreateFactory(_identityService, pathBase: PathBaseSegment);
+            _client = _factory.CreateClient(
+                new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
+            );
+            _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                "round-trip-token"
+            );
+
+            using var createRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{PathBaseSegment}/tenant-a/255901/2026/identity/v2/identities"
+            )
+            {
+                Content = new StringContent(
+                    """{"LastSurname":"Rivera"}""",
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            _createResponse = await _client.SendAsync(createRequest);
+
+            _getResponse = await _client.GetAsync(_createResponse.Headers.Location);
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            _createResponse.Dispose();
+            _getResponse.Dispose();
+            _client.Dispose();
+            await _factory.DisposeAsync();
+        }
+
+        [Test]
+        public void It_returns_201_created()
+        {
+            _createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+
+        [Test]
+        public async Task It_returns_the_issued_unique_id_as_a_bare_json_string()
+        {
+            JsonNode body = JsonNode.Parse(await _createResponse.Content.ReadAsStringAsync())!;
+            body.GetValueKind().Should().Be(System.Text.Json.JsonValueKind.String);
+            body.GetValue<string>().Should().Be(IssuedId);
+        }
+
+        [Test]
+        public void It_locates_the_identity_at_its_get_by_id_route_under_the_same_prefix()
+        {
+            _createResponse
+                .Headers.Location!.OriginalString.Should()
+                .Be("http://localhost/api/tenant-a/255901/2026/identity/v2/identities/a%20b%2Bc");
+        }
+
+        [Test]
+        public void It_returns_200_when_the_location_is_followed()
+        {
+            _getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        [Test]
+        public void It_reaches_get_by_id_with_the_issued_unique_id_unchanged()
+        {
+            _identityService.GetByIdValuesReceived.Should().ContainSingle().Which.Should().Be(IssuedId);
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Create_Whose_Issued_Unique_Id_Cannot_Form_A_Get_By_Id_Url
+    {
+        // A dot segment: escaping leaves it unchanged, so a Location ending in it would not address
+        // the identity.
+        private const string IssuedId = "..";
+
+        private HttpResponseMessage _createResponse = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            await using var factory = CreateFactory(new CreatingIdentityService(IssuedId));
+            using var client = factory.CreateClient(
+                new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
+            );
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                "round-trip-token"
+            );
+
+            using var createRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                "/tenant-a/255901/2026/identity/v2/identities"
+            )
+            {
+                Content = new StringContent(
+                    """{"LastSurname":"Rivera"}""",
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            _createResponse = await client.SendAsync(createRequest);
+        }
+
+        [OneTimeTearDown]
+        public void TearDown()
+        {
+            _createResponse.Dispose();
+        }
+
+        [Test]
+        public void It_still_returns_201_created()
+        {
+            _createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+
+        [Test]
+        public async Task It_still_returns_the_issued_unique_id()
+        {
+            JsonNode body = JsonNode.Parse(await _createResponse.Content.ReadAsStringAsync())!;
+            body.GetValue<string>().Should().Be(IssuedId);
+        }
+
+        [Test]
+        public void It_returns_no_location()
+        {
+            _createResponse.Headers.Location.Should().BeNull();
+        }
+    }
+
     private sealed class IdentityGrantingClaimSetProvider : IClaimSetProvider
     {
         public Task<IList<ClaimSet>> GetAllClaimSets(
@@ -1215,5 +1362,59 @@ public class IdentityLocationRoundTripTests
                     Payload = new JsonObject { ["Status"] = "InProgress" },
                 }
             );
+    }
+
+    /// <summary>
+    /// The plugin boundary double for the create round trips: issues a fixed UniqueId from
+    /// CreateAsync and records every value GetByIdAsync is called with, so a test can assert the
+    /// UniqueId the Location carried is the one get-by-id received.
+    /// </summary>
+    private sealed class CreatingIdentityService(string issuedId) : IIdentityService
+    {
+        public List<string> GetByIdValuesReceived { get; } = [];
+
+        public IdentityCapabilities Capabilities =>
+            IdentityCapabilities.Create | IdentityCapabilities.GetById;
+
+        public Task<IdentityResult> CreateAsync(
+            JsonObject request,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(new IdentityResult { Status = IdentityResultStatus.Success, Payload = issuedId });
+
+        public Task<IdentityResult> GetByIdAsync(
+            string uniqueId,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            GetByIdValuesReceived.Add(uniqueId);
+            return Task.FromResult(
+                new IdentityResult
+                {
+                    Status = IdentityResultStatus.Success,
+                    Payload = new JsonObject { ["UniqueId"] = uniqueId },
+                }
+            );
+        }
+
+        public Task<IdentityAsyncResult> FindAsync(
+            IReadOnlyList<string> uniqueIds,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
+
+        public Task<IdentityAsyncResult> SearchAsync(
+            IReadOnlyList<JsonObject> requests,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
+
+        public Task<IdentityResult> ResultsAsync(
+            string requestToken,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
     }
 }

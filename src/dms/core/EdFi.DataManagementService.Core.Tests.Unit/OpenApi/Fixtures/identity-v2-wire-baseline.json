@@ -996,7 +996,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "example": "604700123",
@@ -1005,10 +1005,18 @@
                 }
               }
             },
-            "description": "The identity was created. The response body is the new UniqueId as a JSON string; no Location header is returned.",
+            "description": "The identity was created. The response body is the new UniqueId as a JSON string, and Location is the URL of that identity.",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
+              },
+              "Location": {
+                "description": "The URL of the created identity\u0027s get-by-id route, with the UniqueId as one percent-encoded path segment. Omitted when the UniqueId cannot form a usable get-by-id URL, or when that URL would exceed this deployment\u0027s request-line limit.",
+                "required": false,
+                "schema": {
+                  "format": "uri",
+                  "type": "string"
+                }
               }
             }
           },
