@@ -16,6 +16,7 @@ using EdFi.DmsConfigurationService.Backend.Postgresql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Repositories;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration;
@@ -728,7 +729,6 @@ public partial class Given_data_store_namespace_reservations
     {
         var seed = await SeedDeleteAcceptance();
         using var services = AcceptanceServices();
-        bool waited = false;
         DateTime boundary = default;
         Task<DataStoreManageDeleteResult>? pending = null;
         try
@@ -744,81 +744,78 @@ public partial class Given_data_store_namespace_reservations
                 )
                 .AcceptDeleteAsync(seed.Id, AdminEndpoint(), default);
 
-            waited = await ObserveGateWait(applicationName, pending);
+            // Observe from the open holder session so a second login cannot consume the gate budget.
+            using CancellationTokenSource observationDeadline =
+                CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            observationDeadline.CancelAfter(TimeSpan.FromSeconds(3));
+            bool waited = false;
+            while (!pending.IsCompleted && !observationDeadline.IsCancellationRequested)
+            {
+                waited = await HolderStep(
+                    "while observing the tenant gate wait",
+                    observationDeadline.Token,
+                    token =>
+                        holder.ExecuteScalarAsync<bool>(
+                            new CommandDefinition(
+                                """
+                                SELECT CAST(CASE WHEN EXISTS (
+                                    SELECT 1 FROM sys.dm_tran_locks l JOIN sys.dm_exec_sessions s ON s.session_id = l.request_session_id
+                                    WHERE s.program_name = @ApplicationName AND l.resource_type = 'APPLICATION' AND l.request_status = 'WAIT')
+                                    THEN 1 ELSE 0 END AS bit);
+                                """,
+                                new { ApplicationName = applicationName },
+                                transaction,
+                                cancellationToken: token
+                            )
+                        )
+                );
+                if (waited)
+                {
+                    break;
+                }
+                await Task.Yield();
+            }
             waited.Should().BeTrue("the contender must be observed waiting on the tenant gate");
-            EnsureHolderCanContinue(deadline, pending, "before writing the predecessor timestamp");
 
-            DateTime predecessor;
-            try
-            {
-                predecessor = await holder.ExecuteScalarAsync<DateTime>(
-                    new CommandDefinition(
-                        "SELECT SYSUTCDATETIME();",
-                        transaction: transaction,
-                        cancellationToken: deadline.Token
+            DateTime predecessor = await HolderStep(
+                "while sampling the predecessor timestamp",
+                deadline.Token,
+                token =>
+                    holder.ExecuteScalarAsync<DateTime>(
+                        new CommandDefinition(
+                            "SELECT SYSUTCDATETIME();",
+                            transaction: transaction,
+                            cancellationToken: token
+                        )
                     )
-                );
-            }
-            catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    "The holder deadline expired while sampling the predecessor timestamp.",
-                    exception
-                );
-            }
+            );
             DynamicParameters parameters = new(new { seed.Id });
             parameters.Add("Timestamp", predecessor, DbType.DateTime2);
-            EnsureHolderCanContinue(deadline, pending, "before writing the predecessor timestamp");
-            int updated;
-            try
-            {
-                updated = await holder.ExecuteAsync(
+            int updated = await HolderStep("while writing the predecessor timestamp", deadline.Token, token =>
+                holder.ExecuteAsync(
                     new CommandDefinition(
                         """UPDATE dmscs."DataStoreManage" SET "UpdatedAt" = @Timestamp, "LastModifiedDate" = @Timestamp WHERE "Id" = @Id;""",
                         parameters,
                         transaction,
-                        cancellationToken: deadline.Token
+                        cancellationToken: token
                     )
-                );
-            }
-            catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    "The holder deadline expired while writing the predecessor timestamp.",
-                    exception
-                );
-            }
+                )
+            );
             updated.Should().Be(1, "the predecessor timestamp must be persisted exactly once");
 
             while (true)
             {
-                EnsureHolderCanContinue(
-                    deadline,
-                    pending,
-                    $"while observing a boundary after predecessor {predecessor:O}"
-                );
-                DateTime sample;
-                try
-                {
-                    sample = await holder.ExecuteScalarAsync<DateTime>(
-                        new CommandDefinition(
-                            "SELECT SYSUTCDATETIME();",
-                            transaction: transaction,
-                            cancellationToken: deadline.Token
+                DateTime sample = await HolderStep(
+                    $"while observing a clock boundary after predecessor {predecessor:O}",
+                    deadline.Token,
+                    token =>
+                        holder.ExecuteScalarAsync<DateTime>(
+                            new CommandDefinition(
+                                "SELECT SYSUTCDATETIME();",
+                                transaction: transaction,
+                                cancellationToken: token
+                            )
                         )
-                    );
-                }
-                catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-                {
-                    throw new TimeoutException(
-                        $"The holder deadline expired while observing a clock boundary after predecessor {predecessor:O}.",
-                        exception
-                    );
-                }
-                EnsureHolderCanContinue(
-                    deadline,
-                    pending,
-                    $"after observing database time {sample:O} after predecessor {predecessor:O}"
                 );
                 if (sample > predecessor)
                 {
@@ -828,17 +825,46 @@ public partial class Given_data_store_namespace_reservations
                 await Task.Yield();
             }
 
-            EnsureHolderCanContinue(deadline, pending, "before committing the predecessor");
-            try
+            // SqlClient's API commit is synchronous; a SQL command supports in-flight cancellation.
+            await HolderStep("while committing the predecessor timestamp", deadline.Token, token =>
+                holder.ExecuteAsync(
+                    new CommandDefinition(
+                        "COMMIT TRANSACTION;",
+                        transaction: transaction,
+                        cancellationToken: token
+                    )
+                )
+            );
+
+            async Task<T> HolderStep<T>(
+                string stage,
+                CancellationToken cancellationToken,
+                Func<CancellationToken, Task<T>> execute
+            )
             {
-                await transaction.CommitAsync(deadline.Token);
-            }
-            catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    "The holder deadline expired while committing the predecessor timestamp.",
-                    exception
-                );
+                if (deadline.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"The holder deadline expired {stage}.");
+                }
+                if (pending.IsCompleted)
+                {
+                    throw new InvalidOperationException($"The contender completed early {stage}.");
+                }
+                try
+                {
+                    return await execute(cancellationToken);
+                }
+                catch (Exception exception)
+                    when (cancellationToken.IsCancellationRequested
+                        && (
+                            exception is OperationCanceledException
+                            || exception is SqlException { Number: 0 } sql
+                                && sql.Errors.Cast<SqlError>().All(error => error.Number == 0)
+                        )
+                    )
+                {
+                    throw new TimeoutException($"The time budget expired {stage}.", exception);
+                }
             }
         }
         catch (Exception)
@@ -847,7 +873,25 @@ public partial class Given_data_store_namespace_reservations
             {
                 try
                 {
-                    await pending;
+                    DataStoreManageDeleteResult result = await pending;
+                    await TestContext.Progress.WriteLineAsync(
+                        $"The delete acceptance drain returned {result.GetType().Name} after the primary failure."
+                    );
+                    JobFailureDiagnostic? diagnostic = result switch
+                    {
+                        DataStoreManageDeleteResult.FailureUnknown failure => failure.Diagnostic,
+                        DataStoreManageDeleteResult.EnqueueFailed
+                        {
+                            Failure: JobEnqueueResult.FailureUnknown failure
+                        } => failure.Diagnostic,
+                        _ => null,
+                    };
+                    if (diagnostic is not null)
+                    {
+                        await TestContext.Progress.WriteLineAsync(
+                            $"Operation: {diagnostic.Operation}; Exception types: {diagnostic.ExceptionTypeChain}; Provider error: {diagnostic.ProviderErrorCode}"
+                        );
+                    }
                 }
                 catch (Exception drainFailure)
                 {
@@ -859,24 +903,11 @@ public partial class Given_data_store_namespace_reservations
             throw;
         }
 
-        waited.Should().BeTrue();
         (await pending!).Should().BeOfType<DataStoreManageDeleteResult.Success>();
         await using var reader = await Open();
         ((DateTime)(await DeleteRow(reader, seed.Id))["UpdatedAt"])
             .Should()
             .BeOnOrAfter(boundary, "the acceptance timestamp must be sampled after the tenant gate wait");
-
-        static void EnsureHolderCanContinue(CancellationTokenSource deadline, Task contender, string stage)
-        {
-            if (deadline.IsCancellationRequested)
-            {
-                throw new TimeoutException($"The holder deadline expired {stage}.");
-            }
-            if (contender.IsCompleted)
-            {
-                throw new InvalidOperationException($"The contender completed early {stage}.");
-            }
-        }
     }
 
     [Test, Category("DataStoreManageDeleteAcceptance")]
