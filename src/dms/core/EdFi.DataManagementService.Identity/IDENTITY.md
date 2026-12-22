@@ -645,7 +645,7 @@ When the host is multi-tenant, `/{tenant}` precedes them, and any configured rou
 
 | Operation | Method and route | Request body | `IIdentityService` method | Result |
 | --- | --- | --- | --- | --- |
-| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `201` with the new UniqueId as a JSON string and a `Location` for its get-by-id URL |
+| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `201` with the new UniqueId as a JSON string and an optional `Location` for its get-by-id URL |
 | Get by UniqueId | `GET /identity/v2/identities/{id}` | none | `GetByIdAsync` | synchronous: `200` with an `IdentityResponse` |
 | Find | `POST /identity/v2/identities/find` | a JSON array of strings | `FindAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
 | Search | `POST /identity/v2/identities/search` | a JSON array of objects | `SearchAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
@@ -784,7 +784,7 @@ Every problem response is `application/problem+json`.
 | --- | --- | --- | --- |
 | any | `NotFound` | `404` | `urn:ed-fi:api:identities:not-found` |
 | any | `InvalidProperties` with at least one error | `400` | `urn:ed-fi:api:bad-request:data-validation-failed`, or `urn:ed-fi:api:bad-request` when any error has no path |
-| Create | `Success` with a JSON string payload | `201` with the string and a `Location` header for the identity's get-by-id route | |
+| Create | `Success` with a JSON string payload | `201` with the string and an optional `Location` header for the identity's get-by-id route | |
 | Get by UniqueId | `Success` with a payload | `200` with the payload | |
 | Find, search | `Success` with a payload and no token | `200` with the payload | |
 | Find, search | `Success` with a usable token and no payload | `202`, no body, `Location` header | |
@@ -796,7 +796,7 @@ Every problem response is `application/problem+json`.
 
 The `Location` of a create `201`, of a `202` or of an incomplete poll is an absolute URL built from the request's own URL, so the path base, a tenant and route qualifiers carry through: `.../identity/v2/identities/{escaped UniqueId}` for a create and `.../identity/v2/identities/results/{escaped token}` for a poll.
 A create's `Location` is omitted when the issued UniqueId cannot form a usable get-by-id URL, or when that URL would exceed the deployment's request-line limit; the response is still `201` with the UniqueId, because the identity already exists.
-Following a create's `Location` is an ordinary get-by-id request, so it needs the `Read` action, your provider's `GetById` capability, and the same tenant and route-qualifier context.
+Following a create's `Location` is an ordinary get-by-id request, so it needs the `Read` action, your provider's `GetById` capability, the same tenant and route-qualifier context, and the client's grant for the namespace in your provider (see [Namespaces, grants and context equality](#namespaces-grants-and-context-equality)).
 
 ### What the host checks, and what it does not
 
