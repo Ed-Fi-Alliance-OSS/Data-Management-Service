@@ -410,7 +410,7 @@ It declares:
 - the same OpenAPI 3 `oauth2_client_credentials` security scheme and root `security` requirement DMS injects into other authenticated metadata documents;
 - `202` `Location` headers for async find and search;
 - `200` `Location` for incomplete results, where the value points back to the current poll URL;
-- no create `Location`, because the chosen DMS create behavior is `200` with the unique-id string body.
+- an optional create `201` `Location` pointing to the created identity's get-by-id URL, omitted only when the issued UniqueId cannot form a usable get-by-id URL within the request-line limit (D-2).
 
 Every declared identity operation response includes `Cache-Control: no-store`. OpenAPI also declares provider-configuration `500` on all operations and the distinct terminal-job `502` problem on results, alongside the existing failure types. Results `200` continues to allow only complete/incomplete search-response payloads; terminal failure uses `application/problem+json` with `type: urn:ed-fi:api:identities:job-failed`. These headers and alternatives are part of the wire baseline.
 
@@ -846,7 +846,7 @@ Story 03 demonstrates a fixture create that records an issuance and then throws 
 | Wrong top-level body shape | no | `400` |
 | Capability absent | no | `404` with `urn:ed-fi:api:identities:operation-not-supported` |
 | Route value present but blank | no | `400` |
-| Create `Success` | yes | `200`, body is unique-id JSON string |
+| Create `Success` | yes | `201`, body is unique-id JSON string, `Location` points to the get-by-id route when the UniqueId can form a usable get-by-id URL |
 | GetById `Success` | yes | `200`, body is provider payload |
 | Find/Search synchronous `Success` | yes | `200`, body is provider payload |
 | Find/Search async `Success` | yes | `202`, no body, `Location` points to results route |
@@ -1097,7 +1097,7 @@ Risks:
 
 - The full plugin path cannot be proven until DMS-1499 exists.
 - `404` has several meanings: feature off, tenant not found, unsupported operation, and subject not found. Tests must distinguish by route presence or problem-detail type.
-- The create response differs from running ODS code by omitting `201 Location`.
+- The create response follows running ODS code (`201` with `Location`) rather than ODS's published `200`, so clients written against DMS's earlier `200` create must accept `201` (D-2).
 - A published contract is permanent and additive-only.
 - Feature-toggle rot is a real risk; absence tests must cover routes, metadata, listing, and Discovery.
 - `IApiService` grows five methods. Interface fakes absorb that automatically, but the `ApiService` constructor gains a dependency and 13 test sites construct that class directly.

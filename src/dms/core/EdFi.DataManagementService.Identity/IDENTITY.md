@@ -645,7 +645,7 @@ When the host is multi-tenant, `/{tenant}` precedes them, and any configured rou
 
 | Operation | Method and route | Request body | `IIdentityService` method | Result |
 | --- | --- | --- | --- | --- |
-| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `200` with the new UniqueId as a JSON string |
+| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `201` with the new UniqueId as a JSON string and a `Location` for its get-by-id URL |
 | Get by UniqueId | `GET /identity/v2/identities/{id}` | none | `GetByIdAsync` | synchronous: `200` with an `IdentityResponse` |
 | Find | `POST /identity/v2/identities/find` | a JSON array of strings | `FindAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
 | Search | `POST /identity/v2/identities/search` | a JSON array of objects | `SearchAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
@@ -784,7 +784,7 @@ Every problem response is `application/problem+json`.
 | --- | --- | --- | --- |
 | any | `NotFound` | `404` | `urn:ed-fi:api:identities:not-found` |
 | any | `InvalidProperties` with at least one error | `400` | `urn:ed-fi:api:bad-request:data-validation-failed`, or `urn:ed-fi:api:bad-request` when any error has no path |
-| Create | `Success` with a JSON string payload | `200` with the string | |
+| Create | `Success` with a JSON string payload | `201` with the string and a `Location` header for the identity's get-by-id route | |
 | Get by UniqueId | `Success` with a payload | `200` with the payload | |
 | Find, search | `Success` with a payload and no token | `200` with the payload | |
 | Find, search | `Success` with a usable token and no payload | `202`, no body, `Location` header | |
@@ -794,7 +794,9 @@ Every problem response is `application/problem+json`.
 | any other combination in the next section | a contract violation | `502` | `urn:ed-fi:api:identities:provider-contract-violation` |
 | any | the call throws | `502` | `urn:ed-fi:api:identities:upstream-failure` |
 
-The `Location` of a `202` or of an incomplete poll is an absolute URL built from the request's own URL, so a tenant and route qualifiers carry through: `.../identity/v2/identities/results/{escaped token}`.
+The `Location` of a create `201`, of a `202` or of an incomplete poll is an absolute URL built from the request's own URL, so the path base, a tenant and route qualifiers carry through: `.../identity/v2/identities/{escaped UniqueId}` for a create and `.../identity/v2/identities/results/{escaped token}` for a poll.
+A create's `Location` is omitted when the issued UniqueId cannot form a usable get-by-id URL, or when that URL would exceed the deployment's request-line limit; the response is still `201` with the UniqueId, because the identity already exists.
+Following a create's `Location` is an ordinary get-by-id request, so it needs the `Read` action, your provider's `GetById` capability, and the same tenant and route-qualifier context.
 
 ### What the host checks, and what it does not
 
@@ -878,7 +880,7 @@ Every one of them is `application/problem+json`.
 
 ### Cache-Control
 
-Every response from an identity operation route carries `Cache-Control: no-store`, whatever its status: the `200` and `202` successes, the poll outcomes, the problems the host raises before the pipeline starts, and a `429` from the rate limiter.
+Every response from an identity operation route carries `Cache-Control: no-store`, whatever its status: the `200`, `201` and `202` successes, the poll outcomes, the problems the host raises before the pipeline starts, and a `429` from the rate limiter.
 The host sets it after routing and before the rate limiter, so a request the limiter rejects still carries it.
 Metadata documents and unrelated routes keep the host's general rule instead: their non-successful responses carry `no-store`, and their successful ones do not.
 
@@ -1042,7 +1044,7 @@ You validate against the served document with your own tooling.
 
 ## Browser clients and the Location header
 
-A client that runs in a browser and follows the asynchronous flow must read the `Location` header of a `202` and of an incomplete results poll.
+A client that runs in a browser and follows a create or the asynchronous flow must read the `Location` header of a create `201`, of a `202` and of an incomplete results poll.
 A browser exposes a response header to a cross-origin script only if the server lists it, so DMS exposes `Location` through CORS for that reason.
 It exposes it only to the single origin configured as `Cors:SwaggerUIOrigin`, which defaults to `http://localhost:8082`, and only when `DataManagement:IdentityManagement:Enabled` is on.
 A browser client served from any other origin cannot read the header, so deploy such a client at the configured origin, or change that setting.
@@ -1145,7 +1147,7 @@ A UniqueId you issue must:
   That is the ASCII digits `0` to `9` and the ASCII letters `A` to `Z` and `a` to `z`.
   Inside it, `StringComparer.OrdinalIgnoreCase` agrees exactly with the SQL Server identity collation.
 - **Be non-empty and free of leading or trailing whitespace**, which DMS does not trim.
-- **Be a single URL path segment**, because `GetByIdAsync` receives it as a route value.
+- **Be a single URL path segment**, because `GetByIdAsync` receives it as a route value and DMS builds the create `Location` from it. A UniqueId DMS cannot compose into a get-by-id URL still answers `201`, but without a `Location`.
 - **Be stable for the life of the identity**, because person documents already written reference it.
 - **Be unique, and distinct under `OrdinalIgnoreCase`, within the namespace you document.**
   The sections below say what that means.
