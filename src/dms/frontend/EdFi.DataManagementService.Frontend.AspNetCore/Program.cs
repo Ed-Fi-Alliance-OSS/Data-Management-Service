@@ -191,11 +191,11 @@ if (!string.IsNullOrEmpty(pathBase))
 if (useReverseProxyHeaders)
 {
     // Immediately before the rewrite: afterwards the request carries the public origin, not the one
-    // Kestrel counts toward its HTTP/2 request-line limit.
+    // Kestrel counts toward its HTTP/2 and HTTP/3 request-line limit.
     app.Use(
         (context, next) =>
         {
-            AspNetCoreFrontend.CaptureIncomingHttp2OriginLength(context);
+            AspNetCoreFrontend.CaptureIncomingOriginLength(context);
             return next(context);
         }
     );

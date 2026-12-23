@@ -939,22 +939,29 @@ public static class AspNetCoreFrontend
     ) => kestrelOptions.Value.Limits.MaxRequestLineSize - EscapeDecodedPath(httpRequest.PathBase).Length;
 
     /// <summary>
-    /// The key under which <see cref="CaptureIncomingHttp2OriginLength"/> keeps its length on
-    /// <see cref="HttpContext.Items"/>.
+    /// Whether Kestrel limits the request by the total of its :method, :scheme, :authority and :path
+    /// values, as it does for HTTP/2 and HTTP/3, rather than by an HTTP/1.1 request line.
     /// </summary>
-    private const string IncomingHttp2OriginLengthItemsKey =
-        "EdFi.DataManagementService.Frontend.IncomingHttp2OriginLength";
+    private static bool CountsOriginTowardRequestLineLimit(HttpRequest httpRequest) =>
+        HttpProtocol.IsHttp2(httpRequest.Protocol) || HttpProtocol.IsHttp3(httpRequest.Protocol);
 
     /// <summary>
-    /// Records the length of the scheme and authority an HTTP/2 request arrived with. Must run before
-    /// the forwarded-headers middleware, which replaces both with the public origin, while Kestrel
-    /// applies its limit to the values the proxy sent. Only the length is kept.
+    /// The key under which <see cref="CaptureIncomingOriginLength"/> keeps its length on
+    /// <see cref="HttpContext.Items"/>.
     /// </summary>
-    internal static void CaptureIncomingHttp2OriginLength(HttpContext httpContext)
+    private const string IncomingOriginLengthItemsKey =
+        "EdFi.DataManagementService.Frontend.IncomingOriginLength";
+
+    /// <summary>
+    /// Records the length of the scheme and authority an HTTP/2 or HTTP/3 request arrived with. Must
+    /// run before the forwarded-headers middleware, which replaces both with the public origin, while
+    /// Kestrel applies its limit to the values the proxy sent. Only the length is kept.
+    /// </summary>
+    internal static void CaptureIncomingOriginLength(HttpContext httpContext)
     {
-        if (HttpProtocol.IsHttp2(httpContext.Request.Protocol))
+        if (CountsOriginTowardRequestLineLimit(httpContext.Request))
         {
-            httpContext.Items[IncomingHttp2OriginLengthItemsKey] = OriginLength(httpContext.Request);
+            httpContext.Items[IncomingOriginLengthItemsKey] = OriginLength(httpContext.Request);
         }
     }
 
@@ -965,23 +972,22 @@ public static class AspNetCoreFrontend
         httpRequest.Scheme.Length + httpRequest.Headers.Host.ToString().Length;
 
     /// <summary>
-    /// The budget correction for a get-by-id request that follows a create over HTTP/2. Core measures
-    /// a path as an HTTP/1.1 request line, but for HTTP/2 Kestrel holds the total of the :method,
-    /// :scheme, :authority and :path values to <c>MaxRequestLineSize</c>. Swapping the HTTP/1.1
-    /// overhead for the HTTP/2 one here leaves Core's arithmetic exact. Behind a proxy the scheme and
-    /// authority are the captured incoming ones, on the expectation that the follow-up GET arrives the
-    /// same way; without a capture the request still carries them. Zero for any other protocol.
+    /// The budget correction for a get-by-id request that follows a create over HTTP/2 or HTTP/3. Core
+    /// measures a path as an HTTP/1.1 request line, but for these protocols Kestrel holds the total of
+    /// the :method, :scheme, :authority and :path values to <c>MaxRequestLineSize</c>. Swapping the
+    /// overheads here leaves Core's arithmetic exact. Behind a proxy the scheme and authority are the
+    /// captured incoming ones, on the expectation that the follow-up GET arrives the same way; without
+    /// a capture the request still carries them. Zero for any other protocol.
     /// </summary>
-    private static int Http2GetBudgetAdjustment(HttpRequest httpRequest)
+    private static int CreateGetBudgetAdjustment(HttpRequest httpRequest)
     {
-        if (!HttpProtocol.IsHttp2(httpRequest.Protocol))
+        if (!CountsOriginTowardRequestLineLimit(httpRequest))
         {
             return 0;
         }
 
         int originLength =
-            httpRequest.HttpContext.Items[IncomingHttp2OriginLengthItemsKey] as int?
-            ?? OriginLength(httpRequest);
+            httpRequest.HttpContext.Items[IncomingOriginLengthItemsKey] as int? ?? OriginLength(httpRequest);
         return "GET  HTTP/1.1\r\n".Length - (HttpMethods.Get.Length + originLength);
     }
 
@@ -1033,13 +1039,21 @@ public static class AspNetCoreFrontend
         frontendRequest = frontendRequest with
         {
             MaxRequestLineSize =
-                frontendRequest.MaxRequestLineSize + Http2GetBudgetAdjustment(httpContext.Request),
+                frontendRequest.MaxRequestLineSize + CreateGetBudgetAdjustment(httpContext.Request),
         };
 
-        return ToIdentityResult(
+        IResult result = ToIdentityResult(
             await apiService.IdentityCreate(frontendRequest, httpContext.RequestAborted),
             httpContext
         );
+
+        // An HTTP/1.0 request may carry no host, and without one there is no absolute URL to give.
+        if (!httpContext.Request.Host.HasValue)
+        {
+            httpContext.Response.Headers.Remove("Location");
+        }
+
+        return result;
     }
 
     /// <summary>

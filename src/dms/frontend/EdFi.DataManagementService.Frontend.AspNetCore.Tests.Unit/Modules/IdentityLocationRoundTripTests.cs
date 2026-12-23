@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -1217,7 +1218,7 @@ public class IdentityLocationRoundTripTests
     /// one more character is one byte over, and only the Location is withheld. Measuring the unescaped
     /// "district%20A" text instead would undercount by two and still emit a Location that overflows.
     /// PathBase "/api%2520v2" is seven characters longer as emitted, so exactly seven fewer fit.
-    /// Over HTTP/2 Kestrel instead totals the :method, :scheme, :authority and :path values:
+    /// Over HTTP/2 and HTTP/3 Kestrel instead totals the :method, :scheme, :authority and :path values:
     /// "GET" (3) + "https" (5) + "api.example.org" (15) + "/api" (4) + 52 + "/" (1) = 80 + the
     /// UniqueId's length, so 20 characters fit and 21 do not.
     /// Behind a trusted proxy Kestrel counts the scheme and authority the proxy sent, while the
@@ -1241,6 +1242,9 @@ public class IdentityLocationRoundTripTests
         [TestCase("2.0", "https://api.example.org", "/api", 21, false)]
         [TestCase("2.0", "https://api.internal.example.org", "/api", 20, false, "https://api.example.org")]
         [TestCase("2.0", "http://api.example.org", "/api", 21, true, "https://api.internal.example.org")]
+        [TestCase("3.0", "https://api.example.org", "/api", 20, true)]
+        [TestCase("3.0", "https://api.example.org", "/api", 21, false)]
+        [TestCase("3.0", "https://api.internal.example.org", "/api", 20, false, "https://api.example.org")]
         public async Task It_returns_201_and_the_issued_id_with_a_location_only_when_the_url_fits(
             string httpVersion,
             string origin,
@@ -1341,6 +1345,36 @@ public class IdentityLocationRoundTripTests
                     );
                     next(app);
                 };
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Create_Over_Http_1_0_Without_A_Host
+    {
+        [Test]
+        public async Task It_returns_201_and_the_issued_id_uncached_without_a_location()
+        {
+            await using var factory = CreateFactory(new CreatingIdentityService("issued-id-1"));
+            byte[] requestBody = Encoding.UTF8.GetBytes("""{"LastSurname":"Rivera"}""");
+
+            // HttpClient would infer a host from its URI.
+            HttpContext context = await factory.Server.SendAsync(http =>
+            {
+                http.Request.Protocol = HttpProtocol.Http10;
+                http.Request.Method = HttpMethods.Post;
+                http.Request.Headers.Remove("Host");
+                http.Request.Path = "/tenant-a/255901/2026/identity/v2/identities";
+                http.Request.Headers.Authorization = "Bearer round-trip-token";
+                http.Request.ContentType = "application/json";
+                http.Request.ContentLength = requestBody.Length;
+                http.Request.Body = new MemoryStream(requestBody);
+            });
+
+            context.Response.StatusCode.Should().Be(StatusCodes.Status201Created);
+            using var reader = new StreamReader(context.Response.Body);
+            (await reader.ReadToEndAsync()).Should().Be("\"issued-id-1\"");
+            context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+            context.Response.Headers.ContainsKey("Location").Should().BeFalse();
         }
     }
 
