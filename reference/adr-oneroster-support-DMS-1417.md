@@ -19,8 +19,9 @@ Authorize every roster read. An application can receive OneRoster access without
 API access. **Only authorized facts may influence a caller's roster**, including values,
 modification times, counts, sort order and page boundaries.
 
-Support full roster reads with deterministic paging and filtering by modification time.
-Data and access can change between requests. Consumers should confirm unexpected absences
+Refresh roster data on a configurable schedule by default so consumers can plan full imports
+between refreshes. Support deterministic paging and filtering by modification time. Refreshes
+and access changes can affect an import, so consumers should confirm unexpected absences
 before removing records from a local roster.
 
 ## Context and decision drivers
@@ -184,11 +185,15 @@ authorized store, including after replacement. A copy can retain the store's
 [`SourceIdentity`][origin] long after its data falls behind. Reject the request if DMS cannot
 verify the assignment, reach the approved target or enforce the caller's restrictions.
 
-Live reads, materialized roster projections and database snapshots remain options. Live reads
-add load to the source. Projections and snapshots require storage and refresh work. For
-periodically refreshed data, make the schedule configurable, monitor refresh failures and
-document expected data age. Evaluate access separately. A stale membership or consent decision
-can expose a record even when its age is acceptable for rostering.
+Serve periodically refreshed roster data by default, as in the Node.js implementations.
+Operators configure the refresh schedule, share it with consumers, monitor refresh failures
+and document expected data age.
+
+Materialized roster projections and database snapshots are candidates for scheduled refreshes.
+Both require storage and refresh work. If DMS offers live reads, operators can opt in when
+freshness outweighs stability during imports and the added load on the source. Evaluate access
+separately. A stale membership or consent decision can expose a record even when its age is
+acceptable for rostering.
 
 ### Support full roster reads and timestamp filters
 
@@ -197,17 +202,22 @@ paged requests. The [REST binding][binding] and [provider certification requirem
 leave consistency across requests to the provider. Support full reads using `limit` and
 `offset`, as in the [ODS/API application][ods-paging] and [DMS port][port-paging].
 
-**DMS authorizes each read independently.** A full read across pages or collections can
-span multiple points in time. Defer guaranteed incremental synchronization and deletion
-notifications.
+Consumers can use the interval between scheduled refreshes as a **synchronization window**.
+During that interval, ordinary source edits should leave published roster data unchanged.
+Collections may refresh independently, and an import that overlaps a refresh can see changes
+between pages. With live reads, source edits can affect any page.
+
+**DMS authorizes each read independently.** Access changes can affect results even within a
+synchronization window. A full read across collections can span multiple points in time.
+Defer guaranteed incremental synchronization and deletion notifications.
 
 - **Identity and paging.** Keep each object's `sourcedId` stable within its logical data store,
   regardless of the read target. Never reassign it to another object. Use it as the final sort
   key. For the same query, data, mappings and permissions, both engines must return the same
   pages and authorized total.
 - **Changes between requests.** A data or access change can [shift page boundaries][paging],
-  causing skipped or repeated records. Independently refreshed collections can temporarily
-  disagree. An enrollment may reference a user missing from an earlier read of users.
+  causing skipped or repeated records. An enrollment may reference a user missing from an
+  earlier read of users.
 - **Modification times.** Each mapping defines how it derives the required UTC
   [`dateLastModified`][model] from authorized data. Support filtering on that value and
   document which changes it captures. A Course change can alter a class title without
@@ -289,8 +299,10 @@ changes during retrieval when deciding whether to act on missing records.
    permissions and profiles. Verify that hidden facts cannot affect visible values, timestamps,
    references, totals or pages.
 4. **Full reads.** With fixed data, mappings and permissions, verify each ID appears once per
-   collection, totals match and references resolve. Exercise changes between pages, distinguish
-   ended enrollments from deleted ones and check timestamp filters against each mapping's rules.
+   collection, totals match and references resolve. With scheduled refreshes, verify that
+   ordinary source edits leave published data unchanged between refreshes and test paging
+   across a refresh. Distinguish ended enrollments from deleted ones and check timestamp
+   filters against each mapping's rules.
 5. **Routing and revocation.** Test wrong or replaced targets, stale access data, refresh failures
    and CMS outages. Measure the delay after changes to grants, membership or consent between
    requests. Verify that ordinary Ed-Fi routing remains unchanged.
@@ -309,8 +321,9 @@ changes during retrieval when deciding whether to act on missing records.
 - **Interoperability.** Agree on how OpenIddict and Keycloak should respond when only some
   requested OneRoster scopes are authorized. Confirm which Data Standards to support, whether
   to include 6.2, which nested routes to offer and the intended certification scope.
-- **Read targets.** Choose how to serve reads based on consumer needs and workload measurements.
-  For periodically refreshed data, agree on acceptable staleness and who operates the refresh.
+- **Read targets.** Choose how to provide scheduled refreshes, agree on acceptable staleness
+  and assign responsibility for operating the refresh. Use consumer needs and workload
+  measurements to decide whether to offer live reads.
 - **Revocation.** Agree on how quickly access changes must take effect. Measure the delay across
   tokens, catalogs, caches and data copies. Decide whether meeting that target requires
   coordinated invalidation across DMS instances.
@@ -323,7 +336,7 @@ a point-in-time roster. The following options remain open.
 | Option | Benefit | Trade-off |
 | --- | --- | --- |
 | Publish related collections together from one source state | References agree at publication. | Adds coordination, storage and recovery work. An import can still span publications. |
-| Hold a roster fixed during scheduled windows | Clients can read a stable roster while access stays unchanged. | Delays updates and constrains when clients can run or retry. |
+| Guarantee a consistent roster across all collections throughout a synchronization window | Consumers can reliably reconcile complete imports while access remains unchanged. | Requires coordinated publication, recovery from failed refreshes and rules for interrupted imports. |
 | Bind each import to a retained snapshot | Clients can start at any time and continue across refreshes. | Requires snapshot retention, expiry rules and possibly a protocol extension. |
 | Track changes to derived records | Detects changes caused by related records and mapping revisions. | Requires dependency tracking, history and additional processing. |
 | Notify clients of removals | Reduces reliance on full comparisons. | Must distinguish deletion from loss of visibility without disclosing restricted data. |
