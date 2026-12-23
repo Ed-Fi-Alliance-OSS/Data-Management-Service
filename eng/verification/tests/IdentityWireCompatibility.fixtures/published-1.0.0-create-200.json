@@ -1,0 +1,21 @@
+{
+  "sourceCommit": "368b6cd7bca5e43ef601db5e2a488b4170236c19",
+  "sourcePath": "src/dms/core/EdFi.DataManagementService.Core.Tests.Unit/OpenApi/Fixtures/identity-v2-wire-baseline.json",
+  "sourcePointer": "/paths/~1identities/post/responses/200",
+  "response": {
+    "content": {
+      "application/json": {
+        "example": "604700123",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "description": "The identity was created. The response body is the new UniqueId as a JSON string; no Location header is returned.",
+    "headers": {
+      "Cache-Control": {
+        "$ref": "#/components/headers/CacheControl"
+      }
+    }
+  }
+}

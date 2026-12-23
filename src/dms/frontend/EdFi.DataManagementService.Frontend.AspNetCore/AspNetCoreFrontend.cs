@@ -512,14 +512,14 @@ public static class AspNetCoreFrontend
     private static IResult ToResult(
         IFrontendResponse frontendResponse,
         HttpContext httpContext,
-        string dmsPath
+        string dmsPath,
+        string? locationBaseUrl = null
     )
     {
         if (frontendResponse.LocationHeaderPath != null)
         {
-            string urlBeforeDmsPath = httpContext
-                .Request.UrlWithPathSegment()[..^dmsPath.Length]
-                .TrimEnd('/');
+            string urlBeforeDmsPath = locationBaseUrl
+                ?? httpContext.Request.UrlWithPathSegment()[..^dmsPath.Length].TrimEnd('/');
             httpContext.Response.Headers.Append(
                 "Location",
                 $"{urlBeforeDmsPath}{frontendResponse.LocationHeaderPath}"
@@ -848,21 +848,30 @@ public static class AspNetCoreFrontend
     internal const string IdentityTokenRouteParameterName = "__identityToken";
 
     /// <summary>
-    /// The real, unredacted request path in its escaped (percent-encoded) form, no leading slash, used
-    /// only as the dmsPath argument to <see cref="ToResult"/>. <see cref="ToResult"/> strips exactly
-    /// this many characters off the tail of <see cref="HttpRequestResponseExtensions.UrlWithPathSegment"/>,
-    /// which is itself built from the escaped path, so this must be the escaped path too - a decoded
-    /// value would be the wrong length whenever a segment (for example a results token or a route
-    /// qualifier) contains a character that needed escaping. For identity routes the value must also
-    /// span the whole path - tenant, route qualifiers, and all - because
-    /// <see cref="RequestInfo.IdentityPollPathPrefix"/> is itself already tenant/qualifier-qualified
-    /// (it is derived from <see cref="BuildIdentityTemplatePath"/>, which carries that prefix on
-    /// <see cref="FrontendRequest.Path"/> for redaction). Stripping only the identities tail here, as a
-    /// non-identity dmsPath would, would leave the tenant/qualifier prefix in the computed base and
-    /// double it when Core's already-qualified Location path is appended.
+    /// Converts an identity response to an IResult. Core's identity Location path already carries the
+    /// tenant and route-qualifier segments (<see cref="BuildIdentityTemplatePath"/>), so only the
+    /// origin and the PathBase go ahead of it, with the PathBase in the same spelling
+    /// <see cref="ResolveMaxRequestLineSize"/> measures.
     /// </summary>
-    private static string ExtractIdentityDmsPath(HttpRequest request) =>
-        request.Path.ToUriComponent().TrimStart('/');
+    private static IResult ToIdentityResult(IFrontendResponse frontendResponse, HttpContext httpContext)
+    {
+        HttpRequest request = httpContext.Request;
+        return ToResult(
+            frontendResponse,
+            httpContext,
+            dmsPath: string.Empty,
+            locationBaseUrl: $"{request.Scheme}://{request.Host}{EscapeDecodedPath(request.PathBase)}"
+        );
+    }
+
+    /// <summary>
+    /// Escapes a decoded path for a URL, leaving the characters a path may legally carry (such as "+")
+    /// as they are. <see cref="PathString.ToUriComponent"/> alone passes text that looks like a percent
+    /// escape through unchanged, but in a decoded path a percent sign is always literal, so it is
+    /// encoded as "%25" first.
+    /// </summary>
+    private static string EscapeDecodedPath(PathString decodedPath) =>
+        new PathString(decodedPath.Value?.Replace("%", "%25")).ToUriComponent();
 
     /// <summary>
     /// The redacted route-template path carried on <see cref="FrontendRequest.Path"/>: the
@@ -870,13 +879,13 @@ public static class AspNetCoreFrontend
     /// operation suffix, whose identifier segment is a placeholder so the identifier itself never
     /// reaches a log. The prefix is rebuilt from the bound tenant and route-qualifier values in
     /// configured route order (<see cref="FixedRoutePattern"/>), each escaped once with
-    /// <see cref="Uri.EscapeDataString"/> as its own path segment. The bound values are the decoded
+    /// <see cref="EscapeDecodedPath"/> as its own path segment. The bound values are the decoded
     /// segments routing matched, so escaping each once gives the segment a client must send to reach
     /// the same route context: a literal percent sign is emitted as "%25" rather than left to be read
-    /// as an escape. Core composes every identity Location (get-by-id and results poll) under this
-    /// prefix and measures the request-line budget against it, so the URL checked is the URL emitted.
-    /// It is deliberately not the incoming request path, which <see cref="ExtractIdentityDmsPath"/>
-    /// keeps for <see cref="ToResult"/>'s URL-base arithmetic over the request's own escaped text.
+    /// as an escape, and a legal path character such as "+" is not expanded, which would spend
+    /// request-line budget the client's own spelling does not. Core composes every identity Location
+    /// (get-by-id and results poll) under this prefix and measures the request-line budget against it,
+    /// so the URL checked is the URL emitted.
     /// </summary>
     private static string BuildIdentityTemplatePath(
         HttpRequest request,
@@ -893,7 +902,8 @@ public static class AspNetCoreFrontend
 
         string prefix = string.Concat(
             routeContextParameterNames.Select(name =>
-                $"/{Uri.EscapeDataString(BoundRouteContextValue(request, name))}"
+                // Constructed, not converted: PathString's implicit conversion from string unescapes.
+                EscapeDecodedPath(new PathString($"/{BoundRouteContextValue(request, name)}"))
             )
         );
         return $"{prefix}{IdentitiesRouteSegment}{operationSuffix}";
@@ -918,7 +928,7 @@ public static class AspNetCoreFrontend
     /// (<see cref="Identity.IdentityRequestTokenRule.Evaluate"/>) measures the prefix from
     /// <see cref="BuildIdentityTemplatePath"/>, which excludes PathBase, but the real request line the client
     /// sends - and the one Kestrel measures against <c>MaxRequestLineSize</c> - is the fully qualified
-    /// path, PathBase included (<see cref="HttpRequestResponseExtensions.RootUrl"/>;
+    /// path, PathBase included (<see cref="ToIdentityResult"/>;
     /// <c>UsePathBase</c> in Program.cs from <c>AppSettings:PathBase</c>). Shrinking the budget passed
     /// to Core here keeps its arithmetic describing the real request line without Core needing to know
     /// PathBase exists.
@@ -926,7 +936,23 @@ public static class AspNetCoreFrontend
     private static int ResolveMaxRequestLineSize(
         HttpRequest httpRequest,
         IOptions<KestrelServerOptions> kestrelOptions
-    ) => kestrelOptions.Value.Limits.MaxRequestLineSize - httpRequest.PathBase.ToUriComponent().Length;
+    ) => kestrelOptions.Value.Limits.MaxRequestLineSize - EscapeDecodedPath(httpRequest.PathBase).Length;
+
+    /// <summary>
+    /// The budget correction for a get-by-id request that follows a create over HTTP/2. Core measures
+    /// a path as an HTTP/1.1 request line, but for HTTP/2 Kestrel holds the total of the :method,
+    /// :scheme, :authority and :path values to <c>MaxRequestLineSize</c>. Swapping the HTTP/1.1
+    /// overhead for the HTTP/2 one here leaves Core's arithmetic exact. Zero for any other protocol.
+    /// </summary>
+    private static int Http2GetBudgetAdjustment(HttpRequest httpRequest) =>
+        HttpProtocol.IsHttp2(httpRequest.Protocol)
+            ? "GET  HTTP/1.1\r\n".Length
+                - (
+                    HttpMethods.Get.Length
+                    + httpRequest.Scheme.Length
+                    + httpRequest.Host.ToUriComponent().Length
+                )
+            : 0;
 
     /// <summary>
     /// Converts an AspNetCore HttpRequest to a DMS FrontendRequest for one of the five identity
@@ -966,7 +992,6 @@ public static class AspNetCoreFrontend
         IOptions<KestrelServerOptions> kestrelOptions
     )
     {
-        string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
         FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, appSettings, string.Empty),
@@ -974,11 +999,15 @@ public static class AspNetCoreFrontend
             kestrelOptions,
             includeBody: true
         );
+        frontendRequest = frontendRequest with
+        {
+            MaxRequestLineSize =
+                frontendRequest.MaxRequestLineSize + Http2GetBudgetAdjustment(httpContext.Request),
+        };
 
-        return ToResult(
+        return ToIdentityResult(
             await apiService.IdentityCreate(frontendRequest, httpContext.RequestAborted),
-            httpContext,
-            dmsPath
+            httpContext
         );
     }
 
@@ -995,7 +1024,6 @@ public static class AspNetCoreFrontend
         IOptions<KestrelServerOptions> kestrelOptions
     )
     {
-        string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
         FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, appSettings, "/{id}"),
@@ -1004,10 +1032,9 @@ public static class AspNetCoreFrontend
             includeBody: false
         );
 
-        return ToResult(
+        return ToIdentityResult(
             await apiService.IdentityGetById(frontendRequest, id, httpContext.RequestAborted),
-            httpContext,
-            dmsPath
+            httpContext
         );
     }
 
@@ -1021,7 +1048,6 @@ public static class AspNetCoreFrontend
         IOptions<KestrelServerOptions> kestrelOptions
     )
     {
-        string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
         FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, appSettings, "/find"),
@@ -1030,10 +1056,9 @@ public static class AspNetCoreFrontend
             includeBody: true
         );
 
-        return ToResult(
+        return ToIdentityResult(
             await apiService.IdentityFind(frontendRequest, httpContext.RequestAborted),
-            httpContext,
-            dmsPath
+            httpContext
         );
     }
 
@@ -1047,7 +1072,6 @@ public static class AspNetCoreFrontend
         IOptions<KestrelServerOptions> kestrelOptions
     )
     {
-        string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
         FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, appSettings, "/search"),
@@ -1056,10 +1080,9 @@ public static class AspNetCoreFrontend
             includeBody: true
         );
 
-        return ToResult(
+        return ToIdentityResult(
             await apiService.IdentitySearch(frontendRequest, httpContext.RequestAborted),
-            httpContext,
-            dmsPath
+            httpContext
         );
     }
 
@@ -1075,7 +1098,6 @@ public static class AspNetCoreFrontend
         IOptions<KestrelServerOptions> kestrelOptions
     )
     {
-        string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
         FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, appSettings, "/results/{token}"),
@@ -1084,10 +1106,9 @@ public static class AspNetCoreFrontend
             includeBody: false
         );
 
-        return ToResult(
+        return ToIdentityResult(
             await apiService.IdentityResults(frontendRequest, token, httpContext.RequestAborted),
-            httpContext,
-            dmsPath
+            httpContext
         );
     }
 }

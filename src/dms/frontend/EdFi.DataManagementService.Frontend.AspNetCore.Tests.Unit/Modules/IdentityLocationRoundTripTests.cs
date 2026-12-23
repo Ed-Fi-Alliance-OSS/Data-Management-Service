@@ -990,10 +990,17 @@ public class IdentityLocationRoundTripTests
     /// budget arithmetic. This one runs the same host on a real loopback Kestrel with the same
     /// <see cref="RequestLineLimit"/>, pinning the budget's model of what Kestrel counts: the
     /// exact-fit Location that find emits is served when followed, and a poll path one character
-    /// longer is refused by Kestrel itself with 414.
+    /// longer is refused by Kestrel itself with 414. The "A+B" qualifier is as long as
+    /// <see cref="PathBaseSegment"/>, so it leaves room for the same token only while its legal "+"
+    /// is emitted unescaped.
     /// </summary>
-    [TestFixture]
-    public class Given_Real_Kestrel_Enforcing_The_Request_Line_Limit
+    [TestFixture("", "", ExactFitTokenLength)]
+    [TestFixture("districtId", "/A+B", PathBaseFitTokenLength)]
+    public class Given_Real_Kestrel_Enforcing_The_Request_Line_Limit(
+        string routeQualifierSegments,
+        string routePrefix,
+        int tokenLength
+    )
     {
         private WebApplicationFactory<Program> _factory = null!;
         private HttpClient _client = null!;
@@ -1004,12 +1011,12 @@ public class IdentityLocationRoundTripTests
         [OneTimeSetUp]
         public async Task Setup()
         {
-            string token = new('a', ExactFitTokenLength);
+            string token = new('a', tokenLength);
             _factory = CreateFactory(
                 new RecordingIdentityService(token),
                 maxRequestLineSize: RequestLineLimit,
                 multiTenancy: false,
-                routeQualifierSegments: ""
+                routeQualifierSegments: routeQualifierSegments
             );
             _factory.UseKestrel(0);
             _factory.StartServer();
@@ -1029,7 +1036,10 @@ public class IdentityLocationRoundTripTests
                 "round-trip-token"
             );
 
-            using var findRequest = new HttpRequestMessage(HttpMethod.Post, "/identity/v2/identities/find")
+            using var findRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{routePrefix}/identity/v2/identities/find"
+            )
             {
                 Content = new StringContent("""["605943412"]""", Encoding.UTF8, "application/json"),
             };
@@ -1073,10 +1083,15 @@ public class IdentityLocationRoundTripTests
     /// The qualifier value "district%20A" contains a literal percent sign, so the client sends it as
     /// "district%2520A". The Location must carry the bound value escaped once as its own segment
     /// ("district%2520A"), not the request text re-read as already escaped ("district%20A"), which
-    /// a client following it would send as the different qualifier "district A".
+    /// a client following it would send as the different qualifier "district A". The same holds for a
+    /// PathBase configured as "api%2520v2", whose decoded value "/api%20v2" contains a literal percent
+    /// sign.
     /// </summary>
-    [TestFixture]
-    public class Given_A_Create_Under_A_PathBase_Tenant_And_Route_Qualifiers_Followed_By_Its_Location
+    [TestFixture("api")]
+    [TestFixture("api%2520v2")]
+    public class Given_A_Create_Under_A_PathBase_Tenant_And_Route_Qualifiers_Followed_By_Its_Location(
+        string pathBase
+    )
     {
         // Not from the guaranteed repertoire, so the Location must percent-encode it as one segment.
         private const string IssuedId = "a b+c";
@@ -1092,7 +1107,7 @@ public class IdentityLocationRoundTripTests
         public async Task Setup()
         {
             _identityService = new CreatingIdentityService(IssuedId);
-            _factory = CreateFactory(_identityService, pathBase: PathBaseSegment);
+            _factory = CreateFactory(_identityService, pathBase: pathBase);
             _client = _factory.CreateClient(
                 new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
             );
@@ -1103,7 +1118,7 @@ public class IdentityLocationRoundTripTests
 
             using var createRequest = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"{PathBaseSegment}/tenant-a/district%2520A/2026/identity/v2/identities"
+                $"/{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities"
             )
             {
                 Content = new StringContent(
@@ -1145,7 +1160,9 @@ public class IdentityLocationRoundTripTests
         {
             _createResponse
                 .Headers.Location!.OriginalString.Should()
-                .Be("http://localhost/api/tenant-a/district%2520A/2026/identity/v2/identities/a%20b%2Bc");
+                .Be(
+                    $"http://localhost/{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/a%20b%2Bc"
+                );
         }
 
         [Test]
@@ -1198,13 +1215,24 @@ public class IdentityLocationRoundTripTests
     /// + " HTTP/1.1" (9) + CRLF (2) = 68 + the UniqueId's length. A 28-character UniqueId fits exactly;
     /// one more character is one byte over, and only the Location is withheld. Measuring the unescaped
     /// "district%20A" text instead would undercount by two and still emit a Location that overflows.
+    /// PathBase "/api%2520v2" is seven characters longer as emitted, so exactly seven fewer fit.
+    /// Over HTTP/2 Kestrel instead totals the :method, :scheme, :authority and :path values:
+    /// "GET" (3) + "https" (5) + "api.example.org" (15) + "/api" (4) + 52 + "/" (1) = 80 + the
+    /// UniqueId's length, so 20 characters fit and 21 do not.
     /// </summary>
     [TestFixture]
     public class Given_A_Create_Whose_Get_By_Id_Url_Is_At_The_Request_Line_Limit_Under_A_PathBase
     {
-        [TestCase(28, true)]
-        [TestCase(29, false)]
+        [TestCase("1.1", "http://localhost", "/api", 28, true)]
+        [TestCase("1.1", "http://localhost", "/api", 29, false)]
+        [TestCase("1.1", "http://localhost", "/api%2520v2", 21, true)]
+        [TestCase("1.1", "http://localhost", "/api%2520v2", 22, false)]
+        [TestCase("2.0", "https://api.example.org", "/api", 20, true)]
+        [TestCase("2.0", "https://api.example.org", "/api", 21, false)]
         public async Task It_returns_201_and_the_issued_id_with_a_location_only_when_the_url_fits(
+            string httpVersion,
+            string origin,
+            string pathBase,
             int issuedIdLength,
             bool expectsLocation
         )
@@ -1213,10 +1241,14 @@ public class IdentityLocationRoundTripTests
             await using var factory = CreateFactory(
                 new CreatingIdentityService(issuedId),
                 maxRequestLineSize: RequestLineLimit,
-                pathBase: PathBaseSegment
+                pathBase: pathBase
             );
             using var client = factory.CreateClient(
-                new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
+                new WebApplicationFactoryClientOptions
+                {
+                    AllowAutoRedirect = false,
+                    BaseAddress = new Uri(origin),
+                }
             );
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
                 "Bearer",
@@ -1224,9 +1256,10 @@ public class IdentityLocationRoundTripTests
             );
             using var createRequest = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"{PathBaseSegment}/tenant-a/district%2520A/2026/identity/v2/identities"
+                $"{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities"
             )
             {
+                Version = Version.Parse(httpVersion),
                 Content = new StringContent(
                     """{"LastSurname":"Rivera"}""",
                     Encoding.UTF8,
@@ -1243,9 +1276,7 @@ public class IdentityLocationRoundTripTests
             {
                 createResponse
                     .Headers.Location!.OriginalString.Should()
-                    .Be(
-                        $"http://localhost/api/tenant-a/district%2520A/2026/identity/v2/identities/{issuedId}"
-                    );
+                    .Be($"{origin}{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/{issuedId}");
             }
             else
             {

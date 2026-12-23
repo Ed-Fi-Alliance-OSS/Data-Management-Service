@@ -817,15 +817,19 @@ Describe "References at a version increment" {
 }
 
 # The one approved hard-fail break: the create response's 200 replaced by 201 from 1.0.0 to 2.0.0.
-# The published baseline here is the golden with its create 201 swapped back for the 200 object the
-# committed review record pins, so the only differences are the two the break names, and the entries
-# under test are the committed record's own approvedBreaks.
+# The published baseline here is the golden with its create 201 swapped back for the 200 object
+# published with 1.0.0, copied from the commit its fixture names rather than read from the review
+# record, so a record that pins the wrong 200 fails. The only differences are the two the break names.
+# The positive case passes the whole committed record; the negative cases edit its approvedBreaks.
 Describe "The approved create status break from 1.0.0 to 2.0.0" {
     BeforeAll {
         $recordPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../IdentityWireCompatibility/1.0.0-to-2.0.0.json"))
-        $script:approvedBreaks = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText($recordPath))["approvedBreaks"]
+        $script:committedRecord = [System.IO.File]::ReadAllText($recordPath)
+        $script:approvedBreaks = [System.Text.Json.Nodes.JsonNode]::Parse($script:committedRecord)["approvedBreaks"]
         $script:approvedBreaksJson = $script:approvedBreaks.ToJsonString()
-        $script:published200Json = $script:approvedBreaks[0]["expected"].ToJsonString()
+
+        $published200Path = Join-Path $PSScriptRoot "IdentityWireCompatibility.fixtures/published-1.0.0-create-200.json"
+        $script:published200Json = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText($published200Path))["response"].ToJsonString()
 
         $createResponses = @("paths", "/identities", "post", "responses")
         $published = Get-ServedDocument -Edit @(
@@ -878,8 +882,8 @@ Describe "The approved create status break from 1.0.0 to 2.0.0" {
         Get-ChildItem -LiteralPath $script:breakRepo.Root -Recurse -Force -File | ForEach-Object { $_.IsReadOnly = $false }
     }
 
-    It "accepts the pair when both findings match the committed record's objects" {
-        $result = Invoke-BreakGate
+    It "accepts the pair when the complete committed record is supplied" {
+        $result = Invoke-IncrementGate -RawRecord $script:committedRecord -Repository $script:breakRepo -PublishedPackage $script:breakPackage -PackedPackage $script:breakPackage -ContractVersion "2.0.0"
 
         $result.Message | Should -BeExactly ""
         $result.Decision.Outcome | Should -BeExactly "increment-reviewed"
