@@ -12,8 +12,7 @@ using Serilog.Events;
 namespace EdFi.DataManagementService.Tests.Integration.Plugins.Identity;
 
 /// <summary>
-/// The identity fixture, built against the published <c>EdFi.Api.Identity</c> 1.0.0, loads through
-/// the real plugin loader on this host's 2.0.0 contract, replaces the host's default
+/// The identity fixture loads through the real plugin loader, replaces the host's default
 /// <c>IIdentityService</c>, and an authorized request reaches it.
 /// </summary>
 /// <remarks>
@@ -22,14 +21,38 @@ namespace EdFi.DataManagementService.Tests.Integration.Plugins.Identity;
 /// namespace for client A's district and a grant for client A, so the smoke tests below show a
 /// create followed to the identity its <c>Location</c> names and an async find followed to
 /// completion; the behavior itself is proven by the dedicated classes.
+/// <para>
+/// The default suite boots the fixture built against this checkout's packed identity contract. The
+/// explicit <see cref="FixtureBuild.PublishedContract"/> variant is a one-time compatibility proof:
+/// it boots the fixture built against the identity contract already published to the Ed-Fi feed,
+/// which a build stages only with <c>-p:StagePublishedIdentityContractFixture=true</c>
+/// (PackedContractFixturePlugins.targets), and shows that provider runs on this host's contract.
+/// </para>
 /// </remarks>
+[TestFixture(FixtureBuild.PackedContract)]
+[TestFixture(
+    FixtureBuild.PublishedContract,
+    Explicit = true,
+    Reason = "One-time proof; needs the published-contract fixture staged from the live Ed-Fi feed."
+)]
 [Category("PluginIntegration")]
 public sealed class Given_TheIdentityFixturePluginIsAllowlisted
 {
+    /// <summary>Which build of the identity fixture a run boots.</summary>
+    public enum FixtureBuild
+    {
+        /// <summary>Built against this checkout's identity contract, packed.</summary>
+        PackedContract,
+
+        /// <summary>Built against the identity contract already published to the Ed-Fi feed.</summary>
+        PublishedContract,
+    }
+
     private const string FixturePlugin = "Acme.IdentityFixture";
     private const string IdentityServiceType = "EdFi.DataManagementService.Identity.IIdentityService";
     private const string IdentityContractAssembly = "EdFi.DataManagementService.Identity";
 
+    private readonly FixtureBuild _build;
     private IdentityPluginHost? _host;
     private HttpResponseMessage? _getByIdResponse;
     private JsonNode? _getByIdBody;
@@ -42,9 +65,26 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
     private JsonNode? _asyncPollBody;
     private JsonNode? _asyncCompleteBody;
 
+    public Given_TheIdentityFixturePluginIsAllowlisted(FixtureBuild build)
+    {
+        _build = build;
+    }
+
     [OneTimeSetUp]
     public async Task Setup()
     {
+        string stagedFixtureRoot = PluginHostProbe.PackedContractFixtureRoot;
+        if (_build == FixtureBuild.PublishedContract)
+        {
+            stagedFixtureRoot = PluginHostProbe.PublishedIdentityContractFixtureRoot;
+            Directory
+                .Exists(stagedFixtureRoot)
+                .Should()
+                .BeTrue(
+                    "the published-contract fixture is staged only by a build with -p:StagePublishedIdentityContractFixture=true"
+                );
+        }
+
         _host = IdentityPluginHost.Create(
             [FixturePlugin],
             allowed: FixturePlugin,
@@ -60,7 +100,7 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
                 ["IdentityFixture:Grants:0:Tenant"] = IdentityTestClients.TenantOne,
                 ["IdentityFixture:Grants:0:Namespace"] = "ns-a",
             },
-            stagedFixtureRoot: PluginHostProbe.PublishedIdentityContractFixtureRoot
+            stagedFixtureRoot: stagedFixtureRoot
         );
 
         using HttpClient client = _host.CreateClient(IdentityTestClients.ClientA.Token);
@@ -137,15 +177,24 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
     }
 
     [Test]
-    public void It_serves_the_fixture_built_against_identity_1_0_0_the_hosts_identity_2_0_0()
+    public void It_serves_the_fixture_the_hosts_identity_contract()
     {
-        LogEventPropertyValue substitution = PluginLogCapture
-            .Sequence(_host!.Capture.InventoryEvents.Single(), "HostFirstSubstitutions")
-            .Should()
-            .ContainSingle(entry =>
-                PluginLogCapture.Member(entry, "AssemblyName") == IdentityContractAssembly
-            )
-            .Subject;
+        List<LogEventPropertyValue> substitutions =
+        [
+            .. PluginLogCapture
+                .Sequence(_host!.Capture.InventoryEvents.Single(), "HostFirstSubstitutions")
+                .Where(entry => PluginLogCapture.Member(entry, "AssemblyName") == IdentityContractAssembly),
+        ];
+
+        if (_build == FixtureBuild.PackedContract)
+        {
+            substitutions
+                .Should()
+                .BeEmpty("the packed fixture references the host's own identity contract version");
+            return;
+        }
+
+        LogEventPropertyValue substitution = substitutions.Should().ContainSingle().Subject;
 
         PluginLogCapture.Member(substitution, "RequestedVersion").Should().Be("1.0.0.0");
         PluginLogCapture.Member(substitution, "HostVersion").Should().Be("2.0.0.0");

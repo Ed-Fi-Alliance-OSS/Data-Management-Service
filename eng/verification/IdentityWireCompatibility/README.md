@@ -31,11 +31,13 @@ In the served document, they are changes to a request body, request parameter or
 A `$ref` that is not a local pointer into `#/components/<group>/<name>` fails too, whether or not it changed, because the gate cannot classify what it points at.
 In the provider surface, they are removed or changed lines, any line the gate cannot classify, and, on a type that was already published, new interface members without a default implementation, new abstract members, new required members and a private protected abstract member that closes the type to outside derivers.
 
-## The one approved break
+## The one break exception
 
-One hard-fail change has been approved, and the gate accepts no other: the create response moved from `200` to `201 Created`, which the ODS/API 7.3.2 runtime returns ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)).
+The gate accepts one hard-fail change and no other: the create response moved from `200` to `201 Created`, which the ODS/API 7.3.2 runtime returns ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)).
+The release-gate maintainer's approval of this exception is pending; each entry's `approval` field says so, and the approving comment must be cited there before merge.
+The gate checks the technical match below, not that approval.
 `1.0.0-to-2.0.0.json` records it in an `approvedBreaks` list beside `reviewed`, with one entry for `removed /paths/~1identities/post/responses/200` and one for `added /paths/~1identities/post/responses/201`.
-Each entry carries its `decision`, a `reason`, and in `expected` the complete response object: the published `200` and the served `201`.
+Each entry carries its `decision`, its `approval`, a `reason`, and in `expected` the complete response object: the published `200` and the served `201`.
 
 The gate accepts the two findings only when all of these hold:
 

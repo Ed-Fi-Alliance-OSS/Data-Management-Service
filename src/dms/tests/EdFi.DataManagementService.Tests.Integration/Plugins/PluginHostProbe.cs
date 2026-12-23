@@ -56,9 +56,10 @@ internal static class PluginHostProbe
         Path.Combine(AppContext.BaseDirectory, "PackedContractPluginFixtures");
 
     /// <summary>
-    /// Where the build staged the identity fixture built against the published identity contract
-    /// rather than the packed one (PackedContractFixturePlugins.targets), so a test can boot the
-    /// host's own contract under a provider compiled against the published version.
+    /// Where a build with <c>-p:StagePublishedIdentityContractFixture=true</c> stages the identity
+    /// fixture built against the published identity contract rather than the packed one
+    /// (PackedContractFixturePlugins.targets), so a one-time proof can boot the host's own contract
+    /// under a provider compiled against the published version. A default build does not stage it.
     /// </summary>
     public static string PublishedIdentityContractFixtureRoot =>
         Path.Combine(AppContext.BaseDirectory, "PublishedIdentityContractPluginFixtures");
