@@ -7,7 +7,7 @@
       "pointer": "/paths/~1identities/post/responses/200",
       "change": "removed",
       "decision": "https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892",
-      "approval": "Maintainer approval of this exception is tracked in https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1548 as part of the required PR review.",
+      "approval": "Decided in https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892 (Vinaya Mayya, 2026-12-08): Ed-Fi API 8 matches the create response the ODS/API 7 runtime returns rather than the specification documentation. The companion Identity OpenAPI update is tracked in https://edfi.atlassian.net/browse/DMS-1782.",
       "reason": "A successful create no longer answers 200: it answers 201 Created, as the ODS/API 7.3.2 controller does at runtime. A client that requires exactly 200 must accept 201.",
       "expected": {
         "content": {
@@ -30,7 +30,7 @@
       "pointer": "/paths/~1identities/post/responses/201",
       "change": "added",
       "decision": "https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892",
-      "approval": "Maintainer approval of this exception is tracked in https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1548 as part of the required PR review.",
+      "approval": "Decided in https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892 (Vinaya Mayya, 2026-12-08): Ed-Fi API 8 matches the create response the ODS/API 7 runtime returns rather than the specification documentation. The companion Identity OpenAPI update is tracked in https://edfi.atlassian.net/browse/DMS-1782.",
       "reason": "A successful create answers 201 Created with the UniqueId as a bare JSON string, an optional Location to the identity's get-by-id URL, and Cache-Control: no-store.",
       "expected": {
         "content": {
