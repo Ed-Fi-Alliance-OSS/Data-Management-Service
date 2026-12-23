@@ -17,6 +17,7 @@ using EdFi.DataManagementService.Core.Security.Model;
 using EdFi.DataManagementService.Identity;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -1219,29 +1220,59 @@ public class IdentityLocationRoundTripTests
     /// Over HTTP/2 Kestrel instead totals the :method, :scheme, :authority and :path values:
     /// "GET" (3) + "https" (5) + "api.example.org" (15) + "/api" (4) + 52 + "/" (1) = 80 + the
     /// UniqueId's length, so 20 characters fit and 21 do not.
+    /// Behind a trusted proxy Kestrel counts the scheme and authority the proxy sent, while the
+    /// Location carries the public ones. "https" + "api.internal.example.org" (24) costs 89 + 20 = 109
+    /// although the public URL would fit; "http" + "api.example.org" costs 79 + 21 = 100 although the
+    /// public URL, or the public scheme alone, would not fit.
     /// </summary>
     [TestFixture]
+    [NonParallelizable]
     public class Given_A_Create_Whose_Get_By_Id_Url_Is_At_The_Request_Line_Limit_Under_A_PathBase
     {
+        private const string TrustedProxyIp = "10.0.0.5";
+        private const string UseForwardedHeadersEnv = "AppSettings__ReverseProxy__UseForwardedHeaders";
+        private const string KnownProxiesEnv = "AppSettings__ReverseProxy__KnownProxies";
+
         [TestCase("1.1", "http://localhost", "/api", 28, true)]
         [TestCase("1.1", "http://localhost", "/api", 29, false)]
         [TestCase("1.1", "http://localhost", "/api%2520v2", 21, true)]
         [TestCase("1.1", "http://localhost", "/api%2520v2", 22, false)]
         [TestCase("2.0", "https://api.example.org", "/api", 20, true)]
         [TestCase("2.0", "https://api.example.org", "/api", 21, false)]
+        [TestCase("2.0", "https://api.internal.example.org", "/api", 20, false, "https://api.example.org")]
+        [TestCase("2.0", "http://api.example.org", "/api", 21, true, "https://api.internal.example.org")]
         public async Task It_returns_201_and_the_issued_id_with_a_location_only_when_the_url_fits(
             string httpVersion,
             string origin,
             string pathBase,
             int issuedIdLength,
-            bool expectsLocation
+            bool expectsLocation,
+            string? forwardedOrigin = null
         )
         {
+            // Program.cs reads the reverse-proxy settings before the test host's configuration applies.
+            using var reverseProxyEnvironment = new EnvironmentVariableScope(
+                UseForwardedHeadersEnv,
+                KnownProxiesEnv
+            );
+            if (forwardedOrigin is not null)
+            {
+                Environment.SetEnvironmentVariable(UseForwardedHeadersEnv, "true");
+                Environment.SetEnvironmentVariable(KnownProxiesEnv, TrustedProxyIp);
+            }
+
             string issuedId = new('a', issuedIdLength);
-            await using var factory = CreateFactory(
+            await using var baseFactory = CreateFactory(
                 new CreatingIdentityService(issuedId),
                 maxRequestLineSize: RequestLineLimit,
                 pathBase: pathBase
+            );
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                    services.AddSingleton<IStartupFilter>(
+                        new RemoteIpStartupFilter(IPAddress.Parse(TrustedProxyIp))
+                    )
+                )
             );
             using var client = factory.CreateClient(
                 new WebApplicationFactoryClientOptions
@@ -1266,6 +1297,12 @@ public class IdentityLocationRoundTripTests
                     "application/json"
                 ),
             };
+            if (forwardedOrigin is not null)
+            {
+                var publicUri = new Uri(forwardedOrigin);
+                createRequest.Headers.Add("X-Forwarded-Proto", publicUri.Scheme);
+                createRequest.Headers.Add("X-Forwarded-Host", publicUri.Host);
+            }
 
             using HttpResponseMessage createResponse = await client.SendAsync(createRequest);
 
@@ -1276,12 +1313,34 @@ public class IdentityLocationRoundTripTests
             {
                 createResponse
                     .Headers.Location!.OriginalString.Should()
-                    .Be($"{origin}{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/{issuedId}");
+                    .Be(
+                        $"{forwardedOrigin ?? origin}{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/{issuedId}"
+                    );
             }
             else
             {
                 createResponse.Headers.Location.Should().BeNull();
             }
+        }
+
+        /// <summary>
+        /// Sets the connection's remote address, which TestServer leaves null, ahead of the
+        /// application's forwarded-headers middleware.
+        /// </summary>
+        private sealed class RemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+        {
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+                app =>
+                {
+                    app.Use(
+                        (context, nextMiddleware) =>
+                        {
+                            context.Connection.RemoteIpAddress = remoteIp;
+                            return nextMiddleware(context);
+                        }
+                    );
+                    next(app);
+                };
         }
     }
 

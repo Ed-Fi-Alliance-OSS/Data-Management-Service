@@ -939,20 +939,51 @@ public static class AspNetCoreFrontend
     ) => kestrelOptions.Value.Limits.MaxRequestLineSize - EscapeDecodedPath(httpRequest.PathBase).Length;
 
     /// <summary>
+    /// The key under which <see cref="CaptureIncomingHttp2OriginLength"/> keeps its length on
+    /// <see cref="HttpContext.Items"/>.
+    /// </summary>
+    private const string IncomingHttp2OriginLengthItemsKey =
+        "EdFi.DataManagementService.Frontend.IncomingHttp2OriginLength";
+
+    /// <summary>
+    /// Records the length of the scheme and authority an HTTP/2 request arrived with. Must run before
+    /// the forwarded-headers middleware, which replaces both with the public origin, while Kestrel
+    /// applies its limit to the values the proxy sent. Only the length is kept.
+    /// </summary>
+    internal static void CaptureIncomingHttp2OriginLength(HttpContext httpContext)
+    {
+        if (HttpProtocol.IsHttp2(httpContext.Request.Protocol))
+        {
+            httpContext.Items[IncomingHttp2OriginLengthItemsKey] = OriginLength(httpContext.Request);
+        }
+    }
+
+    /// <summary>
+    /// The summed length of the request's current scheme and raw authority.
+    /// </summary>
+    private static int OriginLength(HttpRequest httpRequest) =>
+        httpRequest.Scheme.Length + httpRequest.Headers.Host.ToString().Length;
+
+    /// <summary>
     /// The budget correction for a get-by-id request that follows a create over HTTP/2. Core measures
     /// a path as an HTTP/1.1 request line, but for HTTP/2 Kestrel holds the total of the :method,
     /// :scheme, :authority and :path values to <c>MaxRequestLineSize</c>. Swapping the HTTP/1.1
-    /// overhead for the HTTP/2 one here leaves Core's arithmetic exact. Zero for any other protocol.
+    /// overhead for the HTTP/2 one here leaves Core's arithmetic exact. Behind a proxy the scheme and
+    /// authority are the captured incoming ones, on the expectation that the follow-up GET arrives the
+    /// same way; without a capture the request still carries them. Zero for any other protocol.
     /// </summary>
-    private static int Http2GetBudgetAdjustment(HttpRequest httpRequest) =>
-        HttpProtocol.IsHttp2(httpRequest.Protocol)
-            ? "GET  HTTP/1.1\r\n".Length
-                - (
-                    HttpMethods.Get.Length
-                    + httpRequest.Scheme.Length
-                    + httpRequest.Host.ToUriComponent().Length
-                )
-            : 0;
+    private static int Http2GetBudgetAdjustment(HttpRequest httpRequest)
+    {
+        if (!HttpProtocol.IsHttp2(httpRequest.Protocol))
+        {
+            return 0;
+        }
+
+        int originLength =
+            httpRequest.HttpContext.Items[IncomingHttp2OriginLengthItemsKey] as int?
+            ?? OriginLength(httpRequest);
+        return "GET  HTTP/1.1\r\n".Length - (HttpMethods.Get.Length + originLength);
+    }
 
     /// <summary>
     /// Converts an AspNetCore HttpRequest to a DMS FrontendRequest for one of the five identity
