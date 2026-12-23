@@ -213,6 +213,15 @@ public class Given_LoggingMiddleware
         Func<Task> invoke = () => middleware.Invoke(httpContext, logger);
 
         await invoke.Should().ThrowAsync<OperationCanceledException>();
+        logger
+            .Entries.Should()
+            .ContainSingle(
+                entry =>
+                    entry.Level == LogLevel.Debug
+                    && entry.State.HasStructuredProperty("{OriginalFormat}", "Request started"),
+                "cancellation must retain the Debug request-start event; actual entries: {0}",
+                DescribeLogEntries(logger)
+            );
         logger.Entries.Should().NotContain(e => e.EventId.Name == "HttpRequestFailed");
         logger.Entries.Should().NotContain(e => e.EventId.Name == "HttpRequestCompleted");
         httpContext.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
