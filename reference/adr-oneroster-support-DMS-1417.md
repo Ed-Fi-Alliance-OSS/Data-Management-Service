@@ -10,52 +10,36 @@ jira: DMS-1417
 
 ## Executive summary
 
-Host OneRoster 1.2 Rostering as an optional, read-only module in the Data Management Service (DMS).
-Keep the OneRoster protocol, the rules that turn Ed-Fi data into a roster, and the choice of
-database independent of one another.
-
-Use versioned mappings that name Ed-Fi resources and properties. Bind them to the installed model
-on PostgreSQL and SQL Server. Let operators select a read target for OneRoster independently
+Host OneRoster 1.2 Rostering as an optional, read-only module in the Data Management Service
+(DMS). Define roster rules once in versioned mappings and bind them to the installed Ed-Fi
+model on PostgreSQL and SQL Server. Operators can select a OneRoster read target independently
 of ordinary Ed-Fi traffic.
 
-**Only authorized facts may influence a caller's roster.** When a student attends two schools,
-changes visible only to the second school must leave the first school's results unchanged,
-including values, totals, sort order and page boundaries.
+Authorize every roster read. An application can receive OneRoster access without direct Ed-Fi
+API access. **Only authorized facts may influence a caller's roster**, including values,
+modification times, counts, sort order and page boundaries.
 
-OneRoster permissions are independent of direct Ed-Fi API permissions. An application can
-retrieve an authorized roster without receiving access to the underlying Ed-Fi API endpoints.
-
-Authorize each request. Support full roster reads with deterministic paging and filtering by
-modification time. Data and access can change between requests. Consumers should confirm
-unexpected absences before removing records from a local roster.
+Support full roster reads with deterministic paging and filtering by modification time.
+Data and access can change between requests. Consumers should confirm unexpected absences
+before removing records from a local roster.
 
 ## Context and decision drivers
 
-[Ed-Fi API product requirements][prd] describe the need to give instructional applications roster
-access using existing data and credentials. The [Ed-Fi OneRoster service for ODS/API][ods] runs
-as a separate Node.js application. It resolves the ODS instance through EdFi_Admin and reads
+The [Ed-Fi API product requirements][prd] describe the need to give instructional applications
+roster access using existing data and credentials. The [Ed-Fi OneRoster service for ODS/API][ods]
+runs as a separate Node.js application. It resolves the ODS instance through EdFi_Admin and reads
 periodically refreshed database objects. The [DMS reference port][port] adapts that approach
 with SQL for each combination of Data Standard and database engine.
 
-The [OneRoster implementation guide][guide] describes bulk REST retrieval as a sequence of
-paged requests. The [REST binding][binding] and [provider certification requirements][certification]
-leave consistency across requests to the provider. Both the [ODS/API application][ods-paging]
-and the [DMS port][port-paging] page through periodically refreshed data using `offset`.
-The [Ed-Fi paging guidance][paging] acknowledges that data can change mid-read.
+DMS already resolves tenants and data stores, enforces access policies and compiles a relational
+model for each installed schema. A built-in OneRoster module can reuse those capabilities.
+Versioned mappings let authors adapt roster rules to Data Standard and extension changes
+without maintaining separate versions of the same rule for each database engine.
 
-Suppose a client reads the first page of enrollments. A refresh removes one of those records,
-moving the first enrollment on page two onto page one. The client skips it and may unenroll
-a student by mistake. If the same refresh adds a record at the end, the total stays unchanged.
-
-DMS already resolves tenants and data stores, enforces resource and relationship permissions,
-and compiles a relational model for each installed schema. Reusing those capabilities lets an
-operator choose a database for roster traffic without deploying another application. It also
-gives mapping authors a way to express a business rule once across database engines.
-
-The design must preserve ordinary Ed-Fi behavior, keep data isolated across organizations and
-tenants, accommodate Data Standard and extension changes, and return predictable results on both
-engines. Compatibility with the reference service matters to migrating clients. Where its behavior
-conflicts with an agreed business rule, document the difference and test the rule independently.
+Preserve ordinary Ed-Fi behavior, isolate data across tenants and organizations, and return
+equivalent results on both engines. Use the reference port for compatibility comparisons.
+Where its behavior conflicts with an agreed business rule, document the difference and test
+the rule independently.
 
 ## Alternatives considered
 
@@ -63,24 +47,22 @@ conflicts with an agreed business rule, document the difference and test the rul
 | --- | --- | --- |
 | Adopt the Node.js reference port | Reuses a working protocol implementation and allows independent releases. | Adds a service, duplicates store and authorization integration, and retains engine-specific SQL and refresh jobs. |
 | Build a separate .NET service | Allows independent scaling and shares .NET libraries. | Requires a second host and a supported way to keep its policy, catalog and model in sync with DMS. |
-| Embed OneRoster with dedicated SQL projections | Offers a short path to the first endpoints. | Each engine and standard can accumulate its own copy of mapping, access and refresh rules. |
+| Embed OneRoster and write mappings directly in SQL | Offers a short path to the first endpoints. | Each engine and standard can accumulate its own copy of mapping and access rules. |
 | Build a general framework for derived APIs first | Could support other protocols and external authors. | Commits to a language and extension contracts before a second API has demonstrated common requirements. |
 | **Embed OneRoster and bind logical mappings in DMS** | Reuses the running model and request context. Mappings and routing can change independently of protocol code. | Requires new query and authorization work. OneRoster shares the DMS release cycle and runtime resources. |
 
 ## Decision
 
-Embed OneRoster in DMS. Use the reference port for examples, fixtures and compatibility comparisons.
-Build only the operations needed by the first OneRoster resources. DMS owns execution and the
-Configuration Service (CMS) owns centrally managed permissions, enablement and target assignments.
+DMS hosts the protocol, binds the mappings and enforces access on each read. The DMS
+Configuration Service (CMS) manages enabled operations, permissions and read target assignments.
+Limit the initial mapping capabilities to those needed by the first OneRoster resources.
 
-### Host the protocol explicitly
+### Expose OneRoster through its own REST endpoints
 
 Give each OneRoster service a distinct public base URL identifying its tenant and route context.
 Use the API root and discovery path in [sections 2.2 and 2.5 of the REST binding][binding].
 DMS Discovery and the service's OpenAPI document must list exactly the operations CMS enables.
 Reuse DMS authentication and the no-store policy for education records.
-The [current plugin contracts][plugins] support validators and identity services. Adding an external
-protocol registration contract would require a separate compatibility decision.
 
 For each enabled operation, implement the [OneRoster 1.2 Rostering REST binding][binding].
 Return the OneRoster item or collection envelope and translate failures, including those from
@@ -96,10 +78,10 @@ values deterministically and sort on the first value in that order.
 
 ### Bind business rules to the installed model
 
-Start with small, reviewed, versioned definitions. Authors specify what one result represents,
-its stable `sourcedId` and references, required and optional inputs, organization ownership,
-descriptor namespaces and translations, fallback and conflict rules, and the modification time rule.
-Use a limited set of typed operations. A new operation requires implementation and review.
+Each reviewed, versioned mapping defines what one record represents, its `sourcedId`, references
+and modification time. It specifies required and optional inputs, organization ownership,
+descriptor namespaces and translations, and how to resolve missing or conflicting values.
+Authors use a limited set of typed operations. Adding one requires implementation and review.
 
 | Mapping example | Logical rule | What varies |
 | --- | --- | --- |
@@ -108,7 +90,7 @@ Use a limited set of typed operations. A new operation requires implementation a
 
 Validate resources, types, paths and cardinality against the installed ApiSchema, including its
 extensions. Bind references, presence conditions and storage to the selected [MappingSet][mapping].
-Reject missing or ambiguous bindings before serving the affected definition. A mapping error must
+Reject missing or ambiguous bindings before serving the affected mapping. A mapping error must
 leave ordinary Ed-Fi endpoints available.
 
 Validate descriptor translations against the data used for the request. A [Class][model]
@@ -117,12 +99,11 @@ class with no visible term, withhold the class. Resolve competing translations b
 precedence or reject the ambiguity. Ensure references are valid in the data used to produce
 the record and each `sourcedId` is unique within its collection.
 
-Key reusable plans by effective schema hash, SQL dialect, relational mapping version, definition
-revision and the identity and revision of any policy compiled into the plan. Keep caller data
-and store-specific translations out of shared plans. Scope cached translations and projections
-to the tenant, store and read target. Isolate caller-specific results by effective permissions.
-An edit confined to a OneRoster definition leaves the [DMS relational mapping version][cadence]
-unchanged.
+Reuse a query plan only for the same effective schema hash, SQL dialect, relational mapping
+version, OneRoster mapping revision and compiled policy identities and revisions. Keep caller
+data and store-specific translations out of shared plans. Isolate cached translations and
+projections by tenant, store and read target, and caller-specific results by effective permissions.
+Editing a OneRoster mapping alone leaves the [DMS relational mapping version][cadence] unchanged.
 
 ### Separate OneRoster permissions from source data authorization
 
@@ -133,19 +114,22 @@ CMS manages two independent aspects of OneRoster authorization for each applicat
 | OneRoster OAuth scopes | Determine which OneRoster operations the application may invoke. |
 | Source data authorization policy | Determine which Ed-Fi resources, records and properties may contribute to the application's roster. |
 
-The source policy reuses DMS claim sets, authorization strategies and applicable profiles.
-Within one application, [each API client][client-scope] can have narrower education organization
-and data store assignments. Use the client's effective limits even when a list is empty.
-Never substitute the application's broader grants.
+The Ed-Fi API currently [matches scope values to claim-set names][resolver]. For OneRoster,
+extend the CMS application contract to supply the source policy directly to DMS. The policy
+uses DMS claim sets, authorization strategies and applicable profiles. Clients cannot select
+a claim set or expand source permissions through the OneRoster `scope` parameter.
 
-An application can use OneRoster without direct Ed-Fi API access. Applications that use both
-APIs receive separate grants and request separate tokens.
+The [6.1 CMS hierarchy][claims61] includes roster resource claims without the OAuth `.readonly`
+suffix. The [5.2 hierarchy][claims52] lacks this branch. Neither hierarchy determines OneRoster
+OAuth grants. For example, the stock 6.1 `RosterVendor` claim set includes a roster demographics
+claim but lacks an explicit Read grant for StudentDemographic.
 
 #### Token issuance
 
+Applications using both APIs receive separate grants and request separate tokens.
 The [DMS token endpoint][token] currently omits `scope` when forwarding credentials. Preserve
-explicit OneRoster scope requests through issuance. Grant only requested, authorized scopes
-and report them in the token response per [section 4.2 of the REST binding][issuance].
+explicit OneRoster scope requests through issuance. Grant only requested, authorized OneRoster
+scopes and report them in the token response per [section 4.2 of the REST binding][issuance].
 Keep OneRoster scopes out of provider defaults. Omitted or empty scope must preserve existing
 behavior for clients granted Ed-Fi API access. OneRoster-only credentials must not yield an
 Ed-Fi access token. Reject requests that mix the two grants.
@@ -156,53 +140,47 @@ This check must cover every protected route, including Ed-Fi `/data` and
 [`/changeQueries/v1/availableChangeVersions`][change-versions]. The latter returns the store's
 change counter without resolving a resource claim set.
 
-The [6.1 CMS hierarchy][claims61] contains roster resource claims without the OAuth `.readonly`
-suffix. The [5.2 hierarchy][claims52] lacks this branch. Neither hierarchy determines OneRoster
-OAuth grants. DMS currently [matches scope values to claim-set names][resolver]. For OneRoster,
-extend the CMS application contract to supply the source policy directly to DMS. Clients cannot
-select a claim set or expand their source permissions through the OAuth `scope` parameter.
-
 #### Request authorization
 
-Each OneRoster request must pass four checks.
+Enforce the [API client's effective limits][client-scope] on education organizations and data
+stores, even when a list is empty. Never substitute the application's broader grants.
 
 1. Authenticate the client, verify its application and tenant, and check the granted OAuth
    scope for the operation. Under [section 4.3 of the REST binding][scopes], demographics require
    their own scope. The core and full roster scopes also cover different sets of operations.
-2. Resolve the source policy to one claim set. Use the normal route qualifiers to select the
-   client's authorized logical store. For each standard, list the required and optional sources
-   for each operation. Deny the operation if the client lacks Read permission on a required
-   source. Use an optional source only with Read permission and define how to handle its absence.
+2. Use the route qualifiers to select the client's authorized logical data store. Resolve the
+   source policy to one claim set. For each operation and Data Standard, distinguish required
+   and optional source resources. Deny the operation if the client lacks Read permission on
+   a required resource. Use an optional resource only with Read permission and define how to
+   handle its absence.
 3. Resolve applicable profiles per source from trusted assignments. A OneRoster `Accept` header
    cannot select Ed-Fi profiles. Apply profile, relationship, ownership and namespace restrictions
    **before** using facts in joins, fallbacks, aggregates, filters, sorts, counts or pages.
-4. Withhold rows that lack a visible required value or reference. Omit optional values only under
-   a declared rule. Apply these checks to items, nested parents, references and collections.
-   Restrict organizations to the authorized roster hierarchy even where Ed-Fi allows broader reads.
+4. Withhold records that lack a visible required value or reference, such as a district-owned
+   Course referenced by a school's Section. Omit optional values only under a declared rule.
+   Apply these checks to items, nested parents, references and collections. Restrict organizations
+   to the authorized roster hierarchy even where Ed-Fi allows broader reads.
 
 Use one consistent client assignment for the token grants, store, organization limits and
 source policy. [Issued tokens can outlive a client move][client-move]. Reject a token from
 the previous application. Decline the operation if DMS cannot verify the assignment, resolve
 the policy and profiles unambiguously, or enforce an applicable restriction.
 
-For example, the stock 6.1 `RosterVendor` claim set includes the roster demographics claim
-but lacks an explicit Read grant for StudentDemographic. Verify source permissions separately
-for each standard, including access to district-owned Courses referenced by a school's Sections.
+Suppose a staff member works in districts A and B. In 6.1, changing B's
+StaffDirectory email must leave the record, order and pages unchanged for an A-only caller.
+Removing the email after sorting comes too late. In 5.2, `Staff.electronicMails` has no
+organization key. Omit those values unless an explicit policy permits person-level sharing.
+Apply organization restrictions to addresses from `StaffEducationOrganizationContactAssociation`.
 
-Suppose a staff member works in districts A and B. In 6.1, changing B's StaffDirectory email
-must leave the record, order and pages unchanged for an A-only caller. Removing the email
-after sorting comes too late. In 5.2, `Staff.electronicMails` has no organization key. Omit
-those values unless an explicit policy permits person-level sharing. Apply organization
-restrictions to email addresses from `StaffEducationOrganizationContactAssociation`.
+### Choose a read target for the authorized data store
 
-### Select the OneRoster read target after authorizing the logical store
-
-Keep [Ed-Fi replica, snapshot and write routing][routing] unchanged. CMS assigns the OneRoster
-read target by tenant and authorized parent store. Clients cannot select a connection, change
-the parent or override the target through the Ed-Fi `Use-Snapshot` header.
+After authorizing the logical data store, DMS selects the physical OneRoster read target
+assigned in CMS for that tenant and store. Selecting a target cannot expand the client's
+permissions. Clients cannot choose a connection or override the target through the Ed-Fi
+`Use-Snapshot` header. Keep [Ed-Fi replica, snapshot and write routing][routing] unchanged.
 
 Use read-only access. Verify the target's engine, schema, resource keys and origin against the
-authorized parent, including after replacement. A copy can retain the parent's
+authorized store, including after replacement. A copy can retain the store's
 [`SourceIdentity`][origin] long after its data falls behind. Reject the request if DMS cannot
 verify the assignment, reach the approved target or enforce the caller's restrictions.
 
@@ -214,63 +192,62 @@ can expose a record even when its age is acceptable for rostering.
 
 ### Support full roster reads and timestamp filters
 
-Consumers can read the full roster through the standard collection endpoints. DMS authorizes
-each request independently. A change in access can narrow the next page or prevent the caller
-from reading it. **A full read carries no guarantee that every page and collection reflects
-the same point in time.**
+The [OneRoster implementation guide][guide] describes bulk REST retrieval as a sequence of
+paged requests. The [REST binding][binding] and [provider certification requirements][certification]
+leave consistency across requests to the provider. Support full reads using `limit` and
+`offset`, as in the [ODS/API application][ods-paging] and [DMS port][port-paging].
 
-- **Identity and paging.** Keep each object's `sourcedId` stable within the same source and
-  never reassign it to another object. Use it as the final sort key. With the same data,
-  mappings and permissions, a query must return the same pages and authorized total on both engines.
-- **Changes between requests.** A refresh or change in access can cause skipped or repeated
-  records. Independently refreshed collections can temporarily disagree. An enrollment may
-  reference a user missing from an earlier read of users.
-- **Removals.** Consumers can [compare successive full reads][sync] by ID for the same
-  authorized scope. An absence may reflect a paging gap, a loss of visibility or a deletion.
-  Confirm unexpected absences before removing local records. An enrollment can remain visible
-  with an `endDate` after it ends.
+**DMS authorizes each read independently.** A full read across pages or collections can
+span multiple points in time. Defer guaranteed incremental synchronization and deletion
+notifications.
+
+- **Identity and paging.** Keep each object's `sourcedId` stable within its logical data store,
+  regardless of the read target. Never reassign it to another object. Use it as the final sort
+  key. For the same query, data, mappings and permissions, both engines must return the same
+  pages and authorized total.
+- **Changes between requests.** A data or access change can [shift page boundaries][paging],
+  causing skipped or repeated records. Independently refreshed collections can temporarily
+  disagree. An enrollment may reference a user missing from an earlier read of users.
 - **Modification times.** Each mapping defines how it derives the required UTC
   [`dateLastModified`][model] from authorized data. Support filtering on that value and
   document which changes it captures. A Course change can alter a class title without
   advancing the Section's [timestamp][stamps]. As in the [reference service][timestamps],
-  filtered reads can supplement full reads but may miss changes to derived records.
+  timestamp filters can miss derived changes and cannot report which records disappeared.
 
-Defer guaranteed incremental synchronization and deletion notifications. Timestamp filters
-alone cannot tell a client which records disappeared.
+#### Interpreting missing records
 
-#### Options if consumers need stronger synchronization
+Suppose a client reads the first page of enrollments. A refresh removes one of those records,
+moving the first enrollment on page two onto page one. The client skips it and may unenroll
+a student by mistake. If the same refresh adds a record at the end, the total stays unchanged.
 
-| Option | Benefit | Trade-off |
-| --- | --- | --- |
-| Publish related collections together from one source state | References agree at publication. | Adds coordination, storage and recovery work. An import can still span publications. |
-| Hold a roster fixed during scheduled windows | Clients can read a stable roster while access stays unchanged. | Delays updates and constrains when clients can run or retry. |
-| Bind each import to a retained snapshot | Clients can start at any time and continue across refreshes. | Requires snapshot retention, expiry rules and possibly a protocol extension. |
-| Track changes to derived records | Detects changes caused by related records and mapping revisions. | Requires dependency tracking, history and additional processing. |
-| Notify clients of removals | Reduces reliance on full comparisons. | Must distinguish deletion from loss of visibility without disclosing restricted data. |
-
-Any stronger consistency guarantee must preserve per-request authorization. A change in access
-may require interrupting an import.
+Consumers can [compare successive full reads][sync] by `sourcedId` for the same authorized
+scope. An absence may reflect a paging gap, a loss of visibility or a deletion. Conversely,
+an ended enrollment may still appear with an `endDate`. Consumers should confirm unexpected
+absences before removing local records.
 
 ## Evidence and limits
 
-[DMS-1781] used DMS revision `80335adf1b0d9336bbb2d9aa61f7f39dd8c11097`, isolated PostgreSQL 18.6
-and SQL Server 2025 CU11 databases, and synthetic data. All 105 existing controls and 18 temporary
-cases passed. The controls covered [routing][route-tests], [parent authorization][parent-tests],
-[snapshot availability][snapshot-tests] and [people relationships][people-tests].
-The temporary cases recorded 2,010 HTTP exchanges, including expected failures.
-The hosts ran the Ed-Fi API. Experimental queries and routing simulations exercised proposed
-behavior separately. No OneRoster endpoint was deployed.
+[DMS-1781] tested DMS revision `80335adf1b0d9336bbb2d9aa61f7f39dd8c11097` with synthetic data
+on PostgreSQL 18.6 and SQL Server 2025 CU11. **The hosts ran the Ed-Fi API. No OneRoster
+endpoint was deployed.** Experimental queries and routing simulations exercised proposed
+behavior separately.
 
-- **Mappings.** Both examples ran on both engines with Data Standards 5.2 and 6.1, each with
-  and without the Sample extension. The experimental binder rejected the obsolete ethnicity
-  path on 6.1. This establishes feasibility for those paths only.
-- **Access.** Grouping shared people before restricting school contributions let B's changes
-  move staff onto A's first page and change A's filtered count from one to zero. Restricting
-  contributors first kept A's results identical. A narrower grant took effect once supplied
-  to the request. An older copy still returned a student whose membership the primary had lost.
+All 105 existing controls and 18 temporary cases passed. The controls covered [routing][route-tests],
+[authorization of the logical store][parent-tests], [snapshot availability][snapshot-tests]
+and [people relationships][people-tests]. The temporary cases recorded 2,010 HTTP exchanges,
+including expected failures.
+
+- **Mappings.** The class title and ethnicity examples ran on both engines for Data Standards
+  5.2 and 6.1, with and without the Sample extension. The experimental binder rejected the
+  obsolete ethnicity path on 6.1. These results cover only the tested paths.
+- **Access.** Combining records for shared staff before applying organization restrictions
+  let district B's changes move staff onto district A's first page and change A's filtered
+  count from one to zero. Restricting contributors first kept A's results identical. A narrower
+  grant took effect once supplied to the request. An older copy still returned a student whose
+  membership had been removed on the primary.
 - **Routing.** An independently seeded database passed the schema check and served different
   records when configured as a replica. In a separate test, a PostgreSQL clone and a SQL Server
-  snapshot retained the parent's source identity after their contents fell behind. Schema
+  snapshot retained the original store's identity after their contents fell behind. Schema
   compatibility, origin and freshness therefore need distinct checks.
 - **Changes.** Updating only the Course changed the fallback class title from Algebra to Algebra I.
   The class with a local title stayed the same. Both Sections retained their change versions and
@@ -293,58 +270,79 @@ independent routing with distinguishable records. It did not test scheduled publ
 complete imports across refreshes. Real token issuance, CMS propagation, operator-managed
 replication, extension-specific access and OneRoster conformance remain unverified.
 
-## Consequences and implementation strategy
+## Consequences
 
-Mapping authors can revise rules without maintaining a SQL implementation per engine.
-DMS takes on another protocol and shares runtime resources with the Ed-Fi API. Revisit separate
-hosting if workload isolation or independent releases become requirements. Consumers can use
-existing OneRoster clients without coordinating import windows with operators.
+Mapping authors maintain one rule across engines. OneRoster shares the Ed-Fi API's runtime
+resources and release cycle. Revisit separate hosting if workload isolation or independent
+releases become requirements. Clients can start imports at any time but must account for
+changes during retrieval when deciding whether to act on missing records.
 
-1. **Prove the class read.** Exercise the Classes collection and item routes with real tokens,
-   discovery, queries and errors on both engines, both tested standards and extensions.
-   Include missing or conflicting term translations, required references and class period ordering.
-2. **Prove authorization isolation.** With OpenIddict and Keycloak, test omitted, mixed and
-   partially granted scopes. Check rejection across APIs, including Change Queries. Preserve
-   existing Ed-Fi clients' behavior. Test narrower and empty assignments for clients of one
-   application and tokens issued before a client moves.
-3. **Prove multi-school access.** Test shared users and demographics across tenants, districts,
-   source permissions and profiles. Confirm that hidden changes cannot affect visible values,
-   timestamps, references, totals or pages.
-4. **Verify full reads and filtering.** On fixed data with unchanged permissions, verify that
-   each expected ID appears once, authorized totals match and references resolve across users,
-   classes and enrollments. Exercise changes between pages, distinguish ended enrollments from
-   deleted ones and check timestamp filters against each mapping's documented behavior.
-5. **Verify routing and revocation.** Test wrong or replaced targets, stale access data,
-   refresh failures and CMS outages. Change grants, membership or consent between requests and
-   measure when restrictions take effect. Verify that ordinary Ed-Fi routing remains unchanged.
-6. **Expand and measure.** Use the [reference service's 24 read operations][endpoints] as a
-   compatibility baseline. Compare live reads, projections and snapshots at realistic tenant
-   sizes on both engines, including SQL Server without snapshot isolation. Measure full
-   import time, freshness, storage and impact on writes.
+### Validation priorities
+
+1. **Class reads.** Exercise discovery, item and collection reads, queries and errors with real
+   tokens on both engines and tested standards. Include extensions, missing or conflicting
+   term translations, required references and class period ordering.
+2. **API isolation.** With OpenIddict and Keycloak, test omitted, mixed and partially granted
+   scopes, narrow and empty client assignments, and tokens issued before a client moves.
+   Verify token separation across APIs, including Change Queries, and preserve Ed-Fi behavior.
+3. **Multi-school access.** Test shared users and demographics across tenants, districts, source
+   permissions and profiles. Verify that hidden facts cannot affect visible values, timestamps,
+   references, totals or pages.
+4. **Full reads.** With fixed data, mappings and permissions, verify each ID appears once per
+   collection, totals match and references resolve. Exercise changes between pages, distinguish
+   ended enrollments from deleted ones and check timestamp filters against each mapping's rules.
+5. **Routing and revocation.** Test wrong or replaced targets, stale access data, refresh failures
+   and CMS outages. Measure the delay after changes to grants, membership or consent between
+   requests. Verify that ordinary Ed-Fi routing remains unchanged.
+6. **Compatibility and cost.** Use the [reference service's 24 read operations][endpoints] as a
+   compatibility baseline. Measure import time, freshness, storage and impact on writes for
+   live reads, projections and snapshots at realistic tenant sizes on both engines, including
+   SQL Server without snapshot isolation.
 
 ## Open decisions and scope boundaries
 
-Ask intended consumers how they handle missing records and whether automated reconciliation
-requires a point-in-time roster. Use their needs and workload measurements to choose how to
-serve reads. Where data is refreshed, agree on acceptable staleness and ownership of refreshes.
+### Decisions before rollout
 
-Before production use, agree on acceptable access revocation latency and measure it across
-tokens, catalogs, caches and data copies. Decide whether meeting that target requires
-coordinated invalidation across DMS instances.
+- **Resource mappings.** Before enabling a resource, agree on identity across roles, stores
+  and migrations, conflicting organization values, consent, descriptor overrides and the
+  treatment of hidden records.
+- **Interoperability.** Agree on how OpenIddict and Keycloak should respond when only some
+  requested OneRoster scopes are authorized. Confirm which Data Standards to support, whether
+  to include 6.2, which nested routes to offer and the intended certification scope.
+- **Read targets.** Choose how to serve reads based on consumer needs and workload measurements.
+  For periodically refreshed data, agree on acceptable staleness and who operates the refresh.
+- **Revocation.** Agree on how quickly access changes must take effect. Measure the delay across
+  tokens, catalogs, caches and data copies. Decide whether meeting that target requires
+  coordinated invalidation across DMS instances.
 
-Before enabling a resource, agree on identifier stability across roles, stores and migrations,
-conflicting organization values, consent, descriptor overrides and behavior for hidden records.
-Agree on a common response from both providers when a client holds only some of the
-requested OneRoster scopes. Confirm the supported Data Standards, including whether 6.2 is
-required, which nested routes to include and the intended certification scope.
-This ADR makes no release commitment.
+### Options if consumers need stronger synchronization
 
-Before proposing a general framework, test whether a second read API, such as a school
-attendance summary, can reuse the mapping, authorization and routing decisions.
-The mapping file format, public plugin contracts and incremental delivery mechanisms remain open.
-A future MetaEd plugin could validate and generate the same definitions at build time. DMS would
-still validate them against the installed model. Assessment registration, write operations and
-other OneRoster services require separate product decisions.
+Determine how consumers handle missing records and whether automated reconciliation requires
+a point-in-time roster. The following options remain open.
+
+| Option | Benefit | Trade-off |
+| --- | --- | --- |
+| Publish related collections together from one source state | References agree at publication. | Adds coordination, storage and recovery work. An import can still span publications. |
+| Hold a roster fixed during scheduled windows | Clients can read a stable roster while access stays unchanged. | Delays updates and constrains when clients can run or retry. |
+| Bind each import to a retained snapshot | Clients can start at any time and continue across refreshes. | Requires snapshot retention, expiry rules and possibly a protocol extension. |
+| Track changes to derived records | Detects changes caused by related records and mapping revisions. | Requires dependency tracking, history and additional processing. |
+| Notify clients of removals | Reduces reliance on full comparisons. | Must distinguish deletion from loss of visibility without disclosing restricted data. |
+
+Any stronger consistency guarantee must preserve per-request authorization. A change in access
+may require interrupting an import.
+
+### Scope boundaries
+
+The mapping file format remains open. A future MetaEd plugin could validate and generate
+mappings at build time. DMS would still validate them against the installed model.
+
+The [current plugin contracts][plugins] support validators and identity services. A public
+protocol registration contract requires a separate compatibility decision. Before proposing
+a general framework, test whether a second read API, such as a school attendance summary,
+can reuse the mapping, authorization and routing decisions.
+
+Assessment registration, write operations and other OneRoster services require separate
+product decisions. This ADR makes no release commitment.
 
 [DMS-1417]: https://edfi.atlassian.net/browse/DMS-1417
 [DMS-1781]: https://edfi.atlassian.net/browse/DMS-1781
