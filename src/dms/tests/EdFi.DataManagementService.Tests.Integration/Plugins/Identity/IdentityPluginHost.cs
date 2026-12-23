@@ -79,18 +79,22 @@ internal sealed class IdentityPluginHost : IAsyncDisposable
     /// <param name="fixtureSettings">Settings the fixture reads, applied before the caller's.</param>
     /// <param name="settings">Settings applied last, so they win over everything else.</param>
     /// <param name="configureServices">Applied after the doubles, so it can replace any of them.</param>
+    /// <param name="stagedFixtureRoot">
+    /// Where <paramref name="stagedFixtures"/> are copied from; the packed contract fixtures by default.
+    /// </param>
     public static IdentityPluginHost Create(
         IReadOnlyList<string> stagedFixtures,
         string allowed,
         IReadOnlyDictionary<string, string>? fixtureSettings = null,
         IReadOnlyDictionary<string, string>? settings = null,
         Action<IServiceCollection>? configureServices = null,
-        IReadOnlyList<string>? projectReferenceFixtures = null
+        IReadOnlyList<string>? projectReferenceFixtures = null,
+        string? stagedFixtureRoot = null
     )
     {
         FixtureContext fixture = FixtureContextLoader.Load(FixtureKey.ProfileRootOnlyMerge);
         string pluginRoot = PluginHostProbe.CreatePluginRootFromSource(
-            PluginHostProbe.PackedContractFixtureRoot,
+            stagedFixtureRoot ?? PluginHostProbe.PackedContractFixtureRoot,
             [.. stagedFixtures]
         );
 

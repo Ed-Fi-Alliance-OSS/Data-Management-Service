@@ -1414,6 +1414,7 @@ Check the host assembly manifest of the release you target, as [Package and vers
 It needs a separately designed contract and API version, with its own design and review.
 Bumping the version number does not make a breaking change pass: the wire gate refuses the breaking categories above whatever version is declared, and a change to the package surface that removes or requires something is refused the same way.
 The one exception is the create response, which changed from `200` to `201 Created` with an optional `Location` between `1.0.0` and `2.0.0` to match the ODS/API 7.3.2 runtime ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)); the gate accepts that change only at that version step and only as the two response objects its review record pins.
+The provider surface did not change, so a provider built against `1.0.0` loads and runs unchanged on a host that carries `2.0.0`.
 
 ### Pinning and getting the package
 

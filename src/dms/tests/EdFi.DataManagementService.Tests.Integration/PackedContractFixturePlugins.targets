@@ -48,6 +48,14 @@
         >$(PackedContractFixtureRepositoryRoot)src/plugins/EdFi.Api.Plugins/EdFi.Api.Plugins.csproj</CustomValidationPluginsContractProject>
         <IdentityContractProject
         >$(PackedContractFixtureRepositoryRoot)src/dms/core/EdFi.DataManagementService.Identity/EdFi.DataManagementService.Identity.csproj</IdentityContractProject>
+        <!--
+            The identity contract version already published to the Ed-Fi feed, which the identity
+            fixture is also built against (see StagePackedContractFixturePlugins), so a test can
+            prove that a provider built against it loads and runs on this host's contract.
+        -->
+        <PublishedIdentityContractVersion>1.0.0</PublishedIdentityContractVersion>
+        <PublishedIdentityContractFixtureConfig
+        >$(PackedContractFixtureRepositoryRoot)eng/fixtures/plugins/Acme.IdentityFixture/nuget.published-identity.config</PublishedIdentityContractFixtureConfig>
     </PropertyGroup>
 
     <!--
@@ -124,6 +132,13 @@
         <PropertyGroup>
             <PackedContractFixtureStageRoot
             >$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)', 'PackedContractPluginFixtures'))</PackedContractFixtureStageRoot>
+            <!--
+                A sibling of the stage root rather than a directory under it, because the identity
+                plugin E2E slice mounts the whole stage root as its plugin directory and must see
+                only the fixtures in it.
+            -->
+            <PublishedIdentityContractFixtureStageRoot
+            >$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)', 'PublishedIdentityContractPluginFixtures'))</PublishedIdentityContractFixtureStageRoot>
             <PackedContractFixtureStampDir
             >$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'packedcontractfixtures'))</PackedContractFixtureStampDir>
             <PackedContractFixtureFingerprintFile
@@ -139,15 +154,18 @@
             >$(PackedContractFixtureStampDir)packages</PackedContractFixturePackageCache>
             <PackedContractFixtureInputList>@(PackedContractFixtureInput->'%(Identity)@%(ModifiedTime)', '|')</PackedContractFixtureInputList>
             <PackedContractFixtureFingerprintPrefix
-            >$(Configuration)+$(NETCoreSdkRuntimeIdentifier)+$(PackedContractFixturePackageVersion)+$([MSBuild]::StableStringHash($(PackedContractFixtureInputList)))</PackedContractFixtureFingerprintPrefix>
+            >$(Configuration)+$(NETCoreSdkRuntimeIdentifier)+$(PackedContractFixturePackageVersion)+$(PublishedIdentityContractVersion)+$([MSBuild]::StableStringHash($(PackedContractFixtureInputList)))</PackedContractFixtureFingerprintPrefix>
         </PropertyGroup>
 
         <ItemGroup Condition="Exists('$(PackedContractFixtureStageRoot)')">
             <PackedContractFixtureStagedFile Include="$(PackedContractFixtureStageRoot)**/*" />
         </ItemGroup>
+        <ItemGroup Condition="Exists('$(PublishedIdentityContractFixtureStageRoot)')">
+            <PublishedIdentityContractFixtureStagedFile Include="$(PublishedIdentityContractFixtureStageRoot)**/*" />
+        </ItemGroup>
 
         <PropertyGroup>
-            <PackedContractFixtureStagedList>@(PackedContractFixtureStagedFile->'%(RecursiveDir)%(Filename)%(Extension)', '|')</PackedContractFixtureStagedList>
+            <PackedContractFixtureStagedList>@(PackedContractFixtureStagedFile->'%(RecursiveDir)%(Filename)%(Extension)', '|')+@(PublishedIdentityContractFixtureStagedFile->'%(RecursiveDir)%(Filename)%(Extension)', '|')</PackedContractFixtureStagedList>
             <PackedContractFixtureFingerprint
             >$(PackedContractFixtureFingerprintPrefix)+$([MSBuild]::StableStringHash($(PackedContractFixtureStagedList)))</PackedContractFixtureFingerprint>
         </PropertyGroup>
@@ -174,8 +192,8 @@
             under, so one staleness verdict prunes all of them together.
         -->
         <RemoveDir
-            Directories="$(PackedContractFixtureStageRoot)"
-            Condition="'$(PackedContractFixtureStale)' == 'true' AND '$(PackedContractFixtureStageRoot)' != '' AND Exists('$(PackedContractFixtureStageRoot)')"
+            Directories="$(PackedContractFixtureStageRoot);$(PublishedIdentityContractFixtureStageRoot)"
+            Condition="'$(PackedContractFixtureStale)' == 'true' AND '$(PackedContractFixtureStageRoot)' != '' AND '$(PublishedIdentityContractFixtureStageRoot)' != ''"
         />
         <Delete
             Files="$(PackedContractFixtureFingerprintFile)"
@@ -196,8 +214,8 @@
             build each own their own file in it and neither may delete the other's.
         -->
         <RemoveDir
-            Directories="$(PackedContractFixtureStageRoot);$(PackedContractFixturePackageCache)"
-            Condition="'$(PackedContractFixtureStageRoot)' != '' AND '$(PackedContractFixturePackageCache)' != ''"
+            Directories="$(PackedContractFixtureStageRoot);$(PublishedIdentityContractFixtureStageRoot);$(PackedContractFixturePackageCache)"
+            Condition="'$(PackedContractFixtureStageRoot)' != '' AND '$(PublishedIdentityContractFixtureStageRoot)' != '' AND '$(PackedContractFixturePackageCache)' != ''"
         />
         <MakeDir Directories="$(PackedContractFixtureFeed)" />
 
@@ -262,12 +280,26 @@
             WorkingDirectory="$(MSBuildProjectDirectory)"
         />
 
+        <!--
+            The identity fixture once more, against the published identity contract instead of the
+            packed one, into its own stage root. Its own NuGet configuration takes the identity
+            contract from the Ed-Fi feed at the published version and everything else as above. It
+            runs after the loop above, so the fixture's obj/ is restored against this version last;
+            the next staging forces its restore again either way.
+        -->
+        <Exec
+            Command="&quot;$(DOTNET_HOST_PATH)&quot; publish &quot;$(PackedContractFixtureRepositoryRoot)eng/fixtures/plugins/Acme.IdentityFixture/Acme.IdentityFixture.csproj&quot; --configuration $(Configuration) --no-self-contained --force --output &quot;$(PublishedIdentityContractFixtureStageRoot)Acme.IdentityFixture&quot; -p:PluginsPackageVersion=$(PackedContractFixturePackageVersion) -p:IdentityPackageVersion=$(PublishedIdentityContractVersion) &quot;-p:RestoreConfigFile=$(PublishedIdentityContractFixtureConfig)&quot; -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
+            EnvironmentVariables="DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1;MSBUILDDISABLENODEREUSE=1;NUGET_PACKAGES=$(PackedContractFixturePackageCache)"
+            WorkingDirectory="$(MSBuildProjectDirectory)"
+        />
+
         <ItemGroup>
             <PackedContractFixtureAfterPublish Include="$(PackedContractFixtureStageRoot)**/*" />
+            <PublishedIdentityContractFixtureAfterPublish Include="$(PublishedIdentityContractFixtureStageRoot)**/*" />
         </ItemGroup>
 
         <PropertyGroup>
-            <PackedContractFixtureStagedListAfterPublish>@(PackedContractFixtureAfterPublish->'%(RecursiveDir)%(Filename)%(Extension)', '|')</PackedContractFixtureStagedListAfterPublish>
+            <PackedContractFixtureStagedListAfterPublish>@(PackedContractFixtureAfterPublish->'%(RecursiveDir)%(Filename)%(Extension)', '|')+@(PublishedIdentityContractFixtureAfterPublish->'%(RecursiveDir)%(Filename)%(Extension)', '|')</PackedContractFixtureStagedListAfterPublish>
             <PackedContractFixtureFingerprintAfterPublish
             >$(PackedContractFixtureFingerprintPrefix)+$([MSBuild]::StableStringHash($(PackedContractFixtureStagedListAfterPublish)))</PackedContractFixtureFingerprintAfterPublish>
         </PropertyGroup>
