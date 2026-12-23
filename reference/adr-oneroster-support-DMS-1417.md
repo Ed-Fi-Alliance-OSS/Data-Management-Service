@@ -80,18 +80,18 @@ Configuration Service (CMS) owns centrally managed permissions, enablement and t
 
 ### Host the protocol explicitly
 
-Register a built-in module under the configured tenant and route prefixes. Use the same CMS
-settings to enable operations and advertise them in DMS Discovery and the OneRoster OpenAPI
-document. Publish that document at the discovery path in [section 2.5 of the REST binding][binding].
+Give each OneRoster service a distinct public base URL identifying its tenant and route context.
+Use the API root and discovery path in [sections 2.2 and 2.5 of the REST binding][binding].
+DMS Discovery and the service's OpenAPI document must list exactly the operations CMS enables.
 Reuse DMS authentication and the no-store policy for education records.
 The [current plugin contracts][plugins] support validators and identity services. Adding an external
 protocol registration contract would require a separate compatibility decision.
 
 For each enabled operation, implement the [OneRoster 1.2 Rostering REST binding][binding].
 Return the OneRoster item or collection envelope and translate failures, including those from
-shared DMS middleware, to OneRoster `imsx_StatusInfo` errors. Build reference URLs and `Link`
-headers from the public route, including tenant and route prefixes. Report the authorized,
-filtered total in `X-Total-Count`, even for a page beyond the last match.
+shared DMS middleware, to OneRoster `imsx_StatusInfo` errors. Use the service's public base URL
+for references and `Link` headers. Report the authorized, filtered total in `X-Total-Count`,
+even for a page beyond the last match.
 
 Handle field selection, filtering, sorting and paging in the module. Existing [Ed-Fi query
 parameter handling][parameters] can ignore a OneRoster filter and return the whole collection.
@@ -232,7 +232,7 @@ schedule, the start and end of each synchronization window and the maximum age o
 | --- | --- |
 | Data freshness | Measure age from capture. Include ordinary roster changes in the next successful refresh. |
 | Consistency | Serve records and references across endpoints from one snapshot. Keep totals and page boundaries stable for a given scope, filter and sort order. |
-| Identifier stability | Produce stable `sourcedId` values according to each resource's identity rules. |
+| Identifier stability | Keep `sourcedId` stable across snapshots and never reassign it to another object within the same reconciliation scope. |
 | Pagination | Order results deterministically with `sourcedId` as the final tie-breaker. |
 | Authorization | Reauthorize every request. Limit token and cache lifetimes to meet the agreed revocation deadline. |
 | Reconciliation | Compare complete authorized rosters by stable ID to identify removals from the client's roster. |
@@ -250,10 +250,10 @@ schedule, the start and end of each synchronization window and the maximum age o
    and origin before publication. Preserve the information needed to enforce each caller's
    restrictions before combining facts. Do not publish a snapshot for reconciliation when
    unresolved mapping failures could cause unintended roster removals.
-3. Publish all resources together in one atomic switch between windows. All DMS instances must
-   agree on the snapshot for a window. A late refresh must wait until the window closes.
-   If a build fails, retain the last complete snapshot. Use it for another window only if it
-   meets freshness and access requirements throughout that window. Otherwise fail roster reads.
+3. Publish all resources atomically between windows. Never replace a snapshot with one captured
+   earlier. All DMS instances must serve the same snapshot for a given store and window.
+   If a build fails, retain the last complete snapshot. Reuse it only if it meets freshness
+   and access requirements throughout the next window. Otherwise fail roster reads.
 
 #### Keep authorization current
 
@@ -261,20 +261,20 @@ Ordinary roster changes take effect at the next refresh. Changes that revoke aut
 take precedence over snapshot consistency.
 
 Check current grants, profiles, memberships and consent on every request within the agreed
-revocation deadline. Use trusted access data independent of the frozen roster. A snapshot
-cannot reveal a membership revoked after capture.
+revocation deadline. Use trusted access data independent of the frozen roster. Reject
+reconciliation reads when access changes since capture could make the authorized roster
+incomplete, including when reusing a snapshot.
 
-If a change to the caller's access would alter the visible roster during a window, reject the
-affected client's roster requests for the rest of that window, even after token renewal.
-Fail closed if DMS cannot verify continued access. Silently filtering later pages could shift
-offsets and cause false removals.
+For each client, tenant and route context, all DMS instances must agree on one parent store,
+snapshot and authorized view of the roster throughout the window. If DMS cannot confirm
+that all three remain unchanged, it must reject the affected client's roster requests for
+the rest of the window, even after token renewal.
 
 #### Reconcile only complete imports
 
-The client must track the window deadline and stage every page of all required collections
-for the same authorized scope. If the client cannot complete all requests before the deadline
-or DMS invalidates access, discard the partial import and restart from the first page in a
-valid window. Never resume an old offset in a new window.
+The client must stage all required collections and verify that DMS served every page for
+the same authorized scope within one window. If verification fails or the import is interrupted,
+discard the staged data and restart from the first page in a valid window.
 
 **Only a complete import within one window can justify removals.** The client may remove
 missing `sourcedId` values from its local roster for the scope it retrieved. The underlying
