@@ -2,7 +2,7 @@
 jira: not filed
 source_spike: DMS-1699
 points: 2 (suggested)
-depends_on: story 03
+depends_on: story 04
 ---
 
 # Story: Update an Extension With a Migration Script

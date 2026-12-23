@@ -21,7 +21,8 @@ The command changes one database, in one transaction, and refuses any change tha
 This is enough for DMS-1711, if Sample and Homograph are added in the same run.
 
 **Not in this story:** a change to an installed extension, and any change that moves ids.
-The command refuses both, and stories 03 and 04 add them.
+The command refuses both. Story 03 adds the id move, and stories 04 and 05 add updates.
+The rules of the table model check that only an update can trigger are in story 04.
 For example, it refuses Homograph on a database that already has Sample, because that moves 7 ids.
 
 **On Data Standard 5.2, this story is not enough.**
@@ -55,10 +56,10 @@ The design is in [design.md](./design.md):
 
 **Checks**
 
-- The table model check allows only the changes that the design lists. Anything else is refused.
+- The table model check allows only what a new extension can change in existing tables: new unique constraints that contain the whole primary key, and the changes to foreign-key and authorization indexes that the design lists. Anything else is refused.
 - The real database is compared with the starting schema before the first write, and with the target schema before the commit. The expected catalogs come from a reference database.
 - The comparison reads only the schemas of the starting and target models. The `dmscs` schema of a shared database is ignored.
-- The tool creates the reference database and drops it. If the tool stops before that, it prints the name.
+- The tool creates the reference database and drops it, also when the run fails. If the tool stops before that, it prints the name.
 - With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
 - The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
 - The redundant index that the design allows, and harmless extra objects, are kept and reported.
@@ -69,7 +70,7 @@ The design is in [design.md](./design.md):
 - Each refusal lists what was found and gives the next step from the table in the design.
 - A CDC database is refused on both engines. The message says to defer the change, and does not suggest a fresh database.
 - A missing installed extension, a package that does not match the stored hash, and a change that moves ids are refused.
-- When a package does not match the stored hash, the message shows the stored and the computed hash, and says to pass the exact packages that the database has now. It names a fresh database only for an operator who wants to update an installed extension, which this story does not support.
+- When a package does not match the stored hash, the message shows the stored and the computed hash, and says to pass the exact packages that the database has now. It also says that, if the packages are right, the database is from another release and must be upgraded first. It names a fresh database only for an operator who wants to update an installed extension, which this story does not support.
 
 **DMS**
 
@@ -80,9 +81,10 @@ The design is in [design.md](./design.md):
 **Tests**
 
 - Unit: the starting-schema check, and one refusal for each case that this story does not support: a package that does not match the stored hash, a missing installed project, and a change that moves ids.
-- Unit: one test for each rule of the table model check. Include the loss of a foreign-key index and of an authorization index.
+- Unit: one test for each rule of the table model check that this story delivers, and one for a refused change, such as a new nullable column. Include the loss of a foreign-key index and of an authorization index.
 - Unit: a CDC database is refused on each engine, with the right message.
 - Unit: the command stops without the offline confirmation.
+- Unit: a connection that is lost during the commit reports an unknown result. `ddl re-stamp` has a test to copy (`src/dms/clis/EdFi.DataManagementService.SchemaTools.Tests.Unit/SchemaRestamperCommandCleanupTests.cs:211`).
 - Unit: the 503 messages and the startup log message, for a primary database and for a snapshot.
 - Integration on both engines:
     - An extended database equals a fresh one, except for column position and the redundant index.
@@ -100,6 +102,8 @@ The design is in [design.md](./design.md):
     - A database that also has the `dmscs` schema of the Configuration Service can be extended, and that schema does not change.
     - An extension that adds an authorization index to a core table, or an included column to an existing one, is accepted.
     - With `--reference-connection-string`, an account that cannot create databases can extend a database. On SQL Server, the account must be `dbo` in the reference database, for example its owner. The `db_owner` role is not enough.
+    - `--reference-connection-string` with a database that is not empty is refused, and that database does not change.
+    - After a run that fails, the reference database that the tool created is gone.
 - Integration on both engines: a restored template can be extended.
 - API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
 - On a populated database, record the total time of a run on both engines, including the reference database.
@@ -111,10 +115,10 @@ The design is in [design.md](./design.md):
 ## Tasks
 
 1. Add the command, the starting-schema check and the refusal messages.
-2. Add the table model check.
+2. Add the table model check, with the rules for unique constraints and indexes.
 3. Extend the introspector: the missing details, and an overload that uses an open transaction.
 4. Add the reference database and the comparison.
-5. Add the transaction, with the changes to existing tables before the target DDL.
+5. Add the transaction, with the unique constraints and the widened indexes of existing tables before the target DDL.
 6. Change the messages for a schema-hash mismatch.
 7. Add the tests.
 8. Update the documents, and write the operator guide.
