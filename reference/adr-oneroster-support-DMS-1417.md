@@ -152,7 +152,8 @@ The [DMS token endpoint][token] currently omits `scope` when forwarding credenti
 explicit OneRoster scope requests through issuance. Grant only requested, authorized scopes
 and report them in the token response per [section 4.2 of the REST binding][issuance].
 Keep OneRoster scopes out of provider defaults. Omitted or empty scope must preserve existing
-Ed-Fi behavior without granting OneRoster access. Reject requests that mix the two grants.
+behavior for clients granted Ed-Fi API access. OneRoster-only credentials must not yield an
+Ed-Fi access token. Reject requests that mix the two grants.
 
 Give OneRoster tokens a distinct audience or equivalent signed indication of purpose. Before
 selecting a store, each API must reject tokens intended for the other API or for both.
@@ -195,8 +196,9 @@ for each standard, including access to district-owned Courses referenced by a sc
 
 Suppose a staff member works in districts A and B. In 6.1, changing B's StaffDirectory email
 must leave the record, order and pages unchanged for an A-only caller. Removing the email
-after sorting comes too late. In 5.2, Staff email has no organization key. Omit it unless
-an explicit policy permits sharing it as a person-level value.
+after sorting comes too late. In 5.2, `Staff.electronicMails` has no organization key. Omit
+those values unless an explicit policy permits person-level sharing. Apply organization
+restrictions to email addresses from `StaffEducationOrganizationContactAssociation`.
 
 ### Select the roster snapshot after authorizing the logical store
 
@@ -246,13 +248,17 @@ schedule, the start and end of each synchronization window and the maximum age o
    give each statement its own view.
 2. Build the next snapshot separately. Validate completeness, identifiers, required references
    and origin before publication. Preserve the information needed to enforce each caller's
-   restrictions before combining facts.
+   restrictions before combining facts. Do not publish a snapshot for reconciliation when
+   unresolved mapping failures could cause unintended roster removals.
 3. Publish all resources together in one atomic switch between windows. All DMS instances must
    agree on the snapshot for a window. A late refresh must wait until the window closes.
    If a build fails, retain the last complete snapshot. Use it for another window only if it
    meets freshness and access requirements throughout that window. Otherwise fail roster reads.
 
 #### Keep authorization current
+
+Ordinary roster changes take effect at the next refresh. Changes that revoke authorization
+take precedence over snapshot consistency.
 
 Check current grants, profiles, memberships and consent on every request within the agreed
 revocation deadline. Use trusted access data independent of the frozen roster. A snapshot
