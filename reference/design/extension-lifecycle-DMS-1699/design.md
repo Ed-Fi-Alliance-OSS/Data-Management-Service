@@ -7,8 +7,8 @@ This is the design output of spike [DMS-1699](https://edfi.atlassian.net/browse/
 It must be approved before [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) is implemented, and it blocks [DMS-1711](https://edfi.atlassian.net/browse/DMS-1711), which adds Sample and Homograph to Preview.
 
 The document is still being written.
-It covers the problem, the evidence, the change rules (D1) and the database (D2 to D6, D9 and D10).
-The claims section (D7) and the operations section (D8) are not written yet.
+It covers the problem, the evidence, the change rules (D1), the database (D2 to D6, D9 and D10) and the claims (D7).
+The operations section (D8) is not written yet.
 "Story 01" to "story 04" are the four new stories that this design proposes. Their drafts are not written yet either.
 
 **This design reverses a product requirement.**
@@ -61,6 +61,13 @@ ODS paths name their repository, and these are the commits:
   - [Dry Run, Failure and Rerun](#dry-run-failure-and-rerun)
   - [Permissions](#permissions)
   - [DMS Runtime Changes](#dms-runtime-changes)
+- [Claims Changes (D7)](#claims-changes-d7)
+  - [What the Merge Adds](#what-the-merge-adds)
+  - [No Wider Access](#no-wider-access)
+  - [Saving the Merge](#saving-the-merge)
+  - [Startup Behavior](#startup-behavior)
+  - [What the Operator Must Know](#what-the-operator-must-know)
+  - [Tenants and DMS-1757](#tenants-and-dms-1757)
 
 ---
 
@@ -152,9 +159,10 @@ What the operator gets in each case:
 | --- | --- | --- | --- |
 | Add an extension | In place, data kept | In place, data kept | Yes |
 | Add an extension's claims to an existing deployment | Yes, by script | Yes, when the Configuration Service starts | Yes. DMS also keeps an administrator's edits, which the ODS script overwrites. |
+| Change the grants of an installed extension | Its script runs again and overwrites the grants on the extension's claims | Not changed. A warning names the difference (D7). | **No.** DMS never overwrites an administrator's edits. The fragment can define a new claim set instead. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, except for a renamed resource, which needs a fresh database in the first version |
-| Remove an extension from the API | Startup does not check the database, so the API should run and the tables stay. **This was not tested.** | The hash no longer matches, so DMS answers 503 | **No.** v8.2 only documents what to do: keep the extension's package loaded, and remove its claims to block access. |
+| Remove an extension from the API | Startup does not check the database, so the API should run and the tables stay. **This was not tested.** | The hash no longer matches, so DMS answers 503 | **No.** v8.2 only documents what to do: keep the extension's package loaded, and remove its fragment file and then its claims to block access. |
 | Change the core version with the extension tool | Refused | Refused | Yes |
 | Start the API before the database has the extension's tables | Starts. Requests that need a missing table fail. | Starts. Every request to that data store gets 503. | Close. The 503 stays because DMS ids can move: without the check, DMS could save data under the wrong resource. |
 | Add an extension to a database that uses CDC | ODS has no CDC | Refused in the first version (D6) | Not comparable |
@@ -679,3 +687,153 @@ Only two things change in the runtime:
 
 - The sort in `ResourceKeySeedProvider.cs` (D9).
 - The 503 messages that tell operators to provision a fresh database. They must also name `ddl extend`. They are in `ValidateDatabaseFingerprintMiddleware.cs:60-69` and `ValidateResourceKeySeedMiddleware.cs:41-55`, both under `src/dms/core/EdFi.DataManagementService.Core/Middleware/`, and in `src/dms/core/EdFi.DataManagementService.Core/ResourceKeyValidator.cs:90` and `:137`.
+
+---
+
+## Claims Changes (D7)
+
+**When the Configuration Service starts and claims are already stored, it adds the fragment claims that are missing.**
+It never changes or removes a claim, a grant or a claim set that is already stored.
+[DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) implements this section, with the corrections from [fact 5](#facts-that-shape-the-design).
+
+Today the service reads the claims files only when its claims tables are empty.
+An operator who adds an extension to a running deployment gets no access to the new resources.
+
+### What the Merge Adds
+
+The service composes the base claims and the fragments as it does today, with the existing composer and validation.
+The composer runs on the base claims, never on the stored ones.
+Then the merge compares the composed document with the database, by name:
+
+| In the composed document | In the database | Result |
+| --- | --- | --- |
+| A claim that comes from a fragment | Missing | Added under the same parent, with its default strategies and all its grants |
+| A claim set that a fragment defines | Missing | Registered as system-reserved, with all its grants, also those on claims that already exist |
+| A claim or claim set that a fragment changes | Exists and differs | Not changed. A warning names the difference. |
+| A claim or claim set from the base claims | Missing or different | Not changed. This is not the work of an extension. |
+
+- **"Comes from a fragment"** means that the composed document has the claim and the base document does not.
+- **Names are compared without case.** Two claims whose names differ only by case are the same claim.
+- **A missing parent is a conflict.** If the parent of a new claim is not in the database and is not new, nothing is written, and an error names it.
+- **It is all or nothing.** One conflict stops the whole merge, so the operator never has to work out which part was applied.
+- **Nothing to add means nothing written.** The hierarchy and its `LastModifiedDate` stay the same.
+
+**An example with Sample.**
+Its shipped fragment adds five claims under two existing parents, `systemDescriptors` and `relationshipBasedData`, and one new parent, `domains/sample`, with two claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/004-sample-extension-claims.json`).
+A claim set that already has a grant on an existing parent, such as `SISVendor`, gets the same access to the new claims, as it would in a new deployment.
+
+### No Wider Access
+
+**A new claim must not give a claim set more than a new deployment would give it.**
+A claim inherits the grants of its parents, so adding one can open access that nobody asked for.
+The merge checks this with `AuthorizationMetadataResolver`, the code that already computes the access of each claim set (`src/config/backend/EdFi.DmsConfigurationService.Claims/AuthorizationMetadata/AuthorizationMetadataResolver.cs`).
+If the check fails, nothing is written, and an error names the claim, the claim set and the fix: move the claim, or give it its own grant.
+
+1. **Added claims.**
+   For each added claim and each claim set in the composed document, the merged result must not have more actions, or other strategies, than the composed document.
+   Example: a stored Data Standard 6.1 `surveyDomain` has the API Publisher Reader grant.
+   In a new deployment with `Hybrid`, that grant moves to the survey claims when an extension adds a claim there (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/SurveyReaderPolicy.cs:50-57`).
+   A merge by name alone would leave it on the domain, and the Reader would get access to the extension's resource.
+2. **New claim sets.**
+   The grants of a new claim set can land on stored claims, and every claim below them inherits those grants.
+   The merge checks every stored claim that has no children, not only the added ones.
+   If the new claim set would reach a claim, or an action on it, that the composed document does not give it, the merge stops.
+   This covers a custom claim that an administrator added under a domain.
+   It also covers old grants that stayed in the hierarchy after their claim set was deleted, because a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
+
+**What is not a conflict:**
+
+- A claim set that only an administrator defined inherits from the parent as usual.
+- If the stored default strategies of an existing claim differ from the composed ones, the stored ones apply. The merge logs a warning.
+- If the merged result gives less access than the composed document, for example because an administrator removed a grant, the merge continues and logs a warning.
+
+### Saving the Merge
+
+Three places must agree: the claim sets (`dmscs.ClaimSet`), the hierarchy (`dmscs.ClaimsHierarchy`) and the claim metadata (`dmscs.ResourceClaim`).
+If one claim has no metadata row, the whole resource-claim list fails (`src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql/Repositories/ResourceClaimRepository.cs:83-87`, and the same on SQL Server).
+
+1. Read the stored claims without locks. If nothing is missing, go to step 5.
+2. Open a transaction. Lock `ClaimSet` and then `ClaimsHierarchy`, read both again, and repeat the comparison and the access check.
+3. Insert the new claim sets and save the hierarchy.
+4. Commit.
+5. Add the missing `ResourceClaim` rows for the whole stored hierarchy. This runs at every startup, so a crash after step 4 repairs itself at the next one.
+
+**The precedent is CMS migration `0043`** (DMS-1677, `src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql/Deploy/Scripts/0043_Add_APIPublisherReader_Survey_Reads.sql`).
+It also changes stored claims in place, and the merge follows its rules: never remove a grant, stop on a conflict, lock in the same order as the other CMS writers, and advance `LastModifiedDate`, which the other writers use to detect a conflict.
+Two details need care:
+
+- **The lock on `ClaimSet` must be stronger than the one in `0043`.**
+  The migration takes a `SHARE` lock, which is enough because it adds no claim set.
+  Two instances that both hold it and then insert wait for each other.
+  On PostgreSQL 18.6, a small test on 2026-12-23 ended in a deadlock with `SHARE` and worked with `SHARE ROW EXCLUSIVE`.
+  On SQL Server, use `TABLOCKX, HOLDLOCK` on both tables.
+- **`LastModifiedDate` must be later than its old value.**
+  On PostgreSQL, `now()` is the time when the transaction started, so after waiting for a lock it can be older than the value that the first instance saved.
+  The same test showed this.
+  Use the later of the clock time and the old value plus one microsecond, as `0043` does in lines 724-727.
+
+**The metadata insert on SQL Server must become safe for two instances.**
+PostgreSQL uses `ON CONFLICT DO NOTHING`.
+SQL Server uses `WHERE NOT EXISTS` without a lock (`src/config/backend/EdFi.DmsConfigurationService.Backend.Mssql/ClaimsDataLoader/ResourceClaimMetadataRepository.cs:36-44`).
+Two instances can insert the same row, and the one that fails stops at startup.
+The read inside that statement needs `UPDLOCK, HOLDLOCK`.
+
+### Startup Behavior
+
+**A bad fragment must not stop a service that already has claims.**
+Today such a service does not read the files at all when it starts, so it starts even when they are broken.
+That must stay true.
+
+| Situation | Claims tables empty (as today) | Claims already stored |
+| --- | --- | --- |
+| Invalid fragment | Hybrid and Filesystem use the base claims only, with a warning, for most errors | Error in the log. Nothing is written. The service starts. |
+| Claims directory missing, or the survey access check cannot run | The service stops | Error in the log. Nothing is written. The service starts. |
+| Merge conflict | Does not apply | Error in the log. Nothing is written. The service starts. |
+| Database error | The service stops | The service stops |
+
+The merge needs its own result to do this.
+Today `ClaimsProvider` hides most composition errors behind the base claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Claims/ClaimsProvider.cs:346-357`), so the merge would see "nothing to add" instead of an error.
+`Program.cs` stops the service on every kind of failure (`src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Program.cs:559-593`).
+
+**Which configurations run the merge:**
+
+| Configuration | Behavior |
+| --- | --- |
+| `Hybrid`, or `Filesystem` with fragments | Runs |
+| `Embedded` | Never reads fragments, so there is nothing to add. The operator must change to `Hybrid` first. The first start after that adds the fragment claims. |
+| `Filesystem` with the extension already merged into `Claims.json` | The extension's claims count as base claims and are not added. The operator must provide them as a fragment. |
+| `DeployDatabaseOnStartup=false` | The service skips all claims loading at startup, so the merge does not run either. The operator starts one instance with `true`, once. |
+
+`POST /management/reload-claims` and `POST /management/upload-claims` do not change.
+They still replace the whole stored document.
+
+DMS keeps claim sets in a cache for 10 minutes by default (`docs/CACHING-STRATEGY.md:148`).
+It sees the new claims after that time, or after a restart.
+
+### What the Operator Must Know
+
+**A claim that is removed comes back while its fragment is still there.**
+The merge cannot tell a claim that was never added from one that was removed on purpose.
+To stop using an extension, the operator first removes its fragment file, or changes to `Embedded`, and then removes its claims.
+
+**A changed fragment does not change what it added before.**
+If a new version of an extension adds a grant to its claim set on an existing claim, the merge only logs a warning.
+The Management API cannot edit that claim set either, because it is system-reserved.
+The simplest way is to give the fragment a new claim set name.
+The new claim set gets all its grants, and the operator moves the applications to it.
+ODS overwrites the grants in this case, so this is a difference between the two.
+It is the price of never losing an administrator's edits.
+
+**To verify the result, use `GET /v3/authorizationMetadata`.**
+It reads the database.
+`GET /management/current-claims` returns the document that the process composed from the files.
+
+### Tenants and DMS-1757
+
+The hierarchy is one row for the whole deployment, and claim-set names are unique across all tenants.
+Claim sets from fragments are system-reserved, so every tenant can use them.
+One merge at startup therefore covers all tenants.
+
+[DMS-1757](https://edfi.atlassian.net/browse/DMS-1757) may change this storage, for example to one hierarchy for each tenant.
+The merge rules would stay the same, but the code would run once for each hierarchy.
+DMS-1603 should therefore keep the comparison separate from the code that reads and saves.
