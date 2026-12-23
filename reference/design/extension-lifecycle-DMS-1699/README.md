@@ -20,13 +20,14 @@ The design must be approved before any ticket below is implemented.
 | 2026-12-17 | The spike owner chose the direction: change the existing database in place when the change only adds things |
 | 2026-12-23 | The spike owner set the rule that ODS parity comes first, also where it goes against NFR-OPS-2 |
 | 2026-12-23 | The spike owner decided that the reference database, stored grants and unwanted extensions follow ODS |
+| 2026-12-23 | The spike owner decided that a new fragment moves a stored claim to another parent, as an ODS script does |
 | | Team approval of the finished design |
 
 **Points for reviewers.** These have the most effect or cost:
 
 1. The design reverses product requirement NFR-OPS-2. The new text is in [PRD Change](./design.md#prd-change).
 2. The tool needs an empty reference database to check its work. It creates a temporary one, or the operator provides one. See [Check 3](./design.md#check-3-real-database).
-3. Each claims fragment is applied once, and a new fragment overwrites the grants that it names. This is what ODS does, but it changes what DMS-1603 says today. See [Claims Changes](./design.md#claims-changes-d7).
+3. Each claims fragment is applied once, and a new fragment overwrites the grants that it names and moves a claim that it puts under another parent. This is what ODS does, but it changes what DMS-1603 says today. See [Claims Changes](./design.md#claims-changes-d7).
 4. Story 05 adds the ODS setting `ExcludedExtensions`. It was not prototyped. See [Exclude an Extension](./design.md#exclude-an-extension-d11).
 5. The first version refuses databases that use CDC. See [CDC](./design.md#cdc-d6).
 
@@ -57,7 +58,7 @@ The design must be approved before any ticket below is implemented.
 
 - Story 02: the reference database and the extra catalog details were added after the first estimate.
 - Story 05: it was not prototyped.
-- DMS-1603: the journal and the overwrite rule were added after its 3 points were set.
+- DMS-1603: the journal, the overwrite rule and the move to another parent were added after its 3 points were set.
 
 **Why this order.**
 Story 01 goes first, so `ddl extend` never has to know the old id order.
@@ -94,7 +95,7 @@ The Background stays. Four things change. The first three are the reasons in [fa
 1. The fragments are not applied to the stored hierarchy. The service composes base and fragments as today, and compares the result with the database by name.
 2. A new claim set gets all its grants, also those on claims that already exist.
 3. The check uses `GET /v3/authorizationMetadata`, not `GET /management/current-claims`.
-4. Each fragment is applied once, and overwrites the grants that it names. Today the ticket says that stored grants never change.
+4. Each fragment is applied once, overwrites the grants that it names, and moves a claim that it puts under another parent. Today the ticket says that stored claims and grants never change.
 
 The title and the Executive Summary say "add missing claims at every startup". They change to match:
 
@@ -109,6 +110,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 >
 > - Applied once: a new table, `dmscs.ClaimsFragmentJournal`, records the file name, the content hash and the time of each applied fragment. A fragment that is in the journal is not applied again. If its content changed, log a warning that it needs a new file name.
 > - Resource claims: add each claim that a new fragment sets and that is not stored, under the same parent, with its default strategies and grants. Compare names without case.
+> - Moves: if a claim that a new fragment sets is stored under another parent, move it to the parent in the fragment, with the claims below it and its stored grants. Log the old and the new parent. A fragment cannot move a core claim: if a claim that it sets is twice in the composed document, write nothing and log an error.
 > - Claim sets: register each claim set that a new fragment defines and that is not stored, as system-reserved.
 > - Grants: overwrite the default strategies and the grants that a new fragment sets, also on claims that already exist. Log the old values. Change nothing else.
 > - No wider access: if the result would give a claim set more access than a new deployment would, write nothing and log an error that names the claim and the claim set.
@@ -121,8 +123,8 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > 2. Applied once: another restart with the same fragments changes nothing, adds no duplicates, and leaves `LastModifiedDate` unchanged.
 > 3. Admin changes survive: claim sets, claims and grants that are created, edited or removed after a fragment was applied are identical after a restart.
 > 4. Changed fragments: a fragment with changed content and the same file name changes nothing and logs a warning.
-> 5. New version: a fragment with a new file name overwrites the grants that it names, and only those. The log lists the old values.
-> 6. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. This covers an added claim and the grants that a fragment sets on stored claims.
+> 5. New version: a fragment with a new file name overwrites the grants that it names, and only those. A claim that it puts under another parent moves there, with the claims below it. The log lists the old values and the old parent.
+> 6. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. This covers an added claim, a moved claim and the claims below it, and the grants that a fragment sets on stored claims.
 > 7. Two instances: two instances that start together against one database both start, and leave one correct document with no duplicates and nothing lost. This includes a fragment that defines a new claim set, and missing `dmscs.ResourceClaim` rows.
 > 8. Metadata: `GET /v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows.
 > 9. Invalid fragments: when claims are already stored, an invalid fragment, a missing claims directory or a conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
@@ -134,6 +136,8 @@ The title and the Executive Summary say "add missing claims at every startup". T
 
 > - Unit: a second run changes nothing, and a new claim set gets its grants on existing claims.
 > - Unit: a fragment with changed content and the same name changes nothing, and one with a new name overwrites only what it names.
+> - Unit: a fragment with a new name moves a stored claim to another parent, with the claims below it and an administrator's grant on it. A move that gives a claim set more access than a new deployment is refused.
+> - Unit: a fragment that lists a core claim under another parent, an old and a new fragment file with the same claim, and a parent below the claim that moves are refused, and nothing is written.
 > - Unit: an extension claim under a stored Data Standard 6.1 `surveyDomain` does not give the API Publisher Reader access.
 > - Unit: a new claim set with a grant on a stored domain is refused when the domain has a claim without children that only the database knows.
 > - Integration on both engines: admin edits survive, a removed claim stays removed, and two instances that start together lose nothing. Include a fragment that defines a new claim set, because that insert can deadlock with the locks of migration `0043`.

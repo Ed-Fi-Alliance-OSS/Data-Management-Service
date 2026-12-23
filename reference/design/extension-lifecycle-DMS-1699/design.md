@@ -108,7 +108,7 @@ The only way forward today is a new database and a full reload.
 - An operator can add an extension to an existing database and keep the data.
 - An operator can update an installed extension and keep the data.
 - Both work on a database that was restored from a template, and on PostgreSQL and SQL Server.
-- The new extension's claims reach a Configuration Service that already has claims. An administrator's edits stay, except on the grants that a new fragment names, as in ODS.
+- The new extension's claims reach a Configuration Service that already has claims. An administrator's edits stay, except on what a new fragment sets, as in ODS.
 - A change that is not safe is refused before anything is written, with a message that says what to do next.
 - A failure leaves the database as it was.
 
@@ -161,7 +161,7 @@ The tool answers "Upgrades are not supported at this time" and "only supports fe
 | --- | --- | --- |
 | Runtime check | None. Startup checks only the connection and the plugin's metadata file. A missing table makes the request fail. | DMS answers 503 when the schema hash does not match. This is why DMS needs a tool that changes the hash. |
 | Ids | Never move. `Discriminator` is text, `ResourceClaimId` is `IDENTITY`, and each table has its own aggregate-id sequence. | `ResourceKeyId` values depend on the installed schema, so they can move (D4). This is the main difference. |
-| Security metadata | SQL scripts for each extension. `0020-Sample-ResourceClaims.sql` deletes and inserts again the default actions of the claims that it names, and the actions and overrides of the claim set that it names on those claims (`Ed-Fi-Extensions`). **Each script runs once.** The journal records its path, which includes the extension version, not its content. A script of a new version is a new script. | The same rule: each fragment is applied once (D7). |
+| Security metadata | SQL scripts for each extension. `0020-Sample-ResourceClaims.sql` deletes and inserts again the default actions of the claims that it names, and the actions and overrides of the claim set that it names on those claims. If a claim exists under another parent, the script moves it (`Ed-Fi-Extensions`). **Each script runs once.** The journal records its path, which includes the extension version, not its content. A script of a new version is a new script. | The same rule: each fragment is applied once (D7). |
 | Change Queries | The extension scripts are idempotent (`IF NOT EXISTS`), and existing rows get `ChangeVersion = 0`. | Not comparable. ODS has no CDC. |
 
 **What this design takes from ODS:**
@@ -178,7 +178,8 @@ What the operator gets in each case:
 | Add an extension | In place, data kept | In place, data kept | Yes |
 | Add an extension's claims to an existing deployment | Yes, by script, once | Yes, when the Configuration Service starts, once | Yes |
 | Change the grants of an installed extension | A new script overwrites the grants that it names. Edits that an administrator makes later stay. | A fragment with a new file name overwrites the grants that it names. Edits that an administrator makes later stay (D7). | Yes |
-| A new script or fragment puts an existing claim under another parent | The script moves the claim | The claim stays, and the log has a warning (D7) | **No.** Moving a claim changes the grants that it and the claims below it inherit. |
+| A new script or fragment puts an extension's existing claim under another parent | The script moves the claim | The fragment moves the claim (D7) | Yes, unless the move would give wider access. DMS then refuses it. |
+| A new script or fragment puts a core claim under another parent | The script moves the claim | Refused (D7) | **No.** A DMS fragment cannot move a core claim in a new deployment either: the composer keeps it in both places. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, except for a renamed resource, which needs a fresh database in the first version |
 | Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. |
@@ -283,7 +284,7 @@ It passed on PostgreSQL 18.6 and SQL Server 2025.
 | D4 | Move resource key ids to the values that a fresh database would have. |
 | D5 | DMS must be stopped, and the operator confirms it. |
 | D6 | Refuse databases with CDC enabled in the first version. |
-| D7 | Claims: apply each fragment once, as ODS does with its scripts. Add what is missing, and overwrite only the grants that the fragment names. |
+| D7 | Claims: apply each fragment once, as ODS does with its scripts. Add what is missing, move a claim that the fragment puts under another parent, and overwrite only the grants that the fragment names. |
 | D8 | A fresh database and a reload is the fallback for a change that is not additive. |
 | D9 | The core project always gets the first resource key ids. |
 | D10 | For an extension update that is not additive, the operator can supply a migration script and keep the database. |
@@ -743,7 +744,7 @@ It does the work of `DeployJournal` in ODS.
 - **To change the claims of an extension**, the operator replaces the old file with one that has a new name, for example with the version in it. The old file must go, because the composer adds the same claims twice when it reads both.
 - **A claim that an administrator removes stays removed**, because its fragment is not applied again.
 - **The initial load and `reload-claims`** write the journal for the fragments that they apply. If the initial load drops the fragments because one is invalid, it records none, and the next start tries again. `upload-claims` does not change the journal.
-- **The first start after an upgrade.** Claims can be stored while the journal is still empty. Then a fragment whose claims are all stored is only recorded, and any other fragment is applied. Without this rule, the upgrade would overwrite edits that were made before the journal existed.
+- **The first start after an upgrade.** Claims can be stored while the journal is still empty. Then a fragment whose claims are all stored, under any parent, is only recorded, and any other fragment is applied. Without this rule, the upgrade would overwrite edits that were made before the journal existed.
 
 ### What the Merge Changes
 
@@ -754,6 +755,7 @@ Then the merge takes what the new fragments set in the composed document, and co
 | What the fragment sets | In the database | Result |
 | --- | --- | --- |
 | A claim | Missing | Added under the same parent, with its default strategies and all its grants |
+| A claim | Exists under another parent | Moved to the parent in the fragment, with the claims below it and its stored grants |
 | A claim set | Missing | Registered as system-reserved |
 | Default strategies of a claim that the fragment adds | Exist and differ | Overwritten |
 | The grant of a claim set on a claim | Exists and differs | Overwritten, for that claim set on that claim |
@@ -762,10 +764,11 @@ Then the merge takes what the new fragments set in the composed document, and co
 The grants of other claim sets, the claims and grants that no new fragment sets, and the claims from the base document stay as they are.
 
 - **Names are compared without case.** Two claims whose names differ only by case are the same claim.
-- **A claim under another parent stays there.** The merge logs a warning.
-- **A missing parent is a conflict.** If the parent of a new claim is not in the database and is not new, nothing is written, and an error names it.
+- **Only a claim that the fragment places can move.** That is a child in the fragment, or a new domain, which goes to the root. An `isParent` entry for a claim of the base document only says where its children go, so it moves nothing.
+- **A claim in two places is a conflict.** When a fragment lists a core claim under another parent, the composer adds a second copy and keeps the first one (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:571-578`). The same happens when the old and the new fragment file of an extension are both there. If a claim that a new fragment sets is twice in the composed document, nothing is written, and an error names it.
+- **A missing or impossible parent is a conflict.** If the parent of a new or moved claim is not in the database and is not new, or is below the claim that moves, nothing is written, and an error names it.
 - **It is all or nothing.** One conflict stops the whole merge, and no fragment is recorded in the journal. The next start tries again.
-- **The log lists every grant that was overwritten**, with its old value.
+- **The log lists every grant that was overwritten**, with its old value, and every claim that moved, with its old and new parent.
 
 **An example with Sample.**
 Its shipped fragment adds five claims under two existing parents, `systemDescriptors` and `relationshipBasedData`, and one new parent, `domains/sample`, with two claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/004-sample-extension-claims.json`).
@@ -773,8 +776,8 @@ A claim set that already has a grant on an existing parent, such as `SISVendor`,
 
 ### No Wider Access
 
-**A new claim must not give a claim set more than a new deployment would give it.**
-A claim inherits the grants of its parents, so adding one can open access that nobody asked for.
+**A new or moved claim must not give a claim set more than a new deployment would give it.**
+A claim inherits the grants of its parents, so adding or moving one can open access that nobody asked for.
 The merge checks this with `AuthorizationMetadataResolver`, the code that already computes the access of each claim set (`src/config/backend/EdFi.DmsConfigurationService.Claims/AuthorizationMetadata/AuthorizationMetadataResolver.cs`).
 If the check fails, nothing is written, and an error names the claim, the claim set and the fix: move the claim, or give it its own grant.
 
@@ -783,9 +786,13 @@ If the check fails, nothing is written, and an error names the claim, the claim 
    Example: a stored Data Standard 6.1 `surveyDomain` has the API Publisher Reader grant.
    In a new deployment with `Hybrid`, that grant moves to the survey claims when an extension adds a claim there (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/SurveyReaderPolicy.cs:50-57`).
    A merge by name alone would leave it on the domain, and the Reader would get access to the extension's resource.
-2. **Grants on stored claims.**
+2. **Moved claims.**
+   A moved claim, and every claim below it, inherits the grants of the new parent and no longer those of the old one.
+   For each claim set in the composed document, the move must not add an action or another strategy that the composed document does not give it.
+   Grants that an administrator made on the claim itself move with it. They are not new access, so they do not stop the move.
+3. **Grants on stored claims.**
    The grants that a fragment sets can land on stored claims, and every claim below them inherits those grants.
-   The merge checks every stored claim that has no children, not only the added ones.
+   The merge checks every stored claim that has no children, not only the added and moved ones.
    If the claim set would gain a claim, or an action on it, that the composed document does not give it, the merge stops.
    This covers a custom claim that an administrator added under a domain.
    It also covers old grants that stayed in the hierarchy after their claim set was deleted, because a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
@@ -866,7 +873,8 @@ This is how ODS scripts work too. The log has a warning.
 
 **A new fragment overwrites edits on the grants that it names.**
 An administrator who changed one of those grants must change it again.
-The log lists the old values.
+It also moves a claim that it puts under another parent, and that claim then inherits the grants of the new parent.
+The log lists the old values and the old parent.
 
 **To verify the result, use `GET /v3/authorizationMetadata`.**
 It reads the database.
@@ -1082,4 +1090,5 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | **Apply the fragments to the stored claims**, as DMS-1603 says today | The composer duplicates claims when it runs on its own output (fact 5). |
 | **Apply every fragment at every start** | A claim that an administrator removed would come back. ODS runs each script once. |
 | **Never overwrite a stored grant** | The operator could not change the grants of an installed extension, because its claim set is system-reserved. ODS overwrites them. |
+| **Leave a stored claim under its old parent**, with a warning | The operator could not move an extension's claim without a reload, which replaces every stored claim. The ODS script moves it. |
 | **Remove an extension's claims to block access** | It hides only the extension's own resources. Its `_ext` data on core resources stays visible, because DMS authorizes a request by the resource in the URL. No endpoint removes one claim. |
