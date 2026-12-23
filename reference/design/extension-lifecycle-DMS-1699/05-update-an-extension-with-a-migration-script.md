@@ -19,6 +19,7 @@ The script covers only the changes that the tool refuses. The tool still makes t
 The script, the id move and the final check are in one transaction.
 
 **Not in this story:** a renamed resource, which needs a fresh database, and a change to the core package.
+A new required reference or descriptor whose type is also new is not supported in one update either, when existing rows need a value. The operator makes two updates.
 DMS-1711 does not need this story.
 
 The design is in [design.md, Migration Script](./design.md#migration-script-d10).
@@ -30,7 +31,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - The script runs after the starting-schema check and before the ids move, with the triggers enabled.
 - SQL Server scripts can use `GO`.
 - The refusal message for an update that is not additive names `--migration-script` and the fresh database.
-- `--dry-run` lists the changes that the script must cover.
+- `--dry-run` lists the changes that the script must cover. It names a new required reference or descriptor whose type is also new, and says that it needs two updates when existing rows need a value.
 
 **Result**
 
@@ -49,6 +50,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 - Unit: a core package change and a CDC database are refused with a script.
 - Unit: the output lists the differences that the tables cannot prove.
+- Unit: the dry run names a new required descriptor whose type is also new.
 - Integration on both engines:
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
     - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script with `COMMIT`, and a script with `ROLLBACK`.
@@ -61,6 +63,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 - The operator guide has the procedure, with one example script for each engine.
 - `docs/RELATIONAL-BACKEND.md` says when to use `ddl extend` and when to use `ddl re-stamp`.
+- NFR-OPS-2 gets the part about the migration script and its limits, as in [PRD Change](./design.md#prd-change).
 
 ## Tasks
 

@@ -182,7 +182,7 @@ What the operator gets in each case:
 | A new script or fragment puts a core claim under another parent | The script moves the claim | Refused (D7) | **No.** A DMS fragment cannot move a core claim in a new deployment either: the composer keeps it in both places. |
 | A new script or fragment defines a claim set that a user already created with the same name | The script writes into it. Each tenant has its own security database. | Refused (D7) | **No.** In DMS all tenants share one set of names, and that claim set belongs to one tenant. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
-| Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, except for a renamed resource, which needs a fresh database in the first version |
+| Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, with two exceptions in the first version. A renamed resource needs a fresh database. A new required reference or descriptor whose type is also new needs two updates. |
 | Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. |
 | Change the core version with the extension tool | Refused | Refused | Yes |
 | Start the API before the database has the extension's tables | Starts. Requests that need a missing table fail. | Starts. Every request to that data store gets 503. | Close. The 503 stays because DMS ids can move: without the check, DMS could save data under the wrong resource. |
@@ -633,7 +633,7 @@ Two consumers check only the schema hash, and neither uses `ResourceKeyId` value
 ODS does this today, by hand.
 DMS adds safety: the script, the id move and the final check are one transaction, so a wrong script changes nothing.
 
-- **What the script covers.** Only the differences that checks 1 and 2 refuse. `--dry-run` lists them. The tool still makes the additive changes, and skips those that the script already made. The operator can also compare with a blank database of the target version, as in ODS.
+- **What the script covers.** Only the differences that checks 1 and 2 refuse. `--dry-run` lists them, and names the ones that need two updates (see below). The tool still makes the additive changes, and skips those that the script already made. The operator can also compare with a blank database of the target version, as in ODS.
 - **When it runs.** In step 2, after the starting-schema check and before the ids move. The triggers are still enabled, but they know only the old columns. A document gets a new `ContentVersion` only when the script changes a column that already exists.
 - **New columns and tables.** They do not exist yet when the script runs. A script that needs one must create it, with the definition from `ddl emit`.
 - **How the result is proven.** Checks 1 and 2 report instead of refusing. Check 3 still decides: the real tables must match the target schema, or everything rolls back.
@@ -641,6 +641,8 @@ DMS adds safety: the script, the id move and the final check are one transaction
 - **Removed resource.** The script must delete its rows, including those in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and the abstract identity tables. If a row still uses the removed id, the tool refuses and names the resource and the number of rows. The script leaves `dms.ResourceKey` alone, because step 4 deletes the row there.
   The script must also drop the resource's tables, and its table in `tracked_changes_*`. The DDL never drops a table, and check 3 refuses the constraints and `NOT NULL` columns that stay.
 - **Renamed resource.** Not supported in the first version. The tool sees one removed resource and one new one, so it refuses while the old documents exist. The operator needs a fresh database (D8).
+- **New required reference or descriptor whose type is also new.** Not supported in one update in the first version when existing rows need a value. The script runs before the keys of new resources exist, so it cannot create the values.
+  The operator makes two updates: first a version where the property is optional, and then, after the values are loaded through the API, the version that requires it, with a script for that change.
 - **Dropped column, or data moved to a new column or table.** The content of the documents changes, but their `ContentVersion` does not, so clients that follow Change Queries do not see it. In a test on both engines, filling a new column or a new child table from an old column left the `ContentVersion` as it was. The operator must run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource.
 - **Still refused, with or without a script:** a change to the core package, and a CDC-enabled database.
 
@@ -806,6 +808,8 @@ An empty journal therefore means only one thing: the claims were stored before t
 - **The first merge after an upgrade only adds.** Claims are stored and the journal is still empty, so the service cannot know which fragments were applied before. It adds the claims that are missing, and the claim sets that are missing with all their grants. It overwrites nothing and moves nothing. The log lists each difference that it left. Then it records the base claims and every fragment.
   Without this rule, the upgrade would overwrite edits that were made before the journal existed.
   To apply a difference from the log, the operator gives that fragment a new file name or folder.
+- **In `Embedded`, when claims are stored and the journal is empty, the service adds only the entry for the base claims.** It reads no fragments, so there is nothing else to record. Without this rule, the journal would stay empty until the change to `Hybrid`, and the first extension's fragment would only add.
+  One side effect: a service that once used `Hybrid` and later changed to `Embedded` applies its old fragments in full when it returns to `Hybrid`. They then overwrite later edits on the grants that they name.
 
 ### What the Merge Changes
 
@@ -922,7 +926,7 @@ Today `ClaimsProvider` hides most composition errors behind the base claims (`sr
 | Configuration | Behavior |
 | --- | --- |
 | `Hybrid`, or `Filesystem` with fragments | Runs |
-| `Embedded` | Never reads fragments, so there is nothing to add. The operator must change to `Hybrid` and set `ClaimsOptions:ClaimsDirectory` first. The first start after that adds the fragment claims. |
+| `Embedded` | Never reads fragments, so it adds no claims. If the journal is empty, it adds the entry for the base claims (see [Applied Once](#applied-once)). To add an extension, the operator must change to `Hybrid` and set `ClaimsOptions:ClaimsDirectory` first. The first start after that adds the fragment claims. |
 | `Filesystem` with the extension already merged into `Claims.json` | The extension's claims count as base claims and are not added. The operator must remove them from `Claims.json` and provide them as a fragment. With both, every claim is there twice, which is a conflict. |
 | `DeployDatabaseOnStartup=false` | The service skips all claims loading at startup, so the merge does not run either. The operator starts one instance with `true`, once. |
 
@@ -1012,7 +1016,7 @@ It is story 06. No other story depends on it.
 - **Use the same release of the schema tool and DMS**, and the same package versions in `--schema` and in `SCHEMA_PACKAGES`.
 - **Keep the build of the core package, and of every extension that you do not update, that the database has now.** Two builds with the same version can have different content, and then the schema hash does not match.
 - **Change every data store behind the same DMS deployment.** One that was not extended answers 503.
-- **After an upgrade of the Configuration Service, start it once before you change a fragment file.** That first start only adds claims (see [Applied Once](#applied-once)). A fragment that changes in the same restart is recorded in the journal, but its changed grants are not applied.
+- **After an upgrade of the Configuration Service, start it once before you change a fragment file or change `Embedded` to `Hybrid`.** That first start only adds claims, and in `Embedded` it only records the base claims (see [Applied Once](#applied-once)). A fragment that is new or changes in the same restart is recorded in the journal, but its grants on stored claims are not applied.
 - **Databases with CDC are refused.** None of these procedures applies to them, not even the fresh database (D6).
 
 ### Procedure 1: Add an Extension
@@ -1067,11 +1071,12 @@ Data stores that the Configuration Service created earlier are extended like any
 
 ### Procedure 4: Update an Extension With a Migration Script (D10)
 
-1. Run the dry run. It lists the changes that it refuses, and the ones that no table can prove.
+1. Run the dry run. It lists the changes that it refuses, and the ones that no table can prove. If it names a new required reference or descriptor whose type is also new, make two updates (see [Migration Script](#migration-script-d10)).
 2. Write the script for the refused changes. To compare, provision a blank database with the new packages.
 3. Try it first on a restored copy of the production database.
 4. Continue as in procedure 2, and add `--migration-script <file>`.
 5. If the script dropped a column, or moved data to a new column or table, run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource before DMS starts. Configure the tool with the same packages as DMS (`AppSettings:ApiSchema:UseCustomPath`), or it refuses the database.
+6. If the update removed or renamed something, correct the profiles that name it in the Configuration Service, after the old DMS is stopped and before the new one starts (see [side effects](#side-effects)).
 
 ### Procedure 5: Fresh Database (D8)
 
@@ -1084,7 +1089,7 @@ It is the only way for a renamed resource in the first version.
 3. Replace the extension's fragment file and restart the Configuration Service, as in step 4 of procedure 2. Without this, the load gets 403 for every new or renamed resource.
 4. Load the data with the new client, either from the source systems or with the API Publisher from the old deployment to the new one. The [snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher) describes a run between two DMS deployments. A run that copies extension resources was not tested.
 5. Stop the writers on the old deployment, and load the last changes.
-6. Point the data store to the new database with `PUT /v3/dataStores/{id}`. Restart DMS with the new packages. Then remove the temporary client and the second data store.
+6. Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)). Do it now and not earlier, because the old deployment uses the same profiles. Point the data store to the new database with `PUT /v3/dataStores/{id}`. Restart DMS with the new packages. Then remove the temporary client and the second data store.
    For a data store that the Configuration Service created, that request answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, and remove only the temporary client. Assign that data store to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token.
 7. Keep the old database until the new one is verified. If the Configuration Service uses the same database, do not drop it.
 
@@ -1121,6 +1126,7 @@ These apply to every procedure that uses `ddl extend`:
 | **Snapshots answer 503.** They have the old schema. | Create them again. A read replica that copies the primary continuously needs nothing. |
 | **A separate runtime account has no rights on the new schemas**, for example `sample` and `tracked_changes_sample`. Roles that cover the whole SQL Server database, such as `db_datareader`, need nothing. | Grant the same rights as on the existing schemas. The same is true for read-only accounts. |
 | **On PostgreSQL, a separate account has no rights on new tables in an existing schema.** An update adds such tables. Without the grant, requests to the new resource answer 500. | Run the grants again for each existing schema that got new tables. |
+| **A profile that names something the update removed or renamed is rejected.** Every resource request from its clients gets 406, also for core resources (`docs/changelog/8.1.1.md:14-16`). An additive update does not cause this. | Correct those profiles in the Configuration Service before DMS starts. |
 
 ### PRD Change
 
@@ -1128,7 +1134,15 @@ NFR-OPS-2 must change, because it forbids what this design does.
 The reason is ODS parity.
 There is no v8.2 PRD for the API yet, so this is the text for whoever writes it, or for a change to `docs/PRD-Ed-Fi-API-v8.0.md:588-592`:
 
-> **NFR-OPS-2.** Adding or updating a data-model extension SHALL require an administrative database step, to match the extension's effective schema hash, and a service restart; the platform does not hot-reload extended schemas. As in the ODS/API, a host SHALL be able to add an extension to an already-provisioned database, and to update an installed extension, without losing data. This does not apply to a database that uses, or has used, CDC, or to a renamed resource. The platform SHALL refuse a change that it cannot prove safe, unless the operator supplies a migration script for it. A refusal SHALL leave the database unchanged. A change to the core data model is outside this requirement: provisioning a new core version stays create-only.
+> **NFR-OPS-2.** Adding or updating a data-model extension SHALL require an administrative database step, to match the extension's effective schema hash, and a service restart; the platform does not hot-reload extended schemas. As in the ODS/API, a host SHALL be able to add an extension to an already-provisioned database, and to update an installed extension, without losing data. This does not apply to a database that uses, or has used, CDC, or to a renamed resource. A new required reference or descriptor whose type is also new can need two updates. The platform SHALL refuse a change that it cannot prove safe, unless the operator supplies a migration script for it. A refusal SHALL leave the database unchanged. A change to the core data model is outside this requirement: provisioning a new core version stays create-only.
+
+**Each story adds only the part that it delivers**, because stories 04 and 05 can move to a later release:
+
+| Story | Part of the text |
+| --- | --- |
+| 02 | Everything about adding an extension, the CDC limit, the refusals and the core data model. It says that an update of an installed extension still needs a fresh database. |
+| 04 | A host can update an installed extension when the change only adds things. Any other update still needs a fresh database. |
+| 05 | The migration script, the renamed resource and the case that needs two updates. The text is then complete. |
 
 Two other places refer to the old rule: the extension row in `docs/PRD-Ed-Fi-API-v8.0.md:661`, which stays correct, and NFR-OPS-29 in `docs/PRD-Ed-Fi-API-v8.1.md:734-742`, which is about CDC.
 NFR-OPS-29 also stays correct, because `ddl extend` refuses CDC databases.
@@ -1153,11 +1167,13 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 02 | `docs/RELATIONAL-BACKEND.md:801-810`, `:903-911`, `:917-924` and `:1204-1227` | The same, and the new 503 messages |
 | 02 | `docs/SNAPSHOTS-AND-READ-REPLICAS.md:41-44` | A snapshot must also be created again after `ddl extend` |
 | 02 | `docs/CONFIGURATION.md:603-604` | Managed data stores need templates with the extension |
-| 02 | `docs/PRD-Ed-Fi-API-v8.0.md:588-592`, or the v8.2 PRD if it exists by then | The new NFR-OPS-2 |
+| 02 | `docs/PRD-Ed-Fi-API-v8.0.md:588-592`, or the v8.2 PRD if it exists by then | The part of the new NFR-OPS-2 about adding an extension (see [PRD Change](#prd-change)) |
 | 03 | The new guide and the tool README | Adding an extension can move ids |
 | 04 | The new guide and the tool README | Procedure 2 and `--current-schema` |
+| 04 | The same PRD as story 02 | The part of NFR-OPS-2 about additive updates |
 | 05 | The new guide and the tool README | Procedure 4 and `--migration-script` |
 | 05 | `docs/RELATIONAL-BACKEND.md:1229-1240` | When to use `ddl extend` and when to use `ddl re-stamp` |
+| 05 | The same PRD as story 02 | The part of NFR-OPS-2 about the migration script and its limits |
 | DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:671-672`, `:725`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once. Only the base claims still need an empty database. |
 | DMS-1603 | `src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/README.md:132-140` | "Adding New Fragments" needs the applied-once rule |
 | DMS-1603 | `reference/design/backend-redesign/design-docs/bootstrap/bootstrap-design.md:793-797`, `:811-813` and `:1621-1624` | Claims no longer load only into empty tables. The teardown rule can stay, but it needs a new reason. |

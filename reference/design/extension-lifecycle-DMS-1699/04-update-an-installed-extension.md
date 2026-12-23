@@ -60,6 +60,7 @@ The design is in [design.md](./design.md):
 **Documentation**
 
 - The operator guide and the tool README describe additive updates and `--current-schema`.
+- NFR-OPS-2 gets the part about additive updates, as in [PRD Change](./design.md#prd-change).
 
 ## Tasks
 

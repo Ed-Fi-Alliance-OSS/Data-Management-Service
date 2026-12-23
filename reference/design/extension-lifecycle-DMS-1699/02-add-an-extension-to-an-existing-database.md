@@ -110,7 +110,7 @@ The design is in [design.md](./design.md):
 
 **Documentation**
 
-- The documents in the [design's table](./design.md#documentation-each-story-must-update) for story 02 are updated, including the new operator guide and NFR-OPS-2.
+- The documents in the [design's table](./design.md#documentation-each-story-must-update) for story 02 are updated, including the new operator guide and the part of NFR-OPS-2 about adding an extension.
 
 ## Tasks
 

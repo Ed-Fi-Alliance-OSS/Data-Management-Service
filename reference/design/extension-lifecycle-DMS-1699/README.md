@@ -125,7 +125,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > - Claim set names: when claims are stored, a new fragment that defines a claim set must have a top-level `name`. Without one, write nothing and log an error, because the claim set would take the new file name.
 > - Base claims: the initial load, `reload-claims` and the first merge also record one journal entry for the base claims, even without fragments. An empty journal therefore means that the claims were stored before the journal existed.
 > - Reload: `reload-claims` deletes all the journal entries and writes the new ones, because it replaces the stored document.
-> - Upgrade: when claims are stored and the journal is empty, only add. Add the missing claims, and the missing claim sets with their grants. Overwrite and move nothing, log each difference, and then record every fragment.
+> - Upgrade: when claims are stored and the journal is empty, only add. Add the missing claims, and the missing claim sets with their grants. Overwrite and move nothing, log each difference, and then record every fragment. In `Embedded`, when claims are stored and the journal is empty, the service adds only the entry for the base claims.
 > - Metadata: at every startup, add the missing `dmscs.ResourceClaim` rows for the stored hierarchy.
 
 **New Acceptance Criteria:**
@@ -140,7 +140,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > 8. Metadata: `GET /v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows.
 > 9. Invalid fragments: when claims are already stored, an invalid fragment, a new fragment that defines a claim set without a top-level `name`, a claim set name that a user already took, a missing claims directory or another conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
 > 10. Journal: the initial load and `reload-claims` record the fragments that they apply, and `reload-claims` first deletes the old entries. A fragment that was dropped because of an error is not recorded. The first merge after an upgrade adds the claims and claim sets that are missing, logs the other differences, and does not overwrite edits that were made before the journal existed.
-> 11. Switching from `Embedded` to `Hybrid` applies the fragments at the next start.
+> 11. Switching from `Embedded` to `Hybrid` applies the fragments in full at the next start, also on an upgraded deployment that started once in `Embedded` after the upgrade.
 > 12. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated. The claims guide says that `Hybrid` is supported in production, for deployments with extensions.
 
 **Tests to add to the ticket:**
@@ -158,6 +158,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > - Integration on both engines: `/v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows. Two instances that start together with missing rows both start, and each claim ends with one row.
 > - Integration on both engines: a merge moves `LastModifiedDate` forward, also after waiting for another instance.
 > - Integration on both engines: stored claims with an empty journal, as after an upgrade. Include a fragment that only grants a new claim set on stored claims, which must be created, and a fragment with one missing claim and one edited grant, which must keep the edit.
+> - Integration on both engines: stored claims with an empty journal, and the service starts in `Embedded`. Only the entry for the base claims is added. After the change to `Hybrid`, a fragment that grants access to a new claim and to a stored claim gets both grants.
 > - Integration on both engines: a new deployment without fragments gets its first fragment later. The fragment overwrites the grants that it names, because the journal is not empty.
 > - Integration on both engines: with two tenants, one of them has a claim set with the name that a new fragment defines. Nothing is written, and the error names the claim set.
 > - Integration: `reload-claims` with an invalid fragment stores the base claims and leaves only their entry in the journal. After the file is fixed at the same path, the next start applies it.
