@@ -7,8 +7,8 @@ This is the design output of spike [DMS-1699](https://edfi.atlassian.net/browse/
 It must be approved before [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) is implemented, and it blocks [DMS-1711](https://edfi.atlassian.net/browse/DMS-1711), which adds Sample and Homograph to Preview.
 
 The document is still being written.
-It covers the problem, the evidence and the change rules (D1).
-The database, claims and operations sections (D2 to D10) are not written yet.
+It covers the problem, the evidence, the change rules (D1) and the database (D2 to D6, D9 and D10).
+The claims section (D7) and the operations section (D8) are not written yet.
 "Story 01" to "story 04" are the four new stories that this design proposes. Their drafts are not written yet either.
 
 **This design reverses a product requirement.**
@@ -48,6 +48,19 @@ ODS paths name their repository, and these are the commits:
   - [Check 1: Schema Files](#check-1-schema-files)
   - [Check 2: Table Models](#check-2-table-models)
   - [Check 3: Real Database](#check-3-real-database)
+- [Database Changes](#database-changes)
+  - [The Command (D2)](#the-command-d2)
+  - [Transaction Steps (D3)](#transaction-steps-d3)
+  - [Moving Resource Key Ids (D4)](#moving-resource-key-ids-d4)
+  - [Core Ids First (D9)](#core-ids-first-d9)
+  - [Migration Script (D10)](#migration-script-d10)
+  - [DMS Must Be Stopped (D5)](#dms-must-be-stopped-d5)
+  - [CDC (D6)](#cdc-d6)
+  - [Release Precondition](#release-precondition)
+  - [Refusals](#refusals)
+  - [Dry Run, Failure and Rerun](#dry-run-failure-and-rerun)
+  - [Permissions](#permissions)
+  - [DMS Runtime Changes](#dms-runtime-changes)
 
 ---
 
@@ -339,6 +352,19 @@ Existing tables can gain only:
 Sample does this to one index on `edfi.InterventionStudy`.
 The tool keeps the index and reports it.
 
+**What the check reads from `DerivedRelationalModelSet`** (`src/dms/backend/EdFi.DataManagementService.Backend.External/DerivedRelationalModelSetContracts.cs:603`):
+
+| Part | Compared |
+| --- | --- |
+| `ConcreteResourcesInNameOrder` | The storage kind, and for each table its key, columns and constraints. For each column, the type, whether it allows `NULL`, the collation flag, and whether it is stored or a computed alias, with the columns that the alias uses. |
+| `AbstractIdentityTablesInNameOrder` | The table, in the same way |
+| `TrackedChangeTablesInNameOrder` | The columns and the primary key |
+| `IndexesInCreateOrder` | Name, table, key columns, included columns and uniqueness |
+| `TriggersInCreateOrder` | Name and table only. The target DDL replaces the body. |
+| `AbstractUnionViewsInNameOrder`, `AuthEdOrgHierarchy` | Not compared. The target DDL replaces the views and the triggers. |
+
+JSON paths and reference bindings do not change a table, so check 1 covers them.
+
 ### Check 3: Real Database
 
 The tool reads the database catalog twice:
@@ -346,8 +372,34 @@ The tool reads the database catalog twice:
 - **Before it writes.** Every object that the starting schema expects must exist with the same shape. A database that missed a release change is refused here, even when its hash matches.
 - **Before the commit.** Every object that the target schema expects must exist with the same shape. If one does not, the transaction rolls back.
 
+**The expected shape comes from a reference database.**
+The tool provisions two empty databases on the same server, one with the starting schema and one with the target schema.
+It reads their catalogs and drops them before it opens the transaction.
+The reference databases use the collation of the real one.
+
+This is how the prototype compared its results, and the ODS guide also asks for a blank database of the target version.
+The alternative is to compute the expected catalog from the table models.
+That needs new code to translate every type and expression into the form that each engine prints, and several fixed `dms` tables have no model to start from.
+The cost of a reference database is the permission to create one, and the time to provision it twice.
+If the tool stops before it drops them, it prints their names.
+
+**The current introspector does not read enough.**
+It records that a column is computed, but not its expression.
+This hides a real case: a database from before 8.1.1 can have a computed column that depends on a `_Present` column that the 8.1.1 runtime no longer writes, and `GET` then omits a required value without an error (`docs/RELATIONAL-BACKEND.md:578-587`).
+Story 02 must also read:
+
+- the expression of a computed column
+- the referential actions of a foreign key, and whether the key is enabled and validated
+- the key order, included columns and expressions of an index, and whether it is valid
+- whether a trigger is enabled
+- the collation of a column
+
+The test helper `DmsTargetComparison` already reads the index and trigger details (`src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/DmsTargetComparison.cs:17-73`).
+
 **Rules for the comparison:**
 
+- Functions, views and triggers are compared by name only, because the target DDL replaces their bodies.
+- The expression of a computed column is compared as text. On PostgreSQL 18.6, the text was the same after a dump and restore.
 - Column position is ignored, because `ALTER TABLE` adds columns at the end.
 - Check constraints are compared by table and name, because PostgreSQL prints their text differently after a dump and restore.
 - An extra object is reported, not refused. Databases from earlier releases can have harmless leftovers, such as `dms.Document.CreatedAt`.
@@ -355,3 +407,275 @@ The tool reads the database catalog twice:
 
 The second read must see changes that are not committed yet.
 `ISchemaIntrospector` opens its own connection today, so it needs an overload that uses the open transaction (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Introspection/ISchemaIntrospector.cs`).
+
+---
+
+## Database Changes
+
+### The Command (D2)
+
+**The schema tool gets one new command, `api-schema-tools ddl extend`.**
+Operators already use this tool, and the DMS runtime stays validate-only.
+Each run changes one database.
+
+| Option | Use |
+| --- | --- |
+| `--schema`, `--connection-string`, `--dialect`, `--timeout` | The same as in `ddl provision`. `--schema` lists the target packages: the core and every extension, old and new. |
+| `--current-schema` | The packages that the database has now: the core and every installed extension. Needed only when an installed extension changed. |
+| `--offline-writer-admission closedAndDrained` | Confirms that DMS and every other writer are stopped (D5). Required, except with `--dry-run`. |
+| `--migration-script` | The operator's script for an extension update that is not additive (D10). |
+| `--dry-run` | Runs the checks, prints the result and changes nothing in the database. |
+
+**How the tool finds the starting schema:**
+
+1. It reads the installed projects from `dms.SchemaComponent`.
+2. Without `--current-schema`, it takes the target packages and drops the projects that the database does not list.
+   With `--current-schema`, it takes those packages.
+3. It computes the schema hash of that set. The hash must equal the one in `dms.EffectiveSchema`.
+4. It derives the resource keys and components of that set. They must equal the rows in `dms.ResourceKey` and `dms.SchemaComponent`, and the stored count and seed hash.
+
+The hash does not include the id order (`src/dms/core/EdFi.DataManagementService.Core/Startup/EffectiveSchemaSetBuilder.cs:43-50`), so step 4 is needed.
+There are only three outcomes:
+
+| What the database has | Action |
+| --- | --- |
+| Exactly the target | Do nothing, and report success |
+| Exactly the starting schema | Extend it |
+| Anything else | Refuse without writing |
+
+### Transaction Steps (D3)
+
+**Every change to the database happens in one transaction, and the order matters.**
+Before it, the tool runs checks 1 and 2, creates the [reference databases](#check-3-real-database), reads them and drops them.
+
+1. **Lock and check again.**
+   Lock `dms.EffectiveSchema`, `dms.SchemaComponent` and `dms.ResourceKey`, in the same way as `ddl re-stamp` (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Restamping/SchemaRestampSql.cs:15-30`).
+   Repeat the whole starting-schema check on the locked rows.
+   Then run check 3 against the starting schema.
+2. **Run the migration script, if there is one** (D10).
+   Then check that the transaction is still open, and that no row uses the id of a removed resource.
+3. **If ids move, move them** (D4).
+   Drop the foreign keys on `ResourceKeyId`, disable the triggers on the affected tables, update the ids, and enable the triggers.
+4. **Prepare `dms.ResourceKey`.**
+   If ids moved, delete all its rows and insert the target ones. An update in place would collide on the primary key.
+   If no id moved, keep the rows and update only a `ResourceVersion` that changed. The foreign key from `dms.Document` is still there and would block a delete.
+5. **Replace the `dms.SchemaComponent` rows and update `dms.EffectiveSchema`.**
+   This must come before step 7, because the DDL starts with a guard that refuses a different stored hash.
+6. **Add to existing tables what the DDL would skip:** the columns, unique constraints and checks that [check 2](#check-2-table-models) allows.
+   `CREATE TABLE IF NOT EXISTS` ignores a table that exists (fact 1).
+   The emitter can already render one column and one constraint (`src/dms/backend/EdFi.DataManagementService.Backend.Ddl/RelationalModelDdlEmitter.cs:423` and `:2869`).
+7. **Run the unchanged target DDL.**
+   It creates the new objects, adds the missing foreign keys, inserts the new resource keys, and replaces the functions, triggers and views.
+8. **Run check 3 against the target schema.** Commit only if it passes.
+
+**Why step 4 cannot be left to the DDL when ids move.**
+The DDL adds the foreign key from `dms.Document` to `dms.ResourceKey` in its phase 6, and inserts the resource keys in phase 10.
+With the old rows still in place, the foreign key would be checked against the wrong keys.
+
+### Moving Resource Key Ids (D4)
+
+**The tool gives every resource the id that a freshly provisioned database would have.**
+An extended database is then the same as a new one with the same packages, so the runtime does not change.
+
+These tables store the id:
+
+| Table | Foreign key that step 3 drops |
+| --- | --- |
+| `dms.Document` | `FK_Document_ResourceKey` |
+| `dms.Descriptor` | `FK_Descriptor_DocumentResourceKey` |
+| Each abstract identity table, such as `edfi.EducationOrganizationIdentity` | `FK_<table>_DocumentResourceKey` |
+| `tracked_changes_edfi.Descriptor` | none |
+
+**`dms.Descriptor` needs two passes.**
+Old and new ids overlap, and two descriptor types can share a URI, so the unique index `UX_Descriptor_UriLowered_ResourceKeyId` can fail in the middle of an update.
+PostgreSQL checks it row by row, and SQL Server checks it at the end of the statement.
+On both engines, the first pass sets the negative of the new id and the second pass sets the new id.
+On PostgreSQL 18.6, a small test on 2026-12-23 failed with one pass and passed with two.
+
+**Triggers are disabled during the move, so no `ContentVersion` changes and nothing enters the change history.**
+On PostgreSQL this must be `DISABLE TRIGGER USER`.
+`DISABLE TRIGGER ALL` also covers the system triggers of foreign keys, and only a superuser can do that.
+
+**Why DMS does not keep ids stable, as ODS does.**
+In ODS, a new extension never changes an existing id.
+DMS could do the same by adding new keys at the end instead of sorting them.
+This design does not, for three reasons:
+
+- DMS computes the ids from the schema. With ids that depend on the history of each database, DMS would have to read them from the database, which is a larger runtime change.
+- The new assignment would need a new `RelationalMappingVersion`. That changes every schema hash, and every existing database would answer 503.
+- An extended database would differ from a new one with the same packages, which makes support and testing harder.
+
+The operator still gets the ODS result: the data stays, and API clients never see these ids.
+D9 removes the expensive case, which is moving the core ids.
+
+### Core Ids First (D9)
+
+**The core project always gets the first ids, whatever the extensions are called.**
+The sort changes from `(ProjectName, ResourceName)` to `(isExtensionProject, ProjectName, ResourceName)`, with ordinal comparison.
+Ids are still 1 to N, and the seed hash keeps its `v1` format.
+
+Without this, a project that sorts before `Ed-Fi`, such as `Alpha`, `EPP` or `Eastern`, moves every core id.
+In the prototype that was 474 ids, and 36.5 seconds for 1.5 million documents.
+D9 removes only those moves. Moves between extensions stay, so story 03 is still needed:
+
+| Prototype case | Ids moved today | With D9 |
+| --- | --- | --- |
+| Core + Sample | 0 | 0 |
+| Homograph added after Sample | 7 | 7 |
+| Sample 1.0.0 to 1.1.0 | 6 | 6 |
+| Core + `Alpha` | 474 | 0 |
+
+**What changes:**
+
+- **One place in the product.** DMS and the schema tool both register the same `ResourceKeySeedProvider` (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Program.cs:139`, `src/dms/core/EdFi.DataManagementService.Core/DmsCoreServiceExtensions.cs:101`). The sort is at `src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:66-70`.
+- **The core is found by its flag, not by its name.** Each project declares `isExtensionProject`, and exactly one core project is required (`src/dms/core/EdFi.DataManagementService.Core/ApiSchema/ApiSchemaAssetManifestReader.cs:262-273`).
+
+**What does not change:**
+
+- **Ids in standard deployments.** All 38 generated SQL files in the repository that contain resource keys, 19 for each engine, already list `Ed-Fi` first. So do both schema sets that the 8.1.1 upgrade utility accepts.
+- **Existing databases.** DMS has had no deployments, so no migration is needed. A test database with a project such as `Alpha` answers 503 and must be created again. `ddl extend` knows only the new order.
+- **`RelationalMappingVersion`.** A new value would change every hash, and every existing database, Preview included, would answer 503.
+
+**The rule in the design docs changes.**
+`ddl-generation.md:661` says that ids must be deterministic for a given `EffectiveSchemaHash`.
+After D9, one hash can have two id orders, one from before the change and one from after.
+Story 01 replaces that sentence with:
+
+> Because `ResourceKeyId` is persisted in core tables and indexes, `ResourceKeyId` assignments must be deterministic for a given effective schema and release. `EffectiveSchemaHash` identifies the schema, and `ResourceKeySeedHash` proves which assignment a database uses. A consumer must check both.
+
+The sort rule at `ddl-generation.md:669` becomes:
+
+> Sort pairs with the core project first, then by `(ProjectName, ResourceName)`, using **ordinal** (culture-invariant) string ordering.
+
+No code depends on the old sentence.
+DMS already checks both hashes, and the mapping-pack format requires the seed check (`reference/design/backend-redesign/design-docs/mpack-format-v1.md:218-226`).
+
+**Edits that story 01 owes**, besides the sort:
+
+- `reference/design/backend-redesign/design-docs/ddl-generation.md:623`, `:661`, `:669` and `:736`
+- `reference/design/backend-redesign/design-docs/data-model.md:45-46`
+- The comments in `ResourceKeySeedProvider.cs` and `IResourceKeySeedProvider.cs`
+- The test helper `RuntimePlanFixtureModelSetBuilder.cs:453-456`, which repeats the sort
+
+### Migration Script (D10)
+
+**When an extension update is not additive, the operator can write a script for the refused changes and keep the database.**
+ODS does this today, by hand.
+DMS adds safety: the script, the id move and the final check are one transaction, so a wrong script changes nothing.
+
+- **What the script covers.** Only the differences that checks 1 and 2 refuse. `--dry-run` lists them. The tool still makes the additive changes, and skips those that the script already made. The operator can also compare with a blank database of the target version, as in ODS.
+- **When it runs.** In step 2, after the starting-schema check and before the ids move. The triggers are still enabled, so a changed document gets a new `ContentVersion`.
+- **How the result is proven.** Checks 1 and 2 report instead of refusing. Check 3 still decides: the real tables must match the target schema, or everything rolls back.
+- **What the tool cannot prove.** A difference that exists only in the schema file, such as a higher `minItems` or a new `pattern`, has no table to check. The tool lists these differences, and the operator is responsible for the data. The tool also cannot know whether the values that the script wrote are right. ODS has the same limits.
+- **Removed resource.** The script must delete its rows, including those in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and the abstract identity tables. If a row still uses the removed id, the tool refuses and names the resource and the number of rows.
+- **Renamed resource.** Not supported in the first version. The tool sees one removed resource and one new one, so it refuses while the old documents exist. The operator needs a fresh database (D8).
+- **Dropped column.** The documents lose a value, but their `ContentVersion` does not change, so clients that follow Change Queries do not see it. The operator can run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource.
+- **Still refused, with or without a script:** a change to the core package, and a CDC-enabled database.
+
+**The script cannot end the transaction.**
+A script that commits would keep its changes when a later step fails, so the tool must stop this and not only detect it:
+
+- **PostgreSQL.** The tool runs the script through PL/pgSQL `EXECUTE`, which refuses `COMMIT` and `ROLLBACK`. In a test on PostgreSQL 18.6, the refused script left nothing behind, and a script with several valid statements worked.
+- **SQL Server.** The tool opens one more nested transaction before each batch. A `COMMIT` in the script then only lowers `@@TRANCOUNT`. The tool sees that after the batch and rolls everything back. This was not tested yet, so story 04 must prove it.
+- **The limit on SQL Server.** One batch that commits more than once can still end the outer transaction. The tool detects it and fails, but it cannot undo the changes. The operator must restore the backup.
+
+SQL Server scripts can use `GO`, which the tool already splits.
+PostgreSQL scripts cannot use `psql` commands such as `\i`.
+
+### DMS Must Be Stopped (D5)
+
+**Every DMS instance and every other writer to the database must be stopped during the run.**
+DMS checks the schema once and caches the result until it restarts (`src/dms/core/EdFi.DataManagementService.Core/Middleware/ValidateDatabaseFingerprintMiddleware.cs:60-63`).
+If ids moved while it was running, it would save documents under the wrong resource.
+
+The operator confirms this with `--offline-writer-admission closedAndDrained`, the option that `dms-document-cache` already uses.
+It is a confirmation only. The tool does not stop DMS or prove that it is stopped.
+`--dry-run` only reads the database, so it does not need the option.
+
+### CDC (D6)
+
+**The first version refuses a database that has, or had, CDC.**
+Moving ids updates rows in `dms.Document`, which is one of the captured tables, so CDC would record one change for each document that moved.
+There is also no supported way to change the schema of an established CDC deployment.
+PR [#1542](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1542) made SQL Server CDC available again, so the refusal applies to both engines.
+
+| Engine | The tool refuses when |
+| --- | --- |
+| Both | The table `dms.CdcHeartbeat` exists. Only the CDC setup creates it (`reference/design/backend-redesign/design-docs/data-model.md:870-873`). |
+| SQL Server | `is_cdc_enabled` is 1 for the database in `sys.databases` |
+
+The CDC cleanup does not drop `dms.CdcHeartbeat`, so a database whose CDC was retired is refused too.
+This is the safe side for a first version.
+
+**The message says to defer the change. It does not suggest a fresh database.**
+The first CDC version cannot replace the database behind an established deployment, not even with one that the operator prepared (`reference/design/backend-redesign/design-docs/cdc/cdc-streaming.md:1038-1064`).
+A fresh database would bring the API back and lose the CDC deployment.
+The supported answer is to keep the current packages until a CDC transition is designed.
+
+### Release Precondition
+
+**The database must already match the release of the tool.**
+Upgrade the release first, then extend.
+Check 3 enforces this before the first write.
+
+The reverse also matters.
+A later release upgrade utility covers an extended database only if its schema set is qualified.
+The 8.1.1 utility, for example, accepts only two exact schema sets (`docs/UPGRADE-8.1.1.md:90-100`).
+
+### Refusals
+
+Every refusal happens before a commit and leaves the database as it was.
+The message lists what was found and what to do next:
+
+| Reason | The message says |
+| --- | --- |
+| The database has, or had, CDC | Defer the change and keep the current packages |
+| An extension update is not additive | Use `--migration-script` (from story 04), or a fresh database (D8) |
+| The same, when `ddl re-stamp` would accept the change | Also names the manual route of [DMS-1774](https://edfi.atlassian.net/browse/DMS-1774): fix the values, apply the change, run `ddl re-stamp --migration-completed` |
+| An installed extension is missing from `--schema` | Keep its package loaded |
+| The real tables do not match the starting schema | Lists the differences. Upgrade the database to this release first, or use a fresh database (D8). |
+| Any other refusal, such as a changed core package | Use a fresh database (D8) |
+
+`ddl re-stamp` accepts only a change that keeps the format version, the project versions and every resource key (`src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md:217-229`).
+The optional property that becomes required in MetaEd 4.10 is such a case.
+A new extension version never is.
+
+Until story 03, any change to an installed extension and any change that moves ids is refused, and the message points to D8.
+
+### Dry Run, Failure and Rerun
+
+**Dry run.**
+`--dry-run` runs all three checks up to the first write.
+It prints the new tables, the changes to existing tables, the number of ids that move with the rows affected, the refused differences, and the extra objects that check 3 found.
+It cannot prove step 7 or the final check, because it does not run the DDL.
+
+**Failure.**
+Any error before the commit rolls back everything, and the old packages still work.
+
+**Lost connection during the commit.**
+The tool cannot know whether the database committed, and it says so.
+The operator keeps DMS stopped and runs the same command again.
+It finds either the target, and does nothing, or the starting schema, and extends it.
+`ddl re-stamp` already works this way.
+
+**Output of a successful run.**
+The tool prints the target hash, what it changed, and what it left in place: the redundant index that check 2 allows and the extra objects from check 3.
+
+### Permissions
+
+The command needs what `ddl provision --create-database` needs, plus the right to change existing objects:
+
+| Engine | Permissions |
+| --- | --- |
+| PostgreSQL | Owner of the DMS schemas and tables. `CREATE` on the database, for the schema of a new extension. The rights on `edfi_dms_enqueue_owner` that `ddl provision` already requires. `CREATEDB`, for the reference databases. |
+| SQL Server | `db_owner` in the database. `CREATE ANY DATABASE` on the server, for the reference databases. |
+
+A smaller set on SQL Server may be enough, but it was not tested.
+The DMS runtime account needs none of this.
+
+### DMS Runtime Changes
+
+Only two things change in the runtime:
+
+- The sort in `ResourceKeySeedProvider.cs` (D9).
+- The 503 messages that tell operators to provision a fresh database. They must also name `ddl extend`. They are in `ValidateDatabaseFingerprintMiddleware.cs:60-69` and `ValidateResourceKeySeedMiddleware.cs:41-55`, both under `src/dms/core/EdFi.DataManagementService.Core/Middleware/`, and in `src/dms/core/EdFi.DataManagementService.Core/ResourceKeyValidator.cs:90` and `:137`.
