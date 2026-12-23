@@ -5,8 +5,7 @@
 **Draft, not approved.**
 This is the design output of spike [DMS-1699](https://edfi.atlassian.net/browse/DMS-1699).
 It must be approved before [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) is implemented, and it blocks [DMS-1711](https://edfi.atlassian.net/browse/DMS-1711), which adds Sample and Homograph to Preview.
-
-"Story 01" to "story 04" are the four new stories that this design proposes. Their drafts are not written yet either.
+"Story 01" to "story 04" are the four new stories that this design proposes. [README.md](./README.md) lists them, with the approval status and the proposed ticket changes.
 
 **This design reverses a product requirement.**
 NFR-OPS-2 says that provisioning is create-only and that an existing database cannot move to a new effective schema (`docs/PRD-Ed-Fi-API-v8.0.md:588-592`).

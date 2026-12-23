@@ -1,0 +1,69 @@
+---
+jira: not filed
+source_spike: DMS-1699
+points: 2 (suggested)
+depends_on: story 03
+---
+
+# Story: Update an Extension With a Migration Script
+
+## TL;DR
+
+Some extension updates cannot be applied automatically, for example when an optional field becomes required.
+This story lets the operator supply a script for those changes and keep the database, as in the ODS/API, and undoes everything if the result is wrong.
+
+## Description
+
+This story adds `--migration-script <file>` to `ddl extend`.
+The script covers only the changes that the tool refuses. The tool still makes the additive ones.
+The script, the id move and the final check are in one transaction.
+
+**Not in this story:** a renamed resource, which needs a fresh database, and a change to the core package.
+DMS-1711 does not need this story.
+
+The design is in [design.md, Migration Script](./design.md#migration-script-d10).
+
+## Acceptance Criteria
+
+**Script**
+
+- The script runs after the starting-schema check and before the ids move, with the triggers enabled.
+- SQL Server scripts can use `GO`.
+- The refusal message for an update that is not additive names `--migration-script` and the fresh database.
+- `--dry-run` lists the changes that the script must cover.
+
+**Result**
+
+- The real tables must match the target schema at the end, or everything rolls back.
+- The output lists the differences that no table can prove, such as a higher `minItems`.
+- If a row still uses the id of a removed resource, the command refuses, and names the resource and the number of rows.
+- A changed core package and a CDC database are refused, with or without a script.
+
+**The script cannot end the transaction**
+
+- PostgreSQL: a script with `COMMIT` or `ROLLBACK` is refused, and nothing is kept.
+- SQL Server: a script with one `COMMIT` in a batch fails, and nothing is kept.
+- SQL Server: if a batch ends the outer transaction in another way, the command fails and tells the operator to restore the backup.
+
+**Tests**
+
+- Unit: a core package change and a CDC database are refused with a script.
+- Unit: the output lists the differences that the tables cannot prove.
+- Integration on both engines:
+    - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
+    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, and a script that commits.
+    - A removed resource is refused while its documents exist, and accepted after the script deletes them.
+- API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
+
+**Documentation**
+
+- The operator guide has the procedure, with one example script for each engine.
+- `docs/RELATIONAL-BACKEND.md` says when to use `ddl extend` and when to use `ddl re-stamp`.
+
+## Tasks
+
+1. Add the option, and run the script on each engine so that it cannot end the transaction.
+2. Make checks 1 and 2 report instead of refusing when there is a script.
+3. Add the check for rows of removed resources.
+4. Add the tests.
+5. Update the documents.
