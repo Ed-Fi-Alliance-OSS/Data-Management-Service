@@ -139,19 +139,19 @@ public class IdentityContractSurfaceTests
     // ---------------------------------------------------------------- version independence (D5)
 
     [Test]
-    public void The_contract_assembly_version_is_1_0_0_0()
+    public void The_contract_assembly_version_is_2_0_0_0()
     {
-        ContractAssembly.GetName().Version.Should().Be(new Version(1, 0, 0, 0));
+        ContractAssembly.GetName().Version.Should().Be(new Version(2, 0, 0, 0));
     }
 
     /// <summary>
-    /// The half that proves the pinned 1.0.0.0 is independence rather than coincidence. The contract
+    /// The half that proves the pinned 2.0.0.0 is independence rather than coincidence. The contract
     /// declares its own version block directly in its csproj, ahead of Directory.Build.props in
     /// MSBuild evaluation order, precisely so that SetDMSAssemblyInfo regenerating
     /// src/dms/Directory.Build.props with the DMS release version on every BuildAndPublish never
     /// reaches it. Without this half, deleting that csproj version block would leave the contract
     /// silently inheriting Core's version and this test would keep passing by coincidence whenever
-    /// that inherited version happened to also read 1.0.0.0.
+    /// that inherited version happened to also read 2.0.0.0.
     /// </summary>
     [Test]
     public void The_contract_assembly_version_differs_from_Cores_own_assembly_version()

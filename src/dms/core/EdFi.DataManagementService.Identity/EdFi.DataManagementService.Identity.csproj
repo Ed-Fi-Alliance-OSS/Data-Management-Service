@@ -19,7 +19,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <!--
             VersionPrefix, AssemblyVersion, FileVersion, and InformationalVersion are all declared
-            here, and all read 1.0.0, because this contract is versioned independently of the DMS
+            here, and all read 2.0.0, because this contract is versioned independently of the DMS
             release, the same way EdFi.Api.Plugins is (src/plugins/Directory.Build.props). Everything
             else under src/dms instead inherits src/dms/Directory.Build.props, which
             SetDMSAssemblyInfo regenerates with the DMS release version on every BuildAndPublish;
@@ -47,14 +47,14 @@
             That is why the served identity OpenAPI document's x-edfi-identity-contract-version
             reads the IdentityContractVersion assembly metadata below rather than
             InformationalVersion: it is stamped from VersionPrefix, which no build lane passes as a
-            global property, so the contract version stays 1.0.0 in release-stamped images too.
+            global property, so the contract version stays 2.0.0 in release-stamped images too.
             VersionPrefix stays the single literal source both the package version and that stamp
             derive from.
         -->
-        <VersionPrefix>1.0.0</VersionPrefix>
-        <AssemblyVersion>1.0.0</AssemblyVersion>
-        <FileVersion>1.0.0</FileVersion>
-        <InformationalVersion>1.0.0</InformationalVersion>
+        <VersionPrefix>2.0.0</VersionPrefix>
+        <AssemblyVersion>2.0.0</AssemblyVersion>
+        <FileVersion>2.0.0</FileVersion>
+        <InformationalVersion>2.0.0</InformationalVersion>
     </PropertyGroup>
     <ItemGroup>
         <AssemblyMetadata Include="IdentityContractVersion" Value="$(VersionPrefix)" />

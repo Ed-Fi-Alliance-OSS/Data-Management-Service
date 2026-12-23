@@ -30,7 +30,9 @@ Decision, by what the feed says about the package id:
         declared dependencies. Hard failures (see Get-WireDifferenceVerdict and
         Get-SurfaceAdditionVerdict) can never be waived; every other difference needs an exact entry
         in eng/verification/IdentityWireCompatibility/<published>-to-<current>.json, and an entry
-        matching nothing is stale and fails. Outcome: increment-reviewed.
+        matching nothing is stale and fails. The one exception is $script:ApprovedWireBreak: the
+        create response's 200 replaced by 201 from 1.0.0 to 2.0.0, accepted only as described there.
+        Outcome: increment-reviewed.
 
 Every unusable anchor fails with a message naming which part was unusable, and none falls back to
 the current golden.
@@ -47,6 +49,20 @@ $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "ContractPackageComparison.psm1") -Force
 # Not -Force: a reload would discard the HTTP mocks the suites install on this module.
 Import-Module (Join-Path $PSScriptRoot "ContractFeed.psm1")
+
+# The single hard-fail wire break a review record may approve, through its approvedBreaks list: the
+# identity create response moved from 200 to 201 when the contract went from 1.0.0 to 2.0.0. Both
+# findings must be present and approved together, and each one's node must equal the expected object
+# its approvedBreaks entry pins. Any other version pair, pointer or hard finding still fails, so a
+# later break needs its own reviewed change here.
+$script:ApprovedWireBreak = [pscustomobject]@{
+    From     = "1.0.0"
+    To       = "2.0.0"
+    Findings = @(
+        [pscustomobject]@{ Change = "removed"; Pointer = "/paths/~1identities/post/responses/200" }
+        [pscustomobject]@{ Change = "added"; Pointer = "/paths/~1identities/post/responses/201" }
+    )
+}
 
 <#
 .DESCRIPTION
@@ -1006,11 +1022,19 @@ function Get-WireCompatibilityFinding {
 
         $verdict = Get-WireDifferenceVerdict -Difference $difference -Context $context
 
+        # The node on the side that has it, so an approved break can be matched against the object it
+        # pins. Assigned rather than returned from an if expression, which would enumerate a JsonObject.
+        $value = $difference.Old
+        if ($difference.Change -eq "added") {
+            $value = $difference.New
+        }
+
         $findings.Add([pscustomobject]@{
                 Pointer  = ConvertTo-JsonPointer -Segment $difference.Segments
                 Change   = $difference.Change
                 Class    = $verdict.Class
                 Category = $verdict.Category
+                Value    = $value
             })
     }
 
@@ -1379,8 +1403,191 @@ function Get-ReviewRecordEntry {
 
 <#
 .DESCRIPTION
-Applies a review record to the findings and fails with every hard-fail difference, then every
-needs-review difference the record does not cover, then every stale record entry.
+Serializes a JSON node with every object's keys in ordinal order and no whitespace, so two nodes
+that differ only in key order or formatting produce the same text.
+#>
+function ConvertTo-CanonicalJsonText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param($Node)
+
+    if ($null -eq $Node) {
+        return "null"
+    }
+
+    if ($Node -is [System.Text.Json.Nodes.JsonObject]) {
+        $keys = [string[]] @($Node.GetEnumerator() | ForEach-Object { $_.Key })
+        [Array]::Sort($keys, [System.StringComparer]::Ordinal)
+        $members = @(foreach ($key in $keys) {
+                [System.Text.Json.Nodes.JsonValue]::Create($key).ToJsonString() + ":" + (ConvertTo-CanonicalJsonText -Node $Node[$key])
+            })
+
+        return "{" + ($members -join ",") + "}"
+    }
+
+    if ($Node -is [System.Text.Json.Nodes.JsonArray]) {
+        $items = @(foreach ($item in $Node) { ConvertTo-CanonicalJsonText -Node $item })
+
+        return "[" + ($items -join ",") + "]"
+    }
+
+    return $Node.ToJsonString()
+}
+
+<#
+.DESCRIPTION
+Reads the approvedBreaks list of the review record for a version increment, or returns no entries
+when the file or the list does not exist. Each entry names a pointer and change, the decision that
+approved it, the reason, and the complete expected object. A malformed list fails; it is never read
+leniently. Whether an entry may be used at all is decided by Assert-ApprovedWireBreak.
+#>
+function Get-ApprovedBreakEntry {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string] $Directory,
+        [Parameter(Mandatory)][string] $From,
+        [Parameter(Mandatory)][string] $To
+    )
+
+    $none = , [pscustomobject[]] @()
+
+    if ([string]::IsNullOrWhiteSpace($Directory)) {
+        return $none
+    }
+
+    $path = Join-Path $Directory "$From-to-$To.json"
+
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return $none
+    }
+
+    try {
+        $record = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText($path))
+    }
+    catch {
+        throw "The review record $path is not parseable JSON: $($_.Exception.Message)"
+    }
+
+    if ($record -isnot [System.Text.Json.Nodes.JsonObject] -or -not $record.ContainsKey("approvedBreaks")) {
+        return $none
+    }
+
+    $list = $record["approvedBreaks"]
+
+    if ($list -isnot [System.Text.Json.Nodes.JsonArray]) {
+        throw "The review record $path must carry 'approvedBreaks' as an array."
+    }
+
+    $entries = [System.Collections.Generic.List[pscustomobject]]::new()
+
+    foreach ($entry in $list) {
+        if ($entry -isnot [System.Text.Json.Nodes.JsonObject]) {
+            throw "An approvedBreaks entry in $path has no pointer."
+        }
+
+        $pointer = Get-JsonStringValue -Node $entry["pointer"]
+
+        if ([string]::IsNullOrWhiteSpace($pointer)) {
+            throw "An approvedBreaks entry in $path has no pointer."
+        }
+
+        $change = Get-JsonStringValue -Node $entry["change"]
+
+        if (@("added", "removed") -cnotcontains $change) {
+            throw "The approvedBreaks entry for $pointer in $path has change '$change'; it must be added or removed."
+        }
+
+        foreach ($field in @("decision", "reason")) {
+            if ([string]::IsNullOrWhiteSpace((Get-JsonStringValue -Node $entry[$field]))) {
+                throw "The approvedBreaks entry for $change $pointer in $path has no $field."
+            }
+        }
+
+        if ($entry["expected"] -isnot [System.Text.Json.Nodes.JsonObject]) {
+            throw "The approvedBreaks entry for $change $pointer in $path has no expected object."
+        }
+
+        $entries.Add([pscustomobject]@{ Pointer = $pointer; Change = $change; Expected = $entry["expected"] })
+    }
+
+    return , $entries.ToArray()
+}
+
+<#
+.DESCRIPTION
+Decides which hard findings the approvedBreaks entries approve, returning their "<change>|<pointer>"
+keys: none when there are no entries, otherwise exactly the two findings of $script:ApprovedWireBreak.
+Entries are usable only from its From to its To version, must name both of its findings and nothing
+else, both findings must be present as response-status-code differences, and each finding's node must
+equal its entry's expected object. Anything else fails with every reason found.
+#>
+function Assert-ApprovedWireBreak {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]] $Finding,
+        [Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]] $ApprovedBreak,
+        [Parameter(Mandatory)][string] $From,
+        [Parameter(Mandatory)][string] $To
+    )
+
+    if ($ApprovedBreak.Count -eq 0) {
+        return , [string[]] @()
+    }
+
+    $break = $script:ApprovedWireBreak
+    $problems = [System.Collections.Generic.List[string]]::new()
+
+    if ($From -cne $break.From -or $To -cne $break.To) {
+        $problems.Add("approvedBreaks are permitted only from $($break.From) to $($break.To), not from $From to $To.")
+    }
+
+    $allowed = @($break.Findings | ForEach-Object { "$($_.Change)|$($_.Pointer)" })
+
+    foreach ($entry in $ApprovedBreak) {
+        if ($allowed -cnotcontains "$($entry.Change)|$($entry.Pointer)") {
+            $problems.Add("$($entry.Change) $($entry.Pointer) is not the approved break; only $(($break.Findings | ForEach-Object { "$($_.Change) $($_.Pointer)" }) -join ' with ') may be approved.")
+        }
+    }
+
+    foreach ($expected in $break.Findings) {
+        $key = "$($expected.Change)|$($expected.Pointer)"
+        $entries = @($ApprovedBreak | Where-Object { "$($_.Change)|$($_.Pointer)" -ceq $key })
+        $findings = @($Finding | Where-Object {
+                "$($_.Change)|$($_.Pointer)" -ceq $key -and $_.Class -eq "hard" -and $_.Category -eq "response-status-code"
+            })
+
+        if ($entries.Count -ne 1) {
+            $problems.Add("approvedBreaks must list $($expected.Change) $($expected.Pointer) exactly once, together with the rest of the approved break.")
+            continue
+        }
+
+        if ($findings.Count -ne 1) {
+            $problems.Add("The approved break needs the difference $($expected.Change) $($expected.Pointer), which the comparison did not find.")
+            continue
+        }
+
+        $actualText = ConvertTo-CanonicalJsonText -Node $findings[0].Value
+        $expectedText = ConvertTo-CanonicalJsonText -Node $entries[0].Expected
+
+        if ($actualText -cne $expectedText) {
+            $problems.Add("The $($expected.Change) $($expected.Pointer) object is not the approved one. Expected $expectedText but found $actualText.")
+        }
+    }
+
+    if ($problems.Count -gt 0) {
+        throw (@("The identity wire contract change from $From to $To does not meet its approved break:") + @($problems | ForEach-Object { "  $_" }) -join [Environment]::NewLine)
+    }
+
+    return , [string[]] $allowed
+}
+
+<#
+.DESCRIPTION
+Applies a review record to the findings and fails with every hard-fail difference the approved break
+does not cover, then every needs-review difference the record does not cover, then every stale record
+entry.
 #>
 function Assert-CompatibilityReviewed {
     [CmdletBinding()]
@@ -1389,8 +1596,11 @@ function Assert-CompatibilityReviewed {
         [Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]] $Finding,
         [Parameter(Mandatory)][AllowEmptyCollection()][pscustomobject[]] $Entry,
         [Parameter(Mandatory)][string] $From,
-        [Parameter(Mandatory)][string] $To
+        [Parameter(Mandatory)][string] $To,
+        [AllowEmptyCollection()][pscustomobject[]] $ApprovedBreak = @()
     )
+
+    $approved = Assert-ApprovedWireBreak -Finding $Finding -ApprovedBreak $ApprovedBreak -From $From -To $To
 
     $recorded = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($item in $Entry) { $null = $recorded.Add("$($item.Change)|$($item.Pointer)") }
@@ -1398,16 +1608,20 @@ function Assert-CompatibilityReviewed {
     $found = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($item in $Finding) { $null = $found.Add("$($item.Change)|$($item.Pointer)") }
 
-    $hard = @($Finding | Where-Object { $_.Class -eq "hard" })
+    $allHard = @($Finding | Where-Object { $_.Class -eq "hard" })
+    $hard = @($allHard | Where-Object { $approved -cnotcontains "$($_.Change)|$($_.Pointer)" })
     $unreviewed = @($Finding | Where-Object { $_.Class -eq "review" -and -not $recorded.Contains("$($_.Change)|$($_.Pointer)") })
     $stale = @($Entry | Where-Object { -not $found.Contains("$($_.Change)|$($_.Pointer)") })
     $waived = @($Entry | Where-Object { $found.Contains("$($_.Change)|$($_.Pointer)") } | Where-Object {
             $key = "$($_.Change)|$($_.Pointer)"
-            @($hard | Where-Object { "$($_.Change)|$($_.Pointer)" -ceq $key }).Count -gt 0
+            @($allHard | Where-Object { "$($_.Change)|$($_.Pointer)" -ceq $key }).Count -gt 0
         })
 
-    if ($hard.Count -eq 0 -and $unreviewed.Count -eq 0 -and $stale.Count -eq 0) {
-        return [pscustomobject]@{ Reviewed = @($Finding | Where-Object { $_.Class -eq "review" }).Count }
+    if ($hard.Count -eq 0 -and $waived.Count -eq 0 -and $unreviewed.Count -eq 0 -and $stale.Count -eq 0) {
+        return [pscustomobject]@{
+            Reviewed = @($Finding | Where-Object { $_.Class -eq "review" }).Count
+            Approved = $approved.Count
+        }
     }
 
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -1618,9 +1832,10 @@ function Invoke-IdentityWireContractGate {
         @(Get-PackageMetadataCompatibilityFinding -PublishedContract $publishedContract -PackedContract $packedContract)
 
     $entries = Get-ReviewRecordEntry -Directory $ReviewRecordDirectory -From $anchorVersion -To $normalizedContractVersion
-    $result = Assert-CompatibilityReviewed -Finding $findings -Entry $entries -From $anchorVersion -To $normalizedContractVersion
+    $approvedBreaks = Get-ApprovedBreakEntry -Directory $ReviewRecordDirectory -From $anchorVersion -To $normalizedContractVersion
+    $result = Assert-CompatibilityReviewed -Finding $findings -Entry $entries -From $anchorVersion -To $normalizedContractVersion -ApprovedBreak $approvedBreaks
 
-    Write-Information "$PackageId $normalizedContractVersion is an increment over $anchorVersion; $($result.Reviewed) difference(s) reviewed and none hard-fail." -InformationAction Continue
+    Write-Information "$PackageId $normalizedContractVersion is an increment over $anchorVersion; $($result.Reviewed) difference(s) reviewed, $($result.Approved) approved break difference(s), and no other hard failure." -InformationAction Continue
 
     return Get-GateDecision -Outcome "increment-reviewed" -PublishedVersion $anchorVersion -AnchorCommit $anchorCommit
 }

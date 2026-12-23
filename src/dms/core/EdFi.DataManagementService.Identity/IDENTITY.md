@@ -32,7 +32,7 @@ The XML documentation is the most precise statement of each obligation.
 Reference the package and the plugin base class it is registered through, each pinned exactly, in brackets:
 
 ```xml
-<PackageReference Include="EdFi.Api.Identity" Version="[1.0.0]" />
+<PackageReference Include="EdFi.Api.Identity" Version="[2.0.0]" />
 <PackageReference Include="EdFi.Api.Plugins" Version="[1.1.0]" />
 ```
 
@@ -1413,6 +1413,7 @@ Check the host assembly manifest of the release you target, as [Package and vers
 **A breaking change is not a new version of this package.**
 It needs a separately designed contract and API version, with its own design and review.
 Bumping the version number does not make a breaking change pass: the wire gate refuses the breaking categories above whatever version is declared, and a change to the package surface that removes or requires something is refused the same way.
+The one exception is the create response, which changed from `200` to `201 Created` with an optional `Location` between `1.0.0` and `2.0.0` to match the ODS/API 7.3.2 runtime ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)); the gate accepts that change only at that version step and only as the two response objects its review record pins.
 
 ### Pinning and getting the package
 
@@ -1425,11 +1426,11 @@ https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nug
 Pin the version exactly, in brackets, as [Package and version](#package-and-version) shows:
 
 ```xml
-<PackageReference Include="EdFi.Api.Identity" Version="[1.0.0]" />
+<PackageReference Include="EdFi.Api.Identity" Version="[2.0.0]" />
 ```
 
 A bare version is a minimum and not a pin.
-The package is frozen on the feed at each version it publishes, so `[1.0.0]` restores the same bytes tomorrow that it restores today.
+The package is frozen on the feed at each version it publishes, so `[2.0.0]` restores the same bytes tomorrow that it restores today.
 [PLUGINS.md](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/src/plugins/EdFi.Api.Plugins/PLUGINS.md#versioning) describes the same policy for the plugin base class, and
 [its package section](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/src/plugins/EdFi.Api.Plugins/PLUGINS.md#getting-the-package)
 describes how the host assembly manifest states which contract versions a release carries.

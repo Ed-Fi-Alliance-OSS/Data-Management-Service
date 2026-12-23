@@ -215,8 +215,9 @@ BeforeAll {
         }
     }
 
-    # Runs the gate at contract version 1.1.0 against the published 1.0.0. $Record is an array of
-    # @{ pointer; change; reason } written as the review record, or $null for no record file.
+    # Runs the gate at contract version 1.1.0, or $ContractVersion, against the published 1.0.0.
+    # $Record is an array of @{ pointer; change; reason } written as the review record, or $null for
+    # no record file. $ApprovedBreaksJson, when given, is written as the record's approvedBreaks array.
     function Invoke-IncrementGate {
         [CmdletBinding()]
         [OutputType([pscustomobject])]
@@ -227,7 +228,9 @@ BeforeAll {
             [string] $PublishedPackage = $script:basePackage,
             [string] $PackedPackage = $script:basePackage,
             [pscustomobject] $Repository = $script:repo,
-            [switch] $OmitPackedPackage
+            [switch] $OmitPackedPackage,
+            [string] $ContractVersion = "1.1.0",
+            [string] $ApprovedBreaksJson = ""
         )
 
         $served = Join-Path $TestDrive "served-$([guid]::NewGuid().ToString('N')).json"
@@ -235,22 +238,33 @@ BeforeAll {
 
         $recordDirectory = Join-Path $TestDrive "records-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $recordDirectory -Force | Out-Null
+        $recordPath = Join-Path $recordDirectory "1.0.0-to-$ContractVersion.json"
 
         if ($RawRecord.Length -gt 0) {
-            [System.IO.File]::WriteAllText((Join-Path $recordDirectory "1.0.0-to-1.1.0.json"), $RawRecord)
+            [System.IO.File]::WriteAllText($recordPath, $RawRecord)
         }
-        elseif ($null -ne $Record) {
-            [System.IO.File]::WriteAllText(
-                (Join-Path $recordDirectory "1.0.0-to-1.1.0.json"),
-                (@{ from = "1.0.0"; to = "1.1.0"; reviewed = @($Record) } | ConvertTo-Json -Depth 5)
-            )
+        elseif ($null -ne $Record -or $ApprovedBreaksJson.Length -gt 0) {
+            # Assigned, not returned from an if expression, which would unroll a one-entry array.
+            $reviewed = @()
+            if ($null -ne $Record) {
+                $reviewed = @($Record)
+            }
+            $text = @{ from = "1.0.0"; to = $ContractVersion; reviewed = $reviewed } | ConvertTo-Json -Depth 5
+
+            if ($ApprovedBreaksJson.Length -gt 0) {
+                $node = [System.Text.Json.Nodes.JsonNode]::Parse($text)
+                $node["approvedBreaks"] = [System.Text.Json.Nodes.JsonNode]::Parse($ApprovedBreaksJson)
+                $text = $node.ToJsonString()
+            }
+
+            [System.IO.File]::WriteAllText($recordPath, $text)
         }
 
         $feed = Get-FakeFeed -Versions @("1.0.0") -PublishedPackage $PublishedPackage
 
         $arguments = @{
             ServedDocumentPath        = $served
-            ContractVersion           = "1.1.0"
+            ContractVersion           = $ContractVersion
             RepositoryRoot            = $Repository.Root
             BaselinePath              = $script:baselinePath
             ResolvePackageBaseAddress = $feed.ResolvePackageBaseAddress
@@ -355,6 +369,7 @@ foreach ($name in $variants.Keys) {
 
     # The base assembly, packed with different XML documentation or different dependencies.
     $baseAssembly = Join-Path $assemblyDirectory "base.dll"
+    $script:baseAssembly = $baseAssembly
     $dependency = '<group targetFramework="net10.0"><dependency id="Foo.Bar" version="1.0.0" /></group>'
     $script:packages["documentedget"] = Get-TestPackage -Commit $script:repo.Commit -AssemblyPath $baseAssembly -Documentation $script:documentedGet
     $script:packages["rewordeddocs"] = Get-TestPackage -Commit $script:repo.Commit -AssemblyPath $baseAssembly -Documentation $script:documentation.Replace("Resolves identities.", "Resolves and issues identities.")
@@ -798,6 +813,169 @@ Describe "References at a version increment" {
         $result.Decision | Should -BeNullOrEmpty
         $result.Message | Should -Match ([regex]::Escape("Hard-fail differences"))
         $result.Message | Should -Match ([regex]::Escape('[unsupported-reference] present /components/schemas/Unused/$ref'))
+    }
+}
+
+# The one approved hard-fail break: the create response's 200 replaced by 201 from 1.0.0 to 2.0.0.
+# The published baseline here is the golden with its create 201 swapped back for the 200 object the
+# committed review record pins, so the only differences are the two the break names, and the entries
+# under test are the committed record's own approvedBreaks.
+Describe "The approved create status break from 1.0.0 to 2.0.0" {
+    BeforeAll {
+        $recordPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../IdentityWireCompatibility/1.0.0-to-2.0.0.json"))
+        $script:approvedBreaks = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText($recordPath))["approvedBreaks"]
+        $script:approvedBreaksJson = $script:approvedBreaks.ToJsonString()
+        $script:published200Json = $script:approvedBreaks[0]["expected"].ToJsonString()
+
+        $createResponses = @("paths", "/identities", "post", "responses")
+        $published = Get-ServedDocument -Edit @(
+            @{ Path = $createResponses + "201"; Remove = $true }
+            @{ Path = $createResponses + "200"; Json = $script:published200Json }
+        )
+        $script:breakRepo = Get-TestRepository -Baseline $published
+        $script:breakPackage = Get-TestPackage -Commit $script:breakRepo.Commit -AssemblyPath $script:baseAssembly
+
+        function Invoke-BreakGate {
+            [CmdletBinding()]
+            [OutputType([pscustomobject])]
+            param(
+                [string] $ServedText = $script:golden,
+                [string] $ContractVersion = "2.0.0",
+                [string] $ApprovedBreaksJson = $script:approvedBreaksJson,
+                [AllowNull()][object[]] $Record = $null
+            )
+
+            return Invoke-IncrementGate -ServedText $ServedText -Repository $script:breakRepo -PublishedPackage $script:breakPackage -PackedPackage $script:breakPackage -ContractVersion $ContractVersion -ApprovedBreaksJson $ApprovedBreaksJson -Record $Record
+        }
+
+        # The committed approvedBreaks with one edit applied to a copy: $Index selects the entry and
+        # $Path the node under it, set to $Json or removed.
+        function Get-EditedApprovedBreakJson {
+            [CmdletBinding()]
+            [OutputType([string])]
+            param([int] $Index, [string[]] $Path, [string] $Json = "", [switch] $Remove)
+
+            $copy = [System.Text.Json.Nodes.JsonNode]::Parse($script:approvedBreaksJson)
+            $parent = $copy[$Index]
+
+            foreach ($segment in @($Path | Select-Object -SkipLast 1)) {
+                $parent = $parent[$segment]
+            }
+
+            if ($Remove) {
+                $copy.RemoveAt($Index)
+            }
+            else {
+                $parent[$Path[-1]] = [System.Text.Json.Nodes.JsonNode]::Parse($Json)
+            }
+
+            return $copy.ToJsonString()
+        }
+    }
+
+    AfterAll {
+        # Git writes its objects read-only, which this block's TestDrive cleanup cannot delete on Windows.
+        Get-ChildItem -LiteralPath $script:breakRepo.Root -Recurse -Force -File | ForEach-Object { $_.IsReadOnly = $false }
+    }
+
+    It "accepts the pair when both findings match the committed record's objects" {
+        $result = Invoke-BreakGate
+
+        $result.Message | Should -BeExactly ""
+        $result.Decision.Outcome | Should -BeExactly "increment-reviewed"
+        $result.Decision.PublishedVersion | Should -BeExactly "1.0.0"
+    }
+
+    It "still fails both findings as hard when the record approves nothing" {
+        $message = (Invoke-BreakGate -ApprovedBreaksJson "").Message
+
+        $message | Should -BeLike "*[[]response-status-code] removed /paths/~1identities/post/responses/200*"
+        $message | Should -BeLike "*[[]response-status-code] added /paths/~1identities/post/responses/201*"
+    }
+
+    It "fails an incomplete pair: <Name>" -ForEach @(
+        @{ Name = "the served document keeps the 200"; Shape = "keep200"; Entries = "all"; Message = "*needs the difference removed /paths/~1identities/post/responses/200, which the comparison did not find*" }
+        @{ Name = "the record approves only the removal"; Shape = "golden"; Entries = "removalOnly"; Message = "*must list added /paths/~1identities/post/responses/201 exactly once*" }
+    ) {
+        $servedText = $script:golden
+        if ($Shape -eq "keep200") {
+            $servedText = Get-ServedDocument -Edit @(@{ Path = @("paths", "/identities", "post", "responses", "200"); Json = $script:published200Json })
+        }
+
+        $approved = $script:approvedBreaksJson
+        if ($Entries -eq "removalOnly") {
+            $approved = Get-EditedApprovedBreakJson -Index 1 -Remove
+        }
+
+        $result = Invoke-BreakGate -ServedText $servedText -ApprovedBreaksJson $approved
+
+        $result.Decision | Should -BeNullOrEmpty
+        $result.Message | Should -BeLike $Message
+    }
+
+    It "fails the same entries at 1.0.0 to <Version>" -ForEach @(
+        @{ Version = "1.1.0" }
+        @{ Version = "3.0.0" }
+    ) {
+        $result = Invoke-BreakGate -ContractVersion $Version
+
+        $result.Decision | Should -BeNullOrEmpty
+        $result.Message | Should -BeLike "*approvedBreaks are permitted only from 1.0.0 to 2.0.0, not from 1.0.0 to $Version*"
+    }
+
+    It "fails when <Name>" -ForEach @(
+        @{
+            Name    = "the served 201 differs from the approved object in one nested node"
+            Served  = @(@{ Path = @("paths", "/identities", "post", "responses", "201", "headers", "Location", "schema", "type"); Json = '"integer"' })
+            Index   = -1
+            Message = "*The added /paths/~1identities/post/responses/201 object is not the approved one*"
+        }
+        @{
+            Name    = "the record's 200 object differs from the published one in one nested node"
+            Served  = @()
+            Index   = 0
+            Message = "*The removed /paths/~1identities/post/responses/200 object is not the approved one*"
+        }
+        @{
+            Name    = "an entry names another operation's status"
+            Served  = @()
+            Index   = 2
+            Message = "*removed /paths/~1identities~1{id}/get/responses/200 is not the approved break*"
+        }
+    ) {
+        $approved = $script:approvedBreaksJson
+        if ($Index -eq 0) {
+            $approved = Get-EditedApprovedBreakJson -Index 0 -Path @("expected", "content", "application/json", "schema", "type") -Json '"integer"'
+        }
+        elseif ($Index -eq 2) {
+            $copy = [System.Text.Json.Nodes.JsonNode]::Parse($script:approvedBreaksJson)
+            $extra = $copy[0].DeepClone()
+            $extra["pointer"] = "/paths/~1identities~1{id}/get/responses/200"
+            $copy.Add($extra)
+            $approved = $copy.ToJsonString()
+        }
+
+        $result = Invoke-BreakGate -ServedText (Get-ServedDocument -Edit $Served) -ApprovedBreaksJson $approved
+
+        $result.Decision | Should -BeNullOrEmpty
+        $result.Message | Should -BeLike $Message
+    }
+
+    It "still fails an unrelated hard difference beside the approved pair, and lists only that one" {
+        $served = Get-ServedDocument -Edit @(@{ Path = @("components", "schemas", "IdentityResponse", "properties", "UniqueId", "minLength"); Json = "2" })
+
+        $message = (Invoke-BreakGate -ServedText $served).Message
+
+        $message | Should -BeLike "*Hard-fail differences*[[]response-schema] changed /components/schemas/IdentityResponse/properties/UniqueId/minLength*"
+        $message | Should -Not -BeLike "*responses/200*"
+        $message | Should -Not -BeLike "*responses/201*"
+    }
+
+    It "still refuses a reviewed entry that names one of the approved findings" {
+        $result = Invoke-BreakGate -Record @(@{ pointer = "/paths/~1identities/post/responses/201"; change = "added"; reason = "A review cannot waive a hard finding." })
+
+        $result.Decision | Should -BeNullOrEmpty
+        $result.Message | Should -BeLike "*The review record names hard-fail differences, which it cannot waive*added /paths/~1identities/post/responses/201*"
     }
 }
 

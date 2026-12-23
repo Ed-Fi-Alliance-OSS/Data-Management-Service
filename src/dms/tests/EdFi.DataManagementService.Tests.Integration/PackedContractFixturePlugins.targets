@@ -213,7 +213,7 @@
 
             PackageVersion rather than Version, so only the nupkg's version moves. Every contract
             declares AssemblyVersion and FileVersion explicitly - the custom-validation and identity
-            contracts in their own csprojs, 1.0.0 today, and the plugin contract in
+            contracts in their own csprojs, 1.0.0 and 2.0.0 today, and the plugin contract in
             src/plugins/Directory.Build.props, 1.1.0 today - and the loader's
             newer-plugin-on-older-host preflight compares contract AssemblyVersions, so a local
             repack must not move them. The configuration-specific package version here is fixture
@@ -234,7 +234,7 @@
         <!--
             The identity contract, packed the same way and for the same reasons: it is in this
             project's reference closure through the core project, so the build already produced it,
-            and PackageVersion keeps its AssemblyVersion at the 1.0.0 it declares for itself.
+            and PackageVersion keeps its AssemblyVersion at the 2.0.0 it declares for itself.
         -->
         <Exec
             Command="&quot;$(DOTNET_HOST_PATH)&quot; pack &quot;$(IdentityContractProject)&quot; --configuration $(Configuration) --no-build --no-restore --output &quot;$(PackedContractFixtureFeed)&quot; -p:PackageVersion=$(PackedContractFixturePackageVersion) -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
