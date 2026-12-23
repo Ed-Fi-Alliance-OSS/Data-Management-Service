@@ -42,6 +42,7 @@ The design is in [design.md](./design.md):
 - `--current-schema` is needed only when an installed extension changed. Its hash must equal the stored one.
 - The schema file check follows the rules of the design. A field that it does not know is a difference, and is refused.
 - A new optional collection is allowed, with its new entry in `arrayUniquenessConstraints`. A new entry on an existing array is refused.
+- On SQL Server, a new optional reference can change the `ON UPDATE` action of an existing reference key. The update is applied: the old key is dropped and created again.
 - A change to the core package is refused.
 
 **Id move**
@@ -62,7 +63,9 @@ The design is in [design.md](./design.md):
     - Old and new ids overlap, and descriptors of different types share a URI.
     - Sample is added to Data Standard 5.2 core and TPDM, with TPDM documents in the database.
     - The update from the prototype, with an optional column, an optional reference with its foreign key, and a new resource.
+    - An update that adds a nested collection to an existing one, for example `telephones[*].notes[*]` in `BusRoute`. The existing table gets a new unique constraint.
     - An update that is refused leaves the database as it was.
+- Integration on SQL Server: an update that adds an optional `EducationOrganization` reference to `BusRoute`. The key to `StaffEducationOrganizationAssignmentAssociation` changes from `CASCADE` to `NO ACTION`, and `ddl provision` then accepts the database.
 - API integration on both engines: after an update that moves ids, DMS reads and updates the old documents, and accepts the new resource. The prototype proved this only in the database.
 - On a populated database, record the duration, the growth of the transaction log and the rollback time.
 

@@ -59,6 +59,7 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 
 - `docs/CONFIGURATION.md` describes the setting.
 - The operator guide describes how to stop offering an extension, and says that removing the package answers 503.
+- FR-SCHEMA-5 in the PRD gets the exception in [PRD Change](./design.md#prd-change).
 
 ## Tasks
 

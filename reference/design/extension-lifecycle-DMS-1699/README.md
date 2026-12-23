@@ -29,7 +29,7 @@ The design must be approved before any ticket below is implemented.
 1. The design reverses product requirement NFR-OPS-2. The new text is in [PRD Change](./design.md#prd-change).
 2. The tool needs an empty reference database to check its work. It creates a temporary one, or the operator provides one. See [Check 3](./design.md#check-3-real-database).
 3. Each claims fragment is applied once, and a new fragment overwrites the grants that it names and moves a claim that it puts under another parent. This is what ODS does, but it changes what DMS-1603 says today. See [Claims Changes](./design.md#claims-changes-d7).
-4. Story 05 adds the ODS setting `ExcludedExtensions`. It was not prototyped. See [Exclude an Extension](./design.md#exclude-an-extension-d11).
+4. Story 05 adds the ODS setting `ExcludedExtensions`. It was not prototyped, and FR-SCHEMA-5 needs an exception for it. See [Exclude an Extension](./design.md#exclude-an-extension-d11).
 5. The first version refuses databases that use CDC. See [CDC](./design.md#cdc-d6).
 
 ## Documents
@@ -113,11 +113,12 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > - Applied once: a new table, `dmscs.ClaimsFragmentJournal`, records the file name, the content hash and the time of each applied fragment. A fragment that is in the journal is not applied again. If its content changed, log a warning that it needs a new file name.
 > - Resource claims: add each claim that a new fragment sets and that is not stored, under the same parent, with its default strategies and grants. Compare names without case.
 > - Moves: if a claim that a new fragment sets is stored under another parent, move it to the parent in the fragment, with the claims below it and its stored grants. Log the old and the new parent. A fragment cannot move a core claim: if a claim that it sets is twice in the composed document, write nothing and log an error.
-> - Claim sets: register each claim set that a new fragment defines and that is not stored, as system-reserved.
-> - Grants: overwrite the default strategies and the grants that a new fragment sets, also on claims that already exist. Log the old values. Change nothing else.
+> - Claim sets: register each claim set that a new fragment defines and that is not stored, as system-reserved. If a stored claim set has the same name and is not system-reserved, a user created it: write nothing and log an error that names it.
+> - Grants: overwrite the default strategies and the grants that a new fragment sets, also on claims that already exist. Log the old values. Change nothing else. If the base claims or an earlier fragment already have a grant for that claim set on that claim, the composer skips the new one: keep the stored grant, and log a warning that names the fragment, the claim and the claim set.
 > - No wider access: if the result would give a claim set more access than a new deployment would, write nothing and log an error that names the claim and the claim set.
 > - Claim set names: when claims are stored, a new fragment that defines a claim set must have a top-level `name`. Without one, write nothing and log an error, because the claim set would take the new file name.
 > - Base claims: the initial load, `reload-claims` and the first merge also record one journal entry for the base claims, even without fragments. An empty journal therefore means that the claims were stored before the journal existed.
+> - Reload: `reload-claims` deletes all the journal entries and writes the new ones, because it replaces the stored document.
 > - Upgrade: when claims are stored and the journal is empty, only add. Add the missing claims, and the missing claim sets with their grants. Overwrite and move nothing, log each difference, and then record every fragment.
 > - Metadata: at every startup, add the missing `dmscs.ResourceClaim` rows for the stored hierarchy.
 
@@ -127,12 +128,12 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > 2. Applied once: another restart with the same fragments changes nothing, adds no duplicates, and leaves `LastModifiedDate` unchanged.
 > 3. Admin changes survive: claim sets, claims and grants that are created, edited or removed after a fragment was applied are identical after a restart.
 > 4. Changed fragments: a fragment with changed content and the same file name changes nothing and logs a warning.
-> 5. New version: a fragment with a new file name overwrites the grants that it names, and only those. A claim that it puts under another parent moves there, with the claims below it. The log lists the old values and the old parent.
+> 5. New version: a fragment with a new file name overwrites the grants that it names, and only those. A grant that the base claims or an earlier fragment already have on that claim, for the same claim set, stays as it is, and a warning names it. A claim that it puts under another parent moves there, with the claims below it. The log lists the old values and the old parent.
 > 6. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. This covers an added claim, a moved claim and the claims below it, and the grants that a fragment sets on stored claims.
 > 7. Two instances: two instances that start together against one database both start, and leave one correct document with no duplicates and nothing lost. This includes a fragment that defines a new claim set, and missing `dmscs.ResourceClaim` rows.
 > 8. Metadata: `GET /v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows.
-> 9. Invalid fragments: when claims are already stored, an invalid fragment, a new fragment that defines a claim set without a top-level `name`, a missing claims directory or a conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
-> 10. Journal: the initial load and `reload-claims` record the fragments that they apply. A fragment that was dropped because of an error is not recorded. The first merge after an upgrade adds the claims and claim sets that are missing, logs the other differences, and does not overwrite edits that were made before the journal existed.
+> 9. Invalid fragments: when claims are already stored, an invalid fragment, a new fragment that defines a claim set without a top-level `name`, a claim set name that a user already took, a missing claims directory or another conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
+> 10. Journal: the initial load and `reload-claims` record the fragments that they apply, and `reload-claims` first deletes the old entries. A fragment that was dropped because of an error is not recorded. The first merge after an upgrade adds the claims and claim sets that are missing, logs the other differences, and does not overwrite edits that were made before the journal existed.
 > 11. Switching from `Embedded` to `Hybrid` applies the fragments at the next start.
 > 12. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated.
 
@@ -140,6 +141,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 
 > - Unit: a second run changes nothing, and a new claim set gets its grants on existing claims.
 > - Unit: a fragment with changed content and the same name changes nothing, and one with a new name overwrites only what it names.
+> - Unit: a fragment that grants a claim set access to a claim where the base claims already have a grant for it changes nothing, and logs a warning.
 > - Unit: a fragment with a new name moves a stored claim to another parent, with the claims below it and an administrator's grant on it. A move that gives a claim set more access than a new deployment is refused.
 > - Unit: when claims are stored, a new fragment that defines a claim set without a top-level `name` is refused, and nothing is written.
 > - Unit: a fragment that lists a core claim under another parent, an old and a new fragment file with the same claim, and a parent below the claim that moves are refused, and nothing is written.
@@ -150,6 +152,8 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > - Integration on both engines: a merge moves `LastModifiedDate` forward, also after waiting for another instance.
 > - Integration on both engines: stored claims with an empty journal, as after an upgrade. Include a fragment that only grants a new claim set on stored claims, which must be created, and a fragment with one missing claim and one edited grant, which must keep the edit.
 > - Integration on both engines: a new deployment without fragments gets its first fragment later. The fragment overwrites the grants that it names, because the journal is not empty.
+> - Integration on both engines: with two tenants, one of them has a claim set with the name that a new fragment defines. Nothing is written, and the error names the claim set.
+> - Integration: `reload-claims` with an invalid fragment stores the base claims and leaves only their entry in the journal. After the file is fixed under the same name, the next start applies it.
 > - Integration: an invalid fragment leaves the hierarchy, `LastModifiedDate` and the journal unchanged, logs an error, and the service starts.
 
 ### DMS-1711: Method and Dependencies
@@ -158,7 +162,7 @@ Add this section, and link story 02 and DMS-1715 as blockers:
 
 > **Method from DMS-1699**
 >
-> - Database: after the template restore, run `api-schema-tools ddl extend` on each data database, once per tenant. Pass the core, Sample and Homograph packages in the same run. In two runs, the second one moves ids and story 02 refuses it.
+> - Database: after the template restore, run `api-schema-tools ddl extend` on each data database, once per tenant. Pass the three packages (core, Sample and Homograph) in the same run. If Sample is added first, adding Homograph later moves ids and story 02 refuses it.
 > - The template and the schema tool must be of the same release. The command refuses a template whose tables do not match its release.
 > - The command needs an empty reference database. The administrator must be able to create databases, or the pipeline passes one with `--reference-connection-string`. The template must be built after DMS-1715 if the administrator is not a superuser.
 > - The command can run in the release pipeline without a manual step. The restored database has no writers yet, so the pipeline can pass `--offline-writer-admission closedAndDrained`.

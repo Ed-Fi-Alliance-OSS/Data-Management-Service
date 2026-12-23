@@ -42,7 +42,7 @@ The design is in [design.md](./design.md):
 
 - `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run`, `--reference-connection-string` and `--offline-writer-admission`.
 - Without `--offline-writer-admission closedAndDrained`, it stops before it writes. `--dry-run` does not need the option.
-- `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the DMS database as it was. It uses the reference database, like a real run.
+- `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the DMS database as it was. It uses the reference database, like a real run, but takes no locks.
 - It finds the starting schema by hash, and also compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`.
 - A database that already has the target schema is a success, and nothing is written.
 
@@ -57,6 +57,7 @@ The design is in [design.md](./design.md):
 
 - The table model check allows only the changes that the design lists. Anything else is refused.
 - The real database is compared with the starting schema before the first write, and with the target schema before the commit. The expected catalogs come from a reference database.
+- The comparison reads only the schemas of the starting and target models. The `dmscs` schema of a shared database is ignored.
 - The tool creates the reference database and drops it. If the tool stops before that, it prints the name.
 - With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
 - The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
@@ -90,12 +91,14 @@ The design is in [design.md](./design.md):
     - A database with a missing constraint, a changed column, or a computed column with a different expression is refused before any write.
     - A database with a harmless extra column is accepted, and the column is reported.
     - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
-    - `--dry-run` leaves the database as it was.
+    - `--dry-run` leaves the database as it was, and a document can be created while it runs.
     - A database with `dms.CdcHeartbeat` is refused. On SQL Server, a database that has CDC enabled but no heartbeat table is refused too.
     - A failure halfway rolls back everything.
     - A second run does nothing.
+    - An extension that adds an optional field to `contacts.electronicMails[*]` is accepted. The core table gets a unique constraint on `(CollectionItemId, Contact_DocumentId)`.
+    - A database that also has the `dmscs` schema of the Configuration Service can be extended, and that schema does not change.
     - An extension that adds an authorization index to a core table, or an included column to an existing one, is accepted.
-    - With `--reference-connection-string`, an account that cannot create databases can extend a database.
+    - With `--reference-connection-string`, an account that cannot create databases can extend a database. On SQL Server, the account must be `dbo` in the reference database, for example its owner. The `db_owner` role is not enough.
 - Integration on both engines: a restored template can be extended.
 - API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
 - On a populated database, record the total time of a run on both engines, including the reference database.
