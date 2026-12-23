@@ -34,7 +34,7 @@ In the provider surface, they are removed or changed lines, any line the gate ca
 ## The one break exception
 
 The gate accepts one hard-fail change and no other: the create response moved from `200` to `201 Created`, which the ODS/API 7.3.2 runtime returns ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)).
-Maintainers review this exception in [PR #1548](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1548). Each entry points to that review in its `approval` field.
+Each entry's `approval` field cites that decision and points to [DMS-1782](https://edfi.atlassian.net/browse/DMS-1782) for the companion Identity OpenAPI update.
 The gate checks the technical match below.
 `1.0.0-to-2.0.0.json` records it in an `approvedBreaks` list beside `reviewed`, with one entry for `removed /paths/~1identities/post/responses/200` and one for `added /paths/~1identities/post/responses/201`.
 Each entry carries its `decision`, its `approval`, a `reason`, and in `expected` the complete response object: the published `200` and the served `201`.
