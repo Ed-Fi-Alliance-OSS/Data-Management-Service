@@ -22,6 +22,7 @@ The design must be approved before any ticket below is implemented.
 | 2026-12-23 | The spike owner decided that the reference database, stored grants and unwanted extensions follow ODS |
 | 2026-12-23 | The spike owner decided that a new fragment moves a stored claim to another parent, as an ODS script does |
 | 2026-12-23 | The spike owner decided that version 8.2 needs story 03, so that extensions can be added on Data Standard 5.2 |
+| 2026-12-23 | The spike owner decided that `Hybrid` becomes a supported claims mode for production, for deployments with extensions |
 | | Team approval of the finished design |
 
 **Points for reviewers.** These have the most effect or cost:
@@ -31,6 +32,7 @@ The design must be approved before any ticket below is implemented.
 3. Each claims fragment is applied once, and a new fragment overwrites the grants that it names and moves a claim that it puts under another parent. This is what ODS does, but it changes what DMS-1603 says today. See [Claims Changes](./design.md#claims-changes-d7).
 4. Story 05 adds the ODS setting `ExcludedExtensions`. It was not prototyped, and FR-SCHEMA-5 needs an exception for it. See [Exclude an Extension](./design.md#exclude-an-extension-d11).
 5. The first version refuses databases that use CDC. See [CDC](./design.md#cdc-d6).
+6. `Hybrid` becomes a supported claims mode for production. Today the claims guide says that it is for development and testing. See [Startup Behavior](./design.md#startup-behavior).
 
 ## Documents
 
@@ -135,7 +137,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > 9. Invalid fragments: when claims are already stored, an invalid fragment, a new fragment that defines a claim set without a top-level `name`, a claim set name that a user already took, a missing claims directory or another conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
 > 10. Journal: the initial load and `reload-claims` record the fragments that they apply, and `reload-claims` first deletes the old entries. A fragment that was dropped because of an error is not recorded. The first merge after an upgrade adds the claims and claim sets that are missing, logs the other differences, and does not overwrite edits that were made before the journal existed.
 > 11. Switching from `Embedded` to `Hybrid` applies the fragments at the next start.
-> 12. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated.
+> 12. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated. The claims guide says that `Hybrid` is supported in production, for deployments with extensions.
 
 **Tests to add to the ticket:**
 

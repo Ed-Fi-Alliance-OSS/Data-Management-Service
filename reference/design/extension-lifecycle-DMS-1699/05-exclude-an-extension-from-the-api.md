@@ -36,19 +36,21 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 **API, with an extension excluded**
 
 - Its resources, and their Change Queries endpoints, answer 404.
-- The API root, the OpenAPI documents and the dependencies do not list it.
+- The API root, the OpenAPI documents, the dependencies, `/metadata/xsd` and `/oauth/token_info` do not list it.
+- `/metadata/xsd` does not serve its files. The files come from a different provider than the list, so both must change.
 - A core resource is returned without the extension's `_ext` data, from the database and from the document cache.
 - A write to a core resource ignores the extension's `_ext` data, without an error.
 - An update of a core resource keeps the stored extension data.
 - The rules also apply when the request uses a profile.
 - The `_etag` of a core resource that the extension extends changes when the setting changes.
 - Other extensions are not affected.
+- CDC messages do not change. They still contain the extension's data.
 - After the name is removed from the setting and DMS restarts, the stored data is returned again.
 
 **Tests**
 
 - Unit: the setting, with an empty value, a different case, an unknown name and the core project.
-- Unit: the API root, the OpenAPI documents and the dependencies.
+- Unit: the API root, the OpenAPI documents, the dependencies, the XSD list and files, and `token_info`.
 - API integration on both engines:
     - Write a contact with Sample data. Exclude Sample, and read and update the contact. Remove the exclusion, and check that the Sample data did not change.
     - The same with a profile.
@@ -58,13 +60,13 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 **Documentation**
 
 - `docs/CONFIGURATION.md` describes the setting.
-- The operator guide describes how to stop offering an extension, and says that removing the package answers 503.
+- The operator guide describes how to stop offering an extension, and says that removing the package answers 503 and that CDC messages still contain the extension's data.
 - FR-SCHEMA-5 in the PRD gets the exception in [PRD Change](./design.md#prd-change).
 
 ## Tasks
 
 1. Add the setting and its validation.
-2. Hide the extension's endpoints, and remove it from the API root, the OpenAPI documents and the dependencies.
+2. Hide the extension's endpoints, and remove it from the API root, the OpenAPI documents, the dependencies, `/metadata/xsd` and `/oauth/token_info`.
 3. Apply the exclusion to reads and writes of core resources, with the profile code.
 4. Add the exclusion to the `_etag`.
 5. Add the tests.

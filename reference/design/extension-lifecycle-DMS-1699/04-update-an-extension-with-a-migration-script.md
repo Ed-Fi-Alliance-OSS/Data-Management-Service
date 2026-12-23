@@ -43,9 +43,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 **The script cannot end the transaction**
 
-- PostgreSQL: a script with `COMMIT` or `ROLLBACK` is refused, and nothing is kept.
-- SQL Server: a script with one `COMMIT` in a batch fails, and nothing is kept.
-- SQL Server: if a batch ends the outer transaction in another way, the command fails and tells the operator to restore the backup.
+- On both engines, a script with a `COMMIT` or `ROLLBACK` that would end the tool's transaction is refused, and nothing is kept.
 
 **Tests**
 
@@ -53,8 +51,10 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - Unit: the output lists the differences that the tables cannot prove.
 - Integration on both engines:
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
-    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, and a script that commits.
+    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script with `COMMIT`, and a script with `ROLLBACK`.
+    - A script moves a value to a new column. After the restamp, the document has a new `ContentVersion`.
     - A removed resource is refused while its documents exist, and accepted after the script deletes them and drops the resource's tables, including the one in `tracked_changes_*`. Test it also with the resource that has the highest id, because then no id moves.
+- Integration on SQL Server: a batch with `TRY`/`CATCH` and `IF @@TRANCOUNT > 0 ROLLBACK`, followed by a write, rolls back everything.
 - API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
 
 **Documentation**

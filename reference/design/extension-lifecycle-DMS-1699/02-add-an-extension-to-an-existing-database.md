@@ -68,7 +68,8 @@ The design is in [design.md](./design.md):
 
 - Each refusal lists what was found and gives the next step from the table in the design.
 - A CDC database is refused on both engines. The message says to defer the change, and does not suggest a fresh database.
-- A changed or missing installed extension, a changed core package, and a change that moves ids are refused.
+- A missing installed extension, a package that does not match the stored hash, and a change that moves ids are refused.
+- When a package does not match the stored hash, the message shows the stored and the computed hash, and says to pass the exact packages that the database has now. It names a fresh database only for an operator who wants to update an installed extension, which this story does not support.
 
 **DMS**
 
@@ -78,7 +79,7 @@ The design is in [design.md](./design.md):
 
 **Tests**
 
-- Unit: the starting-schema check, and one refusal for each case that this story does not support: a changed installed project, a missing one, a changed core package, and a change that moves ids.
+- Unit: the starting-schema check, and one refusal for each case that this story does not support: a package that does not match the stored hash, a missing installed project, and a change that moves ids.
 - Unit: one test for each rule of the table model check. Include the loss of a foreign-key index and of an authorization index.
 - Unit: a CDC database is refused on each engine, with the right message.
 - Unit: the command stops without the offline confirmation.
