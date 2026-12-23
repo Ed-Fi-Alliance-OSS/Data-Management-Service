@@ -19,14 +19,15 @@ The design must be approved before any ticket below is implemented.
 | --- | --- |
 | 2026-12-17 | The spike owner chose the direction: change the existing database in place when the change only adds things |
 | 2026-12-23 | The spike owner set the rule that ODS parity comes first, also where it goes against NFR-OPS-2 |
+| 2026-12-23 | The spike owner decided that the reference database, stored grants and unwanted extensions follow ODS |
 | | Team approval of the finished design |
 
 **Points for reviewers.** These have the most effect or cost:
 
 1. The design reverses product requirement NFR-OPS-2. The new text is in [PRD Change](./design.md#prd-change).
-2. The tool creates two temporary reference databases to check its work, so the operator needs permission to create a database. See [Check 3](./design.md#check-3-real-database).
-3. DMS never overwrites stored grants when an extension changes them. ODS does. See the [parity table](./design.md#parity-table).
-4. v8.2 cannot remove an extension. The operator can only block part of it, with a SQL script. See [Stop Using an Extension](./design.md#stop-using-an-extension).
+2. The tool needs an empty reference database to check its work. It creates a temporary one, or the operator provides one. See [Check 3](./design.md#check-3-real-database).
+3. Each claims fragment is applied once, and a new fragment overwrites the grants that it names. This is what ODS does, but it changes what DMS-1603 says today. See [Claims Changes](./design.md#claims-changes-d7).
+4. Story 05 adds the ODS setting `ExcludedExtensions`. It was not prototyped. See [Exclude an Extension](./design.md#exclude-an-extension-d11).
 5. The first version refuses databases that use CDC. See [CDC](./design.md#cdc-d6).
 
 ## Documents
@@ -38,6 +39,7 @@ The design must be approved before any ticket below is implemented.
 | [Story 02](./02-add-an-extension-to-an-existing-database.md) | The `ddl extend` command, for new extensions |
 | [Story 03](./03-move-resource-key-ids-and-update-an-installed-extension.md) | Moved ids and additive updates |
 | [Story 04](./04-update-an-extension-with-a-migration-script.md) | Updates that need a migration script |
+| [Story 05](./05-exclude-an-extension-from-the-api.md) | The `ExcludedExtensions` setting |
 
 ## Tickets
 
@@ -47,21 +49,25 @@ The design must be approved before any ticket below is implemented.
 | Story 02 | Add an extension to an existing database | 2 (suggested) | Story 01 | not filed |
 | Story 03 | Move resource key ids and update an installed extension | 2 (suggested) | Story 02 | not filed |
 | Story 04 | Update an extension with a migration script | 2 (suggested) | Story 03 | not filed |
+| Story 05 | Exclude an extension from the API | 3 (suggested) | none | not filed |
 | [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) | Add missing claims from fragment files at startup | 3 | This design | open, needs the text below |
 | [DMS-1711](https://edfi.atlassian.net/browse/DMS-1711) | Enable the extensions on the Preview workload | 2 | Story 02, DMS-1603, DMS-1715 (done) | open, needs the text below |
 
-**The points of the four stories are suggestions.** The team reviews them in sprint refinement.
-Story 02 is the largest one. The reference databases and the extra catalog details were added to it after the first estimate, so look at it first.
+**The points of the five stories are suggestions.** The team reviews them in sprint refinement. Three need a closer look:
+
+- Story 02: the reference database and the extra catalog details were added after the first estimate.
+- Story 05: it was not prototyped.
+- DMS-1603: the journal and the overwrite rule were added after its 3 points were set.
 
 **Why this order.**
 Story 01 goes first, so `ddl extend` never has to know the old id order.
 Story 02 is enough for DMS-1711, and it keeps the code that rewrites data in its own review, in story 03.
 Story 04 uses the schema file check and the id move from story 03.
-DMS-1603 changes only the Configuration Service, so it can run in parallel.
+DMS-1603 changes only the Configuration Service, and story 05 changes only the DMS API, so both can run in parallel.
 
 ## Filing
 
-The four stories are filed after the design is approved.
+The five stories are filed after the design is approved.
 Each one gets the TL;DR of its draft as Executive Summary, and goes to the API Platform Refinement sprint.
 
 | Link | |
@@ -83,46 +89,58 @@ Today it is a copy of the one in DMS-1603, and describes only the claims. New te
 
 ### DMS-1603: Proposal and Acceptance Criteria
 
-The Background stays. Three things change, for the reasons in [fact 5](./design.md#facts-that-shape-the-design):
+The Background stays. Four things change. The first three are the reasons in [fact 5](./design.md#facts-that-shape-the-design), and the last one is ODS parity:
 
-1. The fragments are not applied to the stored hierarchy. The service composes base and fragments as today, and adds by name what the database does not have.
+1. The fragments are not applied to the stored hierarchy. The service composes base and fragments as today, and compares the result with the database by name.
 2. A new claim set gets all its grants, also those on claims that already exist.
 3. The check uses `GET /v3/authorizationMetadata`, not `GET /management/current-claims`.
+4. Each fragment is applied once, and overwrites the grants that it names. Today the ticket says that stored grants never change.
+
+The title and the Executive Summary say "add missing claims at every startup". They change to match:
+
+> **Title:** Apply new claims fragments at Configuration Service startup, even when claims are already loaded
+>
+> **Executive Summary:** The Configuration Service loads claims from fragment files only into an empty database, so adding an extension to an existing deployment means inserting its claims manually.
+> This change applies each new fragment file once at startup, as the ODS/API does with its scripts, and keeps the changes that administrators make afterward.
 
 **New Proposal:**
 
-> When the claims tables are already populated, compose the base claims and the fragments as the initial load does, and add to the stored claims only what is missing. The rules are in design.md of DMS-1699, "Claims Changes (D7)".
+> When the claims tables are already populated, compose the base claims and the fragments as the initial load does, and apply to the stored claims the fragments that were not applied before. The rules are in design.md of DMS-1699, "Claims Changes (D7)".
 >
-> - Resource claims: add each claim that comes from a fragment and is not stored, under the same parent, with its default strategies and grants. Compare names without case.
-> - Claim sets: register each claim set that a fragment defines and that is not stored, as system-reserved, with all its grants, also those on claims that already exist.
-> - Existing content: never change or remove a stored claim, default strategy, grant, override or claim set. If a fragment differs from what is stored, log a warning.
+> - Applied once: a new table, `dmscs.ClaimsFragmentJournal`, records the file name, the content hash and the time of each applied fragment. A fragment that is in the journal is not applied again. If its content changed, log a warning that it needs a new file name.
+> - Resource claims: add each claim that a new fragment sets and that is not stored, under the same parent, with its default strategies and grants. Compare names without case.
+> - Claim sets: register each claim set that a new fragment defines and that is not stored, as system-reserved.
+> - Grants: overwrite the default strategies and the grants that a new fragment sets, also on claims that already exist. Log the old values. Change nothing else.
 > - No wider access: if the result would give a claim set more access than a new deployment would, write nothing and log an error that names the claim and the claim set.
+> - Upgrade: when claims are stored and the journal is empty, only record the fragments whose claims are all stored.
 > - Metadata: at every startup, add the missing `dmscs.ResourceClaim` rows for the stored hierarchy.
-> - Nothing to add: leave the hierarchy and its `LastModifiedDate` untouched.
 
 **New Acceptance Criteria:**
 
 > 1. New extension, existing deployment: with claims already loaded, adding an extension's fragment and restarting adds its claims. `GET /v3/authorizationMetadata` shows the access of each claim set that the fragment names, also on claims that existed before.
-> 2. Running again is safe: another restart with the same fragments changes nothing, adds no duplicates, and leaves `LastModifiedDate` unchanged.
-> 3. Admin changes survive: claim sets created or edited through the Management API are identical after the restart.
-> 4. Changed fragments: a fragment that changes a stored claim or grant produces a warning, and the stored value is kept.
-> 5. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. This covers an added claim and the grants of a new claim set.
-> 6. Two instances: two instances that start together against one database both start, and leave one correct document with no duplicates and nothing lost. This includes a fragment that defines a new claim set, and missing `dmscs.ResourceClaim` rows.
-> 7. Metadata: `GET /v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows.
-> 8. Invalid fragments: when claims are already stored, an invalid fragment, a missing claims directory or a conflict leaves them untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
-> 9. Switching from `Embedded` to `Hybrid` adds the fragment claims at the next start.
-> 10. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated. The operator guide includes a tested SQL script for each engine that removes the claims of one extension.
+> 2. Applied once: another restart with the same fragments changes nothing, adds no duplicates, and leaves `LastModifiedDate` unchanged.
+> 3. Admin changes survive: claim sets, claims and grants that are created, edited or removed after a fragment was applied are identical after a restart.
+> 4. Changed fragments: a fragment with changed content and the same file name changes nothing and logs a warning.
+> 5. New version: a fragment with a new file name overwrites the grants that it names, and only those. The log lists the old values.
+> 6. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. This covers an added claim and the grants that a fragment sets on stored claims.
+> 7. Two instances: two instances that start together against one database both start, and leave one correct document with no duplicates and nothing lost. This includes a fragment that defines a new claim set, and missing `dmscs.ResourceClaim` rows.
+> 8. Metadata: `GET /v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows.
+> 9. Invalid fragments: when claims are already stored, an invalid fragment, a missing claims directory or a conflict leaves the claims and the journal untouched, logs an error, and does not stop the service. The initial load keeps its behavior.
+> 10. Journal: the initial load and `reload-claims` record the fragments that they apply. A fragment that was dropped because of an error is not recorded. The first start after an upgrade does not overwrite edits that were made before the journal existed.
+> 11. Switching from `Embedded` to `Hybrid` applies the fragments at the next start.
+> 12. Documentation: `CLAIMS-LOADING-GUIDE.md`, `CONFIGURATION.md` and the operator guide are updated.
 
 **Tests to add to the ticket:**
 
 > - Unit: a second run changes nothing, and a new claim set gets its grants on existing claims.
+> - Unit: a fragment with changed content and the same name changes nothing, and one with a new name overwrites only what it names.
 > - Unit: an extension claim under a stored Data Standard 6.1 `surveyDomain` does not give the API Publisher Reader access.
 > - Unit: a new claim set with a grant on a stored domain is refused when the domain has a claim without children that only the database knows.
-> - Integration on both engines: admin edits survive, and two instances that start together lose nothing. Include a fragment that defines a new claim set, because that insert can deadlock with the locks of migration `0043`.
+> - Integration on both engines: admin edits survive, a removed claim stays removed, and two instances that start together lose nothing. Include a fragment that defines a new claim set, because that insert can deadlock with the locks of migration `0043`.
 > - Integration on both engines: `/v3/resourceClaims` and claim-set edits work after a merge, and a restart repairs missing `dmscs.ResourceClaim` rows. Two instances that start together with missing rows both start, and each claim ends with one row.
 > - Integration on both engines: a merge moves `LastModifiedDate` forward, also after waiting for another instance.
-> - Integration: an invalid fragment leaves the hierarchy and `LastModifiedDate` unchanged, logs an error, and the service starts.
-> - Integration on both engines: the SQL script removes the claims of one extension and nothing else.
+> - Integration on both engines: stored claims with an empty journal, as after an upgrade.
+> - Integration: an invalid fragment leaves the hierarchy, `LastModifiedDate` and the journal unchanged, logs an error, and the service starts.
 
 ### DMS-1711: Method and Dependencies
 
@@ -131,7 +149,7 @@ Add this section, and link story 02 and DMS-1715 as blockers:
 > **Method from DMS-1699**
 >
 > - Database: after the template restore, run `api-schema-tools ddl extend` on each data database, once per tenant. Pass the core, Sample and Homograph packages in the same run. In two runs, the second one moves ids and story 02 refuses it.
-> - The database administrator must be able to create databases, because the command creates two temporary ones. The template must be built after DMS-1715 if the administrator is not a superuser.
+> - The command needs an empty reference database. The administrator must be able to create databases, or the pipeline passes one with `--reference-connection-string`. The template must be built after DMS-1715 if the administrator is not a superuser.
 > - The command can run in the release pipeline without a manual step. The restored database has no writers yet, so the pipeline can pass `--offline-writer-admission closedAndDrained`.
 > - Claims: change `ClaimsSource` from `Embedded` to `Hybrid`, and put `004-sample-extension-claims.json` and `005-homograph-extension-claims.json` in the claims directory. The next start adds them (DMS-1603).
 > - The two fragments grant the new Sample and Homograph domains only to the claim set `EdFiSandbox`. Check which claim set the demonstration keys use.

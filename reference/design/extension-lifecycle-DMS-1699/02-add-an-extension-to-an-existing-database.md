@@ -36,7 +36,7 @@ The design is in [design.md](./design.md):
 
 **Command**
 
-- `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run` and `--offline-writer-admission`.
+- `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run`, `--reference-connection-string` and `--offline-writer-admission`.
 - Without `--offline-writer-admission closedAndDrained`, it stops before it writes. `--dry-run` does not need the option.
 - `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the database as it was.
 - It finds the starting schema by hash, and also compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`.
@@ -52,8 +52,9 @@ The design is in [design.md](./design.md):
 **Checks**
 
 - The table model check allows only the changes that the design lists. Anything else is refused.
-- The real database is compared with a reference database for the starting schema before the first write, and with one for the target schema before the commit.
-- The reference databases are dropped. If the tool stops before that, it prints their names.
+- The real database is compared with the starting schema before the first write, and with the target schema before the commit. The expected catalogs come from a reference database.
+- The tool creates the reference database and drops it. If the tool stops before that, it prints the name.
+- With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
 - The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
 - The redundant index that the design allows, and harmless extra objects, are kept and reported.
 
@@ -83,20 +84,20 @@ The design is in [design.md](./design.md):
     - `--dry-run` leaves the database as it was.
     - A failure halfway rolls back everything.
     - A second run does nothing.
+    - With `--reference-connection-string`, an account that cannot create databases can extend a database.
 - Integration: a restored PostgreSQL template can be extended.
 - API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
 
 **Documentation**
 
 - The documents in the [design's table](./design.md#documentation-each-story-must-update) for story 02 are updated, including the new operator guide and NFR-OPS-2.
-- Before the guide describes how ODS behaves when an extension is removed, that behavior is tested. The design only expects it.
 
 ## Tasks
 
 1. Add the command, the starting-schema check and the refusal messages.
 2. Add the table model check.
 3. Extend the introspector: the missing details, and an overload that uses an open transaction.
-4. Add the reference databases and the comparison.
+4. Add the reference database and the comparison.
 5. Add the transaction, with the changes to existing tables before the target DDL.
 6. Change the 503 messages.
 7. Add the tests.

@@ -5,7 +5,7 @@
 **Draft, not approved.**
 This is the design output of spike [DMS-1699](https://edfi.atlassian.net/browse/DMS-1699).
 It must be approved before [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) is implemented, and it blocks [DMS-1711](https://edfi.atlassian.net/browse/DMS-1711), which adds Sample and Homograph to Preview.
-"Story 01" to "story 04" are the four new stories that this design proposes. [README.md](./README.md) lists them, with the approval status and the proposed ticket changes.
+"Story 01" to "story 05" are the five new stories that this design proposes. [README.md](./README.md) lists them, with the approval status and the proposed ticket changes.
 
 **This design reverses a product requirement.**
 NFR-OPS-2 says that provisioning is create-only and that an existing database cannot move to a new effective schema (`docs/PRD-Ed-Fi-API-v8.0.md:588-592`).
@@ -21,6 +21,7 @@ ODS paths name their repository, and these are the commits:
 | [Ed-Fi-Databases](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Databases) | `0aa3efb75` | EdFi.Db.Deploy, the database deploy tool |
 | [Ed-Fi-Extensions](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Extensions) | `420bf1d62` | The Sample, TPDM and Homograph extensions |
 | [ODS-API-Upgrade-Scripts](https://github.com/Ed-Fi-Alliance-OSS/ODS-API-Upgrade-Scripts) | `be21ed28c` | The upgrade guides |
+| [Ed-Fi-ODS](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-ODS) | `d26a2552b` | The API |
 | [Ed-Fi-ODS-Implementation](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-ODS-Implementation) | `04db2f3dc` | The scripts that call the deploy tool |
 
 ---
@@ -58,12 +59,14 @@ ODS paths name their repository, and these are the commits:
   - [Permissions](#permissions)
   - [DMS Runtime Changes](#dms-runtime-changes)
 - [Claims Changes (D7)](#claims-changes-d7)
-  - [What the Merge Adds](#what-the-merge-adds)
+  - [Applied Once](#applied-once)
+  - [What the Merge Changes](#what-the-merge-changes)
   - [No Wider Access](#no-wider-access)
   - [Saving the Merge](#saving-the-merge)
   - [Startup Behavior](#startup-behavior)
   - [What the Operator Must Know](#what-the-operator-must-know)
   - [Tenants and DMS-1757](#tenants-and-dms-1757)
+- [Exclude an Extension (D11)](#exclude-an-extension-d11)
 - [Operations](#operations)
   - [Before Any Procedure](#before-any-procedure)
   - [Procedure 1: Add an Extension](#procedure-1-add-an-extension)
@@ -71,7 +74,7 @@ ODS paths name their repository, and these are the commits:
   - [Procedure 3: Extend a Database Restored From a Template](#procedure-3-extend-a-database-restored-from-a-template)
   - [Procedure 4: Update an Extension With a Migration Script (D10)](#procedure-4-update-an-extension-with-a-migration-script-d10)
   - [Procedure 5: Fresh Database (D8)](#procedure-5-fresh-database-d8)
-  - [Stop Using an Extension](#stop-using-an-extension)
+  - [Stop Offering an Extension](#stop-offering-an-extension)
   - [Side Effects](#side-effects)
   - [PRD Change](#prd-change)
   - [Documentation Each Story Must Update](#documentation-each-story-must-update)
@@ -105,7 +108,7 @@ The only way forward today is a new database and a full reload.
 - An operator can add an extension to an existing database and keep the data.
 - An operator can update an installed extension and keep the data.
 - Both work on a database that was restored from a template, and on PostgreSQL and SQL Server.
-- The new extension's claims reach a Configuration Service that already has claims, and nothing that an administrator changed is lost.
+- The new extension's claims reach a Configuration Service that already has claims. An administrator's edits stay, except on the grants that a new fragment names, as in ODS.
 - A change that is not safe is refused before anything is written, with a message that says what to do next.
 - A failure leaves the database as it was.
 
@@ -113,7 +116,7 @@ The only way forward today is a new database and a full reload.
 
 - **Changing the core package.** A new Data Standard version, or any other change to the core package, is refused. ODS refuses it too.
 - **Schema changes at DMS startup.** The runtime only validates the database (`ddl-generation.md:753-756`).
-- **Removing an extension.** v8.2 gets documentation for this and no code.
+- **Removing the tables of an extension.** ODS keeps them too. An operator can exclude the extension from the API instead (D11).
 - **Databases with CDC enabled.** They are refused in the first version (D6).
 
 ---
@@ -136,6 +139,14 @@ No ODS deployment was run.
 - Existing databases are "not dropped if they already exists, but migrated instead" (`Ed-Fi-ODS-Implementation: logistics/scripts/modules/database/database-lifecycle.psm1:526-528`). The script calls the deploy tool through `Invoke-DbDeploy` (`Ed-Fi-ODS-Implementation: logistics/scripts/modules/tools/ToolsHelper.psm1:210`).
 - An extension's own scripts are plain `CREATE TABLE` statements (`Ed-Fi-Extensions`).
 
+- The first step of the deploy tool creates the database if it does not exist (`Ed-Fi-Databases: src/EdFi.Db.Deploy/DatabaseCommands/SqlServerCreateDatabaseCommand.cs` and `PostgresCreateDatabaseCommand.cs`).
+
+**An installed extension can be excluded from the API.**
+
+- The setting `ApiSettings:ExcludedExtensions` lists extensions that the API must not load, even when their files are installed (`Ed-Fi-ODS: Application/EdFi.Ods.Api/Container/Modules/ExtensionsModule.cs`).
+- The tables and their data stay. The database is not touched.
+- If a request has `_ext` data for an extension that is not loaded, the API skips that data and does not return an error (`Ed-Fi-ODS: Application/EdFi.Ods.Common/Serialization/ExtensionsConverter.cs`).
+
 **Upgrading the core is refused.**
 The tool answers "Upgrades are not supported at this time" and "only supports feature scripts" (`Ed-Fi-Databases: src/EdFi.Db.Deploy/DatabaseCommands/DeployDatabaseFromPathCommand.cs:118-129`).
 
@@ -151,7 +162,7 @@ The tool answers "Upgrades are not supported at this time" and "only supports fe
 | --- | --- | --- |
 | Runtime check | None. Startup checks only the connection and the plugin's metadata file. A missing table makes the request fail. | DMS answers 503 when the schema hash does not match. This is why DMS needs a tool that changes the hash. |
 | Ids | Never move. `Discriminator` is text, `ResourceClaimId` is `IDENTITY`, and each table has its own aggregate-id sequence. | `ResourceKeyId` values depend on the installed schema, so they can move (D4). This is the main difference. |
-| Security metadata | SQL scripts for each extension. `0020-Sample-ResourceClaims.sql` deletes and inserts again the default actions of the extension's claims, and the actions and overrides that a claim set has on them. This overwrites an administrator's edits. The journal makes the script run once (`Ed-Fi-Extensions`). | Existing claims never change (D7). |
+| Security metadata | SQL scripts for each extension. `0020-Sample-ResourceClaims.sql` deletes and inserts again the default actions of the claims that it names, and the actions and overrides of the claim set that it names on those claims (`Ed-Fi-Extensions`). **Each script runs once.** The journal records its path, which includes the extension version, not its content. A script of a new version is a new script. | The same rule: each fragment is applied once (D7). |
 | Change Queries | The extension scripts are idempotent (`IF NOT EXISTS`), and existing rows get `ChangeVersion = 0`. | Not comparable. ODS has no CDC. |
 
 **What this design takes from ODS:**
@@ -166,11 +177,11 @@ What the operator gets in each case:
 | Case | ODS | DMS with this design | Same result? |
 | --- | --- | --- | --- |
 | Add an extension | In place, data kept | In place, data kept | Yes |
-| Add an extension's claims to an existing deployment | Yes, by script | Yes, when the Configuration Service starts | Yes. DMS also keeps an administrator's edits, which the ODS script overwrites. |
-| Change the grants of an installed extension | Its script runs again and overwrites the grants on the extension's claims | Not changed. A warning names the difference (D7). | **No.** DMS never overwrites an administrator's edits. The fragment can define a new claim set instead. |
+| Add an extension's claims to an existing deployment | Yes, by script, once | Yes, when the Configuration Service starts, once | Yes |
+| Change the grants of an installed extension | A new script overwrites the grants that it names. Edits that an administrator makes later stay. | A fragment with a new file name overwrites the grants that it names. Edits that an administrator makes later stay (D7). | Yes |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, except for a renamed resource, which needs a fresh database in the first version |
-| Remove an extension from the API | Startup does not check the database, so the API should run and the tables stay. **This was not tested.** | The hash no longer matches, so DMS answers 503 | **No.** v8.2 only documents what to do: keep the extension's package loaded, and remove its fragment file and then its claims. This blocks the extension's own resources, but not its `_ext` data on core resources. See [Stop Using an Extension](#stop-using-an-extension). |
+| Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. |
 | Change the core version with the extension tool | Refused | Refused | Yes |
 | Start the API before the database has the extension's tables | Starts. Requests that need a missing table fail. | Starts. Every request to that data store gets 503. | Close. The 503 stays because DMS ids can move: without the check, DMS could save data under the wrong resource. |
 | Add an extension to a database that uses CDC | ODS has no CDC | Refused in the first version (D6) | Not comparable |
@@ -272,10 +283,11 @@ It passed on PostgreSQL 18.6 and SQL Server 2025.
 | D4 | Move resource key ids to the values that a fresh database would have. |
 | D5 | DMS must be stopped, and the operator confirms it. |
 | D6 | Refuse databases with CDC enabled in the first version. |
-| D7 | Claims: add only the fragment claims that the database does not have. Never change the existing ones. |
+| D7 | Claims: apply each fragment once, as ODS does with its scripts. Add what is missing, and overwrite only the grants that the fragment names. |
 | D8 | A fresh database and a reload is the fallback for a change that is not additive. |
 | D9 | The core project always gets the first resource key ids. |
 | D10 | For an extension update that is not additive, the operator can supply a migration script and keep the database. |
+| D11 | A setting excludes an extension from the API and keeps its data, as in ODS. |
 
 ---
 
@@ -389,15 +401,22 @@ The tool reads the database catalog twice:
 - **Before the commit.** Every object that the target schema expects must exist with the same shape. If one does not, the transaction rolls back.
 
 **The expected shape comes from a reference database.**
-The tool provisions two empty databases on the same server, one with the starting schema and one with the target schema.
-It reads their catalogs and drops them before it opens the transaction.
-The reference databases use the collation of the real one.
+This is an empty database on the same server, with the same collation as the real one.
+The tool provisions the starting schema there in a transaction, reads the catalog and rolls back.
+Then it does the same with the target schema.
+The reference database is empty again at the end.
 
-This is how the prototype compared its results, and the ODS guide also asks for a blank database of the target version.
+There are two ways to provide it:
+
+- By default, the tool creates it and drops it. If the tool stops before that, it prints the name.
+- With `--reference-connection-string`, the operator gives an empty database that already exists. The account then does not need permission to create one.
+
+**This follows ODS.**
+The ODS deploy tool also creates a database when it needs one, and the ODS update guide starts with a blank database that the operator prepares.
+The prototype compared its results in the same way.
+
 The alternative is to compute the expected catalog from the table models.
 That needs new code to translate every type and expression into the form that each engine prints, and several fixed `dms` tables have no model to start from.
-The cost of a reference database is the permission to create one, and the time to provision it twice.
-If the tool stops before it drops them, it prints their names.
 
 **The current introspector does not read enough.**
 It records that a column is computed, but not its expression.
@@ -440,6 +459,7 @@ Each run changes one database.
 | `--current-schema` | The packages that the database has now: the core and every installed extension. Needed only when an installed extension changed. |
 | `--offline-writer-admission closedAndDrained` | Confirms that DMS and every other writer are stopped (D5). Required, except with `--dry-run`. |
 | `--migration-script` | The operator's script for an extension update that is not additive (D10). |
+| `--reference-connection-string` | An empty database for [check 3](#check-3-real-database). Without it, the tool creates a temporary one. |
 | `--dry-run` | Runs the checks, prints the result and changes nothing in the database. |
 
 **How the tool finds the starting schema:**
@@ -462,7 +482,7 @@ There are only three outcomes:
 ### Transaction Steps (D3)
 
 **Every change to the database happens in one transaction, and the order matters.**
-Before it, the tool runs checks 1 and 2, creates the [reference databases](#check-3-real-database), reads them and drops them.
+Before it, the tool runs checks 1 and 2, and reads the expected catalogs from the [reference database](#check-3-real-database).
 
 1. **Lock and check again.**
    Lock `dms.EffectiveSchema`, `dms.SchemaComponent` and `dms.ResourceKey`, in the same way as `ddl re-stamp` (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Restamping/SchemaRestampSql.cs:15-30`).
@@ -679,12 +699,13 @@ The tool prints the target hash, what it changed, and what it left in place: the
 
 ### Permissions
 
-The command needs what `ddl provision --create-database` needs, plus the right to change existing objects:
+The command needs what `ddl provision --create-database` needs, plus the right to change existing objects.
+With `--reference-connection-string`, it does not need to create a database.
 
 | Engine | Permissions |
 | --- | --- |
-| PostgreSQL | Owner of the DMS schemas and tables. `CREATE` on the database, for the schema of a new extension. The rights on `edfi_dms_enqueue_owner` that `ddl provision` already requires. `CREATEDB`, for the reference databases. |
-| SQL Server | `db_owner` in the database. `CREATE ANY DATABASE` on the server, for the reference databases. |
+| PostgreSQL | Owner of the DMS schemas and tables. `CREATE` on the database, for the schema of a new extension. The rights on `edfi_dms_enqueue_owner` that `ddl provision` already requires. `CREATEDB`, for the reference database. |
+| SQL Server | `db_owner` in the database. `CREATE ANY DATABASE` on the server, for the reference database. |
 
 A smaller set on SQL Server may be enough, but it was not tested.
 The DMS runtime account needs none of this.
@@ -700,31 +721,51 @@ Only two things change in the runtime:
 
 ## Claims Changes (D7)
 
-**When the Configuration Service starts and claims are already stored, it adds the fragment claims that are missing.**
-It never changes or removes a claim, a grant or a claim set that is already stored.
+**Each fragment is applied once, as ODS does with its claims scripts.**
+When the Configuration Service starts, it applies the fragments that it has not applied before.
+After that, it never touches their claims again, so later edits by an administrator stay.
 [DMS-1603](https://edfi.atlassian.net/browse/DMS-1603) implements this section, with the corrections from [fact 5](#facts-that-shape-the-design).
 
 Today the service reads the claims files only when its claims tables are empty.
 An operator who adds an extension to a running deployment gets no access to the new resources.
 
-### What the Merge Adds
+### Applied Once
+
+A new table, `dmscs.ClaimsFragmentJournal`, records each fragment that was applied: its file name, a hash of its content, and the time.
+It does the work of `DeployJournal` in ODS.
+
+| Fragment file | Action |
+| --- | --- |
+| Not in the journal | Apply it, and add it to the journal |
+| In the journal, same content | Nothing |
+| In the journal, different content | Nothing, as in ODS. A warning says that a changed fragment needs a new file name. |
+
+- **To change the claims of an extension**, the operator replaces the old file with one that has a new name, for example with the version in it. The old file must go, because the composer adds the same claims twice when it reads both.
+- **A claim that an administrator removes stays removed**, because its fragment is not applied again.
+- **The initial load and `reload-claims`** write the journal for the fragments that they apply. If the initial load drops the fragments because one is invalid, it records none, and the next start tries again. `upload-claims` does not change the journal.
+- **The first start after an upgrade.** Claims can be stored while the journal is still empty. Then a fragment whose claims are all stored is only recorded, and any other fragment is applied. Without this rule, the upgrade would overwrite edits that were made before the journal existed.
+
+### What the Merge Changes
 
 The service composes the base claims and the fragments as it does today, with the existing composer and validation.
 The composer runs on the base claims, never on the stored ones.
-Then the merge compares the composed document with the database, by name:
+Then the merge takes what the new fragments set in the composed document, and compares it with the database, by name:
 
-| In the composed document | In the database | Result |
+| What the fragment sets | In the database | Result |
 | --- | --- | --- |
-| A claim that comes from a fragment | Missing | Added under the same parent, with its default strategies and all its grants |
-| A claim set that a fragment defines | Missing | Registered as system-reserved, with all its grants, also those on claims that already exist |
-| A claim or claim set that a fragment changes | Exists and differs | Not changed. A warning names the difference. |
-| A claim or claim set from the base claims | Missing or different | Not changed. This is not the work of an extension. |
+| A claim | Missing | Added under the same parent, with its default strategies and all its grants |
+| A claim set | Missing | Registered as system-reserved |
+| Default strategies of a claim that the fragment adds | Exist and differ | Overwritten |
+| The grant of a claim set on a claim | Exists and differs | Overwritten, for that claim set on that claim |
 
-- **"Comes from a fragment"** means that the composed document has the claim and the base document does not.
+**Nothing else changes.**
+The grants of other claim sets, the claims and grants that no new fragment sets, and the claims from the base document stay as they are.
+
 - **Names are compared without case.** Two claims whose names differ only by case are the same claim.
+- **A claim under another parent stays there.** The merge logs a warning.
 - **A missing parent is a conflict.** If the parent of a new claim is not in the database and is not new, nothing is written, and an error names it.
-- **It is all or nothing.** One conflict stops the whole merge, so the operator never has to work out which part was applied.
-- **Nothing to add means nothing written.** The hierarchy and its `LastModifiedDate` stay the same.
+- **It is all or nothing.** One conflict stops the whole merge, and no fragment is recorded in the journal. The next start tries again.
+- **The log lists every grant that was overwritten**, with its old value.
 
 **An example with Sample.**
 Its shipped fragment adds five claims under two existing parents, `systemDescriptors` and `relationshipBasedData`, and one new parent, `domains/sample`, with two claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/004-sample-extension-claims.json`).
@@ -742,17 +783,17 @@ If the check fails, nothing is written, and an error names the claim, the claim 
    Example: a stored Data Standard 6.1 `surveyDomain` has the API Publisher Reader grant.
    In a new deployment with `Hybrid`, that grant moves to the survey claims when an extension adds a claim there (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/SurveyReaderPolicy.cs:50-57`).
    A merge by name alone would leave it on the domain, and the Reader would get access to the extension's resource.
-2. **New claim sets.**
-   The grants of a new claim set can land on stored claims, and every claim below them inherits those grants.
+2. **Grants on stored claims.**
+   The grants that a fragment sets can land on stored claims, and every claim below them inherits those grants.
    The merge checks every stored claim that has no children, not only the added ones.
-   If the new claim set would reach a claim, or an action on it, that the composed document does not give it, the merge stops.
+   If the claim set would gain a claim, or an action on it, that the composed document does not give it, the merge stops.
    This covers a custom claim that an administrator added under a domain.
    It also covers old grants that stayed in the hierarchy after their claim set was deleted, because a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
 
 **What is not a conflict:**
 
 - A claim set that only an administrator defined inherits from the parent as usual.
-- If the stored default strategies of an existing claim differ from the composed ones, the stored ones apply. The merge logs a warning.
+- If the stored default strategies of a base claim differ from the composed ones, the stored ones apply. The merge logs a warning.
 - If the merged result gives less access than the composed document, for example because an administrator removed a grant, the merge continues and logs a warning.
 
 ### Saving the Merge
@@ -760,14 +801,14 @@ If the check fails, nothing is written, and an error names the claim, the claim 
 Three places must agree: the claim sets (`dmscs.ClaimSet`), the hierarchy (`dmscs.ClaimsHierarchy`) and the claim metadata (`dmscs.ResourceClaim`).
 If one claim has no metadata row, the whole resource-claim list fails (`src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql/Repositories/ResourceClaimRepository.cs:83-87`, and the same on SQL Server).
 
-1. Read the stored claims without locks. If nothing is missing, go to step 5.
-2. Open a transaction. Lock `ClaimSet` and then `ClaimsHierarchy`, read both again, and repeat the comparison and the access check.
-3. Insert the new claim sets and save the hierarchy.
+1. Compare the fragment files with the journal. If there is nothing to apply, go to step 5.
+2. Open a transaction. Lock `ClaimSet` and then `ClaimsHierarchy`, and read both and the journal again. If another instance applied the fragments, go to step 5. If not, compare and run the access check.
+3. Insert the new claim sets, save the hierarchy, and add the fragments to the journal.
 4. Commit.
 5. Add the missing `ResourceClaim` rows for the whole stored hierarchy. This runs at every startup, so a crash after step 4 repairs itself at the next one.
 
 **The precedent is CMS migration `0043`** (DMS-1677, `src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql/Deploy/Scripts/0043_Add_APIPublisherReader_Survey_Reads.sql`).
-It also changes stored claims in place, and the merge follows its rules: never remove a grant, stop on a conflict, lock in the same order as the other CMS writers, and advance `LastModifiedDate`, which the other writers use to detect a conflict.
+It also changes stored claims in place, and the merge follows its rules: stop on a conflict, lock in the same order as the other CMS writers, and advance `LastModifiedDate`, which the other writers use to detect a conflict.
 Two details need care:
 
 - **The lock on `ClaimSet` must be stronger than the one in `0043`.**
@@ -800,7 +841,7 @@ That must stay true.
 | Database error | The service stops | The service stops |
 
 The merge needs its own result to do this.
-Today `ClaimsProvider` hides most composition errors behind the base claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Claims/ClaimsProvider.cs:346-357`), so the merge would see "nothing to add" instead of an error.
+Today `ClaimsProvider` hides most composition errors behind the base claims (`src/config/backend/EdFi.DmsConfigurationService.Backend/Claims/ClaimsProvider.cs:346-357`), so the merge would see no fragment claims instead of an error.
 `Program.cs` stops the service on every kind of failure (`src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Program.cs:559-593`).
 
 **Which configurations run the merge:**
@@ -812,25 +853,20 @@ Today `ClaimsProvider` hides most composition errors behind the base claims (`sr
 | `Filesystem` with the extension already merged into `Claims.json` | The extension's claims count as base claims and are not added. The operator must provide them as a fragment. |
 | `DeployDatabaseOnStartup=false` | The service skips all claims loading at startup, so the merge does not run either. The operator starts one instance with `true`, once. |
 
-`POST /management/reload-claims` and `POST /management/upload-claims` do not change.
-They still replace the whole stored document.
+`POST /management/reload-claims` and `POST /management/upload-claims` still replace the whole stored document.
+The only change is that `reload-claims` also writes the journal.
 
 DMS keeps claim sets in a cache for 10 minutes by default (`docs/CACHING-STRATEGY.md:148`).
 It sees the new claims after that time, or after a restart.
 
 ### What the Operator Must Know
 
-**A claim that is removed comes back while its fragment is still there.**
-The merge cannot tell a claim that was never added from one that was removed on purpose.
-To stop using an extension, the operator first removes its fragment file, or changes to `Embedded`, and then removes its claims (see [Stop Using an Extension](#stop-using-an-extension)).
+**An edited fragment does nothing until it has a new name.**
+This is how ODS scripts work too. The log has a warning.
 
-**A changed fragment does not change what it added before.**
-If a new version of an extension adds a grant to its claim set on an existing claim, the merge only logs a warning.
-The Management API cannot edit that claim set either, because it is system-reserved.
-The simplest way is to give the fragment a new claim set name.
-The new claim set gets all its grants, and the operator moves the applications to it.
-ODS overwrites the grants in this case, so this is a difference between the two.
-It is the price of never losing an administrator's edits.
+**A new fragment overwrites edits on the grants that it names.**
+An administrator who changed one of those grants must change it again.
+The log lists the old values.
 
 **To verify the result, use `GET /v3/authorizationMetadata`.**
 It reads the database.
@@ -845,6 +881,39 @@ One merge at startup therefore covers all tenants.
 [DMS-1757](https://edfi.atlassian.net/browse/DMS-1757) may change this storage, for example to one hierarchy for each tenant.
 The merge rules would stay the same, but the code would run once for each hierarchy.
 DMS-1603 should therefore keep the comparison separate from the code that reads and saves.
+
+---
+
+## Exclude an Extension (D11)
+
+**A new DMS setting, `AppSettings:ExcludedExtensions`, hides an installed extension from the API and keeps its data.**
+It has the same name and the same effect as the ODS setting.
+Its value is a comma-separated list of project names, like `DomainsExcludedFromOpenApi`.
+
+The extension's package stays in `SCHEMA_PACKAGES`.
+The schema hash, the compiled mapping and the database do not change, so nothing is migrated, and the operator can undo it with a restart.
+
+| Part of the API | With the extension excluded |
+| --- | --- |
+| The extension's own resources, with their Change Queries endpoints | 404 |
+| The API root, OpenAPI documents, and dependencies | The extension is not listed |
+| Reading a core resource | `_ext` does not have the extension's data |
+| Writing a core resource with that `_ext` data | The data is ignored, without an error, as in ODS |
+| Updating a core resource that has stored extension data | The stored data stays |
+| Deleting a core document that an extension resource uses | 409, because the reference is still in the database |
+
+**How it can work.**
+DMS profiles already do the two difficult parts: they hide `_ext` members when reading, and keep the hidden data when writing (`reference/design/backend-redesign/design-docs/profiles.md`).
+The setting would act as a rule that every request follows, together with the profile of the request, if there is one.
+
+**Points that the story must settle:**
+
+- The `_etag` must change when the setting changes, because the body changes. The profile part of the variant key is the likely place (`reference/adr-etag-from-content-version.md`).
+- A name that is not an installed extension logs a warning. ODS ignores it. The core project cannot be excluded.
+- The extension's claims can stay. They give access to nothing.
+
+**This was not prototyped.**
+It is story 05. No other story depends on it.
 
 ---
 
@@ -884,7 +953,7 @@ If a later step fails and cannot be repaired, restore the backups and start the 
 The same as procedure 1, with these differences:
 
 - In step 2, `--schema` has the new version of the extension, and `--current-schema` lists the packages that the database has now. Keep the old package until the update is done.
-- In step 4, the merge adds only what is missing. It does not change grants that are already stored (see [What the Operator Must Know](#what-the-operator-must-know)).
+- In step 4, replace the extension's fragment file with the new one, under a new file name. If the claims did not change, keep the old file (see [Applied Once](#applied-once)).
 
 ### Procedure 3: Extend a Database Restored From a Template
 
@@ -937,28 +1006,15 @@ The operator must transform and load that data.
 
 This procedure loses more than procedure 4, so procedure 4 is better for most deployments.
 
-### Stop Using an Extension
-
-**v8.2 has no command to remove an extension.**
-DMS needs the extension's package as long as the database has its tables, because the schema hash includes it.
-The operator can only block access:
+### Stop Offering an Extension
 
 1. Keep the extension's package in `SCHEMA_PACKAGES`.
-2. Remove its fragment file, or change to `Embedded`. Otherwise the claims come back at the next start.
-3. Remove its claims from the stored hierarchy.
-4. Restart DMS, or wait until its claim-set cache expires.
+2. Add the extension to `AppSettings:ExcludedExtensions`, and restart DMS (D11, story 05).
 
-**No endpoint removes one claim.**
-`reload-claims` and `upload-claims` replace the whole document, and they delete the claim sets that administrators created.
-The operator guide must therefore provide a tested SQL script for each engine.
-It removes the claims of one project, uses the same locks as the merge, and advances `LastModifiedDate`.
+To offer it again, remove it from the setting and restart.
+The data is still there.
 
-**This blocks only the extension's own resources**, which then answer 403.
-Three things stay visible:
-
-- The extension's data on core resources, such as `_ext.sample` on a contact. DMS authorizes a request by the resource in the URL, so the claim of the core resource covers it.
-- The extension in the API root and in the OpenAPI documents.
-- The tables and their data.
+If the operator removes the package instead, the schema hash no longer matches and DMS answers 503.
 
 ### Side Effects
 
@@ -991,7 +1047,7 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | Story | Document | Change |
 | --- | --- | --- |
 | 01 | See [Core Ids First](#core-ids-first-d9) | The id order |
-| 02 | `docs/ADD-OR-UPDATE-AN-EXTENSION.md` (new) | Procedures 1, 3 and 5, the side effects, and how to stop using an extension |
+| 02 | `docs/ADD-OR-UPDATE-AN-EXTENSION.md` (new) | Procedures 1, 3 and 5, and the side effects |
 | 02 | `src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md` | The `ddl extend` command |
 | 02 | `reference/design/backend-redesign/design-docs/ddl-generation.md:512-520` and `:546`, `summary.md:303` in the same folder | Create-only stays true for `ddl provision`. `ddl extend` is the supported way to add an extension. |
 | 02 | `docs/RELATIONAL-BACKEND.md:801-810`, `:903-911`, `:917-924` and `:1204-1227` | The same, and the new 503 messages |
@@ -1001,10 +1057,11 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 03 | The new guide and the tool README | Procedure 2 and `--current-schema` |
 | 04 | The new guide and the tool README | Procedure 4 and `--migration-script` |
 | 04 | `docs/RELATIONAL-BACKEND.md:1229-1240` | When to use `ddl extend` and when to use `ddl re-stamp` |
-| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215` and the troubleshooting items on fragments | Startup now adds missing fragment claims |
+| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215` and the troubleshooting items on fragments | Startup now applies new fragments, once |
 | DMS-1603 | `docs/CONFIGURATION.md:346` | `DeployDatabaseOnStartup=false` also skips the merge |
-| DMS-1603 | The new guide | The claims steps, and the SQL scripts that remove the claims of an extension |
-| 02, 03, 04, DMS-1603 | `docs/changelog/8.2.0.md` | What changed |
+| DMS-1603 | The new guide | The claims steps, and the rule that a changed fragment needs a new file name |
+| 05 | The new guide, and `docs/CONFIGURATION.md` | How to stop offering an extension, and the `ExcludedExtensions` setting |
+| 02 to 05, DMS-1603 | `docs/changelog/8.2.0.md` | What changed |
 
 ---
 
@@ -1023,4 +1080,6 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | **Trust the schema hash, without reading the real tables** | A matching hash does not prove that the tables match. See [Why Three Checks](#why-three-checks). |
 | **Compute the expected catalog from the table models** | It needs much new code. See [Check 3](#check-3-real-database). |
 | **Apply the fragments to the stored claims**, as DMS-1603 says today | The composer duplicates claims when it runs on its own output (fact 5). |
-| **Overwrite the stored grants**, as the ODS scripts do | An administrator would lose edits. |
+| **Apply every fragment at every start** | A claim that an administrator removed would come back. ODS runs each script once. |
+| **Never overwrite a stored grant** | The operator could not change the grants of an installed extension, because its claim set is system-reserved. ODS overwrites them. |
+| **Remove an extension's claims to block access** | It hides only the extension's own resources. Its `_ext` data on core resources stays visible, because DMS authorizes a request by the resource in the URL. No endpoint removes one claim. |
