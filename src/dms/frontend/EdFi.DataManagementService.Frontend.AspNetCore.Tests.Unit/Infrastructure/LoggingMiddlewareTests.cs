@@ -783,10 +783,27 @@ public class Given_LoggingMiddleware
         httpContext.Request.QueryString = new QueryString("?clientSecret=secret-query-value");
         httpContext.Request.Headers.Authorization = "Bearer secret-token-value";
         httpContext.Request.Body = new MemoryStream("secret-body-value"u8.ToArray());
+        httpContext.Response.StatusCode = StatusCodes.Status200OK;
         var logger = new TestLogger<LoggingMiddleware>();
         var middleware = new LoggingMiddleware(_next, AppSettingsWithCorrelationHeader(string.Empty));
 
         await middleware.Invoke(httpContext, logger);
+
+        var completion = logger
+            .Entries.Should()
+            .ContainSingle(
+                entry => entry.EventId.Id == 1228001 && entry.EventId.Name == "HttpRequestCompleted",
+                "the request must emit one HttpRequestCompleted; actual entries: {0}",
+                DescribeLogEntries(logger)
+            )
+            .Subject;
+        completion.Level.Should().Be(LogLevel.Information);
+        completion.State.Should().BeAssignableTo<IEnumerable<KeyValuePair<string, object?>>>();
+        var properties = (IEnumerable<KeyValuePair<string, object?>>)completion.State!;
+        properties.Should().Contain(new KeyValuePair<string, object?>("EventName", "HttpRequestCompleted"));
+        properties.Should().Contain(new KeyValuePair<string, object?>("Method", "POST"));
+        properties.Should().Contain(new KeyValuePair<string, object?>("Path", "/ed-fi/students"));
+        properties.Should().Contain(new KeyValuePair<string, object?>("StatusCode", 200));
 
         var loggedValues = logger
             .Entries.SelectMany(e => new object?[] { e.State }.Concat(e.ActiveScopes))
@@ -965,6 +982,25 @@ public class Given_LoggingMiddleware
         RequestLoggingEventIds.HttpRequestCompleted.Name.Should().Be("HttpRequestCompleted");
         RequestLoggingEventIds.HttpRequestFailed.Id.Should().Be(1228002);
         RequestLoggingEventIds.HttpRequestFailed.Name.Should().Be("HttpRequestFailed");
+    }
+
+    private static string DescribeLogEntries(TestLogger<LoggingMiddleware> logger)
+    {
+        if (logger.Entries.Count == 0)
+        {
+            return "<none>";
+        }
+
+        return string.Join(
+            "; ",
+            logger.Entries.Select(entry =>
+            {
+                var state = entry.State is IEnumerable<KeyValuePair<string, object?>> values
+                    ? string.Join(", ", values.Select(kvp => $"{kvp.Key}={kvp.Value ?? "<null>"}"))
+                    : entry.State?.ToString() ?? "<null>";
+                return $"[{entry.Level} {entry.EventId.Id}/{entry.EventId.Name ?? "<unnamed>"}] {state}";
+            })
+        );
     }
 
     private static IConfiguration BuildConfigurationWithRedirectedFileSink(string appsettingsPath)
