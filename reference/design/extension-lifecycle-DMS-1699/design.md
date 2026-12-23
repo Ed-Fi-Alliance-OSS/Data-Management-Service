@@ -200,6 +200,7 @@ The prototype extended real databases on both engines.
 It used the schema tool built from `dd81eb630` and the Data Standard 6.1 packages at 1.0.335.
 Each run was one transaction.
 "Ids moved" counts resource key ids, with the id order that ships today.
+The times here and in the end-to-end test cover only the extension transaction. They do not include the reference database of [check 3](#check-3-real-database), which provisions two schemas.
 
 | Scenario | New tables | Changes to existing tables | Ids moved | PostgreSQL 18.6 | SQL Server 2025 |
 | --- | --- | --- | --- | --- | --- |
@@ -376,9 +377,10 @@ Existing tables can gain only:
 - Unique constraints that end in the table's own `DocumentId` column. That column is already unique, so existing rows cannot break the constraint. A column such as `Student_DocumentId` does not qualify.
 - Check constraints over new columns.
 - Foreign keys that include a new nullable column, and their indexes. An optional reference always adds one (`src/dms/backend/EdFi.DataManagementService.Backend.RelationalModel/SetPasses/ReferenceConstraintPass.cs:252-260`). Existing rows satisfy it, because the new column is `NULL`.
+- Authorization indexes that are not unique. An extension resource that reaches a student, contact or staff member through a core table can add one there, or add `DocumentId` to the included columns of an existing one (`src/dms/backend/EdFi.DataManagementService.Backend.RelationalModel/SetPasses/DeriveAuthorizationIndexInventoryPass.cs:484`). Such an index does not limit the data.
 
-**One loss is allowed:** an index that supports a foreign key, when a new unique constraint makes it redundant.
-Sample does this to one index on `edfi.InterventionStudy`.
+**One loss is allowed:** a non-unique index, for a foreign key or for authorization, whose columns are the first columns of a new unique constraint on the same table.
+Sample does this to one authorization index on `edfi.InterventionStudy`.
 The tool keeps the index and reports it.
 
 **What the check reads from `DerivedRelationalModelSet`** (`src/dms/backend/EdFi.DataManagementService.Backend.External/DerivedRelationalModelSetContracts.cs:603`):
@@ -388,7 +390,7 @@ The tool keeps the index and reports it.
 | `ConcreteResourcesInNameOrder` | The storage kind, and for each table its key, columns and constraints. For each column, the type, whether it allows `NULL`, the collation flag, and whether it is stored or a computed alias, with the columns that the alias uses. |
 | `AbstractIdentityTablesInNameOrder` | The table, in the same way |
 | `TrackedChangeTablesInNameOrder` | The columns and the primary key |
-| `IndexesInCreateOrder` | Name, table, key columns, included columns and uniqueness |
+| `IndexesInCreateOrder` | Name, table, kind, key columns, included columns and uniqueness |
 | `TriggersInCreateOrder` | Name and table only. The target DDL replaces the body. |
 | `AbstractUnionViewsInNameOrder`, `AuthEdOrgHierarchy` | Not compared. The target DDL replaces the views and the triggers. |
 
@@ -400,6 +402,8 @@ The tool reads the database catalog twice:
 
 - **Before it writes.** Every object that the starting schema expects must exist with the same shape. A database that missed a release change is refused here, even when its hash matches.
 - **Before the commit.** Every object that the target schema expects must exist with the same shape. If one does not, the transaction rolls back.
+
+The [comparison rules](#comparison-rules) below say which differences are accepted.
 
 **The expected shape comes from a reference database.**
 This is an empty database on the same server, with the same collation as the real one.
@@ -432,11 +436,13 @@ Story 02 must also read:
 
 The test helper `DmsTargetComparison` already reads the index and trigger details (`src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/DmsTargetComparison.cs:17-73`).
 
-**Rules for the comparison:**
+#### Comparison Rules
 
 - Functions, views and triggers are compared by name only, because the target DDL replaces their bodies.
 - The expression of a computed column is compared as text. On PostgreSQL 18.6, the text was the same after a dump and restore.
 - Column position is ignored, because `ALTER TABLE` adds columns at the end.
+- A column that is nullable in the database and `NOT NULL` in the expected schema is reported, not refused. Before the commit, only the columns that were already reported may still differ, so a migration script that forgets a `NOT NULL` still fails.
+  Databases that came from 8.1.0 need this rule. 8.1.1 made `OnBusRoute` `NOT NULL` in two Sample tables, and the 8.1.1 upgrade utility does not change those columns. DMS reads and writes them correctly (`docs/changelog/8.1.1.md:383-386`).
 - Check constraints are compared by table and name, because PostgreSQL prints their text differently after a dump and restore.
 - An extra object is reported, not refused. Databases from earlier releases can have harmless leftovers, such as `dms.Document.CreatedAt`.
 - An extra object that can reject a write is refused. This means a `NOT NULL` column without a default, or an extra unique, check or foreign-key constraint.
@@ -461,7 +467,7 @@ Each run changes one database.
 | `--offline-writer-admission closedAndDrained` | Confirms that DMS and every other writer are stopped (D5). Required, except with `--dry-run`. |
 | `--migration-script` | The operator's script for an extension update that is not additive (D10). |
 | `--reference-connection-string` | An empty database for [check 3](#check-3-real-database). Without it, the tool creates a temporary one. |
-| `--dry-run` | Runs the checks, prints the result and changes nothing in the database. |
+| `--dry-run` | Runs the checks, prints the result and does not change the DMS database. It still needs the reference database. |
 
 **How the tool finds the starting schema:**
 
@@ -484,6 +490,7 @@ There are only three outcomes:
 
 **Every change to the database happens in one transaction, and the order matters.**
 Before it, the tool runs checks 1 and 2, and reads the expected catalogs from the [reference database](#check-3-real-database).
+DMS is already stopped at that point, so this work is part of the outage. Story 02 must record the total time.
 
 1. **Lock and check again.**
    Lock `dms.EffectiveSchema`, `dms.SchemaComponent` and `dms.ResourceKey`, in the same way as `ddl re-stamp` (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Restamping/SchemaRestampSql.cs:15-30`).
@@ -495,12 +502,13 @@ Before it, the tool runs checks 1 and 2, and reads the expected catalogs from th
    Drop the foreign keys on `ResourceKeyId`, disable the triggers on the affected tables, update the ids, and enable the triggers.
 4. **Prepare `dms.ResourceKey`.**
    If ids moved, delete all its rows and insert the target ones. An update in place would collide on the primary key.
-   If no id moved, keep the rows and update only a `ResourceVersion` that changed. The foreign key from `dms.Document` is still there and would block a delete.
+   If no id moved, delete the rows of removed resources, keep the others, and update only a `ResourceVersion` that changed. Step 2 already proved that nothing uses the removed ones. The foreign key from `dms.Document` is still there and would block deleting the rest.
 5. **Replace the `dms.SchemaComponent` rows and update `dms.EffectiveSchema`.**
    This must come before step 7, because the DDL starts with a guard that refuses a different stored hash.
 6. **Add to existing tables what the DDL would skip:** the columns, unique constraints and checks that [check 2](#check-2-table-models) allows.
    `CREATE TABLE IF NOT EXISTS` ignores a table that exists (fact 1).
    The emitter can already render one column and one constraint (`src/dms/backend/EdFi.DataManagementService.Backend.Ddl/RelationalModelDdlEmitter.cs:423` and `:2869`).
+   If an authorization index gains an included column, drop the old index here. Its name does not change, so the DDL would skip it. Step 7 creates it again.
 7. **Run the unchanged target DDL.**
    It creates the new objects, adds the missing foreign keys, inserts the new resource keys, and replaces the functions, triggers and views.
 8. **Run check 3 against the target schema.** Commit only if it passes.
@@ -553,7 +561,9 @@ Ids are still 1 to N, and the seed hash keeps its `v1` format.
 
 Without this, a project that sorts before `Ed-Fi`, such as `Alpha`, `EPP` or `Eastern`, moves every core id.
 In the prototype that was 474 ids, and 36.5 seconds for 1.5 million documents.
-D9 removes only those moves. Moves between extensions stay, so story 03 is still needed:
+D9 removes only those moves. Moves between extensions stay, so story 03 is still needed.
+This matters most on Data Standard 5.2, where the default deployment and the published templates contain the core and TPDM.
+An extension whose name starts with `A` to `S`, such as Sample, sorts before `TPDM` and moves its 33 ids.
 
 | Prototype case | Ids moved today | With D9 |
 | --- | --- | --- |
@@ -570,22 +580,25 @@ D9 removes only those moves. Moves between extensions stay, so story 03 is still
 **What does not change:**
 
 - **Ids in standard deployments.** All 38 generated SQL files in the repository that contain resource keys, 19 for each engine, already list `Ed-Fi` first. So do both schema sets that the 8.1.1 upgrade utility accepts.
-- **Existing databases.** DMS has had no deployments, so no migration is needed. A test database with a project such as `Alpha` answers 503 and must be created again. `ddl extend` knows only the new order.
+- **Existing databases with standard packages.** Both schema sets that the 8.1.1 upgrade utility accepts, and every published template, list `Ed-Fi` first, so their ids do not change and no migration is needed.
+  The exception is a database with a project that sorts before `Ed-Fi`, such as `Alpha`. It answers 503 after the upgrade and must be created again. This is a breaking change, and the 8.2.0 changelog must say so. `ddl extend` knows only the new order.
 - **`RelationalMappingVersion`.** A new value would change every hash, and every existing database, Preview included, would answer 503.
+  The version policy plans `v4` for the first qualifying mapping change after 8.1 (`reference/design/backend-redesign/design-docs/data-model.md:508-510`). D9 does not need it: no table or column changes, and the seed hash already detects a different id order.
 
 **The rule in the design docs changes.**
 `ddl-generation.md:661` says that ids must be deterministic for a given `EffectiveSchemaHash`.
 After D9, one hash can have two id orders, one from before the change and one from after.
 Story 01 replaces that sentence with:
 
-> Because `ResourceKeyId` is persisted in core tables and indexes, `ResourceKeyId` assignments must be deterministic for a given effective schema and release. `EffectiveSchemaHash` identifies the schema, and `ResourceKeySeedHash` proves which assignment a database uses. A consumer must check both.
+> Because `ResourceKeyId` is persisted in core tables and indexes, `ResourceKeyId` assignments must be deterministic for a given effective schema and release. `EffectiveSchemaHash` identifies the schema, and `ResourceKeySeedHash` proves which assignment a database uses. A consumer that uses `ResourceKeyId` values must check both.
 
 The sort rule at `ddl-generation.md:669` becomes:
 
 > Sort pairs with the core project first, then by `(ProjectName, ResourceName)`, using **ordinal** (culture-invariant) string ordering.
 
-No code depends on the old sentence.
-DMS already checks both hashes, and the mapping-pack format requires the seed check (`reference/design/backend-redesign/design-docs/mpack-format-v1.md:218-226`).
+The code already follows the new rule.
+DMS checks both hashes before it serves a resource, and the mapping-pack format requires the seed check (`reference/design/backend-redesign/design-docs/mpack-format-v1.md:218-226`).
+Two consumers check only the schema hash, and neither uses `ResourceKeyId` values: the template selection of the Configuration Service (`src/config/backend/EdFi.DmsConfigurationService.Backend/DataStoreProvisioning/Catalog/TemplateArtifactCatalog.cs:549-552`) and the available-change-versions endpoint (`docs/RELATIONAL-BACKEND.md:918-919`).
 
 **Edits that story 01 owes**, besides the sort:
 
@@ -604,7 +617,7 @@ DMS adds safety: the script, the id move and the final check are one transaction
 - **When it runs.** In step 2, after the starting-schema check and before the ids move. The triggers are still enabled, so a changed document gets a new `ContentVersion`.
 - **How the result is proven.** Checks 1 and 2 report instead of refusing. Check 3 still decides: the real tables must match the target schema, or everything rolls back.
 - **What the tool cannot prove.** A difference that exists only in the schema file, such as a higher `minItems` or a new `pattern`, has no table to check. The tool lists these differences, and the operator is responsible for the data. The tool also cannot know whether the values that the script wrote are right. ODS has the same limits.
-- **Removed resource.** The script must delete its rows, including those in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and the abstract identity tables. If a row still uses the removed id, the tool refuses and names the resource and the number of rows.
+- **Removed resource.** The script must delete its rows, including those in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and the abstract identity tables. If a row still uses the removed id, the tool refuses and names the resource and the number of rows. The script leaves `dms.ResourceKey` alone, because step 4 deletes the row there.
 - **Renamed resource.** Not supported in the first version. The tool sees one removed resource and one new one, so it refuses while the old documents exist. The operator needs a fresh database (D8).
 - **Dropped column.** The documents lose a value, but their `ContentVersion` does not change, so clients that follow Change Queries do not see it. The operator can run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource.
 - **Still refused, with or without a script:** a change to the core package, and a CDC-enabled database.
@@ -627,7 +640,7 @@ If ids moved while it was running, it would save documents under the wrong resou
 
 The operator confirms this with `--offline-writer-admission closedAndDrained`, the option that `dms-document-cache` already uses.
 It is a confirmation only. The tool does not stop DMS or prove that it is stopped.
-`--dry-run` only reads the database, so it does not need the option.
+`--dry-run` does not write to the DMS database, so it does not need the option.
 
 ### CDC (D6)
 
@@ -654,6 +667,7 @@ The supported answer is to keep the current packages until a CDC transition is d
 **The database must already match the release of the tool.**
 Upgrade the release first, then extend.
 Check 3 enforces this before the first write.
+It accepts one leftover of an upgrade: a column that is still nullable (see [Comparison Rules](#comparison-rules)).
 
 The reverse also matters.
 A later release upgrade utility covers an extended database only if its schema set is qualified.
@@ -678,12 +692,14 @@ The optional property that becomes required in MetaEd 4.10 is such a case.
 A new extension version never is.
 
 Until story 03, any change to an installed extension and any change that moves ids is refused, and the message points to D8.
+On a standard Data Standard 5.2 database, this refuses most new extensions (see [Core Ids First](#core-ids-first-d9)). Version 8.2 therefore needs story 03 too.
 
 ### Dry Run, Failure and Rerun
 
 **Dry run.**
 `--dry-run` runs all three checks up to the first write.
-It prints the new tables, the changes to existing tables, the number of ids that move with the rows affected, the refused differences, and the extra objects that check 3 found.
+It only reads the DMS database, but check 3 needs the reference database, so the dry run creates one or uses the one from `--reference-connection-string`.
+It prints the new tables, the changes to existing tables, the number of ids that move with the rows affected, the refused differences, and the extra objects and nullable columns that check 3 found.
 It cannot prove step 7 or the final check, because it does not run the DDL.
 
 **Failure.**
@@ -696,7 +712,7 @@ It finds either the target, and does nothing, or the starting schema, and extend
 `ddl re-stamp` already works this way.
 
 **Output of a successful run.**
-The tool prints the target hash, what it changed, and what it left in place: the redundant index that check 2 allows and the extra objects from check 3.
+The tool prints the target hash, what it changed, and what it left in place: the redundant index that check 2 allows, and the extra objects and nullable columns from check 3.
 
 ### Permissions
 
@@ -716,7 +732,17 @@ The DMS runtime account needs none of this.
 Only two things change in the runtime:
 
 - The sort in `ResourceKeySeedProvider.cs` (D9).
-- The 503 messages that tell operators to provision a fresh database. They must also name `ddl extend`. They are in `ValidateDatabaseFingerprintMiddleware.cs:60-69` and `ValidateResourceKeySeedMiddleware.cs:41-55`, both under `src/dms/core/EdFi.DataManagementService.Core/Middleware/`, and in `src/dms/core/EdFi.DataManagementService.Core/ResourceKeyValidator.cs:90` and `:137`.
+- The messages for a schema hash that does not match. Today they tell the operator only to provision a fresh database:
+
+| Message | Under `src/dms/core/EdFi.DataManagementService.Core/` | New advice |
+| --- | --- | --- |
+| 503, primary database | `Middleware/ValidateDatabaseFingerprintMiddleware.cs:60-63` | Also names `ddl extend` |
+| Startup log, primary database | `Startup/ValidateStartupInstancesTask.cs:178` | Also names `ddl extend` |
+| 503, snapshot or read replica | `Middleware/ValidateDatabaseFingerprintMiddleware.cs:65-69` | Extend the primary, then create the snapshot again. A read replica follows its primary. |
+
+**The messages for resource keys that do not match stay as they are.**
+DMS compares the resource keys only when the schema hash already matches.
+`ddl extend` refuses such a database, because its keys are damaged or have the old id order, so naming the command there would be wrong.
 
 ---
 
@@ -734,6 +760,8 @@ An operator who adds an extension to a running deployment gets no access to the 
 
 A new table, `dmscs.ClaimsFragmentJournal`, records each fragment that was applied: its file name, a hash of its content, and the time.
 It does the work of `DeployJournal` in ODS.
+It also gets one entry for the base claims, even when there are no fragments.
+An empty journal therefore means only one thing: the claims were stored before the journal existed.
 
 | Fragment file | Action |
 | --- | --- |
@@ -741,10 +769,13 @@ It does the work of `DeployJournal` in ODS.
 | In the journal, same content | Nothing |
 | In the journal, different content | Nothing, as in ODS. A warning says that a changed fragment needs a new file name. |
 
-- **To change the claims of an extension**, the operator replaces the old file with one that has a new name, for example with the version in it. The old file must go, because the composer adds the same claims twice when it reads both.
+- **To change the claims of an extension**, the operator replaces the old file with one that has a new name, for example with the version in it. The old file must go, because the composer adds the same claims twice when it reads both. The new name must still end in `-claims.json`, because the service does not read other files (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:276`).
+- **A new fragment that defines a claim set must have a top-level `name`.** Without it, the claim set takes the name of the file (`ClaimsFragmentComposer.cs:428`). A new file name would then create a second claim set, and the applications would stay on the old one. When claims are already stored, such a fragment is a conflict. The error tells the operator to add the `name` that the claim set has now. The initial load still accepts it, as today.
 - **A claim that an administrator removes stays removed**, because its fragment is not applied again.
-- **The initial load and `reload-claims`** write the journal for the fragments that they apply. If the initial load drops the fragments because one is invalid, it records none, and the next start tries again. `upload-claims` does not change the journal.
-- **The first start after an upgrade.** Claims can be stored while the journal is still empty. Then a fragment whose claims are all stored, under any parent, is only recorded, and any other fragment is applied. Without this rule, the upgrade would overwrite edits that were made before the journal existed.
+- **The initial load and `reload-claims`** write the journal for the base claims and for the fragments that they apply. If the initial load drops the fragments because one is invalid, it records only the base claims, and the next start tries the fragments again. `upload-claims` does not change the journal.
+- **The first merge after an upgrade only adds.** Claims are stored and the journal is still empty, so the service cannot know which fragments were applied before. It adds the claims that are missing, and the claim sets that are missing with all their grants. It overwrites nothing and moves nothing. The log lists each difference that it left. Then it records the base claims and every fragment.
+  Without this rule, the upgrade would overwrite edits that were made before the journal existed.
+  To apply a difference from the log, the operator gives that fragment a new file name.
 
 ### What the Merge Changes
 
@@ -759,6 +790,8 @@ Then the merge takes what the new fragments set in the composed document, and co
 | A claim set | Missing | Registered as system-reserved |
 | Default strategies of a claim that the fragment adds | Exist and differ | Overwritten |
 | The grant of a claim set on a claim | Exists and differs | Overwritten, for that claim set on that claim |
+
+In the first merge after an upgrade, only the two rows with "Missing" apply (see [Applied Once](#applied-once)).
 
 **Nothing else changes.**
 The grants of other claim sets, the claims and grants that no new fragment sets, and the claims from the base document stay as they are.
@@ -808,9 +841,9 @@ If the check fails, nothing is written, and an error names the claim, the claim 
 Three places must agree: the claim sets (`dmscs.ClaimSet`), the hierarchy (`dmscs.ClaimsHierarchy`) and the claim metadata (`dmscs.ResourceClaim`).
 If one claim has no metadata row, the whole resource-claim list fails (`src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql/Repositories/ResourceClaimRepository.cs:83-87`, and the same on SQL Server).
 
-1. Compare the fragment files with the journal. If there is nothing to apply, go to step 5.
+1. Compare the fragment files with the journal. If there is nothing to apply and the journal is not empty, go to step 5.
 2. Open a transaction. Lock `ClaimSet` and then `ClaimsHierarchy`, and read both and the journal again. If another instance applied the fragments, go to step 5. If not, compare and run the access check.
-3. Insert the new claim sets, save the hierarchy, and add the fragments to the journal.
+3. Insert the new claim sets, save the hierarchy if it changed, and add the fragments to the journal. If the journal was empty, add the entry for the base claims too.
 4. Commit.
 5. Add the missing `ResourceClaim` rows for the whole stored hierarchy. This runs at every startup, so a crash after step 4 repairs itself at the next one.
 
@@ -870,6 +903,7 @@ It sees the new claims after that time, or after a restart.
 
 **An edited fragment does nothing until it has a new name.**
 This is how ODS scripts work too. The log has a warning.
+The new name must end in `-claims.json`, and the top-level `name` in the file must stay the same.
 
 **A new fragment overwrites edits on the grants that it names.**
 An administrator who changed one of those grants must change it again.
@@ -929,7 +963,7 @@ It is story 05. No other story depends on it.
 
 ### Before Any Procedure
 
-- **Run `ddl extend --dry-run` first, on every data store.** It only reads, so DMS can keep running.
+- **Run `ddl extend --dry-run` first, on every data store.** It does not change the DMS database, so DMS can keep running. It does need the reference database: the account must be able to create one on the same server, or the operator provides one. Provisioning it puts extra load on that server.
 - **Take the backup after DMS is stopped, and before the change.** Back up every DMS database and the Configuration Service database. Once `ddl extend` commits, the old packages answer 503, so restoring the backup is the only way back.
 - **Use the same release of the schema tool and DMS**, and the same package versions in `--schema` and in `SCHEMA_PACKAGES`.
 - **Change every data store behind the same DMS deployment.** One that was not extended answers 503.
@@ -961,7 +995,8 @@ If a later step fails and cannot be repaired, restore the backups and start the 
 The same as procedure 1, with these differences:
 
 - In step 2, `--schema` has the new version of the extension, and `--current-schema` lists the packages that the database has now. Keep the old package until the update is done.
-- In step 4, replace the extension's fragment file with the new one, under a new file name. If the claims did not change, keep the old file (see [Applied Once](#applied-once)).
+- In step 3, on PostgreSQL, run the grants again for each existing schema that got new tables. `GRANT ... ON ALL TABLES IN SCHEMA` covers only the tables that exist when it runs.
+- In step 4, replace the extension's fragment file with the new one, under a new file name that ends in `-claims.json`. Do not change its top-level `name`. If the claims did not change, keep the old file (see [Applied Once](#applied-once)).
 
 ### Procedure 3: Extend a Database Restored From a Template
 
@@ -1001,6 +1036,7 @@ It is the only way for a renamed resource in the first version.
 3. Load the data, either from the source systems or with the API Publisher from the old deployment to the new one. The [snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher) describes a run between two DMS deployments. A run that copies extension resources was not tested.
 4. Stop the writers on the old deployment, and load the last changes.
 5. Point the data store to the new database with `PUT /v3/dataStores/{id}`. Restart DMS with the new packages.
+   For a data store that the Configuration Service created, that request answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Register the new database as an ordinary data store instead. Then assign it to each API client with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token.
 6. Keep the old database until the new one is verified.
 
 | Kept | Lost |
@@ -1035,6 +1071,7 @@ These apply to every procedure that uses `ddl extend`:
 | **The document cache is no longer used.** Its rows have the old ETag, so reads use the normal path. They are correct but slower. | If the cache is active, run `dms-document-cache rebuild-online` for each data store. DMS can keep running. |
 | **Snapshots answer 503.** They have the old schema. | Create them again. A read replica that copies the primary continuously needs nothing. |
 | **A separate runtime account has no rights on the new schemas**, for example `sample` and `tracked_changes_sample`. Roles that cover the whole SQL Server database, such as `db_datareader`, need nothing. | Grant the same rights as on the existing schemas. The same is true for read-only accounts. |
+| **On PostgreSQL, a separate account has no rights on new tables in an existing schema.** An update adds such tables. Without the grant, requests to the new resource answer 500. | Run the grants again for each existing schema that got new tables. |
 
 ### PRD Change
 
@@ -1065,10 +1102,12 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 03 | The new guide and the tool README | Procedure 2 and `--current-schema` |
 | 04 | The new guide and the tool README | Procedure 4 and `--migration-script` |
 | 04 | `docs/RELATIONAL-BACKEND.md:1229-1240` | When to use `ddl extend` and when to use `ddl re-stamp` |
-| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once |
+| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:671-672`, `:725`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once. Only the base claims still need an empty database. |
+| DMS-1603 | `src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/README.md:132-140` | "Adding New Fragments" needs the applied-once rule |
 | DMS-1603 | `docs/CONFIGURATION.md:346` | `DeployDatabaseOnStartup=false` also skips the merge |
 | DMS-1603 | The new guide | The claims steps, and the rule that a changed fragment needs a new file name |
 | 05 | The new guide, and `docs/CONFIGURATION.md` | How to stop offering an extension, and the `ExcludedExtensions` setting |
+| 01 | `docs/changelog/8.2.0.md`, "Breaking changes" | A database with a project that sorts before `Ed-Fi` must be created again |
 | 02 to 05, DMS-1603 | `docs/changelog/8.2.0.md` | What changed |
 
 ---

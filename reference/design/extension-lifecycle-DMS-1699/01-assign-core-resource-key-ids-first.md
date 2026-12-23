@@ -20,9 +20,9 @@ On an existing database, every document would then have to be rewritten.
 This story changes the sort to `(isExtensionProject, ProjectName, ResourceName)`.
 It goes first, so that `ddl extend` (story 02) knows only one id order.
 
-**No deployment is affected.**
-DMS has had no deployments, and the ids of standard schema sets do not change.
-A test database with a project such as `Alpha` answers 503 after this change and must be created again.
+**Standard databases are not affected.**
+Both schema sets that the 8.1.1 upgrade utility accepts, and every published template, list `Ed-Fi` first, so their ids do not change.
+A database with a project that sorts before `Ed-Fi`, such as `Alpha`, answers 503 after this change and must be created again. This is a breaking change.
 
 The design is in [design.md, Core Ids First](./design.md#core-ids-first-d9).
 
@@ -41,6 +41,7 @@ The design is in [design.md, Core Ids First](./design.md#core-ids-first-d9).
 - `ddl-generation.md:661` and `:669` have the new text from the design.
 - `ddl-generation.md:623` and `:736`, and `data-model.md:45-46`, agree with it.
 - The comments in `ResourceKeySeedProvider.cs` and `IResourceKeySeedProvider.cs` describe the new order.
+- `docs/changelog/8.2.0.md` lists the change under "Breaking changes", and says which databases must be created again.
 
 **Tests**
 
@@ -53,4 +54,4 @@ The design is in [design.md, Core Ids First](./design.md#core-ids-first-d9).
 1. Change the sort in `src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:66-70`, and the comments there and in `IResourceKeySeedProvider.cs`.
 2. Change the test helper that repeats the sort, `src/dms/backend/EdFi.DataManagementService.Backend.Plans.Tests.Unit/RuntimePlanFixtureModelSetBuilder.cs:453-456`.
 3. Add the unit and integration tests.
-4. Update `ddl-generation.md` and `data-model.md` in `reference/design/backend-redesign/design-docs/`.
+4. Update `ddl-generation.md` and `data-model.md` in `reference/design/backend-redesign/design-docs/`, and the 8.2.0 changelog.

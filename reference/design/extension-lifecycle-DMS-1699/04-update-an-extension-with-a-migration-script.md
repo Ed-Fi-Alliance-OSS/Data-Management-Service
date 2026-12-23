@@ -37,6 +37,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - The real tables must match the target schema at the end, or everything rolls back.
 - The output lists the differences that no table can prove, such as a higher `minItems`.
 - If a row still uses the id of a removed resource, the command refuses, and names the resource and the number of rows.
+- The tool deletes the `dms.ResourceKey` row of a removed resource, also when no other id moves.
 - A changed core package and a CDC database are refused, with or without a script.
 
 **The script cannot end the transaction**
@@ -52,7 +53,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - Integration on both engines:
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
     - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, and a script that commits.
-    - A removed resource is refused while its documents exist, and accepted after the script deletes them.
+    - A removed resource is refused while its documents exist, and accepted after the script deletes them. Test it also with the resource that has the highest id, because then no id moves.
 - API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
 
 **Documentation**

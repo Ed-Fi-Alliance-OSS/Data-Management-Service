@@ -24,6 +24,10 @@ This is enough for DMS-1711, if Sample and Homograph are added in the same run.
 The command refuses both, and stories 03 and 04 add them.
 For example, it refuses Homograph on a database that already has Sample, because that moves 7 ids.
 
+**On Data Standard 5.2, this story is not enough.**
+The default deployment and the published templates contain TPDM, so adding an extension whose name starts with `A` to `S` moves the 33 ids of TPDM and is refused.
+Version 8.2 therefore needs story 03 too.
+
 The design is in [design.md](./design.md):
 [Change Rules](./design.md#change-rules-d1) (checks 2 and 3),
 [The Command](./design.md#the-command-d2),
@@ -38,7 +42,7 @@ The design is in [design.md](./design.md):
 
 - `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run`, `--reference-connection-string` and `--offline-writer-admission`.
 - Without `--offline-writer-admission closedAndDrained`, it stops before it writes. `--dry-run` does not need the option.
-- `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the database as it was.
+- `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the DMS database as it was. It uses the reference database, like a real run.
 - It finds the starting schema by hash, and also compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`.
 - A database that already has the target schema is a success, and nothing is written.
 
@@ -57,6 +61,7 @@ The design is in [design.md](./design.md):
 - With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
 - The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
 - The redundant index that the design allows, and harmless extra objects, are kept and reported.
+- A column that is nullable in the database and `NOT NULL` in the expected schema is reported before the first write. A new difference of this kind before the commit rolls everything back.
 
 **Refusals**
 
@@ -66,27 +71,34 @@ The design is in [design.md](./design.md):
 
 **DMS**
 
-- The 503 messages for a schema-hash or resource-key mismatch name `ddl extend` as well as a fresh database.
+- For a primary database, the 503 message and the startup log message for a schema-hash mismatch name `ddl extend` as well as a fresh database.
+- For a snapshot or read replica, the 503 message for a schema-hash mismatch says to extend the primary and then create the snapshot again.
+- The messages for a resource-key mismatch do not change, because `ddl extend` refuses that database.
 
 **Tests**
 
 - Unit: the starting-schema check, and one refusal for each case that this story does not support: a changed installed project, a missing one, a changed core package, and a change that moves ids.
-- Unit: one test for each rule of the table model check.
+- Unit: one test for each rule of the table model check. Include the loss of a foreign-key index and of an authorization index.
 - Unit: a CDC database is refused on each engine, with the right message.
 - Unit: the command stops without the offline confirmation.
-- Unit: the 503 messages.
+- Unit: the 503 messages and the startup log message, for a primary database and for a snapshot.
 - Integration on both engines:
     - An extended database equals a fresh one, except for column position and the redundant index.
-    - Adding an extension named `Alpha` moves no id.
+    - Adding an extension named `Alpha` to the core moves no id.
+    - Adding Sample to Data Standard 5.2 core and TPDM is refused, because it moves ids. Story 03 changes this test.
     - Damaged `dms.ResourceKey` rows are refused, not repaired.
     - A database with a missing constraint, a changed column, or a computed column with a different expression is refused before any write.
     - A database with a harmless extra column is accepted, and the column is reported.
+    - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
     - `--dry-run` leaves the database as it was.
+    - A database with `dms.CdcHeartbeat` is refused. On SQL Server, a database that has CDC enabled but no heartbeat table is refused too.
     - A failure halfway rolls back everything.
     - A second run does nothing.
+    - An extension that adds an authorization index to a core table, or an included column to an existing one, is accepted.
     - With `--reference-connection-string`, an account that cannot create databases can extend a database.
 - Integration on both engines: a restored template can be extended.
 - API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
+- On a populated database, record the total time of a run on both engines, including the reference database.
 
 **Documentation**
 
@@ -99,6 +111,6 @@ The design is in [design.md](./design.md):
 3. Extend the introspector: the missing details, and an overload that uses an open transaction.
 4. Add the reference database and the comparison.
 5. Add the transaction, with the changes to existing tables before the target DDL.
-6. Change the 503 messages.
+6. Change the messages for a schema-hash mismatch.
 7. Add the tests.
 8. Update the documents, and write the operator guide.

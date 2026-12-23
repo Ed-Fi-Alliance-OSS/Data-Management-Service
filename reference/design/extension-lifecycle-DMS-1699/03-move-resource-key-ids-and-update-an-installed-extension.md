@@ -24,6 +24,9 @@ This story adds to `ddl extend`:
 - `--current-schema`, which lists the packages that the database has now
 - the schema file check, which compares the old and new version of each extension
 
+**Version 8.2 needs this story, not only story 02.**
+A standard Data Standard 5.2 database contains TPDM, and adding most extensions to it moves the ids of TPDM.
+
 **Not in this story:** an update that is not additive. It is refused, and story 04 adds the migration script for it.
 
 The design is in [design.md](./design.md):
@@ -49,6 +52,7 @@ The design is in [design.md](./design.md):
 - On PostgreSQL, an administrator that is not a superuser can run it.
 - If no id moves but a `ResourceVersion` changed, only that column is updated.
 - Homograph can be added to a database that already has Sample.
+- Sample can be added to a Data Standard 5.2 database that has the core and TPDM.
 
 **Tests**
 
@@ -56,6 +60,7 @@ The design is in [design.md](./design.md):
 - Integration on both engines:
     - Rows in every table that stores an id, including deleted descriptors.
     - Old and new ids overlap, and descriptors of different types share a URI.
+    - Sample is added to Data Standard 5.2 core and TPDM, with TPDM documents in the database.
     - The update from the prototype, with an optional column, an optional reference with its foreign key, and a new resource.
     - An update that is refused leaves the database as it was.
 - API integration on both engines: after an update that moves ids, DMS reads and updates the old documents, and accepts the new resource. The prototype proved this only in the database.
