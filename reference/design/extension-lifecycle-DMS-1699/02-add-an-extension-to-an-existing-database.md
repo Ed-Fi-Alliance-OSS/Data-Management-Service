@@ -1,0 +1,124 @@
+---
+jira: not filed
+source_spike: DMS-1699
+points: 2 (suggested)
+depends_on: story 01
+---
+
+# Story: Add an Extension to an Existing Database
+
+## TL;DR
+
+Today an operator who adds an extension must create a new database and load all the data again.
+This story adds a command that adds the extension's tables to the existing database and keeps the data, as the ODS/API does.
+
+## Description
+
+This story adds `api-schema-tools ddl extend`.
+The command changes one database, in one transaction, and refuses any change that it cannot prove safe.
+
+**In this story:** new extensions only, when no existing id moves.
+This is enough for DMS-1711, if Sample and Homograph are added in the same run.
+
+**Not in this story:** a change to an installed extension, and any change that moves ids.
+The command refuses both. Story 03 adds the id move, and stories 04 and 05 add updates.
+The rules of the table model check that only an update can trigger are in story 04.
+For example, it refuses Homograph on a database that already has Sample, because that moves 7 ids.
+
+**On Data Standard 5.2, this story is not enough.**
+The default deployment and the published templates contain TPDM, so adding an extension whose name starts with `A` to `S` moves the 33 ids of TPDM and is refused.
+Version 8.2 therefore needs story 03 too.
+
+The design is in [design.md](./design.md):
+[Change Rules](./design.md#change-rules-d1) (checks 2 and 3),
+[The Command](./design.md#the-command-d2),
+[Transaction Steps](./design.md#transaction-steps-d3),
+[DMS Must Be Stopped](./design.md#dms-must-be-stopped-d5),
+[CDC](./design.md#cdc-d6) and
+[Refusals](./design.md#refusals).
+
+## Acceptance Criteria
+
+**Command**
+
+- `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run`, `--reference-connection-string` and `--offline-writer-admission`.
+- Without `--offline-writer-admission closedAndDrained`, it stops before it writes. `--dry-run` does not need the option.
+- `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the DMS database as it was. It uses the reference database, like a real run, but takes no locks.
+- It finds the starting schema by hash, and also compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`.
+- A database that already has the target schema is a success, and nothing is written.
+
+**Transaction**
+
+- All changes to the database are in one transaction, in the order of the design. Any error before the commit leaves the database as it was.
+- The existing `dms.ResourceKey` rows stay. The target DDL inserts the new ones.
+- New unique constraints on existing core tables are added before the target DDL runs.
+- If the connection is lost during the commit, the message says that the result is unknown and that the same command can run again.
+
+**Checks**
+
+- The table model check allows only what a new extension can change in existing tables: new unique constraints that contain the whole primary key, and the changes to foreign-key and authorization indexes that the design lists. Anything else is refused.
+- The real database is compared with the starting schema before the first write, and with the target schema before the commit. The expected catalogs come from a reference database.
+- The comparison reads only the schemas of the starting and target models. The `dmscs` schema of a shared database is ignored.
+- The tool creates the reference database and drops it, also when the run fails. If the tool stops before that, it prints the name.
+- With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
+- The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
+- The redundant index that the design allows, and harmless extra objects, are kept and reported.
+- A column that is nullable in the database and `NOT NULL` in the expected schema is reported before the first write. A new difference of this kind before the commit rolls everything back.
+
+**Refusals**
+
+- Each refusal lists what was found and gives the next step from the table in the design.
+- A CDC database is refused on both engines. The message says to defer the change, and does not suggest a fresh database.
+- A missing installed extension, a package that does not match the stored hash, and a change that moves ids are refused.
+- When a package does not match the stored hash, the message shows the stored and the computed hash, and says to pass the exact packages that the database has now. It also says that, if the packages are right, the database is from another release and must be upgraded first. It names a fresh database only for an operator who wants to update an installed extension, which this story does not support.
+
+**DMS**
+
+- For a primary database, the 503 message and the startup log message for a schema-hash mismatch name `ddl extend` as well as a fresh database.
+- For a snapshot or read replica, the 503 message for a schema-hash mismatch says to extend the primary and then create the snapshot again.
+- The messages for a resource-key mismatch do not change, because `ddl extend` refuses that database.
+
+**Tests**
+
+- Unit: the starting-schema check, and one refusal for each case that this story does not support: a package that does not match the stored hash, a missing installed project, and a change that moves ids.
+- Unit: one test for each rule of the table model check that this story delivers, and one for a refused change, such as a new nullable column. Include the loss of a foreign-key index and of an authorization index.
+- Unit: a CDC database is refused on each engine, with the right message.
+- Unit: the command stops without the offline confirmation.
+- Unit: a connection that is lost during the commit reports an unknown result. `ddl re-stamp` has a test to copy (`src/dms/clis/EdFi.DataManagementService.SchemaTools.Tests.Unit/SchemaRestamperCommandCleanupTests.cs:211`).
+- Unit: the 503 messages and the startup log message, for a primary database and for a snapshot.
+- Integration on both engines:
+    - An extended database equals a fresh one, except for column position and the redundant index.
+    - Adding an extension named `Alpha` to the core moves no id.
+    - Adding Sample to Data Standard 5.2 core and TPDM is refused, because it moves ids. Story 03 changes this test.
+    - Damaged `dms.ResourceKey` rows are refused, not repaired.
+    - A database with a missing constraint, a changed column, or a computed column with a different expression is refused before any write.
+    - A database with a harmless extra column is accepted, and the column is reported.
+    - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
+    - `--dry-run` leaves the database as it was, and a document can be created while it runs.
+    - A database with `dms.CdcHeartbeat` is refused. On SQL Server, a database that has CDC enabled but no heartbeat table is refused too.
+    - A failure halfway rolls back everything.
+    - A second run does nothing.
+    - An extension that adds an optional field to `contacts.electronicMails[*]` is accepted. The core table gets a unique constraint on `(CollectionItemId, Contact_DocumentId)`.
+    - A database that also has the `dmscs` schema of the Configuration Service can be extended, and that schema does not change.
+    - An extension that adds an authorization index to a core table, or an included column to an existing one, is accepted.
+    - With `--reference-connection-string`, an account that cannot create databases can extend a database. On SQL Server, the account must be `dbo` in the reference database, for example its owner. The `db_owner` role is not enough.
+    - `--reference-connection-string` with a database that is not empty is refused, and that database does not change.
+    - After a run that fails, the reference database that the tool created is gone.
+- Integration on both engines: a restored template can be extended.
+- API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
+- On a populated database, record the total time of a run on both engines, including the reference database.
+
+**Documentation**
+
+- The documents in the [design's table](./design.md#documentation-each-story-must-update) for story 02 are updated, including the new operator guide and the part of NFR-OPS-2 about adding an extension.
+
+## Tasks
+
+1. Add the command, the starting-schema check and the refusal messages.
+2. Add the table model check, with the rules for unique constraints and indexes.
+3. Extend the introspector: the missing details, and an overload that uses an open transaction.
+4. Add the reference database and the comparison.
+5. Add the transaction, with the unique constraints and the widened indexes of existing tables before the target DDL.
+6. Change the messages for a schema-hash mismatch.
+7. Add the tests.
+8. Update the documents, and write the operator guide.

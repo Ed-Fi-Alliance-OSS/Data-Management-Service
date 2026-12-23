@@ -1,0 +1,74 @@
+---
+jira: not filed
+source_spike: DMS-1699
+points: 2 (suggested)
+depends_on: story 04
+---
+
+# Story: Update an Extension With a Migration Script
+
+## TL;DR
+
+Some extension updates cannot be applied automatically, for example when an optional field becomes required.
+This story lets the operator supply a script for those changes and keep the database, as in the ODS/API, and undoes everything if the result is wrong.
+
+## Description
+
+This story adds `--migration-script <file>` to `ddl extend`.
+The script covers only the changes that the tool refuses. The tool still makes the additive ones.
+The script, the id move and the final check are in one transaction.
+
+**Not in this story:** a renamed resource, which needs a fresh database, and a change to the core package.
+A new required reference or descriptor whose type is also new is not supported in one update either, when existing rows need a value. The operator makes two updates.
+DMS-1711 does not need this story.
+
+The design is in [design.md, Migration Script](./design.md#migration-script-d10).
+
+## Acceptance Criteria
+
+**Script**
+
+- The script runs after the starting-schema check and before the ids move, with the triggers enabled.
+- SQL Server scripts can use `GO`.
+- The refusal message for an update that is not additive names `--migration-script` and the fresh database.
+- `--dry-run` lists the changes that the script must cover. It names a new required reference or descriptor whose type is also new, and says that it needs two updates when existing rows need a value.
+
+**Result**
+
+- The real tables must match the target schema at the end, or everything rolls back.
+- The output lists the differences that no table can prove, such as a higher `minItems`.
+- If a row still uses the id of a removed resource, the command refuses, and names the resource and the number of rows.
+- If the script leaves the tables of a removed resource, or its table in `tracked_changes_*`, everything rolls back.
+- The tool deletes the `dms.ResourceKey` row of a removed resource, also when no other id moves.
+- A changed core package and a CDC database are refused, with or without a script.
+
+**The script cannot end the transaction**
+
+- On both engines, a script with a `COMMIT` or `ROLLBACK` that would end the tool's transaction is refused, and nothing is kept.
+
+**Tests**
+
+- Unit: a core package change and a CDC database are refused with a script.
+- Unit: the output lists the differences that the tables cannot prove.
+- Unit: the dry run names a new required descriptor whose type is also new.
+- Integration on both engines:
+    - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
+    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script with `COMMIT`, and a script with `ROLLBACK`.
+    - A script moves a value to a new column. After the restamp, the document has a new `ContentVersion`.
+    - A removed resource is refused while its documents exist, and accepted after the script deletes them and drops the resource's tables, including the one in `tracked_changes_*`. Test it also with the resource that has the highest id, because then no id moves.
+- Integration on SQL Server: a batch with `TRY`/`CATCH` and `IF @@TRANCOUNT > 0 ROLLBACK`, followed by a write, rolls back everything.
+- API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
+
+**Documentation**
+
+- The operator guide has the procedure, with one example script for each engine.
+- `docs/RELATIONAL-BACKEND.md` says when to use `ddl extend` and when to use `ddl re-stamp`.
+- NFR-OPS-2 gets the part about the migration script and its limits, as in [PRD Change](./design.md#prd-change).
+
+## Tasks
+
+1. Add the option, and run the script on each engine so that it cannot end the transaction.
+2. Make checks 1 and 2 report instead of refusing when there is a script.
+3. Add the check for rows of removed resources.
+4. Add the tests.
+5. Update the documents.
