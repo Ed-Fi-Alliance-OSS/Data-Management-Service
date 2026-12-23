@@ -44,7 +44,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -74,7 +74,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -113,7 +113,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -148,7 +148,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -177,7 +177,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -215,7 +215,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -249,7 +249,7 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
         ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
         var result = (IResult?)
-            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets", null])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);

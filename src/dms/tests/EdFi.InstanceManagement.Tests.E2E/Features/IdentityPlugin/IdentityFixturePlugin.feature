@@ -30,7 +30,7 @@ Feature: Identity Fixture Plugin
             """
             { "LastSurname": "Rivera", "FirstName": "Ana" }
             """
-        Then it should respond with 200
+        Then it should respond with 201
          And the create response should be a bare issued UniqueId
         When a GET request is made to identity route "Tenant_255901/255901/2024/identity/v2/identities" for the issued UniqueId
         Then it should respond with 200
@@ -57,7 +57,7 @@ Feature: Identity Fixture Plugin
             """
             { "LastSurname": "Okafor", "FirstName": "Ngozi" }
             """
-        Then it should respond with 200
+        Then it should respond with 201
         When a POST request is made to identity route "Tenant_255901/255901/2024/identity/v2/identities/find" with the issued UniqueId substituted into body:
             """
             ["<UniqueId>", "~fixture:async"]
@@ -76,7 +76,7 @@ Feature: Identity Fixture Plugin
             """
             { "LastSurname": "Haddad", "FirstName": "Samir" }
             """
-        Then it should respond with 200
+        Then it should respond with 201
         Given the DMS container log position is recorded
           And a new unique correlation id is used for identity requests
         When a GET request is made to identity route "Tenant_255901/255901/2024/identity/v2/identities" for the issued UniqueId

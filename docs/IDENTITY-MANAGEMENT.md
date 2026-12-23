@@ -260,7 +260,7 @@ Correct the claim in the Configuration Service, and the next request after the c
 
 ## CORS
 
-A browser-based client that reads the asynchronous flow must read the `Location` header of a `202` and of an incomplete results poll.
+A browser-based client that follows a create or the asynchronous flow must read the `Location` header of a create `201`, of a `202` and of an incomplete results poll.
 **The Ed-Fi API exposes `Location` through CORS only to the one origin named by `Cors:SwaggerUIOrigin`, and only when `DataManagement:IdentityManagement:Enabled` is `true`.**
 `Cors:SwaggerUIOrigin` defaults to `http://localhost:8082`, and its environment override is `Cors__SwaggerUIOrigin`.
 The shipped Docker Compose files map it from `DMS_SWAGGER_UI_URL`.

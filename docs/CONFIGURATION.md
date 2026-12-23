@@ -250,7 +250,7 @@ is `false`. See the
 
 | Parameter | Description |
 | --- | --- |
-| Enabled | When `true`, maps the DMS-owned `/identity/v2/identities` routes and serves the identity OpenAPI document, its metadata listing entry, and the `identity` Discovery URL. When `false`, none of them exist and the identity routes fall through to the catch-all `404`. The operations themselves are performed by an identity provider plugin; with none registered, a request that passes authentication, tenant, client-binding and identity-claim checks answers `404` with `urn:ed-fi:api:identities:operation-not-supported`. With it `true`, CORS also exposes the `Location` response header to the one origin named by `Cors:SwaggerUIOrigin`, which a browser client needs to follow an asynchronous request; see [Cors](#cors). See [Identity Management](./IDENTITY-MANAGEMENT.md) for enabling it, the responses a client sees, and how quickly a change to a client or claim set takes effect. Environment override: `DataManagement__IdentityManagement__Enabled`; the shipped Docker Compose files map it from `DMS_ENABLE_IDENTITY_MANAGEMENT`. Default: `false` |
+| Enabled | When `true`, maps the DMS-owned `/identity/v2/identities` routes and serves the identity OpenAPI document, its metadata listing entry, and the `identity` Discovery URL. When `false`, none of them exist and the identity routes fall through to the catch-all `404`. The operations themselves are performed by an identity provider plugin; with none registered, a request that passes authentication, tenant, client-binding and identity-claim checks answers `404` with `urn:ed-fi:api:identities:operation-not-supported`. With it `true`, CORS also exposes the `Location` response header to the one origin named by `Cors:SwaggerUIOrigin`, which a browser client needs to read a created identity's URL from a synchronous create and to follow an asynchronous request; see [Cors](#cors). See [Identity Management](./IDENTITY-MANAGEMENT.md) for enabling it, the responses a client sees, and how quickly a change to a client or claim set takes effect. Environment override: `DataManagement__IdentityManagement__Enabled`; the shipped Docker Compose files map it from `DMS_ENABLE_IDENTITY_MANAGEMENT`. Default: `false` |
 
 ## DataManagement:EducationOrganizationProjection
 
@@ -973,7 +973,7 @@ Any other origin gets no CORS headers.
 
 | Parameter | Description |
 | --- | --- |
-| `Cors:SwaggerUIOrigin` | The single origin allowed to call DMS from a browser. Environment override: `Cors__SwaggerUIOrigin`; the shipped Docker Compose files map it from `DMS_SWAGGER_UI_URL`. When `DataManagement:IdentityManagement:Enabled` is `true`, DMS also exposes the `Location` response header to this origin and to no other, so a browser client at this origin can follow an asynchronous identity request. See [Identity Management](./IDENTITY-MANAGEMENT.md#cors). Default: `http://localhost:8082` |
+| `Cors:SwaggerUIOrigin` | The single origin allowed to call DMS from a browser. Environment override: `Cors__SwaggerUIOrigin`; the shipped Docker Compose files map it from `DMS_SWAGGER_UI_URL`. When `DataManagement:IdentityManagement:Enabled` is `true`, DMS also exposes the `Location` response header to this origin and to no other, so a browser client at this origin can read a created identity's URL from a synchronous identity create and follow an asynchronous identity request. See [Identity Management](./IDENTITY-MANAGEMENT.md#cors). Default: `http://localhost:8082` |
 
 ## CacheSettings
 

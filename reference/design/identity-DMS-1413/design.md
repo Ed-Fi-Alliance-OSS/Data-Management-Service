@@ -410,7 +410,7 @@ It declares:
 - the same OpenAPI 3 `oauth2_client_credentials` security scheme and root `security` requirement DMS injects into other authenticated metadata documents;
 - `202` `Location` headers for async find and search;
 - `200` `Location` for incomplete results, where the value points back to the current poll URL;
-- no create `Location`, because the chosen DMS create behavior is `200` with the unique-id string body.
+- an optional create `201` `Location` pointing to the created identity's get-by-id URL, omitted only when the issued UniqueId cannot form a usable get-by-id URL within the request-line limit (D-2).
 
 Every declared identity operation response includes `Cache-Control: no-store`. OpenAPI also declares provider-configuration `500` on all operations and the distinct terminal-job `502` problem on results, alongside the existing failure types. Results `200` continues to allow only complete/incomplete search-response payloads; terminal failure uses `application/problem+json` with `type: urn:ed-fi:api:identities:job-failed`. These headers and alternatives are part of the wire baseline.
 
@@ -418,7 +418,7 @@ Every declared identity operation response includes `Cache-Control: no-store`. O
 
 The payload schemas are part of the public identity contract even though payloads cross the C# boundary as `JsonNode`. Story 02 stamps the served document with `x-edfi-identity-contract-version`, equal to the `EdFi.Api.Identity` contract version, and produces a deterministic wire-contract baseline from the host-owned OpenAPI document. The baseline covers operation paths, request/response schemas and their referenced components, status codes, media types, headers, security requirements, and pinned examples. Normalize ordering and replace only deployment-specific `servers` values and the injected OAuth `tokenUrl` with fixed placeholders; exclude the version stamp from the baseline comparison while asserting it separately. Security scheme/flow names, scopes, requirements, schema constraints, and descriptions remain covered.
 
-Story 04 gates both package publication and DMS release against the immutable baseline recorded for the last published contract version. An unchanged contract version requires an unchanged baseline, even when the nupkg itself is unchanged. A contract version increment requires a reviewed compatibility diff in each direction below; prior request/response examples remain regression checks but do not establish compatibility on their own. A breaking wire change needs a separately designed contract/API version, not merely a package version bump. The version-to-baseline association is retained with release verification artifacts; no second schema copy in the package or separately published conformance package is required.
+Story 04 gates both package publication and DMS release against the immutable baseline recorded for the last published contract version. An unchanged contract version requires an unchanged baseline, even when the nupkg itself is unchanged. A contract version increment requires a reviewed compatibility diff in each direction below; prior request/response examples remain regression checks but do not establish compatibility on their own. A breaking wire change needs a separately designed contract/API version, not merely a package version bump. The one exception is D-2's create response change from `200` to `201` between contract `1.0.0` and `2.0.0`: the gate accepts it only at that version step, only with both findings present, and only when each response object equals the one pinned in `eng/verification/IdentityWireCompatibility/1.0.0-to-2.0.0.json`. The version-to-baseline association is retained with release verification artifacts; no second schema copy in the package or separately published conformance package is required.
 
 | Consumer of the change | Required compatibility |
 | --- | --- |
@@ -846,7 +846,7 @@ Story 03 demonstrates a fixture create that records an issuance and then throws 
 | Wrong top-level body shape | no | `400` |
 | Capability absent | no | `404` with `urn:ed-fi:api:identities:operation-not-supported` |
 | Route value present but blank | no | `400` |
-| Create `Success` | yes | `200`, body is unique-id JSON string |
+| Create `Success` | yes | `201`, body is unique-id JSON string, `Location` points to the get-by-id route when the UniqueId can form a usable get-by-id URL |
 | GetById `Success` | yes | `200`, body is provider payload |
 | Find/Search synchronous `Success` | yes | `200`, body is provider payload |
 | Find/Search async `Success` | yes | `202`, no body, `Location` points to results route |
@@ -1075,7 +1075,7 @@ Package/release verification in story 04 covers compatibility in both the client
 | # | Subject | ODS/API behavior | DMS behavior | Reason |
 | --- | --- | --- | --- | --- |
 | D-1 | Capability miss | `501` on all operations | `404` with identity-specific problem type | Jira requires unsupported operations to return `404` |
-| D-2 | Create success | code returns `201` with `Location`; document declares `200` | `200`, unique-id string body, no `Location` | Jira and published document agree on `200` |
+| D-2 | Create success | code returns `201` with `Location`; document declares `200` | `201`, unique-id string body, `Location` = the identity's get-by-id URL, omitted only when the UniqueId cannot form a usable get-by-id URL within the request-line limit | DMS-1678 follows the 7.3.2 runtime rather than its published document, so integrations built against 7.3.2 keep working |
 | D-3 | GetById score | filters on `Score == 100` | no score inspection | matching/scoring is plugin-owned |
 | D-4 | `502` body | may return exception object | problem+json without exception detail, with separate problem types for failed polling and known terminal job failure | avoid leaking implementation details and distinguish an unanswered poll from a terminal job |
 | D-5 | Error body shape | ODS-specific error response shapes | DMS problem+json | one host failure shape |
@@ -1097,7 +1097,7 @@ Risks:
 
 - The full plugin path cannot be proven until DMS-1499 exists.
 - `404` has several meanings: feature off, tenant not found, unsupported operation, and subject not found. Tests must distinguish by route presence or problem-detail type.
-- The create response differs from running ODS code by omitting `201 Location`.
+- The create response follows running ODS code (`201` with `Location`) rather than ODS's published `200`, so clients written against DMS's earlier `200` create must accept `201` (D-2).
 - A published contract is permanent and additive-only.
 - Feature-toggle rot is a real risk; absence tests must cover routes, metadata, listing, and Discovery.
 - `IApiService` grows five methods. Interface fakes absorb that automatically, but the `ApiService` constructor gains a dependency and 13 test sites construct that class directly.

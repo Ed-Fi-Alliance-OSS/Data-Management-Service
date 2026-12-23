@@ -7,39 +7,84 @@ using System.Net;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.Response;
 using FluentAssertions;
+using Serilog.Events;
 
 namespace EdFi.DataManagementService.Tests.Integration.Plugins.Identity;
 
 /// <summary>
-/// The packed identity fixture loads through the real plugin loader, replaces the host's default
+/// The identity fixture loads through the real plugin loader, replaces the host's default
 /// <c>IIdentityService</c>, and an authorized request reaches it.
 /// </summary>
 /// <remarks>
 /// One boot for all of it. The identity-not-found type is what shows a call reached the fixture:
 /// the host default answers <c>operation-not-supported</c>. The fixture is configured with one
 /// namespace for client A's district and a grant for client A, so the smoke tests below show a
-/// create, get-by-id round trip and an async find followed to completion; the behavior itself is
-/// proven by the dedicated classes.
+/// create followed to the identity its <c>Location</c> names and an async find followed to
+/// completion; the behavior itself is proven by the dedicated classes.
+/// <para>
+/// The default suite boots the fixture built against this checkout's packed identity contract. The
+/// explicit <see cref="FixtureBuild.PublishedContract"/> variant is a one-time compatibility proof:
+/// it boots the fixture built against the identity contract already published to the Ed-Fi feed,
+/// which a build stages only with <c>-p:StagePublishedIdentityContractFixture=true</c>
+/// (PackedContractFixturePlugins.targets), and shows that provider runs on this host's contract.
+/// </para>
 /// </remarks>
+[TestFixture(FixtureBuild.PackedContract)]
+[TestFixture(
+    FixtureBuild.PublishedContract,
+    Explicit = true,
+    Reason = "One-time proof; needs the published-contract fixture staged from the live Ed-Fi feed."
+)]
 [Category("PluginIntegration")]
 public sealed class Given_TheIdentityFixturePluginIsAllowlisted
 {
+    /// <summary>Which build of the identity fixture a run boots.</summary>
+    public enum FixtureBuild
+    {
+        /// <summary>Built against this checkout's identity contract, packed.</summary>
+        PackedContract,
+
+        /// <summary>Built against the identity contract already published to the Ed-Fi feed.</summary>
+        PublishedContract,
+    }
+
     private const string FixturePlugin = "Acme.IdentityFixture";
     private const string IdentityServiceType = "EdFi.DataManagementService.Identity.IIdentityService";
+    private const string IdentityContractAssembly = "EdFi.DataManagementService.Identity";
 
+    private readonly FixtureBuild _build;
     private IdentityPluginHost? _host;
     private HttpResponseMessage? _getByIdResponse;
     private JsonNode? _getByIdBody;
     private IdentityServedOpenApi? _openApi;
+    private HttpStatusCode _createStatus;
+    private Uri? _createLocation;
     private string? _createdUniqueId;
     private JsonNode? _roundTrip;
     private HttpStatusCode _asyncFindStatus;
     private JsonNode? _asyncPollBody;
     private JsonNode? _asyncCompleteBody;
 
+    public Given_TheIdentityFixturePluginIsAllowlisted(FixtureBuild build)
+    {
+        _build = build;
+    }
+
     [OneTimeSetUp]
     public async Task Setup()
     {
+        string stagedFixtureRoot = PluginHostProbe.PackedContractFixtureRoot;
+        if (_build == FixtureBuild.PublishedContract)
+        {
+            stagedFixtureRoot = PluginHostProbe.PublishedIdentityContractFixtureRoot;
+            Directory
+                .Exists(stagedFixtureRoot)
+                .Should()
+                .BeTrue(
+                    "the published-contract fixture is staged only by a build with -p:StagePublishedIdentityContractFixture=true"
+                );
+        }
+
         _host = IdentityPluginHost.Create(
             [FixturePlugin],
             allowed: FixturePlugin,
@@ -54,7 +99,8 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
                 ["IdentityFixture:Grants:0:ClientId"] = IdentityTestClients.ClientA.ClientId,
                 ["IdentityFixture:Grants:0:Tenant"] = IdentityTestClients.TenantOne,
                 ["IdentityFixture:Grants:0:Namespace"] = "ns-a",
-            }
+            },
+            stagedFixtureRoot: stagedFixtureRoot
         );
 
         using HttpClient client = _host.CreateClient(IdentityTestClients.ClientA.Token);
@@ -68,10 +114,10 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
             IdentityTestClients.RouteFor(IdentityTestClients.ClientA, "identities"),
             Json("""{ "LastSurname": "Rivera", "FirstName": "Ana", "Favorite": "blue" }""")
         );
+        _createStatus = created.StatusCode;
+        _createLocation = created.Headers.Location;
         _createdUniqueId = JsonNode.Parse(await created.Content.ReadAsStringAsync())?.GetValue<string>();
-        using HttpResponseMessage fetched = await client.GetAsync(
-            IdentityTestClients.RouteFor(IdentityTestClients.ClientA, $"identities/{_createdUniqueId}")
-        );
+        using HttpResponseMessage fetched = await client.GetAsync(_createLocation);
         _roundTrip = JsonNode.Parse(await fetched.Content.ReadAsStringAsync());
 
         using HttpResponseMessage accepted = await client.PostAsync(
@@ -131,6 +177,30 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
     }
 
     [Test]
+    public void It_serves_the_fixture_the_hosts_identity_contract()
+    {
+        List<LogEventPropertyValue> substitutions =
+        [
+            .. PluginLogCapture
+                .Sequence(_host!.Capture.InventoryEvents.Single(), "HostFirstSubstitutions")
+                .Where(entry => PluginLogCapture.Member(entry, "AssemblyName") == IdentityContractAssembly),
+        ];
+
+        if (_build == FixtureBuild.PackedContract)
+        {
+            substitutions
+                .Should()
+                .BeEmpty("the packed fixture references the host's own identity contract version");
+            return;
+        }
+
+        LogEventPropertyValue substitution = substitutions.Should().ContainSingle().Subject;
+
+        PluginLogCapture.Member(substitution, "RequestedVersion").Should().Be("1.0.0.0");
+        PluginLogCapture.Member(substitution, "HostVersion").Should().Be("2.0.0.0");
+    }
+
+    [Test]
     public void It_answers_an_authorized_get_by_id_with_not_found()
     {
         _getByIdResponse!.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -156,6 +226,14 @@ public sealed class Given_TheIdentityFixturePluginIsAllowlisted
     public void It_issues_a_thirty_two_character_alphanumeric_id_on_create()
     {
         _createdUniqueId.Should().MatchRegex("^[0-9A-Za-z]{32}$");
+    }
+
+    [Test]
+    public void It_answers_create_with_201_and_the_location_it_followed()
+    {
+        _createStatus.Should().Be(HttpStatusCode.Created);
+        _createLocation.Should().NotBeNull();
+        _createLocation!.AbsolutePath.Should().EndWith($"/identity/v2/identities/{_createdUniqueId}");
     }
 
     [Test]

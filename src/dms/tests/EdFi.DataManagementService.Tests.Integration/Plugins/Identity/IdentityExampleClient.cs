@@ -186,7 +186,7 @@ internal sealed class IdentityExampleClient(HttpClient http, int maxPolls = 20)
         };
         using HttpResponseMessage created = await SendAsync(create);
 
-        if (created.StatusCode == HttpStatusCode.OK)
+        if (created.StatusCode == HttpStatusCode.Created)
         {
             string id = JsonNode.Parse(await created.Content.ReadAsStringAsync())!.GetValue<string>();
             return new IdentityCreateOutcome(

@@ -691,15 +691,24 @@ public class IdentityOpenApiDocumentTests
         }
 
         [Test]
-        public void It_has_no_Location_header_on_200()
+        public void It_declares_201_and_no_200()
         {
-            _responses["200"]!["headers"]!["Location"].Should().BeNull();
+            _responses["201"].Should().NotBeNull();
+            _responses["200"].Should().BeNull();
         }
 
         [Test]
-        public void It_returns_a_string_body_on_200()
+        public void It_declares_an_optional_uri_Location_header_on_201()
         {
-            _responses["200"]!["content"]!["application/json"]!["schema"]!["type"]!
+            JsonNode location = _responses["201"]!["headers"]!["Location"]!;
+            location["required"]!.GetValue<bool>().Should().BeFalse();
+            location["schema"]!["format"]!.GetValue<string>().Should().Be("uri");
+        }
+
+        [Test]
+        public void It_returns_a_string_body_on_201()
+        {
+            _responses["201"]!["content"]!["application/json"]!["schema"]!["type"]!
                 .GetValue<string>()
                 .Should()
                 .Be("string");

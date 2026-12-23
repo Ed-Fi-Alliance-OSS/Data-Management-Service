@@ -31,6 +31,23 @@ In the served document, they are changes to a request body, request parameter or
 A `$ref` that is not a local pointer into `#/components/<group>/<name>` fails too, whether or not it changed, because the gate cannot classify what it points at.
 In the provider surface, they are removed or changed lines, any line the gate cannot classify, and, on a type that was already published, new interface members without a default implementation, new abstract members, new required members and a private protected abstract member that closes the type to outside derivers.
 
+## The one break exception
+
+The gate accepts one hard-fail change and no other: the create response moved from `200` to `201 Created`, which the ODS/API 7.3.2 runtime returns ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)).
+Each entry's `approval` field cites that decision and points to [DMS-1782](https://edfi.atlassian.net/browse/DMS-1782) for the companion Identity OpenAPI update.
+The gate checks the technical match below.
+`1.0.0-to-2.0.0.json` records it in an `approvedBreaks` list beside `reviewed`, with one entry for `removed /paths/~1identities/post/responses/200` and one for `added /paths/~1identities/post/responses/201`.
+Each entry carries its `decision`, its `approval`, a `reason`, and in `expected` the complete response object: the published `200` and the served `201`.
+
+The gate accepts the two findings only when all of these hold:
+
+- the published version is `1.0.0` and the contract version is `2.0.0`;
+- both findings are present and both entries are listed, so neither half passes alone;
+- each finding's object equals its `expected` object, compared with keys in ordinal order.
+
+Any other entry in `approvedBreaks`, any other version pair, and any other hard-fail difference still fails, and an entry in `reviewed` that names either finding is refused as a waiver.
+The break is defined in `$script:ApprovedWireBreak` in `IdentityWireContract.psm1`, so a later break needs its own reviewed change there.
+
 An interface member with a default implementation is inherited by every existing provider, so it needs an entry like any other addition.
 The members of a type that was not published before need entries, not a new contract, because no existing provider implements, derives from or constructs that type.
 A change to the XML documentation or the dependencies needs an entry, because the contract's rules live in that documentation and a dependency changes what every implementer inherits.

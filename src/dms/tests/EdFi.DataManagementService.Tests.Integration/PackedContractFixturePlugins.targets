@@ -213,7 +213,7 @@
 
             PackageVersion rather than Version, so only the nupkg's version moves. Every contract
             declares AssemblyVersion and FileVersion explicitly - the custom-validation and identity
-            contracts in their own csprojs, 1.0.0 today, and the plugin contract in
+            contracts in their own csprojs, 1.0.0 and 2.0.0 today, and the plugin contract in
             src/plugins/Directory.Build.props, 1.1.0 today - and the loader's
             newer-plugin-on-older-host preflight compares contract AssemblyVersions, so a local
             repack must not move them. The configuration-specific package version here is fixture
@@ -234,7 +234,7 @@
         <!--
             The identity contract, packed the same way and for the same reasons: it is in this
             project's reference closure through the core project, so the build already produced it,
-            and PackageVersion keeps its AssemblyVersion at the 1.0.0 it declares for itself.
+            and PackageVersion keeps its AssemblyVersion at the 2.0.0 it declares for itself.
         -->
         <Exec
             Command="&quot;$(DOTNET_HOST_PATH)&quot; pack &quot;$(IdentityContractProject)&quot; --configuration $(Configuration) --no-build --no-restore --output &quot;$(PackedContractFixtureFeed)&quot; -p:PackageVersion=$(PackedContractFixturePackageVersion) -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
@@ -278,6 +278,50 @@
             Lines="$(PackedContractFixtureFingerprintAfterPublish)"
             Overwrite="true"
             WriteOnlyWhenDifferent="true"
+        />
+    </Target>
+
+    <!--
+        A one-time compatibility proof, never part of the default build: build this project with
+        -p:StagePublishedIdentityContractFixture=true to stage the identity fixture built against the
+        identity contract version already on the Ed-Fi feed, then run the explicit
+        published-contract variant of Given_TheIdentityFixturePluginIsAllowlisted. It restores that
+        contract from the live feed, which is why it is opt-in: a feed outage must not fail a normal
+        build.
+
+        It runs after the packed staging, because its restore configuration still takes the plugin
+        contract from the local folder feed at the packed version. Its stage root is a sibling of
+        the packed one, because the identity plugin E2E slice mounts the whole packed stage root as
+        its plugin directory. It restages on every opted-in build, with a package cache of its own,
+        so neither its output nor its cache ever reaches the packed staging. The fixture's obj/ is
+        left restored against the published version; the packed staging forces its restore anyway.
+    -->
+    <PropertyGroup>
+        <PublishedIdentityContractVersion>1.0.0</PublishedIdentityContractVersion>
+        <PublishedIdentityContractFixtureConfig
+        >$(PackedContractFixtureRepositoryRoot)eng/fixtures/plugins/Acme.IdentityFixture/nuget.published-identity.config</PublishedIdentityContractFixtureConfig>
+    </PropertyGroup>
+
+    <Target
+        Name="StagePublishedIdentityContractFixture"
+        AfterTargets="StagePackedContractFixturePlugins"
+        Condition="'$(StagePublishedIdentityContractFixture)' == 'true' AND '$(BuildingPluginFixtures)' != 'true' AND '$(DesignTimeBuild)' != 'true'"
+    >
+        <PropertyGroup>
+            <PublishedIdentityContractFixtureStageRoot
+            >$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)', 'PublishedIdentityContractPluginFixtures'))</PublishedIdentityContractFixtureStageRoot>
+            <PublishedIdentityContractFixturePackageCache
+            >$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'publishedidentitycontractfixture', 'packages'))</PublishedIdentityContractFixturePackageCache>
+        </PropertyGroup>
+
+        <RemoveDir
+            Directories="$(PublishedIdentityContractFixtureStageRoot);$(PublishedIdentityContractFixturePackageCache)"
+            Condition="'$(PublishedIdentityContractFixtureStageRoot)' != '' AND '$(PublishedIdentityContractFixturePackageCache)' != ''"
+        />
+        <Exec
+            Command="&quot;$(DOTNET_HOST_PATH)&quot; publish &quot;$(PackedContractFixtureRepositoryRoot)eng/fixtures/plugins/Acme.IdentityFixture/Acme.IdentityFixture.csproj&quot; --configuration $(Configuration) --no-self-contained --force --output &quot;$(PublishedIdentityContractFixtureStageRoot)Acme.IdentityFixture&quot; -p:PluginsPackageVersion=$(PackedContractFixturePackageVersion) -p:IdentityPackageVersion=$(PublishedIdentityContractVersion) &quot;-p:RestoreConfigFile=$(PublishedIdentityContractFixtureConfig)&quot; -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
+            EnvironmentVariables="DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1;MSBUILDDISABLENODEREUSE=1;NUGET_PACKAGES=$(PublishedIdentityContractFixturePackageCache)"
+            WorkingDirectory="$(MSBuildProjectDirectory)"
         />
     </Target>
 </Project>

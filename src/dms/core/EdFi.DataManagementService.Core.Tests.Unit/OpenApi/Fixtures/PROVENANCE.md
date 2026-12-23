@@ -18,3 +18,9 @@ which is why it carries `openapi: 3.0.1` rather than `swagger: 2.0`.
 
 `IdentityOpenApiOdsCompatibilityTests` compares this fixture with the served DMS identity document node
 by node, in both directions, and asserts every difference is named in its encoded ledger.
+
+The fixture documents a successful create as `200`, but the `v7.3.2` controller returns `201 Created`
+with a `Location` header (`return Created(route, result.Data)` in
+`https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-ODS/blob/v7.3.2/Application/EdFi.Ods.Features/Controllers/IdentitiesControllerBase.cs`).
+The fixture stays unmodified as the record of what ODS published; DMS follows the runtime behavior, and
+the ledger's D-2 entry explains the difference.

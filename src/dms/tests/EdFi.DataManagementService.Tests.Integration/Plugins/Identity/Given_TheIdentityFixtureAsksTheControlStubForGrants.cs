@@ -85,7 +85,7 @@ public sealed class Given_TheIdentityFixtureAsksTheControlStubForGrants
     [Test]
     public void It_allows_a_client_the_stub_grants()
     {
-        _afterGrant.Should().Be(HttpStatusCode.OK);
+        _afterGrant.Should().Be(HttpStatusCode.Created);
     }
 
     [Test]

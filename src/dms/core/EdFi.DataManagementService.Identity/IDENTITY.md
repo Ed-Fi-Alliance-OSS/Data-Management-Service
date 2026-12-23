@@ -32,7 +32,7 @@ The XML documentation is the most precise statement of each obligation.
 Reference the package and the plugin base class it is registered through, each pinned exactly, in brackets:
 
 ```xml
-<PackageReference Include="EdFi.Api.Identity" Version="[1.0.0]" />
+<PackageReference Include="EdFi.Api.Identity" Version="[2.0.0]" />
 <PackageReference Include="EdFi.Api.Plugins" Version="[1.1.0]" />
 ```
 
@@ -645,7 +645,7 @@ When the host is multi-tenant, `/{tenant}` precedes them, and any configured rou
 
 | Operation | Method and route | Request body | `IIdentityService` method | Result |
 | --- | --- | --- | --- | --- |
-| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `200` with the new UniqueId as a JSON string |
+| Create | `POST /identity/v2/identities` | a JSON object | `CreateAsync` | synchronous: `201` with the new UniqueId as a JSON string and an optional `Location` for its get-by-id URL |
 | Get by UniqueId | `GET /identity/v2/identities/{id}` | none | `GetByIdAsync` | synchronous: `200` with an `IdentityResponse` |
 | Find | `POST /identity/v2/identities/find` | a JSON array of strings | `FindAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
 | Search | `POST /identity/v2/identities/search` | a JSON array of objects | `SearchAsync` | synchronous `200` with a complete `IdentitySearchResponse`, or `202` with a `Location` and no body |
@@ -784,7 +784,7 @@ Every problem response is `application/problem+json`.
 | --- | --- | --- | --- |
 | any | `NotFound` | `404` | `urn:ed-fi:api:identities:not-found` |
 | any | `InvalidProperties` with at least one error | `400` | `urn:ed-fi:api:bad-request:data-validation-failed`, or `urn:ed-fi:api:bad-request` when any error has no path |
-| Create | `Success` with a JSON string payload | `200` with the string | |
+| Create | `Success` with a JSON string payload | `201` with the string and an optional `Location` header for the identity's get-by-id route | |
 | Get by UniqueId | `Success` with a payload | `200` with the payload | |
 | Find, search | `Success` with a payload and no token | `200` with the payload | |
 | Find, search | `Success` with a usable token and no payload | `202`, no body, `Location` header | |
@@ -794,7 +794,9 @@ Every problem response is `application/problem+json`.
 | any other combination in the next section | a contract violation | `502` | `urn:ed-fi:api:identities:provider-contract-violation` |
 | any | the call throws | `502` | `urn:ed-fi:api:identities:upstream-failure` |
 
-The `Location` of a `202` or of an incomplete poll is an absolute URL built from the request's own URL, so a tenant and route qualifiers carry through: `.../identity/v2/identities/results/{escaped token}`.
+The `Location` of a create `201`, of a `202` or of an incomplete poll is an absolute URL built from the request's own URL, so the path base, a tenant and route qualifiers carry through: `.../identity/v2/identities/{escaped UniqueId}` for a create and `.../identity/v2/identities/results/{escaped token}` for a poll.
+A create's `Location` is omitted when the issued UniqueId cannot form a usable get-by-id URL, or when that URL would exceed the deployment's request-line limit; the response is still `201` with the UniqueId, because the identity already exists.
+Following a create's `Location` is an ordinary get-by-id request, so it needs the `Read` action, your provider's `GetById` capability, the same tenant and route-qualifier context, and the client's grant for the namespace in your provider (see [Namespaces, grants and context equality](#namespaces-grants-and-context-equality)).
 
 ### What the host checks, and what it does not
 
@@ -878,7 +880,7 @@ Every one of them is `application/problem+json`.
 
 ### Cache-Control
 
-Every response from an identity operation route carries `Cache-Control: no-store`, whatever its status: the `200` and `202` successes, the poll outcomes, the problems the host raises before the pipeline starts, and a `429` from the rate limiter.
+Every response from an identity operation route carries `Cache-Control: no-store`, whatever its status: the `200`, `201` and `202` successes, the poll outcomes, the problems the host raises before the pipeline starts, and a `429` from the rate limiter.
 The host sets it after routing and before the rate limiter, so a request the limiter rejects still carries it.
 Metadata documents and unrelated routes keep the host's general rule instead: their non-successful responses carry `no-store`, and their successful ones do not.
 
@@ -1042,7 +1044,7 @@ You validate against the served document with your own tooling.
 
 ## Browser clients and the Location header
 
-A client that runs in a browser and follows the asynchronous flow must read the `Location` header of a `202` and of an incomplete results poll.
+A client that runs in a browser and follows a create or the asynchronous flow must read the `Location` header of a create `201`, of a `202` and of an incomplete results poll.
 A browser exposes a response header to a cross-origin script only if the server lists it, so DMS exposes `Location` through CORS for that reason.
 It exposes it only to the single origin configured as `Cors:SwaggerUIOrigin`, which defaults to `http://localhost:8082`, and only when `DataManagement:IdentityManagement:Enabled` is on.
 A browser client served from any other origin cannot read the header, so deploy such a client at the configured origin, or change that setting.
@@ -1145,7 +1147,7 @@ A UniqueId you issue must:
   That is the ASCII digits `0` to `9` and the ASCII letters `A` to `Z` and `a` to `z`.
   Inside it, `StringComparer.OrdinalIgnoreCase` agrees exactly with the SQL Server identity collation.
 - **Be non-empty and free of leading or trailing whitespace**, which DMS does not trim.
-- **Be a single URL path segment**, because `GetByIdAsync` receives it as a route value.
+- **Be a single URL path segment**, because `GetByIdAsync` receives it as a route value and DMS builds the create `Location` from it. A UniqueId DMS cannot compose into a get-by-id URL still answers `201`, but without a `Location`.
 - **Be stable for the life of the identity**, because person documents already written reference it.
 - **Be unique, and distinct under `OrdinalIgnoreCase`, within the namespace you document.**
   The sections below say what that means.
@@ -1387,8 +1389,8 @@ Once a contract has been published, a missing or unreadable published baseline f
   The package is compared at an increment too: each change to its public surface, its XML documentation or its declared dependencies needs an entry, so a rule reworded in the documentation is reviewed like any other change.
   An entry that matches no difference is stale and fails.
   Example validation is never an approval path.
-- **An increment can never carry a breaking category.**
-  These cannot be waived by any entry: a change to the request body, parameters or media type of an existing operation, a change to the response schema, status code, media type, header or problem type of an existing operation, a change to security, a removed path or operation, and a `$ref` that does not point into `#/components`.
+- **An increment cannot carry a breaking category, apart from the one-time create-response exception under [Breaking changes](#breaking-changes).**
+  With that single exception, these cannot be waived by any entry: a change to the request body, parameters or media type of an existing operation, a change to the response schema, status code, media type, header or problem type of an existing operation, a change to security, a removed path or operation, and a `$ref` that does not point into `#/components`.
   For the package, they are a removed or changed public member and, on a type that was already published, a new interface member without a default implementation, a new abstract or required member, or a member that closes the type to outside derivers.
 
 ### Additive changes only
@@ -1408,9 +1410,11 @@ Check the host assembly manifest of the release you target, as [Package and vers
 
 ### Breaking changes
 
-**A breaking change is not a new version of this package.**
+**Apart from the one-time create-response exception below, a breaking change is not a new version of this package.**
 It needs a separately designed contract and API version, with its own design and review.
-Bumping the version number does not make a breaking change pass: the wire gate refuses the breaking categories above whatever version is declared, and a change to the package surface that removes or requires something is refused the same way.
+Bumping the version number does not make a breaking change pass: outside that exception the wire gate refuses the breaking categories above whatever version is declared, and a change to the package surface that removes or requires something is always refused.
+The one exception is the create response, which changed from `200` to `201 Created` with an optional `Location` between `1.0.0` and `2.0.0` to match the ODS/API 7.3.2 runtime ([decision](https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892)); the gate accepts that change only at that version step and only as the two response objects its review record pins.
+The provider surface did not change, so a provider built against `1.0.0` loads and runs unchanged on a host that carries `2.0.0`.
 
 ### Pinning and getting the package
 
@@ -1423,11 +1427,11 @@ https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nug
 Pin the version exactly, in brackets, as [Package and version](#package-and-version) shows:
 
 ```xml
-<PackageReference Include="EdFi.Api.Identity" Version="[1.0.0]" />
+<PackageReference Include="EdFi.Api.Identity" Version="[2.0.0]" />
 ```
 
 A bare version is a minimum and not a pin.
-The package is frozen on the feed at each version it publishes, so `[1.0.0]` restores the same bytes tomorrow that it restores today.
+The package is frozen on the feed at each version it publishes, so `[2.0.0]` restores the same bytes tomorrow that it restores today.
 [PLUGINS.md](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/src/plugins/EdFi.Api.Plugins/PLUGINS.md#versioning) describes the same policy for the plugin base class, and
 [its package section](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/src/plugins/EdFi.Api.Plugins/PLUGINS.md#getting-the-package)
 describes how the host assembly manifest states which contract versions a release carries.

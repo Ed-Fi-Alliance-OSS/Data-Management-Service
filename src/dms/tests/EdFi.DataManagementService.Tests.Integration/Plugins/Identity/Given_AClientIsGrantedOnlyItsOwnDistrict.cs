@@ -173,7 +173,7 @@ public sealed class Given_AClientIsGrantedOnlyItsOwnDistrict
     {
         _own.Values.Select(answer => answer.Status)
             .Should()
-            .Equal(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK);
+            .Equal(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Created);
     }
 
     [Test]

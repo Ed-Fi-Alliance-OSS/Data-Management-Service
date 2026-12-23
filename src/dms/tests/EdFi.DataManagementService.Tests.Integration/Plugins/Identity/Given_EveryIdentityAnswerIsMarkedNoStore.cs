@@ -107,7 +107,7 @@ public sealed class Given_EveryIdentityAnswerIsMarkedNoStore
         }
     }
 
-    [TestCase("create", HttpStatusCode.OK)]
+    [TestCase("create", HttpStatusCode.Created)]
     [TestCase("getById", HttpStatusCode.OK)]
     [TestCase("find", HttpStatusCode.OK)]
     [TestCase("search", HttpStatusCode.OK)]

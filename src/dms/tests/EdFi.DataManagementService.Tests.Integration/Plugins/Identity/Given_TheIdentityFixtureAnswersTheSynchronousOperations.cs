@@ -184,7 +184,7 @@ public sealed class Given_TheIdentityFixtureAnswersTheSynchronousOperations
             "identities",
             """{"FirstName":"Ana","firstName":"Lee"}"""
         );
-        status.Should().Be(HttpStatusCode.OK);
+        status.Should().Be(HttpStatusCode.Created);
         var (getStatus, person) = await SendAsync(
             client,
             HttpMethod.Get,
@@ -199,7 +199,12 @@ public sealed class Given_TheIdentityFixtureAnswersTheSynchronousOperations
     [Test]
     public void It_succeeds_for_create_get_by_id_find_and_search()
     {
-        foreach (string key in new[] { "createAna", "createBob", "getAna", "find", "search" })
+        foreach (string key in new[] { "createAna", "createBob" })
+        {
+            _answers[key].Status.Should().Be(HttpStatusCode.Created, key);
+        }
+
+        foreach (string key in new[] { "getAna", "find", "search" })
         {
             _answers[key].Status.Should().Be(HttpStatusCode.OK, key);
         }
@@ -208,13 +213,13 @@ public sealed class Given_TheIdentityFixtureAnswersTheSynchronousOperations
     [Test]
     public void It_answers_create_with_a_payload_that_conforms_to_the_served_create_schema()
     {
-        _openApi!.Conforms("/identities", "post", "200", Body("createAna")).Should().BeTrue();
+        _openApi!.Conforms("/identities", "post", "201", Body("createAna")).Should().BeTrue();
     }
 
     [Test]
     public void It_rejects_a_create_payload_that_is_not_a_string_against_the_served_create_schema()
     {
-        _openApi!.Conforms("/identities", "post", "200", JsonNode.Parse("42")!).Should().BeFalse();
+        _openApi!.Conforms("/identities", "post", "201", JsonNode.Parse("42")!).Should().BeFalse();
     }
 
     [Test]

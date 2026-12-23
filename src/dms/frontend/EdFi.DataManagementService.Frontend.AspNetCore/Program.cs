@@ -142,8 +142,9 @@ RunBootstrapPhase(
                 policy.WithOrigins(swaggerUiOrigin).AllowAnyHeader().AllowAnyMethod();
 
                 // Any query can be answered with the ignored-parameter warning, so it is always
-                // readable. The identity surface's async 202 and incomplete results 200 carry a
-                // Location the Swagger UI must read; with the surface off, Location is not exposed.
+                // readable. The identity surface's create 201, async 202 and incomplete results 200
+                // carry a Location the Swagger UI must read; with the surface off, Location is not
+                // exposed.
                 List<string> exposedHeaders = ["X-EdFi-Warning", "X-Correlation-ID", "WWW-Authenticate"];
                 if (builder.Configuration.GetValue<bool>($"{IdentityManagementOptions.SectionName}:Enabled"))
                 {
@@ -189,6 +190,15 @@ if (!string.IsNullOrEmpty(pathBase))
 
 if (useReverseProxyHeaders)
 {
+    // Immediately before the rewrite: afterwards the request carries the public origin, not the one
+    // Kestrel counts toward its HTTP/2 and HTTP/3 request-line limit.
+    app.Use(
+        (context, next) =>
+        {
+            AspNetCoreFrontend.CaptureIncomingOriginLength(context);
+            return next(context);
+        }
+    );
     app.UseForwardedHeaders();
 }
 

@@ -427,7 +427,7 @@ public sealed class Given_TheIdentityHostRejectsRequestsTheLimiterAdmitted
     [Test]
     public void It_serves_client_A_the_same_create_under_its_own_tenant()
     {
-        _answers["own-tenant"].Status.Should().Be(HttpStatusCode.OK);
+        _answers["own-tenant"].Status.Should().Be(HttpStatusCode.Created);
     }
 
     [Test]

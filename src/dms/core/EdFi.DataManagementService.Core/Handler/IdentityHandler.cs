@@ -335,7 +335,7 @@ internal sealed class IdentityHandler(
         {
             case IdentityOperation.Create:
                 return IsStringPayload(payload)
-                    ? new FrontendResponse(StatusCode: 200, Body: payload, Headers: [])
+                    ? MapCreateSuccess(requestInfo, payload!)
                     : ContractViolation(
                         traceId,
                         "The identity provider returned Success from create with no unique-id string payload."
@@ -364,6 +364,35 @@ internal sealed class IdentityHandler(
             default:
                 return ContractViolation(traceId, "The identity provider returned Success unexpectedly.");
         }
+    }
+
+    /// <summary>
+    /// Answers a successful create with <c>201</c>, the issued UniqueId as the body, and a
+    /// <c>Location</c> pointing at the identity's get-by-id route under the request's own tenant and
+    /// route-qualifier segments. The identity already exists, so a UniqueId that cannot be composed
+    /// into a usable get-by-id URL still answers <c>201</c> with the UniqueId, and only the
+    /// <c>Location</c> is omitted.
+    /// </summary>
+    private FrontendResponse MapCreateSuccess(RequestInfo requestInfo, JsonNode payload)
+    {
+        // For create, FrontendRequest.Path is the route-qualified ".../identity/v2/identities"
+        // collection path, so the get-by-id URL is that path plus the escaped UniqueId.
+        string identitiesPath = requestInfo.FrontendRequest.Path;
+        // Read through the payload's JSON form rather than GetValue<string>: a provider may build the
+        // string node from a non-string CLR value (for example a char), which reports
+        // JsonValueKind.String and serializes as a JSON string but cannot be read back as a string.
+        IdentityRequestTokenEvaluation location = IdentityRequestTokenRule.Evaluate(
+            payload.Deserialize<string>(),
+            identitiesPath,
+            requestInfo.FrontendRequest.MaxRequestLineSize ?? _maxRequestLineSize
+        );
+
+        return new FrontendResponse(
+            StatusCode: 201,
+            Body: payload,
+            Headers: [],
+            LocationHeaderPath: location.IsUsable ? $"{identitiesPath}/{location.EscapedToken}" : null
+        );
     }
 
     private FrontendResponse MapFindOrSearchSuccess(

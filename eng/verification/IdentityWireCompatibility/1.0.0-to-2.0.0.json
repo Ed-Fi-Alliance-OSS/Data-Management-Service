@@ -1,0 +1,61 @@
+{
+  "from": "1.0.0",
+  "to": "2.0.0",
+  "reviewed": [],
+  "approvedBreaks": [
+    {
+      "pointer": "/paths/~1identities/post/responses/200",
+      "change": "removed",
+      "decision": "https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892",
+      "approval": "Decided in https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892 (Vinaya Mayya, 2026-12-08): Ed-Fi API 8 matches the create response the ODS/API 7 runtime returns rather than the specification documentation. The companion Identity OpenAPI update is tracked in https://edfi.atlassian.net/browse/DMS-1782.",
+      "reason": "A successful create no longer answers 200: it answers 201 Created, as the ODS/API 7.3.2 controller does at runtime. A client that requires exactly 200 must accept 201.",
+      "expected": {
+        "content": {
+          "application/json": {
+            "example": "604700123",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The identity was created. The response body is the new UniqueId as a JSON string; no Location header is returned.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          }
+        }
+      }
+    },
+    {
+      "pointer": "/paths/~1identities/post/responses/201",
+      "change": "added",
+      "decision": "https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892",
+      "approval": "Decided in https://edfi.atlassian.net/browse/DMS-1678?focusedCommentId=100892 (Vinaya Mayya, 2026-12-08): Ed-Fi API 8 matches the create response the ODS/API 7 runtime returns rather than the specification documentation. The companion Identity OpenAPI update is tracked in https://edfi.atlassian.net/browse/DMS-1782.",
+      "reason": "A successful create answers 201 Created with the UniqueId as a bare JSON string, an optional Location to the identity's get-by-id URL, and Cache-Control: no-store.",
+      "expected": {
+        "content": {
+          "application/json": {
+            "example": "604700123",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The identity was created. The response body is the new UniqueId as a JSON string, and Location is the URL of that identity.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "Location": {
+            "description": "The URL of the created identity's get-by-id route, with the UniqueId as one percent-encoded path segment. Omitted when the UniqueId cannot form a usable get-by-id URL, or when that URL would exceed this deployment's request-line limit.",
+            "required": false,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

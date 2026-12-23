@@ -26,6 +26,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Handler;
 public class IdentityHandlerResponseMappingTests
 {
     private const string PollPathPrefix = "/identity/v2/identities/results";
+    private const string IdentitiesPath = "/identity/v2/identities";
 
     /// <summary>
     /// A stub provider whose next call returns a fixed, pre-configured result, so each test drives one
@@ -88,7 +89,14 @@ public class IdentityHandlerResponseMappingTests
         string? routeValue = null
     )
     {
-        var requestInfo = No.RequestInfo("mapping-trace", No.ServiceProvider);
+        var requestInfo = new RequestInfo(
+            No.CreateFrontendRequest("mapping-trace") with
+            {
+                Path = IdentitiesPath,
+            },
+            RequestMethod.GET,
+            No.ServiceProvider
+        );
         requestInfo.IdentityOperation = operation;
         requestInfo.IdentityProvider = provider;
         requestInfo.IdentityCapabilities = provider.Capabilities;
@@ -144,9 +152,9 @@ public class IdentityHandlerResponseMappingTests
         }
 
         [Test]
-        public void It_returns_200()
+        public void It_returns_201()
         {
-            _response.StatusCode.Should().Be(200);
+            _response.StatusCode.Should().Be(201);
         }
 
         [Test]
@@ -156,9 +164,51 @@ public class IdentityHandlerResponseMappingTests
         }
 
         [Test]
-        public void It_has_no_Location()
+        public void It_locates_the_issued_identity_at_its_get_by_id_path()
         {
-            _response.LocationHeaderPath.Should().BeNull();
+            _response.LocationHeaderPath.Should().Be($"{IdentitiesPath}/unique-id-1");
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_A_Create_Success_With_A_String_Payload_Built_From_A_Char
+    {
+        private IFrontendResponse _response = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            // Reports JsonValueKind.String and serializes as "A", but GetValue<string>() throws on it.
+            var provider = new ScriptedIdentityService
+            {
+                NextResult = new IdentityResult
+                {
+                    Status = IdentityResultStatus.Success,
+                    Payload = JsonValue.Create('A'),
+                },
+            };
+            var requestInfo = CreateRequestInfo(IdentityOperation.Create, provider);
+
+            _response = await Execute(requestInfo);
+        }
+
+        [Test]
+        public void It_returns_201()
+        {
+            _response.StatusCode.Should().Be(201);
+        }
+
+        [Test]
+        public void It_returns_the_payload_as_a_json_string()
+        {
+            _response.Body!.ToJsonString().Should().Be("\"A\"");
+        }
+
+        [Test]
+        public void It_locates_the_issued_identity_at_its_get_by_id_path()
+        {
+            _response.LocationHeaderPath.Should().Be($"{IdentitiesPath}/A");
         }
     }
 

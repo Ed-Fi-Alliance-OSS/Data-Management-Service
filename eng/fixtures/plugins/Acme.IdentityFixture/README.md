@@ -71,7 +71,7 @@ A grant never waives job ownership: `ResultsAsync` additionally requires the job
 
 ### Payload examples
 
-Create, `200`:
+Create, `201` (with a `Location` for the issued UniqueId's get-by-id route):
 
 ```json
 "3f2a9c1e5b7d4e0a8c6d1f9b2a4e7c03"

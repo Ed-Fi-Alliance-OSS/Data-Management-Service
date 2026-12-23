@@ -109,7 +109,7 @@ public sealed class Given_TheRealRateLimiterRejectsAnIdentityRequest
     [Test]
     public void It_invokes_the_provider_for_the_same_request_without_the_low_limit()
     {
-        _unlimitedCreate.Status.Should().Be(HttpStatusCode.OK);
+        _unlimitedCreate.Status.Should().Be(HttpStatusCode.Created);
         _unlimited!.Stub.InvocationCount("create").Should().Be(1);
     }
 }

@@ -17,9 +17,11 @@ using EdFi.DataManagementService.Core.Security.Model;
 using EdFi.DataManagementService.Identity;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -31,11 +33,12 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit.Modules;
 
 /// <summary>
-/// Drives the identity async find/results round trip through the real IApiService and Core identity
-/// pipelines, with only the plugin boundary (IIdentityService) and the CMS providers faked. Proves the
-/// emitted Location is fetchable end to end and that a provider-supplied token DMS cannot safely
-/// compose into a poll path is refused before the 202 rather than surfacing a transport 414 on the
-/// follow-up request.
+/// Drives the identity create/get-by-id and async find/results round trips through the real
+/// IApiService and Core identity pipelines, with only the plugin boundary (IIdentityService) and the
+/// CMS providers faked. Proves the emitted Location is fetchable end to end, that a provider-supplied
+/// token DMS cannot safely compose into a poll path is refused before the 202 rather than surfacing a
+/// transport 414 on the follow-up request, and that a created identity whose UniqueId cannot form a
+/// get-by-id URL still answers 201 with its UniqueId.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -310,11 +313,10 @@ public class IdentityLocationRoundTripTests
     }
 
     /// <summary>
-    /// BuildIdentityTemplatePath (AspNetCoreFrontend) and ComputeIdentityPollPathPrefix
-    /// (Core ApiService) must locate the "/identity/v2/identities" route segment case-insensitively,
-    /// since ASP.NET Core routing itself matches case-insensitively. Before the fix, an Ordinal search
-    /// for the lowercase literal against this mixed-case request text fails, silently dropping the
-    /// "/tenant-a/255901/2026" prefix from the emitted Location.
+    /// ComputeIdentityPollPathPrefix (Core ApiService) must locate the "/identity/v2/identities" route
+    /// segment case-insensitively, since ASP.NET Core routing itself matches case-insensitively. An
+    /// Ordinal search for the lowercase literal against mixed-case request text fails, silently
+    /// dropping the "/tenant-a/255901/2026" prefix from the emitted Location.
     /// </summary>
     [TestFixture]
     public class Given_A_Mixed_Case_Find_Route_Segment
@@ -546,9 +548,9 @@ public class IdentityLocationRoundTripTests
     }
 
     /// <summary>
-    /// BuildIdentityTemplatePath must copy the route-qualifier prefix from the request
-    /// path's escaped form, not the decoded RouteValues-derived form, or a qualifier value carrying a
-    /// reserved character (a space here) reaches the Location unescaped - an invalid path segment.
+    /// BuildIdentityTemplatePath must escape each bound route-qualifier value as its own path segment,
+    /// or a qualifier value carrying a reserved character (a space here) reaches the Location
+    /// unescaped - an invalid path segment.
     /// Proves both that the emitted Location carries the escaped value and that the escaped Location
     /// is itself a working URL by following it back to the results endpoint.
     /// </summary>
@@ -635,10 +637,10 @@ public class IdentityLocationRoundTripTests
 
     /// <summary>
     /// Route-qualifier values that are literally "identity", "v2", and "identities" spell the identity
-    /// route segment ahead of the real one. Both BuildIdentityTemplatePath (AspNetCoreFrontend) and
-    /// ComputeIdentityPollPathPrefix (Core ApiService) must anchor on the last occurrence of that
-    /// segment, or the look-alike qualifier prefix is mistaken for the route and dropped from the
-    /// emitted Location. Following the Location back proves it still routes to the results endpoint.
+    /// route segment ahead of the real one. ComputeIdentityPollPathPrefix (Core ApiService) must
+    /// anchor on the last occurrence of that segment, or the look-alike qualifier prefix is mistaken
+    /// for the route and dropped from the emitted Location. Following the Location back proves it
+    /// still routes to the results endpoint.
     /// </summary>
     [TestFixture]
     public class Given_Route_Qualifier_Values_That_Spell_The_Identity_Segment
@@ -990,10 +992,17 @@ public class IdentityLocationRoundTripTests
     /// budget arithmetic. This one runs the same host on a real loopback Kestrel with the same
     /// <see cref="RequestLineLimit"/>, pinning the budget's model of what Kestrel counts: the
     /// exact-fit Location that find emits is served when followed, and a poll path one character
-    /// longer is refused by Kestrel itself with 414.
+    /// longer is refused by Kestrel itself with 414. The "A+B" qualifier is as long as
+    /// <see cref="PathBaseSegment"/>, so it leaves room for the same token only while its legal "+"
+    /// is emitted unescaped.
     /// </summary>
-    [TestFixture]
-    public class Given_Real_Kestrel_Enforcing_The_Request_Line_Limit
+    [TestFixture("", "", ExactFitTokenLength)]
+    [TestFixture("districtId", "/A+B", PathBaseFitTokenLength)]
+    public class Given_Real_Kestrel_Enforcing_The_Request_Line_Limit(
+        string routeQualifierSegments,
+        string routePrefix,
+        int tokenLength
+    )
     {
         private WebApplicationFactory<Program> _factory = null!;
         private HttpClient _client = null!;
@@ -1004,12 +1013,12 @@ public class IdentityLocationRoundTripTests
         [OneTimeSetUp]
         public async Task Setup()
         {
-            string token = new('a', ExactFitTokenLength);
+            string token = new('a', tokenLength);
             _factory = CreateFactory(
                 new RecordingIdentityService(token),
                 maxRequestLineSize: RequestLineLimit,
                 multiTenancy: false,
-                routeQualifierSegments: ""
+                routeQualifierSegments: routeQualifierSegments
             );
             _factory.UseKestrel(0);
             _factory.StartServer();
@@ -1029,7 +1038,10 @@ public class IdentityLocationRoundTripTests
                 "round-trip-token"
             );
 
-            using var findRequest = new HttpRequestMessage(HttpMethod.Post, "/identity/v2/identities/find")
+            using var findRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{routePrefix}/identity/v2/identities/find"
+            )
             {
                 Content = new StringContent("""["605943412"]""", Encoding.UTF8, "application/json"),
             };
@@ -1066,6 +1078,364 @@ public class IdentityLocationRoundTripTests
         public void It_refuses_a_poll_path_one_character_longer_with_414()
         {
             _oneOverPollResponse.StatusCode.Should().Be(HttpStatusCode.RequestUriTooLong);
+        }
+    }
+
+    /// <summary>
+    /// The qualifier value "district%20A" contains a literal percent sign, so the client sends it as
+    /// "district%2520A". The Location must carry the bound value escaped once as its own segment
+    /// ("district%2520A"), not the request text re-read as already escaped ("district%20A"), which
+    /// a client following it would send as the different qualifier "district A". The same holds for a
+    /// PathBase configured as "api%2520v2", whose decoded value "/api%20v2" contains a literal percent
+    /// sign.
+    /// </summary>
+    [TestFixture("api")]
+    [TestFixture("api%2520v2")]
+    public class Given_A_Create_Under_A_PathBase_Tenant_And_Route_Qualifiers_Followed_By_Its_Location(
+        string pathBase
+    )
+    {
+        // Not from the guaranteed repertoire, so the Location must percent-encode it as one segment.
+        private const string IssuedId = "a b+c";
+        private const string BoundDistrictId = "district%20A";
+
+        private WebApplicationFactory<Program> _factory = null!;
+        private HttpClient _client = null!;
+        private HttpResponseMessage _createResponse = null!;
+        private HttpResponseMessage _getResponse = null!;
+        private CreatingIdentityService _identityService = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            _identityService = new CreatingIdentityService(IssuedId);
+            _factory = CreateFactory(_identityService, pathBase: pathBase);
+            _client = _factory.CreateClient(
+                new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
+            );
+            _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                "round-trip-token"
+            );
+
+            using var createRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"/{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities"
+            )
+            {
+                Content = new StringContent(
+                    """{"LastSurname":"Rivera"}""",
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            _createResponse = await _client.SendAsync(createRequest);
+
+            _getResponse = await _client.GetAsync(_createResponse.Headers.Location);
+        }
+
+        [OneTimeTearDown]
+        public async Task TearDown()
+        {
+            _createResponse.Dispose();
+            _getResponse.Dispose();
+            _client.Dispose();
+            await _factory.DisposeAsync();
+        }
+
+        [Test]
+        public void It_returns_201_created()
+        {
+            _createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+
+        [Test]
+        public async Task It_returns_the_issued_unique_id_as_a_bare_json_string()
+        {
+            JsonNode body = JsonNode.Parse(await _createResponse.Content.ReadAsStringAsync())!;
+            body.GetValueKind().Should().Be(System.Text.Json.JsonValueKind.String);
+            body.GetValue<string>().Should().Be(IssuedId);
+        }
+
+        [Test]
+        public void It_locates_the_identity_at_its_get_by_id_route_under_the_same_prefix()
+        {
+            _createResponse
+                .Headers.Location!.OriginalString.Should()
+                .Be(
+                    $"http://localhost/{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/a%20b%2Bc"
+                );
+        }
+
+        [Test]
+        public void It_returns_200_when_the_location_is_followed()
+        {
+            _getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        [Test]
+        public void It_reaches_get_by_id_with_the_issued_unique_id_unchanged()
+        {
+            _identityService.GetByIdValuesReceived.Should().ContainSingle().Which.Should().Be(IssuedId);
+        }
+
+        [Test]
+        public void It_gives_the_provider_the_same_tenant_qualifiers_and_client_for_create_and_get_by_id()
+        {
+            IdentityRequestContext create = _identityService
+                .CreateContextsReceived.Should()
+                .ContainSingle()
+                .Subject;
+            IdentityRequestContext getById = _identityService
+                .GetByIdContextsReceived.Should()
+                .ContainSingle()
+                .Subject;
+
+            create.Tenant.Should().Be(Tenant);
+            create
+                .RouteQualifiers.Should()
+                .BeEquivalentTo(
+                    new Dictionary<string, string>
+                    {
+                        ["districtId"] = BoundDistrictId,
+                        ["schoolYear"] = "2026",
+                    }
+                );
+            create.ClientId.Should().Be(ClientId);
+
+            getById.Tenant.Should().Be(create.Tenant);
+            getById.RouteQualifiers.Should().BeEquivalentTo(create.RouteQualifiers);
+            getById.ClientId.Should().Be(create.ClientId);
+        }
+    }
+
+    /// <summary>
+    /// The get-by-id request-line budget is measured against the same escaped route-context prefix
+    /// the Location is built from. Under PathBase "/api" (subtracted from <see cref="RequestLineLimit"/>
+    /// by the frontend, leaving 96) the escaped prefix "/tenant-a/district%2520A/2026/identity/v2/identities"
+    /// is 52 characters, so following the Location costs "GET " (4) + 52 + "/" (1) + the UniqueId
+    /// + " HTTP/1.1" (9) + CRLF (2) = 68 + the UniqueId's length. A 28-character UniqueId fits exactly;
+    /// one more character is one byte over, and only the Location is withheld. Measuring the unescaped
+    /// "district%20A" text instead would undercount by two and still emit a Location that overflows.
+    /// PathBase "/api%2520v2" is seven characters longer as emitted, so exactly seven fewer fit.
+    /// Over HTTP/2 and HTTP/3 Kestrel instead totals the :method, :scheme, :authority and :path values:
+    /// "GET" (3) + "https" (5) + "api.example.org" (15) + "/api" (4) + 52 + "/" (1) = 80 + the
+    /// UniqueId's length, so 20 characters fit and 21 do not.
+    /// Behind a trusted proxy Kestrel counts the scheme and authority the proxy sent, while the
+    /// Location carries the public ones. "https" + "api.internal.example.org" (24) costs 89 + 20 = 109
+    /// although the public URL would fit; "http" + "api.example.org" costs 79 + 21 = 100 although the
+    /// public URL, or the public scheme alone, would not fit.
+    /// </summary>
+    [TestFixture]
+    [NonParallelizable]
+    public class Given_A_Create_Whose_Get_By_Id_Url_Is_At_The_Request_Line_Limit_Under_A_PathBase
+    {
+        private const string TrustedProxyIp = "10.0.0.5";
+        private const string UseForwardedHeadersEnv = "AppSettings__ReverseProxy__UseForwardedHeaders";
+        private const string KnownProxiesEnv = "AppSettings__ReverseProxy__KnownProxies";
+
+        [TestCase("1.1", "http://localhost", "/api", 28, true)]
+        [TestCase("1.1", "http://localhost", "/api", 29, false)]
+        [TestCase("1.1", "http://localhost", "/api%2520v2", 21, true)]
+        [TestCase("1.1", "http://localhost", "/api%2520v2", 22, false)]
+        [TestCase("2.0", "https://api.example.org", "/api", 20, true)]
+        [TestCase("2.0", "https://api.example.org", "/api", 21, false)]
+        [TestCase("2.0", "https://api.internal.example.org", "/api", 20, false, "https://api.example.org")]
+        [TestCase("2.0", "http://api.example.org", "/api", 21, true, "https://api.internal.example.org")]
+        [TestCase("3.0", "https://api.example.org", "/api", 20, true)]
+        [TestCase("3.0", "https://api.example.org", "/api", 21, false)]
+        [TestCase("3.0", "https://api.internal.example.org", "/api", 20, false, "https://api.example.org")]
+        public async Task It_returns_201_and_the_issued_id_with_a_location_only_when_the_url_fits(
+            string httpVersion,
+            string origin,
+            string pathBase,
+            int issuedIdLength,
+            bool expectsLocation,
+            string? forwardedOrigin = null
+        )
+        {
+            // Program.cs reads the reverse-proxy settings before the test host's configuration applies.
+            using var reverseProxyEnvironment = new EnvironmentVariableScope(
+                UseForwardedHeadersEnv,
+                KnownProxiesEnv
+            );
+            if (forwardedOrigin is not null)
+            {
+                Environment.SetEnvironmentVariable(UseForwardedHeadersEnv, "true");
+                Environment.SetEnvironmentVariable(KnownProxiesEnv, TrustedProxyIp);
+            }
+
+            string issuedId = new('a', issuedIdLength);
+            await using var baseFactory = CreateFactory(
+                new CreatingIdentityService(issuedId),
+                maxRequestLineSize: RequestLineLimit,
+                pathBase: pathBase
+            );
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                    services.AddSingleton<IStartupFilter>(
+                        new RemoteIpStartupFilter(IPAddress.Parse(TrustedProxyIp))
+                    )
+                )
+            );
+            using var client = factory.CreateClient(
+                new WebApplicationFactoryClientOptions
+                {
+                    AllowAutoRedirect = false,
+                    BaseAddress = new Uri(origin),
+                }
+            );
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                "round-trip-token"
+            );
+            using var createRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities"
+            )
+            {
+                Version = Version.Parse(httpVersion),
+                Content = new StringContent(
+                    """{"LastSurname":"Rivera"}""",
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            if (forwardedOrigin is not null)
+            {
+                var publicUri = new Uri(forwardedOrigin);
+                createRequest.Headers.Add("X-Forwarded-Proto", publicUri.Scheme);
+                createRequest.Headers.Add("X-Forwarded-Host", publicUri.Host);
+            }
+
+            using HttpResponseMessage createResponse = await client.SendAsync(createRequest);
+
+            createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+            JsonNode body = JsonNode.Parse(await createResponse.Content.ReadAsStringAsync())!;
+            body.GetValue<string>().Should().Be(issuedId);
+            if (expectsLocation)
+            {
+                createResponse
+                    .Headers.Location!.OriginalString.Should()
+                    .Be(
+                        $"{forwardedOrigin ?? origin}{pathBase}/tenant-a/district%2520A/2026/identity/v2/identities/{issuedId}"
+                    );
+            }
+            else
+            {
+                createResponse.Headers.Location.Should().BeNull();
+            }
+        }
+
+        /// <summary>
+        /// Sets the connection's remote address, which TestServer leaves null, ahead of the
+        /// application's forwarded-headers middleware.
+        /// </summary>
+        private sealed class RemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+        {
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+                app =>
+                {
+                    app.Use(
+                        (context, nextMiddleware) =>
+                        {
+                            context.Connection.RemoteIpAddress = remoteIp;
+                            return nextMiddleware(context);
+                        }
+                    );
+                    next(app);
+                };
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Create_Over_Http_1_0_Without_A_Host
+    {
+        [Test]
+        public async Task It_returns_201_and_the_issued_id_uncached_without_a_location()
+        {
+            await using var factory = CreateFactory(new CreatingIdentityService("issued-id-1"));
+            byte[] requestBody = Encoding.UTF8.GetBytes("""{"LastSurname":"Rivera"}""");
+
+            // HttpClient would infer a host from its URI.
+            HttpContext context = await factory.Server.SendAsync(http =>
+            {
+                http.Request.Protocol = HttpProtocol.Http10;
+                http.Request.Method = HttpMethods.Post;
+                http.Request.Headers.Remove("Host");
+                http.Request.Path = "/tenant-a/255901/2026/identity/v2/identities";
+                http.Request.Headers.Authorization = "Bearer round-trip-token";
+                http.Request.ContentType = "application/json";
+                http.Request.ContentLength = requestBody.Length;
+                http.Request.Body = new MemoryStream(requestBody);
+            });
+
+            context.Response.StatusCode.Should().Be(StatusCodes.Status201Created);
+            using var reader = new StreamReader(context.Response.Body);
+            (await reader.ReadToEndAsync()).Should().Be("\"issued-id-1\"");
+            context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+            context.Response.Headers.ContainsKey("Location").Should().BeFalse();
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Create_Whose_Issued_Unique_Id_Cannot_Form_A_Get_By_Id_Url
+    {
+        // A dot segment: escaping leaves it unchanged, so a Location ending in it would not address
+        // the identity.
+        private const string IssuedId = "..";
+
+        private HttpResponseMessage _createResponse = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            await using var factory = CreateFactory(new CreatingIdentityService(IssuedId));
+            using var client = factory.CreateClient(
+                new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }
+            );
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                "round-trip-token"
+            );
+
+            using var createRequest = new HttpRequestMessage(
+                HttpMethod.Post,
+                "/tenant-a/255901/2026/identity/v2/identities"
+            )
+            {
+                Content = new StringContent(
+                    """{"LastSurname":"Rivera"}""",
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            _createResponse = await client.SendAsync(createRequest);
+        }
+
+        [OneTimeTearDown]
+        public void TearDown()
+        {
+            _createResponse.Dispose();
+        }
+
+        [Test]
+        public void It_still_returns_201_created()
+        {
+            _createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+
+        [Test]
+        public async Task It_still_returns_the_issued_unique_id()
+        {
+            JsonNode body = JsonNode.Parse(await _createResponse.Content.ReadAsStringAsync())!;
+            body.GetValue<string>().Should().Be(IssuedId);
+        }
+
+        [Test]
+        public void It_returns_no_location()
+        {
+            _createResponse.Headers.Location.Should().BeNull();
         }
     }
 
@@ -1215,5 +1585,69 @@ public class IdentityLocationRoundTripTests
                     Payload = new JsonObject { ["Status"] = "InProgress" },
                 }
             );
+    }
+
+    /// <summary>
+    /// The plugin boundary double for the create round trips: issues a fixed UniqueId from
+    /// CreateAsync and records every value GetByIdAsync is called with, so a test can assert the
+    /// UniqueId the Location carried is the one get-by-id received.
+    /// </summary>
+    private sealed class CreatingIdentityService(string issuedId) : IIdentityService
+    {
+        public List<string> GetByIdValuesReceived { get; } = [];
+
+        public List<IdentityRequestContext> CreateContextsReceived { get; } = [];
+
+        public List<IdentityRequestContext> GetByIdContextsReceived { get; } = [];
+
+        public IdentityCapabilities Capabilities =>
+            IdentityCapabilities.Create | IdentityCapabilities.GetById;
+
+        public Task<IdentityResult> CreateAsync(
+            JsonObject request,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            CreateContextsReceived.Add(context);
+            return Task.FromResult(
+                new IdentityResult { Status = IdentityResultStatus.Success, Payload = issuedId }
+            );
+        }
+
+        public Task<IdentityResult> GetByIdAsync(
+            string uniqueId,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            GetByIdValuesReceived.Add(uniqueId);
+            GetByIdContextsReceived.Add(context);
+            return Task.FromResult(
+                new IdentityResult
+                {
+                    Status = IdentityResultStatus.Success,
+                    Payload = new JsonObject { ["UniqueId"] = uniqueId },
+                }
+            );
+        }
+
+        public Task<IdentityAsyncResult> FindAsync(
+            IReadOnlyList<string> uniqueIds,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
+
+        public Task<IdentityAsyncResult> SearchAsync(
+            IReadOnlyList<JsonObject> requests,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
+
+        public Task<IdentityResult> ResultsAsync(
+            string requestToken,
+            IdentityRequestContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException("Not exercised by this round trip.");
     }
 }

@@ -60,10 +60,11 @@ internal readonly record struct IdentityRequestTokenEvaluation(
 );
 
 /// <summary>
-/// Decides whether a provider-supplied request token can be safely round-tripped through a
-/// <c>Location</c> poll path. The token is opaque to DMS: no provider structure or
-/// meaning is assumed, so the rule only rejects shapes that would break path parsing, path traversal
-/// safety, unescaping fidelity, or the server's own request-line budget.
+/// Decides whether a provider-supplied value - an asynchronous request token or a created
+/// identity's UniqueId - can be safely round-tripped as the last segment of a <c>Location</c> path:
+/// the results poll path or the get-by-id path. The value is opaque to DMS: no provider structure
+/// or meaning is assumed, so the rule only rejects shapes that would break path parsing, path
+/// traversal safety, unescaping fidelity, or the server's own request-line budget.
 /// </summary>
 internal static class IdentityRequestTokenRule
 {
@@ -74,9 +75,9 @@ internal static class IdentityRequestTokenRule
     internal const int MaxEscapedTokenLength = 1024;
 
     /// <summary>
-    /// Evaluates whether <paramref name="token" /> can be composed into a poll path under
-    /// <paramref name="composedPathPrefix" /> (the route-qualified <c>.../identities/results</c> path,
-    /// with no trailing slash and no token) without exceeding <paramref name="maxRequestLineSize" />,
+    /// Evaluates whether <paramref name="token" /> can be composed into a <c>Location</c> path under
+    /// <paramref name="composedPathPrefix" /> (the route-qualified <c>.../identities/results</c> or
+    /// <c>.../identities</c> path, with no trailing slash) without exceeding <paramref name="maxRequestLineSize" />,
     /// the request-line budget the frontend reports in <see cref="EdFi.DataManagementService.Core.External.Frontend.FrontendRequest.MaxRequestLineSize" />
     /// (the server's configured maximum less any frontend path prefix), read at request time rather
     /// than hard-coded.

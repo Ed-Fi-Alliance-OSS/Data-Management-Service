@@ -19,13 +19,17 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.OpenApi;
 /// types, component schemas and the properties, types, formats, enums and array items nested inside
 /// them. Shared responses and headers are inlined first, so a <c>$ref</c> to one compares as its
 /// content; a schema <c>$ref</c> compares as its target name. Every difference must be explained by
-/// an entry in <see cref="Ledger" />, or the test fails naming it.
+/// an entry in <see cref="Ledger" />, or the test fails naming it. The one status change, create's
+/// ODS <c>200</c> answered as DMS <c>201</c> (D-2), is compared response to response against
+/// <see cref="ExpectedCreate201" />, outside the ledger, so no general allowance applies to it.
 /// </summary>
 public class IdentityOpenApiOdsCompatibilityTests
 {
     private const string OdsFixturePath = "OpenApi/Fixtures/ods-7.3.2-identity-openapi.json";
 
     private const string SchemaRefPrefix = "#/components/schemas/";
+
+    private static readonly string[] CreateResponsesPath = ["paths", "/identities", "post", "responses"];
 
     /// <summary>
     /// Component schema names the served document adds beyond the six ODS names. D-16 covers the
@@ -72,6 +76,7 @@ public class IdentityOpenApiOdsCompatibilityTests
         Changed,
         ItemAdded,
         ItemRemoved,
+        StatusChanged,
     }
 
     /// <summary>
@@ -102,6 +107,17 @@ public class IdentityOpenApiOdsCompatibilityTests
             difference =>
                 difference is { Kind: DifferenceKind.Added, Path: ["paths", _, _, "responses", var status] }
                 && AddedProblemStatusCodes.Contains(status)
+        ),
+        (
+            "D-2: create declares 201, which the ODS 7.3.2 controller returns at runtime, where the ODS fixture declares 200; the 201 itself is held to ExpectedCreate201",
+            difference =>
+                difference
+                    is {
+                        Kind: DifferenceKind.StatusChanged,
+                        Path: ["paths", "/identities", "post", "responses", "201"],
+                    }
+                && StringValue(difference.Ods) == "200"
+                && StringValue(difference.Dms) == "201"
         ),
         (
             "D-10 and no-store: DMS declares Location and Cache-Control response headers where the ODS fixture declares none",
@@ -360,8 +376,104 @@ public class IdentityOpenApiOdsCompatibilityTests
     {
         List<Difference> differences = [];
         CompareNodes(InlineSharedComponents(ods), InlineSharedComponents(dms), [], differences);
+        List<Difference> create201Differences = PairCreateResponseStatusChange(differences);
 
-        return differences.Where(difference => !Ledger.Exists(entry => entry.IsAllowed(difference))).ToList();
+        return
+        [
+            .. differences.Where(difference => !Ledger.Exists(entry => entry.IsAllowed(difference))),
+            .. create201Differences,
+        ];
+    }
+
+    /// <summary>
+    /// D-2: replaces the create operation's removed ODS <c>200</c> and added DMS <c>201</c> with one
+    /// <see cref="DifferenceKind.StatusChanged" /> difference, which the ledger's D-2 entry explains,
+    /// and returns every difference between <see cref="ExpectedCreate201" /> and the served
+    /// <c>201</c>. Those are returned unexplained: no ledger entry applies to them.
+    /// The pair exists only when the served document declares <c>201</c> and drops <c>200</c> for
+    /// create; otherwise the unpaired half stays a plain difference that no ledger entry explains.
+    /// No other operation is paired.
+    /// </summary>
+    private static List<Difference> PairCreateResponseStatusChange(List<Difference> differences)
+    {
+        Difference? removed200 = differences.Find(difference =>
+            difference.Kind == DifferenceKind.Removed
+            && difference.Path.SequenceEqual([.. CreateResponsesPath, "200"])
+        );
+        Difference? added201 = differences.Find(difference =>
+            difference.Kind == DifferenceKind.Added
+            && difference.Path.SequenceEqual([.. CreateResponsesPath, "201"])
+        );
+        if (removed200 is null || added201 is null)
+        {
+            return [];
+        }
+
+        differences.Remove(removed200);
+        differences.Remove(added201);
+        differences.Add(
+            new Difference(
+                DifferenceKind.StatusChanged,
+                added201.Path,
+                JsonValue.Create("200"),
+                JsonValue.Create("201")
+            )
+        );
+
+        List<Difference> create201Differences = [];
+        CompareNodes(
+            ExpectedCreate201(removed200.Ods!),
+            WithoutProse(added201.Dms!),
+            added201.Path,
+            create201Differences
+        );
+        return create201Differences;
+    }
+
+    /// <summary>
+    /// The create <c>201</c> the served document must declare: the ODS create <c>200</c> with only
+    /// D-2's documented changes applied. The parallel <c>text/json</c> media type is dropped, leaving
+    /// <c>application/json</c> with the ODS bare string schema as the only media type, and the optional
+    /// <c>Location</c> header and the no-store <c>Cache-Control</c> header are added. Prose is removed
+    /// from both sides (<see cref="WithoutProse" />) before they are compared.
+    /// </summary>
+    private static JsonObject ExpectedCreate201(JsonNode ods200)
+    {
+        JsonObject expected = WithoutProse(ods200);
+        expected["content"]!.AsObject().Remove("text/json");
+        expected["headers"] = new JsonObject
+        {
+            ["Location"] = new JsonObject
+            {
+                ["required"] = false,
+                ["schema"] = new JsonObject { ["type"] = "string", ["format"] = "uri" },
+            },
+            ["Cache-Control"] = new JsonObject
+            {
+                ["schema"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("no-store") },
+            },
+        };
+        return expected;
+    }
+
+    /// <summary>
+    /// A copy of a response without its documentation: the response and header <c>description</c>s
+    /// and the media-type <c>example</c>s, none of which reaches the wire.
+    /// </summary>
+    private static JsonObject WithoutProse(JsonNode response)
+    {
+        JsonObject copy = response.DeepClone().AsObject();
+        copy.Remove("description");
+        foreach ((_, JsonNode? header) in copy["headers"] as JsonObject ?? new JsonObject())
+        {
+            (header as JsonObject)?.Remove("description");
+        }
+        foreach ((_, JsonNode? mediaType) in copy["content"] as JsonObject ?? new JsonObject())
+        {
+            (mediaType as JsonObject)?.Remove("example");
+            (mediaType as JsonObject)?.Remove("examples");
+        }
+        return copy;
     }
 
     /// <summary>
@@ -517,6 +629,17 @@ public class IdentityOpenApiOdsCompatibilityTests
                 .Should()
                 .BeEmpty("every difference from the pinned ODS fixture must be named in the encoded ledger");
         }
+
+        [Test]
+        public void It_serves_create_with_201_and_without_200()
+        {
+            JsonObject createResponses = BuildServedDocument()["paths"]!["/identities"]!["post"]![
+                "responses"
+            ]!.AsObject();
+
+            createResponses.ContainsKey("201").Should().BeTrue();
+            createResponses.ContainsKey("200").Should().BeFalse();
+        }
     }
 
     /// <summary>
@@ -599,6 +722,26 @@ public class IdentityOpenApiOdsCompatibilityTests
                 ),
                 new[] { "Changed /paths/~1identities~1{id}/get/parameters/id/required" }
             ).SetName("It_reports_a_parameter_change");
+
+            yield return new TestCaseData(
+                (Action<JsonObject>)(
+                    dms =>
+                        dms["paths"]!["/identities"]!["post"]!["responses"]!["201"]!["content"]!.AsObject()[
+                            "application/problem+json"
+                        ] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string" } }
+                ),
+                new[] { "Added /paths/~1identities/post/responses/201/content/application~1problem+json" }
+            ).SetName("It_reports_a_media_type_only_the_create_201_declares");
+
+            yield return new TestCaseData(
+                (Action<JsonObject>)(
+                    dms =>
+                        dms["paths"]!["/identities"]!["post"]!["responses"]!["201"]!["headers"]!["Location"]![
+                            "schema"
+                        ]!["type"] = "integer"
+                ),
+                new[] { "Changed /paths/~1identities/post/responses/201/headers/Location/schema/type" }
+            ).SetName("It_reports_a_changed_create_201_header");
         }
 
         private static JsonObject Schema(JsonObject document, string name) =>

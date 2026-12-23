@@ -126,7 +126,7 @@ It also depends on story 00a for consistent CMS support of identity-only clients
 - Unsupported-media-type `415` responses are declared for create, find, and search POST operations.
 - Operation-unsupported `404` and identity-not-found `404` responses are declared with distinct problem-detail schemas or documented problem-detail `type` values.
 - `Location` headers are declared for async `202` find/search and incomplete `200` results.
-- Create success is declared as `200` with a string body and no `Location`.
+- Create success is declared as `201` with a string body and an optional `Location` to the created identity's get-by-id route (superseded the original `200` without `Location`; see design D-2).
 - Provider-contract-violation and identity-upstream-failure `502` responses have distinct problem-detail schemas or documented problem-detail `type` values.
 - Results additionally declares the terminal-job-failure `502` type; all operations declare provider-configuration `500`. Examples distinguish all three `502` problem types and the configuration `500`; results `200` still permits only complete/incomplete payloads. Every declared operation response includes the fixed `Cache-Control: no-store` header in the wire baseline.
 - All operations declare the existing host rate-limit `429` problem and optional `Retry-After` header, retaining `no-store`; the baseline covers this without changing global limiter configuration or rejection semantics.
