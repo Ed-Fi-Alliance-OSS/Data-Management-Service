@@ -138,7 +138,6 @@ No ODS deployment was run.
 - EdFi.Db.Deploy uses DbUp 6. It runs only the scripts that are missing from its journal table, `dbo.DeployJournal` on SQL Server and `public."DeployJournal"` on PostgreSQL (`Ed-Fi-Databases`).
 - Existing databases are "not dropped if they already exists, but migrated instead" (`Ed-Fi-ODS-Implementation: logistics/scripts/modules/database/database-lifecycle.psm1:526-528`). The script calls the deploy tool through `Invoke-DbDeploy` (`Ed-Fi-ODS-Implementation: logistics/scripts/modules/tools/ToolsHelper.psm1:210`).
 - An extension's own scripts are plain `CREATE TABLE` statements (`Ed-Fi-Extensions`).
-
 - The first step of the deploy tool creates the database if it does not exist (`Ed-Fi-Databases: src/EdFi.Db.Deploy/DatabaseCommands/SqlServerCreateDatabaseCommand.cs` and `PostgresCreateDatabaseCommand.cs`).
 
 **An installed extension can be excluded from the API.**
@@ -179,6 +178,7 @@ What the operator gets in each case:
 | Add an extension | In place, data kept | In place, data kept | Yes |
 | Add an extension's claims to an existing deployment | Yes, by script, once | Yes, when the Configuration Service starts, once | Yes |
 | Change the grants of an installed extension | A new script overwrites the grants that it names. Edits that an administrator makes later stay. | A fragment with a new file name overwrites the grants that it names. Edits that an administrator makes later stay (D7). | Yes |
+| A new script or fragment puts an existing claim under another parent | The script moves the claim | The claim stays, and the log has a warning (D7) | **No.** Moving a claim changes the grants that it and the claims below it inherit. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, except for a renamed resource, which needs a fresh database in the first version |
 | Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. |
@@ -238,7 +238,7 @@ It passed on PostgreSQL 18.6 and SQL Server 2025.
 
 - **Moved ids and extension updates through DMS.** The end-to-end test covers only a new extension that moves no id. The other cases were tested in the database only, so story 03 must prove them through DMS.
 - **Claims.** The end-to-end test bypassed authorization.
-- **A restored SQL Server template.** None was tested. PR [#1534](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1534) reports that no SQL Server template with the current cache format has been published.
+- **A restored SQL Server template.** None was tested. The first ones with the current cache format were published on 2026-12-21, after the prototype (PR [#1534](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1534)). Story 02 must test one.
 
 ### Facts That Shape the Design
 
@@ -248,7 +248,7 @@ It passed on PostgreSQL 18.6 and SQL Server 2025.
    Both engines failed on the first foreign key that needed the constraint, and rolled back cleanly.
 
 2. **Resource key ids can move.**
-   They are assigned by sorting project and resource names (`src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:67-71`).
+   They are assigned by sorting project and resource names (`src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:66-70`).
    They are stored in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and every abstract identity table.
    A project that sorts before `Ed-Fi`, such as `Arizona`, moves all of them.
    A new resource in an installed extension often moves some.
@@ -318,7 +318,7 @@ Existing rows can have no value there, so the change is not additive.
 
 No check is enough alone:
 
-- **The schema files can look additive while a table changes.** The table name for an extension site inside an inlined object depends on how many sites share the base table (`docs/RELATIONAL-BACKEND.md:544-549`, DMS-1726). A new site can therefore rename an existing table. A column can also become a computed alias.
+- **The schema files can look additive while a table changes.** The table name for an extension site inside an inlined object depends on how many sites share the base table (`docs/RELATIONAL-BACKEND.md:543-548`, DMS-1726). A new site can therefore rename an existing table. A column can also become a computed alias.
 - **The table models can look unchanged while the API changes.** A removed descriptor has no table of its own, and a property can become required while its column stays nullable.
 - **A matching hash does not prove that the real tables match.** The hash does not include the generated DDL, so a database from an earlier release can have the same hash and different tables (`docs/RELATIONAL-BACKEND.md:568-570`).
 
@@ -1057,7 +1057,7 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 03 | The new guide and the tool README | Procedure 2 and `--current-schema` |
 | 04 | The new guide and the tool README | Procedure 4 and `--migration-script` |
 | 04 | `docs/RELATIONAL-BACKEND.md:1229-1240` | When to use `ddl extend` and when to use `ddl re-stamp` |
-| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215` and the troubleshooting items on fragments | Startup now applies new fragments, once |
+| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once |
 | DMS-1603 | `docs/CONFIGURATION.md:346` | `DeployDatabaseOnStartup=false` also skips the merge |
 | DMS-1603 | The new guide | The claims steps, and the rule that a changed fragment needs a new file name |
 | 05 | The new guide, and `docs/CONFIGURATION.md` | How to stop offering an extension, and the `ExcludedExtensions` setting |

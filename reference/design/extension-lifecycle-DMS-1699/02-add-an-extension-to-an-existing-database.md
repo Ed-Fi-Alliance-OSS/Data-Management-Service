@@ -85,7 +85,7 @@ The design is in [design.md](./design.md):
     - A failure halfway rolls back everything.
     - A second run does nothing.
     - With `--reference-connection-string`, an account that cannot create databases can extend a database.
-- Integration: a restored PostgreSQL template can be extended.
+- Integration on both engines: a restored template can be extended.
 - API integration on both engines: a document written before the change reads the same after it, accepts `_ext` data, and can be referenced by a resource of the new extension.
 
 **Documentation**
