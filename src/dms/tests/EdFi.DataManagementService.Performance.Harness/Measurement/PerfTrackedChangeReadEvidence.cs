@@ -96,8 +96,9 @@ internal sealed record PerfTrackedChangeReadEvidence(
             return FromMssql(input, expectedValue, elapsed, result, replayedRows, replay, planExecutions);
         }
 
+        // VERBOSE names each table's schema, without which a live and a tracked table look the same.
         RelationalCommand explain = new(
-            PgsqlPlanCapture.ExplainSql(input.Command.CommandText),
+            $"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON)\n{input.Command.CommandText}",
             input.Command.Parameters
         );
         await using DbCommand explainCommand = ProductionCommandBinding.CreateCommand(

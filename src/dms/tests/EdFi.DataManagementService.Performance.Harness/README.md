@@ -15,7 +15,7 @@ approved reference build with a candidate and reports advisory timing warnings.
 | --- | --- |
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
-| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`) and the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`) |
+| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`) the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedIndexSeekUse.cs`) |
 | `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
@@ -78,6 +78,10 @@ What a DMS-1357 sample does and does not show:
   generic plan, and SQL Server reuses a plan across claims and windows. Neither is measured.
 - On SQL Server the replay is matched to the timed execution by the cached plan's execution
   count, which is only meaningful while nothing else uses the run's database.
+- Seek use is judged on the view probes only. On SQL Server a scan of the index or a key lookup on
+  its table anywhere in the probe voids its seeks, even when another arm of the view seeks it.
+- The prohibited PostgreSQL anti join is a nested loop whose inner side is not probed by an index
+  with a value of the outer row. A join filter over such a probe is reported but not prohibited.
 - SQL Server reads are the sum of `STATISTICS IO`, which can exceed the counters in the plan. The
   raw text is kept with the raw plan.
 

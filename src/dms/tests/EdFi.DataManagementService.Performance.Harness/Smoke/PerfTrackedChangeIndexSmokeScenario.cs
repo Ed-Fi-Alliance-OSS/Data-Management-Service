@@ -87,51 +87,176 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         await AssertTrackedRowsAsync(connection, contract);
         await AssertNextWriteIsNewerAsync(connection, fixture);
 
-        Dictionary<string, PerfTrackedChangeStatementResult> baseline = await CaptureAllAsync(
+        Dictionary<string, PerfTrackedChangeReadEvidence> baseline = await CaptureAllAsync(
             connection,
             inputs,
             expected
         );
+        AssertPlansAreInterpreted(provider, baseline);
+        SeekUses(provider, baseline).SelectMany(uses => uses).Should().OnlyContain(use => use.Seeks == 0);
 
         await database.ApplyOverlayAsync(connection);
-        Dictionary<string, PerfTrackedChangeStatementResult> candidate = await CaptureAllAsync(
+        Dictionary<string, PerfTrackedChangeReadEvidence> candidate = await CaptureAllAsync(
             connection,
             inputs,
             expected
         );
+        AssertPlansAreInterpreted(provider, candidate);
         baseline.Should().HaveCount(expected.Count);
-        candidate.Should().BeEquivalentTo(baseline, "an index changes no returned value");
+        Results(candidate).Should().BeEquivalentTo(Results(baseline), "an index changes no returned value");
+        if (provider == PerfProvider.Postgresql)
+        {
+            await AssertForcedHazardIsRecognizedAsync(connection, inputs, expected);
+        }
 
         int empty = expected.Count(pair => pair.Value == 0);
         await TestContext.Out.WriteLineAsync(
             $"{provider} {compatibilityLevel}: {baseline.Count} statements matched before and after the "
                 + $"overlay, {empty} of them empty as expected."
         );
+        foreach ((string variant, var evidence) in new[] { ("before", baseline), ("after", candidate) })
+        {
+            IEnumerable<string> forms = evidence
+                .Values.SelectMany(sample =>
+                    PerfTrackedChangePlan.Read(provider, sample.ActualPlan).AntiJoins
+                )
+                .CountBy(join => join.Form)
+                .Select(pair => $"{pair.Value} {pair.Key}");
+            await TestContext.Out.WriteLineAsync($"Anti joins {variant}: {string.Join(", ", forms)}");
+        }
+
+        foreach (
+            (PerfReadChangesViewCell cell, var uses) in PerfTrackedChangeIndexScenarios.ViewCells.Zip(
+                SeekUses(provider, candidate)
+            )
+        )
+        {
+            foreach (PerfTrackedIndexSeekUse use in uses)
+            {
+                await TestContext.Out.WriteLineAsync(
+                    $"{cell.Id} {use.Index.Table}: verified {use.IsVerified}, {use.Seeks} seeks for "
+                        + $"{use.ReferencesInView} view references. {string.Join("; ", use.Violations)}"
+                );
+            }
+        }
     }
 
     /// <summary>
     /// Captures full read evidence for every statement, which is refused unless it returned what the
     /// fixture expects.
     /// </summary>
-    private static async Task<Dictionary<string, PerfTrackedChangeStatementResult>> CaptureAllAsync(
+    private static async Task<Dictionary<string, PerfTrackedChangeReadEvidence>> CaptureAllAsync(
         DbConnection connection,
         IReadOnlyList<PerfTrackedChangeStatementInput> inputs,
         IReadOnlyDictionary<string, long> expected
     )
     {
-        Dictionary<string, PerfTrackedChangeStatementResult> results = [];
+        Dictionary<string, PerfTrackedChangeReadEvidence> evidence = [];
         foreach (PerfTrackedChangeStatementInput input in inputs)
         {
             await PerfTrackedChangeReadEvidence.DiscardCachedPlansAsync(connection);
-            PerfTrackedChangeReadEvidence evidence = await PerfTrackedChangeReadEvidence.CaptureAsync(
-                connection,
-                input,
-                expected[input.ShapeId]
+            evidence.Add(
+                input.ShapeId,
+                await PerfTrackedChangeReadEvidence.CaptureAsync(connection, input, expected[input.ShapeId])
             );
-            results.Add(evidence.ShapeId, evidence.Result);
         }
 
-        return results;
+        return evidence;
+    }
+
+    private static Dictionary<string, PerfTrackedChangeStatementResult> Results(
+        Dictionary<string, PerfTrackedChangeReadEvidence> evidence
+    ) => evidence.ToDictionary(pair => pair.Key, pair => pair.Value.Result);
+
+    /// <summary>
+    /// Holds what the reader finds to what every plan of a shape must contain, whichever plan the
+    /// optimizer chose: an endpoint reads its own tracked table, and /deletes alone looks for a live row
+    /// that replaced the deleted one.
+    /// </summary>
+    private static void AssertPlansAreInterpreted(
+        PerfProvider provider,
+        Dictionary<string, PerfTrackedChangeReadEvidence> evidence
+    )
+    {
+        foreach (PerfTrackedChangeEndpointShape shape in PerfTrackedChangeIndexScenarios.EndpointShapes)
+        {
+            string resource = shape.Cell.Resource.ResourceName;
+            PerfTrackedChangePlan plan = PerfTrackedChangePlan.Read(provider, evidence[shape.Id].ActualPlan);
+
+            plan.Accesses.Should().Contain(access => access.Table == resource, shape.Id);
+            if (provider == PerfProvider.Postgresql)
+            {
+                string[][] expected =
+                    shape.Cell.Endpoint == PerfTrackedChangeEndpoint.Deletes
+                        ?
+                        [
+                            [$"edfi.{resource}"],
+                        ]
+                        : [];
+                plan.AntiJoins.Select(join => join.ProbedTables).Should().BeEquivalentTo(expected, shape.Id);
+            }
+        }
+    }
+
+    private static IEnumerable<IReadOnlyList<PerfTrackedIndexSeekUse>> SeekUses(
+        PerfProvider provider,
+        Dictionary<string, PerfTrackedChangeReadEvidence> evidence
+    ) =>
+        PerfTrackedChangeIndexScenarios.ViewCells.Select(cell =>
+            PerfTrackedIndexSeekUse.Evaluate(
+                provider,
+                cell,
+                PerfTrackedChangePlan.Read(provider, evidence[cell.Id].ActualPlan)
+            )
+        );
+
+    /// <summary>
+    /// The smoke fixture is too small for the planner to choose the prohibited anti join, so this session
+    /// leaves it no other way to run every /deletes statement of one window.
+    /// </summary>
+    private static async Task AssertForcedHazardIsRecognizedAsync(
+        DbConnection connection,
+        IReadOnlyList<PerfTrackedChangeStatementInput> inputs,
+        IReadOnlyDictionary<string, long> expected
+    )
+    {
+        string[] planTypes = ["hashjoin", "mergejoin", "indexscan", "indexonlyscan", "bitmapscan"];
+        HashSet<string> shapeIds =
+        [
+            .. PerfTrackedChangeIndexScenarios
+                .EndpointShapes.Where(shape =>
+                    shape.Cell
+                        is {
+                            Endpoint: PerfTrackedChangeEndpoint.Deletes,
+                            Window: PerfChangeVersionWindow.BothNarrow,
+                            Cardinality: PerfSubjectCardinality.SingleSubject,
+                        }
+                )
+                .Select(shape => shape.Id),
+        ];
+
+        await SetAsync("off");
+        Dictionary<string, PerfTrackedChangeReadEvidence> forced = await CaptureAllAsync(
+            connection,
+            [.. inputs.Where(input => shapeIds.Contains(input.ShapeId))],
+            expected
+        );
+        await SetAsync("on");
+
+        forced.Should().HaveCount(12);
+        forced
+            .Values.SelectMany(evidence =>
+                PerfTrackedChangePlan.Read(PerfProvider.Postgresql, evidence.ActualPlan).AntiJoins
+            )
+            .Select(join => join.Form)
+            .Should()
+            .Equal(Enumerable.Repeat(PerfAntiJoinForm.PerRowJoinFilter, 12));
+
+        Task SetAsync(string value) =>
+            PerfSeederDatabase.ExecuteNonQueryAsync(
+                connection,
+                string.Concat(planTypes.Select(planType => $"SET enable_{planType} = {value};"))
+            );
     }
 
     /// <summary>
