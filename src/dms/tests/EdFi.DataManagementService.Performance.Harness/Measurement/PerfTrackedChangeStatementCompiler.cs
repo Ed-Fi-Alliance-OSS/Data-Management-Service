@@ -15,10 +15,12 @@ namespace EdFi.DataManagementService.Performance.Harness.Measurement;
 /// <summary>
 /// One executable statement of the tracked-change index matrix. The command keeps production's
 /// parameters, so binding it the way the command executors do reproduces production's types.
+/// <paramref name="ReturnsPage"/> tells a page of rows from a single number.
 /// </summary>
 public sealed record PerfTrackedChangeStatementInput(
     string ShapeId,
     string AuthorizationStrategyName,
+    bool ReturnsPage,
     RelationalCommand Command
 );
 
@@ -32,7 +34,7 @@ public sealed class PerfTrackedChangeStatementCompiler(
     PerfTrackedChangeIndexSeedContract contract
 )
 {
-    private const int PageSize = 500;
+    public const int PageSize = 500;
 
     private readonly SqlDialect _dialect = mappingSet.Key.Dialect;
 
@@ -84,6 +86,7 @@ public sealed class PerfTrackedChangeStatementCompiler(
         return shapes.Select(shape => new PerfTrackedChangeStatementInput(
             shape.Id,
             cell.Resource.AuthorizationStrategyName,
+            shape.Statement is PerfTrackedChangeStatement.Page,
             new RelationalCommand(
                 shape.Statement is PerfTrackedChangeStatement.Page ? page : count,
                 batch.Parameters
@@ -123,6 +126,7 @@ public sealed class PerfTrackedChangeStatementCompiler(
         return new PerfTrackedChangeStatementInput(
             cell.Id,
             source.AuthorizationStrategyName,
+            ReturnsPage: false,
             new RelationalCommand(
                 $"SELECT COUNT(DISTINCT subjects.{person}) AS {subjectCount} FROM {membership} subjects",
                 [

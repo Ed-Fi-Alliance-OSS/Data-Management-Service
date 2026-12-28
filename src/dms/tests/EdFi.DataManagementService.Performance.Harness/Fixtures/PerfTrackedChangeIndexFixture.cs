@@ -232,6 +232,20 @@ public sealed class PerfTrackedChangeIndexFixture
         ];
     }
 
+    public static IReadOnlyDictionary<string, short> ResourceKeyIds(EffectiveSchemaSet schema) =>
+        schema
+            .EffectiveSchema.ResourceKeysInIdOrder.Where(entry => entry.Resource.ProjectName == "Ed-Fi")
+            .ToDictionary(entry => entry.Resource.ResourceName, entry => entry.ResourceKeyId);
+
+    /// <summary>
+    /// No supplied DocumentId is higher, whether its document is live or only remembered in tracked rows.
+    /// </summary>
+    public long HighestDocumentId => CycleDocument(_cycles, 0) - 1;
+
+    public static long HighestDescriptorId => _descriptorTypes.Length * DescriptorValues;
+
+    public long HighestTrackedChangeVersion => _contract.RowsPerTrackedTable;
+
     /// <summary>
     /// The live Ed-Fi tables, in an order their foreign keys accept. <see cref="Documents"/> and
     /// <see cref="Descriptors"/> must be loaded before them.

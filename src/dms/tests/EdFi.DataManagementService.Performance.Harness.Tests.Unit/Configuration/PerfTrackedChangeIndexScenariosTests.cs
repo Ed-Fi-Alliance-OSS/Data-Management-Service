@@ -149,6 +149,30 @@ public class Given_The_Tracked_Change_Index_Inputs_Over_The_Strict_Ds52_Model(
     }
 
     [Test]
+    public void It_reads_the_overlay_as_five_covering_index_definitions()
+    {
+        const string organization = "OldEducationOrganization_EducationOrganizationId";
+        IReadOnlyList<PerfTrackedIndexDefinition> definitions = PerfTrackedIndexDefinition.FromOverlay(
+            provider
+        );
+
+        definitions
+            .Select(definition => (definition.Table, definition.KeyColumns, definition.IncludedColumns))
+            .Should()
+            .Equal(
+                ("StaffEducationOrganizationAssignmentAssociation", organization, "OldStaff_DocumentId"),
+                ("StaffEducationOrganizationEmploymentAssociation", organization, "OldStaff_DocumentId"),
+                ("StudentContactAssociation", "OldStudent_DocumentId", "OldContact_DocumentId"),
+                (
+                    "StudentEducationOrganizationResponsibilityAssociation",
+                    organization,
+                    "OldStudent_DocumentId"
+                ),
+                ("StudentSchoolAssociation", "OldSchoolId_Unified", "OldStudent_DocumentId")
+            );
+    }
+
+    [Test]
     public void It_pins_strategies_that_plan_and_together_reach_every_view()
     {
         MappingSet mappingSet = new MappingSetCompiler().Compile(_baselineModel);

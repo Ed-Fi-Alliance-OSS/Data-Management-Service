@@ -24,18 +24,13 @@ internal static class TrackedChangeIndexFixtures
         PerfTrackedChangeIndexInputs.BaselineFixtureDirectory
     );
 
-    public static PerfTrackedChangeIndexFixture Create(PerfTrackedChangeIndexSeedContract contract)
-    {
-        IReadOnlyList<ResourceKeyEntry> resourceKeys = EffectiveSchemaFixtureLoader
-            .LoadFromFixtureDirectory(BaselineDirectory)
-            .EffectiveSchema.ResourceKeysInIdOrder;
-        return new PerfTrackedChangeIndexFixture(
+    public static PerfTrackedChangeIndexFixture Create(PerfTrackedChangeIndexSeedContract contract) =>
+        new(
             contract,
-            resourceKeys
-                .Where(entry => entry.Resource.ProjectName == "Ed-Fi")
-                .ToDictionary(entry => entry.Resource.ResourceName, entry => entry.ResourceKeyId)
+            PerfTrackedChangeIndexFixture.ResourceKeyIds(
+                EffectiveSchemaFixtureLoader.LoadFromFixtureDirectory(BaselineDirectory)
+            )
         );
-    }
 }
 
 /// <summary>
@@ -426,6 +421,45 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
                     )
                     .Select(cell => cell.Id)
             );
+    }
+
+    [Test]
+    public void It_expects_a_result_for_every_compiled_statement()
+    {
+        IReadOnlyDictionary<string, long> results = _expectations.StatementResults(pageSize: 500);
+
+        results
+            .Keys.Should()
+            .BeEquivalentTo(
+                PerfTrackedChangeIndexScenarios
+                    .ViewCells.Select(cell => cell.Id)
+                    .Concat(PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape => shape.Id))
+            );
+        results["view-Contact-District"].Should().Be(628);
+        results["Deletes-Contact-NoBounds-District-Count"].Should().Be(567);
+        results["Deletes-Contact-NoBounds-District-Page"].Should().Be(500);
+        results["Deletes-Contact-NoBounds-SingleSubject-Page"].Should().Be(1);
+    }
+
+    [Test]
+    public void It_supplies_no_id_above_the_highest_it_reports()
+    {
+        long highestDocument = AllTables()
+            .SelectMany(table =>
+                table
+                    .Definition.Columns.Where(column =>
+                        column.EndsWith("DocumentId", StringComparison.Ordinal)
+                    )
+                    .SelectMany(column => table.Rows.Select(row => table.Get<long?>(row, column) ?? 0))
+            )
+            .Max();
+
+        highestDocument.Should().BeLessThanOrEqualTo(_fixture.HighestDocumentId);
+        _descriptors
+            .Rows.Max(row => _descriptors.Get<int>(row, "DescriptorId"))
+            .Should()
+            .Be((int)PerfTrackedChangeIndexFixture.HighestDescriptorId);
+        _fixture.HighestTrackedChangeVersion.Should().Be(40_000);
     }
 
     [Test]

@@ -162,6 +162,24 @@ public sealed record PerfTrackedChangeIndexExpectations(
     }
 
     /// <summary>
+    /// The number each compiled statement must report, keyed by shape id: rows for a page, and the value
+    /// itself for a count or view probe.
+    /// </summary>
+    public IReadOnlyDictionary<string, long> StatementResults(int pageSize) =>
+        ResolvedSubjects
+            .Concat(
+                PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape =>
+                {
+                    long total = TotalCounts[shape.Cell.Id];
+                    return KeyValuePair.Create(
+                        shape.Id,
+                        shape.Statement is PerfTrackedChangeStatement.Page ? Math.Min(total, pageSize) : total
+                    );
+                })
+            )
+            .ToDictionary();
+
+    /// <summary>
     /// Why results over this data may not decide an index. Empty only for data that meets the evidence
     /// protocol's workload floors and has rows wherever valid data can.
     /// </summary>

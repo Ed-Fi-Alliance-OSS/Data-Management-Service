@@ -14,8 +14,8 @@ approved reference build with a candidate and reports advisory timing warnings.
 | Area | Contents |
 | --- | --- |
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
-| `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`) and the results they must give (`PerfTrackedChangeIndexExpectations.cs`) |
-| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`) |
+| `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`) the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
+| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler and executor (`PerfTrackedChangeStatementCompiler.cs`, `PerfTrackedChangeStatementExecutor.cs`) |
 | `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
@@ -57,6 +57,10 @@ Available smokes, per provider (`Given_Postgresql_*` / `Given_Mssql_*`):
 - `ObserverProbe` — the instrumentation checkpoint: recorder and driver observer signals.
 - `ScenarioExecutorSmoke` — the six-cell matrix with per-request guardrails.
 - `BaselineRunSmoke` — the full pipeline writing validated artifacts to a temp directory.
+- `TrackedChangeIndexSmoke` — loads the DMS-1357 tracked-change fixture at 40,000 rows per table
+  and holds all 248 statements to their expected results before and after the candidate indexes;
+  on SQL Server at compatibility levels 160 and 170. Correctness only: the data is far below the
+  workload floors, so its timings are not evidence.
 
 ## Evidence runs
 
