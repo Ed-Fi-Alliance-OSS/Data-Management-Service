@@ -94,7 +94,7 @@ internal static class PerfTrackedChangeIndexLoader
         }
 
         await AdvanceGeneratorsAsync(connection, provider, fixture);
-        await RefreshStatisticsAsync(connection, provider, tables);
+        await PerfTrackedChangeIndexPhysicalState.SettleAsync(connection, provider);
 
         List<string> failures = [];
         foreach (PerfSeedTable table in tables)
@@ -210,32 +210,6 @@ internal static class PerfTrackedChangeIndexLoader
                         """
                 )
         );
-    }
-
-    /// <summary>
-    /// PostgreSQL also needs the visibility map that VACUUM writes before it can choose an index-only
-    /// scan. SQL Server reads every row, so two loads of the same data give the same statistics.
-    /// </summary>
-    private static async Task RefreshStatisticsAsync(
-        DbConnection connection,
-        PerfProvider provider,
-        IEnumerable<PerfSeedTable> tables
-    )
-    {
-        IEnumerable<string> names = tables
-            .Select(QualifiedName)
-            .Append("\"auth\".\"EducationOrganizationIdToEducationOrganizationId\"");
-        foreach (string name in names)
-        {
-            await using DbCommand command = PerfSeederDatabase.CreateCommand(
-                connection,
-                provider == PerfProvider.Postgresql
-                    ? $"VACUUM (ANALYZE) {name};"
-                    : $"UPDATE STATISTICS {name} WITH FULLSCAN;"
-            );
-            command.CommandTimeout = CommandTimeoutSeconds;
-            await command.ExecuteNonQueryAsync();
-        }
     }
 
     private static async Task<Content> ReadContentAsync(DbConnection connection, PerfSeedTable table)

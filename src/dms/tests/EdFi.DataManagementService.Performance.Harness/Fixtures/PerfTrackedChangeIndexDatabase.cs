@@ -24,6 +24,11 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
 {
     private const int ProvisioningTimeoutSeconds = 600;
 
+    /// <summary>
+    /// Copying a full-scale database or indexing one of its tables takes minutes.
+    /// </summary>
+    private const int CopyTimeoutSeconds = 3_600;
+
     private readonly IAsyncDisposable _database;
     private readonly string _connectionString;
     private readonly int? _compatibilityLevel;
@@ -130,7 +135,7 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     {
         DbConnection connection =
             Provider == PerfProvider.Postgresql
-                ? new NpgsqlConnection(WithoutAutoPreparation(_connectionString))
+                ? new NpgsqlConnection(BenchmarkConnectionString(_connectionString))
                 : new SqlConnection(_connectionString);
         try
         {
@@ -174,9 +179,15 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     /// Production has Npgsql prepare a statement on its third use, after which PostgreSQL may keep one
     /// generic plan for all parameter values. Shapes that share their SQL text would then be timed on a
     /// plan their EXPLAIN does not show, so the benchmark overrides whatever the configuration says.
+    /// It is not pooled either, so closing a connection leaves none that would stop the database from
+    /// being copied.
     /// </summary>
-    internal static string WithoutAutoPreparation(string connectionString) =>
-        new NpgsqlConnectionStringBuilder(connectionString) { MaxAutoPrepare = 0 }.ConnectionString;
+    internal static string BenchmarkConnectionString(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            MaxAutoPrepare = 0,
+            Pooling = false,
+        }.ConnectionString;
 
     /// <summary>
     /// Turns the baseline into the candidate, holding the deployed indexes to their pins before and after.
@@ -184,16 +195,15 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     /// </summary>
     public async Task ApplyOverlayAsync(DbConnection connection)
     {
-        await RequireIndexesAsync(connection, [PerfTrackedIndexDefinition.SharedDescriptor]);
+        await RequireIndexesAsync(connection, isCandidate: false);
         foreach (string statement in PerfTrackedChangeIndexInputs.ReadPrimaryAssociationOverlay(Provider))
         {
-            await PerfSeederDatabase.ExecuteNonQueryAsync(connection, statement);
+            await using DbCommand command = PerfSeederDatabase.CreateCommand(connection, statement);
+            command.CommandTimeout = CopyTimeoutSeconds;
+            await command.ExecuteNonQueryAsync();
         }
 
-        await RequireIndexesAsync(
-            connection,
-            [PerfTrackedIndexDefinition.SharedDescriptor, .. PerfTrackedIndexDefinition.FromOverlay(Provider)]
-        );
+        await RequireIndexesAsync(connection, isCandidate: true);
     }
 
     private async Task RequireIndexesAsync(
@@ -211,6 +221,37 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
             );
         }
     }
+
+    /// <summary>
+    /// Copies this database page by page into another disposable one. No connection to it may be open.
+    /// </summary>
+    public async Task<PerfTrackedChangeIndexDatabase> CloneAsync()
+    {
+        if (_database is PostgresqlGeneratedDdlTestDatabase source)
+        {
+            PostgresqlGeneratedDdlTestDatabase postgresql = await source.CloneAsync(CopyTimeoutSeconds);
+            return new(postgresql, postgresql.ConnectionString, Provider, null, Schema, MappingSet);
+        }
+
+        MssqlGeneratedDdlTestDatabase mssql = await MssqlGeneratedDdlBackupBaselineDatabase.CloneAsync(
+            ((MssqlGeneratedDdlTestDatabase)_database).DatabaseName,
+            CopyTimeoutSeconds
+        );
+        return new(mssql, mssql.ConnectionString, Provider, _compatibilityLevel, Schema, MappingSet);
+    }
+
+    /// <summary>
+    /// Refuses tracked-change tables that have any other secondary index than the shipped shared-descriptor
+    /// one, with the candidate's five when it is one.
+    /// </summary>
+    public Task RequireIndexesAsync(DbConnection connection, bool isCandidate) =>
+        RequireIndexesAsync(
+            connection,
+            [
+                PerfTrackedIndexDefinition.SharedDescriptor,
+                .. isCandidate ? PerfTrackedIndexDefinition.FromOverlay(Provider) : [],
+            ]
+        );
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
 }

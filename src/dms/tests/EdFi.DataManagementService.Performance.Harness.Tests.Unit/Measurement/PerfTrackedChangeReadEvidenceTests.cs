@@ -211,16 +211,19 @@ public class Given_Postgresql_Read_Evidence_For_A_Tracked_Change_Statement
 public class Given_A_Tracked_Change_Connection_String_That_Prepares_Statements
 {
     [Test]
-    public void It_turns_automatic_preparation_off_and_keeps_every_other_setting()
+    public void It_turns_automatic_preparation_and_pooling_off_and_keeps_every_other_setting()
     {
-        const string configured = "Host=db;Database=bench;Max Auto Prepare=256;Auto Prepare Min Usages=1";
+        const string configured =
+            "Host=db;Database=bench;Pooling=true;Max Auto Prepare=256;Auto Prepare Min Usages=1";
 
         NpgsqlConnectionStringBuilder pinned = new(
-            PerfTrackedChangeIndexDatabase.WithoutAutoPreparation(configured)
+            PerfTrackedChangeIndexDatabase.BenchmarkConnectionString(configured)
         );
 
         pinned.MaxAutoPrepare.Should().Be(0);
+        pinned.Pooling.Should().BeFalse();
         pinned.MaxAutoPrepare = 256;
+        pinned.Pooling = true;
         pinned.EquivalentTo(new NpgsqlConnectionStringBuilder(configured)).Should().BeTrue();
     }
 }

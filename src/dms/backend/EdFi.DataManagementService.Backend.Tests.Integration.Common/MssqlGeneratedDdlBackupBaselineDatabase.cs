@@ -202,6 +202,57 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
             );
     }
 
+    /// <summary>
+    /// Copies a database through a checksummed backup, so the copy has the same pages, statistics and
+    /// options. The backup file stays next to the source's data file until the server is removed.
+    /// </summary>
+    public static async Task<MssqlGeneratedDdlTestDatabase> CloneAsync(
+        string sourceDatabaseName,
+        int commandTimeoutSeconds,
+        [CallerMemberName] string callerMemberName = "",
+        [CallerFilePath] string callerFilePath = "",
+        [CallerLineNumber] int callerLineNumber = 0
+    )
+    {
+        IReadOnlyList<MssqlDatabaseFileMetadata> sourceFiles = await ReadDatabaseFilesAsync(
+            sourceDatabaseName,
+            commandTimeoutSeconds
+        );
+        var backupPath = MssqlDatabaseFileMetadata.BuildBackupPath(
+            sourceDatabaseName,
+            sourceFiles.First(file => file.Type == "D").PhysicalName
+        );
+        await SharedBackupEntry.BackupDatabaseAsync(sourceDatabaseName, backupPath, commandTimeoutSeconds);
+
+        MssqlGeneratedDdlTestDatabase clone = MssqlGeneratedDdlTestDatabase.AttachExisting(
+            MssqlTestDatabaseHelper.GenerateUniqueDatabaseName(),
+            leaseStrategy: MssqlGeneratedDdlLeaseStrategy.BackupRestore
+        );
+        try
+        {
+            await RestoreBackupAsync(
+                new MssqlProvisioningTimingContext(
+                    "",
+                    "",
+                    MssqlGeneratedDdlLeaseStrategy.BackupRestore,
+                    callerMemberName,
+                    callerFilePath,
+                    callerLineNumber
+                ),
+                backupPath,
+                clone.DatabaseName,
+                await SharedBackupEntry.ReadBackupFileListAsync(backupPath, commandTimeoutSeconds),
+                commandTimeoutSeconds
+            );
+            return clone;
+        }
+        catch
+        {
+            await clone.DisposeAsync();
+            throw;
+        }
+    }
+
     private async ValueTask ReturnLeaseAsync(MssqlGeneratedDdlTestDatabase database)
     {
         try
@@ -478,7 +529,7 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
             return MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(sql, commandTimeoutSeconds);
         }
 
-        private static Task BackupDatabaseAsync(
+        public static Task BackupDatabaseAsync(
             string databaseName,
             string backupPath,
             int commandTimeoutSeconds
@@ -498,7 +549,7 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
             return MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(sql, commandTimeoutSeconds);
         }
 
-        private static async Task<IReadOnlyList<MssqlDatabaseFileMetadata>> ReadBackupFileListAsync(
+        public static async Task<IReadOnlyList<MssqlDatabaseFileMetadata>> ReadBackupFileListAsync(
             string backupPath,
             int commandTimeoutSeconds
         )
