@@ -20,7 +20,7 @@ public class Given_Postgresql_TrackedChangeIndexPairSmoke
         PerfTrackedChangeIndexPairSmokeScenario.MeasureAsync(_configuration);
 
     [Test]
-    public Task It_captures_every_bulk_insert_once_in_each_database() =>
+    public Task It_inserts_every_batch_into_a_new_copy_of_each_variant() =>
         PerfTrackedChangeIndexPairSmokeScenario.InsertAsync(_configuration);
 
     [Test]

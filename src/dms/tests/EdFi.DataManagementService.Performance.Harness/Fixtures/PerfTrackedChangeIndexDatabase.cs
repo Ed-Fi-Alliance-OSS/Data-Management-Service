@@ -128,8 +128,7 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// Opens a connection that plans every PostgreSQL execution for its own values, or that refuses a SQL
-    /// Server that is not 2025 at the requested compatibility level.
+    /// Opens a new connection as <see cref="OpenAsync"/> does.
     /// </summary>
     public async Task<DbConnection> OpenConnectionAsync()
     {
@@ -139,39 +138,47 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
                 : new SqlConnection(_connectionString);
         try
         {
-            await connection.OpenAsync();
-            if (Provider == PerfProvider.Postgresql)
-            {
-                await PerfSeederDatabase.ExecuteNonQueryAsync(
-                    connection,
-                    "SET plan_cache_mode = force_custom_plan;"
-                );
-            }
-
-            if (_compatibilityLevel is { } expected)
-            {
-                long actual = await PerfSeederDatabase.ExecuteScalarAsync(
-                    connection,
-                    """
-                    SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int) * 1000 + compatibility_level
-                    FROM sys.databases WHERE name = DB_NAME();
-                    """
-                );
-                if (actual != 17_000 + expected)
-                {
-                    throw new InvalidOperationException(
-                        $"Expected SQL Server 17 at compatibility level {expected}, found version "
-                            + $"{actual / 1000} at level {actual % 1000}."
-                    );
-                }
-            }
-
+            await OpenAsync(connection);
             return connection;
         }
         catch
         {
             await connection.DisposeAsync();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Opens a closed connection of this database, so that it plans every PostgreSQL execution for its own
+    /// values. Refuses a SQL Server that is not 2025 at the requested compatibility level.
+    /// </summary>
+    public async Task OpenAsync(DbConnection connection)
+    {
+        await connection.OpenAsync();
+        if (Provider == PerfProvider.Postgresql)
+        {
+            await PerfSeederDatabase.ExecuteNonQueryAsync(
+                connection,
+                "SET plan_cache_mode = force_custom_plan;"
+            );
+        }
+
+        if (_compatibilityLevel is { } expected)
+        {
+            long actual = await PerfSeederDatabase.ExecuteScalarAsync(
+                connection,
+                """
+                SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int) * 1000 + compatibility_level
+                FROM sys.databases WHERE name = DB_NAME();
+                """
+            );
+            if (actual != 17_000 + expected)
+            {
+                throw new InvalidOperationException(
+                    $"Expected SQL Server 17 at compatibility level {expected}, found version "
+                        + $"{actual / 1000} at level {actual % 1000}."
+                );
+            }
         }
     }
 
@@ -241,6 +248,35 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     }
 
     /// <summary>
+    /// Gives this database up for a template that any number of copies can be made from. No connection to
+    /// it may be open. SQL Server keeps only a backup, so it does not hold the data twice.
+    /// </summary>
+    public async Task<PerfTrackedChangeIndexTemplate> FreezeAsync()
+    {
+        if (_database is not MssqlGeneratedDdlTestDatabase mssql)
+        {
+            return new PerfTrackedChangeIndexTemplate(CloneAsync, this);
+        }
+
+        MssqlGeneratedDdlBackupBaselineDatabase.CloneSource source = await OwnedResource.ReplaceAsync(
+            this,
+            () =>
+                MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+                    mssql.DatabaseName,
+                    CopyTimeoutSeconds
+                )
+        );
+        return new PerfTrackedChangeIndexTemplate(
+            async () =>
+            {
+                MssqlGeneratedDdlTestDatabase copy = await source.RestoreAsync();
+                return new(copy, copy.ConnectionString, Provider, _compatibilityLevel, Schema, MappingSet);
+            },
+            source
+        );
+    }
+
+    /// <summary>
     /// Refuses tracked-change tables that have any other secondary index than the shipped shared-descriptor
     /// one, with the candidate's five when it is one.
     /// </summary>
@@ -254,4 +290,20 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
         );
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
+}
+
+/// <summary>
+/// A database state that is only ever copied. Disposing it leaves the copies alone.
+/// </summary>
+internal sealed class PerfTrackedChangeIndexTemplate(
+    Func<Task<PerfTrackedChangeIndexDatabase>> cloneAsync,
+    IAsyncDisposable state
+) : IAsyncDisposable
+{
+    /// <summary>
+    /// Makes a new database with the same pages, statistics and settings.
+    /// </summary>
+    public Task<PerfTrackedChangeIndexDatabase> CloneAsync() => cloneAsync();
+
+    public ValueTask DisposeAsync() => state.DisposeAsync();
 }

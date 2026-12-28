@@ -203,54 +203,130 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// Copies a database through a checksummed backup, so the copy has the same pages, statistics and
-    /// options. The backup file stays next to the source's data file until the server is removed.
+    /// Copies a database through a checksummed backup, so the copy has the same pages, statistics, options
+    /// and file sizes. The backup file is deleted afterwards.
     /// </summary>
     public static async Task<MssqlGeneratedDdlTestDatabase> CloneAsync(
         string sourceDatabaseName,
-        int commandTimeoutSeconds,
-        [CallerMemberName] string callerMemberName = "",
-        [CallerFilePath] string callerFilePath = "",
-        [CallerLineNumber] int callerLineNumber = 0
+        int commandTimeoutSeconds
     )
     {
-        IReadOnlyList<MssqlDatabaseFileMetadata> sourceFiles = await ReadDatabaseFilesAsync(
-            sourceDatabaseName,
-            commandTimeoutSeconds
-        );
-        var backupPath = MssqlDatabaseFileMetadata.BuildBackupPath(
-            sourceDatabaseName,
-            sourceFiles.First(file => file.Type == "D").PhysicalName
-        );
-        await SharedBackupEntry.BackupDatabaseAsync(sourceDatabaseName, backupPath, commandTimeoutSeconds);
+        CloneSource source = await CloneSource.BackUpAsync(sourceDatabaseName, commandTimeoutSeconds);
+        return await OwnedResource.ReplaceAsync(source, () => source.RestoreAsync());
+    }
 
-        MssqlGeneratedDdlTestDatabase clone = MssqlGeneratedDdlTestDatabase.AttachExisting(
-            MssqlTestDatabaseHelper.GenerateUniqueDatabaseName(),
-            leaseStrategy: MssqlGeneratedDdlLeaseStrategy.BackupRestore
-        );
-        try
+    /// <summary>
+    /// The backup of one of this run's databases, from which any number of copies can be made, each under a
+    /// new name. It no longer needs the database it came from. Every backup has a file of its own, also when
+    /// one database is backed up twice. Disposing deletes that file and none of the copies, and may be
+    /// repeated.
+    /// </summary>
+    public sealed class CloneSource : IAsyncDisposable
+    {
+        private readonly string _backupPath;
+        private readonly IReadOnlyList<MssqlDatabaseFileMetadata> _files;
+        private readonly int _commandTimeoutSeconds;
+
+        private CloneSource(
+            string backupPath,
+            IReadOnlyList<MssqlDatabaseFileMetadata> files,
+            int commandTimeoutSeconds
+        )
         {
-            await RestoreBackupAsync(
-                new MssqlProvisioningTimingContext(
-                    "",
-                    "",
-                    MssqlGeneratedDdlLeaseStrategy.BackupRestore,
-                    callerMemberName,
-                    callerFilePath,
-                    callerLineNumber
-                ),
-                backupPath,
-                clone.DatabaseName,
-                await SharedBackupEntry.ReadBackupFileListAsync(backupPath, commandTimeoutSeconds),
+            _backupPath = backupPath;
+            _files = files;
+            _commandTimeoutSeconds = commandTimeoutSeconds;
+        }
+
+        public static async Task<CloneSource> BackUpAsync(
+            string sourceDatabaseName,
+            int commandTimeoutSeconds
+        )
+        {
+            if (
+                !sourceDatabaseName.StartsWith(
+                    MssqlTestDatabaseHelper.RunOwnedDatabasePrefix,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw new ArgumentException(
+                    $"'{sourceDatabaseName}' is not a database of this run.",
+                    nameof(sourceDatabaseName)
+                );
+            }
+
+            IReadOnlyList<MssqlDatabaseFileMetadata> files = await ReadDatabaseFilesAsync(
+                sourceDatabaseName,
                 commandTimeoutSeconds
             );
-            return clone;
+            // Not named after the source: the file is overwritten and later deleted by its name.
+            CloneSource source = new(
+                MssqlTestDatabaseHelper.BuildSiblingFilePath(
+                    files.First(file => file.Type == "D").PhysicalName,
+                    $"{MssqlTestDatabaseHelper.RunOwnedDatabasePrefix}{Guid.NewGuid():N}_clone.bak"
+                ),
+                files,
+                commandTimeoutSeconds
+            );
+            try
+            {
+                await SharedBackupEntry.BackupDatabaseAsync(
+                    sourceDatabaseName,
+                    source._backupPath,
+                    commandTimeoutSeconds
+                );
+                return source;
+            }
+            catch (Exception failure)
+            {
+                // It may have written part of the file.
+                await OwnedResource.ReleaseAfterAsync(failure, source);
+                throw;
+            }
         }
-        catch
+
+        public async Task<MssqlGeneratedDdlTestDatabase> RestoreAsync(
+            [CallerMemberName] string callerMemberName = "",
+            [CallerFilePath] string callerFilePath = "",
+            [CallerLineNumber] int callerLineNumber = 0
+        )
         {
-            await clone.DisposeAsync();
-            throw;
+            MssqlGeneratedDdlTestDatabase clone = MssqlGeneratedDdlTestDatabase.AttachExisting(
+                MssqlTestDatabaseHelper.GenerateUniqueDatabaseName(),
+                leaseStrategy: MssqlGeneratedDdlLeaseStrategy.BackupRestore
+            );
+            try
+            {
+                await RestoreBackupAsync(
+                    new MssqlProvisioningTimingContext(
+                        "",
+                        "",
+                        MssqlGeneratedDdlLeaseStrategy.BackupRestore,
+                        callerMemberName,
+                        callerFilePath,
+                        callerLineNumber
+                    ),
+                    _backupPath,
+                    clone.DatabaseName,
+                    _files,
+                    _commandTimeoutSeconds
+                );
+                return clone;
+            }
+            catch (Exception failure)
+            {
+                await OwnedResource.ReleaseAfterAsync(failure, clone);
+                throw;
+            }
         }
+
+        public async ValueTask DisposeAsync() =>
+            // Deletes nothing and does not fail when the file is already gone.
+            await MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(
+                $"EXEC master.sys.xp_delete_files N'{MssqlTestDatabaseHelper.EscapeSqlLiteral(_backupPath)}';",
+                _commandTimeoutSeconds
+            );
     }
 
     private async ValueTask ReturnLeaseAsync(MssqlGeneratedDdlTestDatabase database)

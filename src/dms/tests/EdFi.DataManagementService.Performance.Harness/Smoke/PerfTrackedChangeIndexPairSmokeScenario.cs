@@ -85,65 +85,122 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
     }
 
     /// <summary>
-    /// Runs every bulk insert once in each database. Each insert finds what the earlier ones left, in both
-    /// databases alike, which is enough to prove the capture and not enough to compare a time.
+    /// Runs every bulk insert once in each variant and one of them through the whole paired protocol. An
+    /// insert that found an earlier one's rows would break the primary key, so passing shows the resets.
     /// </summary>
     public static async Task InsertAsync(PerfReadConfiguration configuration)
     {
-        await using PerfTrackedChangeIndexPair pair = await PerfTrackedChangeIndexPair.CreateAsync(
-            configuration,
-            PerfTrackedChangeIndexSeedContract.Smoke
-        );
-        IReadOnlyList<PerfTrackedChangeWriteInput> inputs = pair.Fixture.WriteInputs;
-        foreach (PerfTrackedChangeWriteInput input in inputs)
-        {
-            foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
-            {
-                PerfTrackedChangeWriteEvidence evidence = await pair.InsertAsync(input, variant);
-                evidence.InsertedRows.Should().Be(PerfTrackedChangeIndexSeedContract.Smoke.WriteBatchRows);
-                await TestContext.Out.WriteLineAsync(
-                    $"{configuration}: {evidence.ShapeId} {variant} {evidence.ElapsedMs:0.0} ms, "
-                        + $"{evidence.Reads} reads"
-                );
-            }
-        }
-
-        // The other variant's indexes, and a state that already has the rows, are both refused.
-        await FluentActions
-            .Awaiting(() =>
-                PerfTrackedChangeWriteEvidence.CaptureAsync(
-                    pair.Connection(PerfVariant.Baseline),
-                    inputs[0],
-                    PerfVariant.Candidate
-                )
-            )
-            .Should()
-            .ThrowAsync<PerfObservationException>()
-            .WithMessage("*has indexes*");
-        await FluentActions
-            .Awaiting(() => pair.InsertAsync(inputs[0], PerfVariant.Candidate))
-            .Should()
-            .ThrowAsync<DbException>();
-
-        foreach (
-            IGrouping<string, PerfTrackedChangeWriteInput> table in inputs.GroupBy(input =>
-                input.Shape.ResourceName
+        string[] before = await ReadDatabaseNamesAsync(configuration.Provider);
+        await using (
+            PerfTrackedChangeIndexPair pair = await PerfTrackedChangeIndexPair.CreateAsync(
+                configuration,
+                PerfTrackedChangeIndexSeedContract.Smoke
             )
         )
         {
-            foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
+            string[] paired = await ReadDatabaseNamesAsync(configuration.Provider);
+            foreach (
+                IGrouping<
+                    string,
+                    PerfTrackedWriteShape
+                > table in PerfTrackedChangeIndexScenarios.WriteShapes.GroupBy(shape => shape.ResourceName)
+            )
             {
-                (
-                    await PerfSeederDatabase.ExecuteScalarAsync(
-                        pair.Connection(variant),
-                        $"SELECT COUNT(*) FROM \"tracked_changes_edfi\".\"{table.Key}\";"
-                    )
-                )
-                    .Should()
-                    .Be(pair.Fixture.HighestTrackedChangeVersion + table.Sum(input => input.Rows), table.Key);
+                await using PerfTrackedChangeWriteBench bench = await pair.PrepareWritesAsync(table.Key);
+                foreach (PerfTrackedWriteShape shape in table)
+                {
+                    foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
+                    {
+                        PerfTrackedChangeWriteSample sample = await bench.InsertAsync(shape, variant);
+                        sample
+                            .Evidence.InsertedRows.Should()
+                            .Be(PerfTrackedChangeIndexSeedContract.Smoke.WriteBatchRows);
+                        await WriteAsync(shape.Id, variant, sample);
+                    }
+                }
             }
+
+            (await ReadDatabaseNamesAsync(configuration.Provider)).Should().BeEquivalentTo(paired);
+            await MeasureOneInsertAsync(configuration, pair);
+            (await ReadDatabaseNamesAsync(configuration.Provider)).Should().BeEquivalentTo(paired);
+            await pair.RequireEquivalentAsync();
+            await AssertSameRowsInTheSamePlacesAsync(pair);
         }
+
+        (await ReadDatabaseNamesAsync(configuration.Provider)).Should().BeEquivalentTo(before);
     }
+
+    private static async Task MeasureOneInsertAsync(
+        PerfReadConfiguration configuration,
+        PerfTrackedChangeIndexPair pair
+    )
+    {
+        PerfTrackedWriteShape shape = PerfTrackedChangeIndexScenarios.WriteShapes[0];
+        await using PerfTrackedChangeWriteBench bench = await pair.PrepareWritesAsync(shape.ResourceName);
+        foreach (string setting in bench.Setup.ServerSettings)
+        {
+            await TestContext.Out.WriteLineAsync($"{configuration}: {setting}");
+        }
+
+        foreach ((PerfVariant variant, IReadOnlyList<string> files) in bench.Setup.DatabaseFiles)
+        {
+            files.Should().HaveCount(configuration.Provider == PerfProvider.Mssql ? 2 : 0);
+            await TestContext.Out.WriteLineAsync($"{configuration}: {variant} {string.Join(", ", files)}");
+        }
+
+        List<PerfScheduledExecution> recorded = [];
+        List<double> resets = [];
+        PerfWriteShapeDecision decision = await bench.MeasureAsync(shape, (execution, sample) =>
+        {
+            recorded.Add(execution);
+            resets.Add(sample.ResetMs);
+            sample.Evidence.Variant.Should().Be(execution.Variant);
+            return Task.CompletedTask;
+        });
+        recorded
+            .Should()
+            .Equal(
+                decision.Comparison.Attempts.SelectMany(attempt =>
+                    attempt.Observations.Select(observation => observation.Execution)
+                )
+            );
+        // The same pages are read every time, or the inserts did not start from the same state.
+        foreach (
+            var variant in decision
+                .Comparison.Attempts.SelectMany(a => a.Observations)
+                .GroupBy(o => o.Value.Variant)
+        )
+        {
+            await TestContext.Out.WriteLineAsync(
+                $"{configuration}: {variant.Key} reads "
+                    + string.Join(", ", variant.Select(o => o.Value.Reads).Distinct())
+            );
+        }
+
+        await TestContext.Out.WriteLineAsync(
+            $"{configuration}: {shape.Id} {decision.Comparison.Attempts.Count} attempts, noise "
+                + $"{decision.Comparison.Deciding.Noise:0.000}, ratio {decision.ElapsedRatio:0.000}, "
+                + $"reset {PerfPairedProtocol.Median(resets):0} ms"
+        );
+
+        // An insert that is not this table's is refused before anything is copied.
+        await FluentActions
+            .Awaiting(() =>
+                bench.InsertAsync(PerfTrackedChangeIndexScenarios.WriteShapes[^1], PerfVariant.Baseline)
+            )
+            .Should()
+            .ThrowAsync<ArgumentException>();
+    }
+
+    private static Task WriteAsync(
+        string shapeId,
+        PerfVariant variant,
+        PerfTrackedChangeWriteSample sample
+    ) =>
+        TestContext.Out.WriteLineAsync(
+            $"{shapeId} {variant}: {sample.Evidence.ElapsedMs:0.0} ms, {sample.Evidence.Reads} reads, "
+                + $"reset {sample.ResetMs:0} ms"
+        );
 
     /// <summary>
     /// A copy that is not like its source is refused, and both databases are dropped all the same.

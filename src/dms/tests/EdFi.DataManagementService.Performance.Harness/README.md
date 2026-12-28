@@ -65,8 +65,9 @@ Available smokes, per provider (`Given_Postgresql_*` / `Given_Mssql_*`):
   workload floors, so its timings are not evidence.
 - `TrackedChangeIndexPairSmoke` — loads the same fixture, copies it, and proves that the two databases
   differ only in the candidate indexes, that one shape is measured in alternation through both, and
-  that both are dropped, also when the copy is refused. It also captures all ten
-  [bulk inserts](#bulk-insert-evidence) once in each database. It needs a server of its own, see
+  that both are dropped, also when the copy is refused. It also runs all ten
+  [bulk inserts](#bulk-insert-evidence) once in each variant and one of them through the paired
+  protocol. It needs a server of its own, see
   [Paired databases and storage](#paired-databases-and-storage).
 
 ### Shared-descriptor regression controls
@@ -138,18 +139,19 @@ settles it, copies it and adds the five candidate indexes to the copy.
   index grown by inserts has emptier pages and is larger.
 
 A pair refuses to start on a server with any other user database. Copying makes PostgreSQL write
-checkpoints for the whole server, and leaves a SQL Server backup file there until its container is
-removed. Start containers for the purpose and point `ConnectionStrings__DatabaseConnection` and
+checkpoints for the whole server and fills the disk and memory of either. The backup file of a SQL
+Server copy is deleted when it is no longer needed. Start containers for the purpose and point `ConnectionStrings__DatabaseConnection` and
 `ConnectionStrings__MssqlAdmin` at them:
 
 ```powershell
-docker run -d --name dms-perf-pair-postgresql -e POSTGRES_HOST_AUTH_METHOD=trust `
+docker run -d --name dms-perf-pair-postgresql -e "POSTGRES_PASSWORD=<password>" `
   -p 127.0.0.1:54357:5432 postgres:18.6-alpine postgres -c max_locks_per_transaction=256
 docker run -d --name dms-perf-pair-mssql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=<password>" `
   -p 127.0.0.1:14357:1433 mcr.microsoft.com/mssql/server:2025-latest
 ```
 
-Pin both images by digest for an evidence run.
+Pin both images by digest for an evidence run. Remove the containers with `docker rm -f -v`, which also
+deletes their data volumes.
 
 `Given_Postgresql_TrackedChangeIndexPairSmoke` and `Given_Mssql_TrackedChangeIndexPairSmoke` prove
 the above on the smoke fixture. Their numbers are not evidence.
@@ -157,8 +159,8 @@ the above on the smoke fixture. Their numbers are not evidence.
 ### Bulk-insert evidence
 
 `PerfTrackedChangeIndexScenarios.WriteShapes` are ten inserts, tombstones and key changes separately into
-each of the five tracked tables that get a candidate index. `PerfTrackedChangeIndexPair.InsertAsync` runs
-one of them once in one database.
+each of the five tracked tables that get a candidate index. `PerfTrackedChangeIndexPair.PrepareWritesAsync`
+prepares those of one table, and `PerfTrackedChangeWriteBench.InsertAsync` runs one of them once.
 
 - **What is measured.** One `INSERT … SELECT … ORDER BY "ChangeVersion"` straight into the tracked table,
   without parameters: 100,000 rows at full scale, one percent of the table, and 400 in the smoke fixture.
@@ -182,8 +184,43 @@ one of them once in one database.
   only scan must be of the shape's own input table, which tells the two kinds apart. Afterwards
   every input row must be in the table with the values given. Missing counters, another statement's
   plan or a time or read count of zero are refused too.
-- **State.** The insert is committed and nothing restores the database yet, so a pair is not alike after
-  it. The smoke runs each shape once in each database and compares no times.
+- **State.** The insert is committed, into a database made for it alone. See below.
+
+### Write resets and the write gate
+
+Every insert, warm-ups and reruns included, starts from the same physical state of its variant.
+
+- **Templates.** For each measured table both databases of the pair are copied. In the copies every table is
+  emptied but the measured one and its two inputs. Sizes, row counts and statistics of those three must be
+  what they were before. The pair itself is only copied from, so its reads stay valid.
+- **A new database for each insert.** PostgreSQL copies the template's files. SQL Server restores one
+  backup of it under a new name. The new database must match the recorded state of its template and hold no
+  ChangeVersion past the fixture's. After the insert it is dropped, also when something fails.
+- **Why SQL Server does not revert a database snapshot.** While a snapshot exists, the first change of
+  each page costs more, and the candidate changes many more pages. A probe on a synthetic table of four
+  million rows measured a candidate / baseline ratio near 4 without a snapshot and after `RESTORE`, and
+  near 7 with one. It stayed there after several reverts, when the snapshot file received no more writes.
+  The samples agreed with each other, so the noise check would not have caught it. The probe chose the
+  method and says nothing about the real tables.
+- **Files.** Before the SQL Server backup each template gets at least 512 MB of free data space and a log of
+  at least 1,024 MB, which every restore keeps. A sample during which a file grew is refused. Emptying the
+  other tables makes the backup small but not the data file, which every restore creates at its full size.
+- **Cache.** A new database has nothing in the server's memory. Before the clock starts, the inputs and
+  every index of the table that the insert changes at random places are read into it: `pg_prewarm` on
+  PostgreSQL, index scans and a `CHECKPOINT` on SQL Server. A bench is refused when the server's cache is
+  less than twice that size. PostgreSQL's default `shared_buffers` of 128 MB is therefore too small for a
+  full run.
+- **What remains in the times.** PostgreSQL logs a whole page at its first change after a checkpoint, and
+  copying a database makes one. Each insert therefore pays this for every page it changes, and the candidate
+  changes more. A running system pays it after each checkpoint too, but not for every insert. SQL Server
+  compiles the insert each time. Neither share has been measured.
+- **Evidence.** Each measured sample is handed over with its raw plan, statistics text and reset time before
+  it is interpreted. `Setup` has the method, the server settings, and for each variant its file sizes and
+  its recorded state, for the artifact.
+- **Gate.** Each of the ten inserts is decided by itself in each configuration, by `PerfPairedProtocol`: a
+  median ratio of 1.85 on PostgreSQL and 2.00 on SQL Server still passes. An insert whose rerun is noisy
+  too is `Blocked`. Data below the workload floors gives `NotEvidence` whatever the ratios are. Reads and
+  storage are decided elsewhere and make up for nothing here.
 
 ### Read decisions
 

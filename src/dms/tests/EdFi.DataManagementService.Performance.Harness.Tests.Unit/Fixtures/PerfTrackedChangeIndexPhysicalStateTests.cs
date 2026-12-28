@@ -11,9 +11,9 @@ namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Fixtures;
 [TestFixture]
 public class Given_The_Physical_States_Of_A_Pair
 {
-    private static readonly PerfPhysicalObject _table = new("Contact", "rows 10 pages 2");
-    private static readonly PerfPhysicalObject _statistics = new("Contact", "statistics abc");
-    private static readonly PerfPhysicalObject _added = new("IX_Added", "rows 10 pages 1");
+    private static readonly PerfPhysicalObject _table = new("Contact", "rows 10 pages 2", "t.Contact");
+    private static readonly PerfPhysicalObject _statistics = new("Contact", "statistics abc", "t.Contact");
+    private static readonly PerfPhysicalObject _added = new("IX_Added", "rows 10 pages 1", "t.Contact");
 
     [Test]
     public void It_accepts_a_candidate_that_only_adds_the_named_indexes()
@@ -27,7 +27,11 @@ public class Given_The_Physical_States_Of_A_Pair
         Refuse([_table, _statistics], [_table], "Only the baseline has*statistics abc");
         Refuse([_table], [_table, _statistics], "Only the candidate has*statistics abc");
         Refuse([_table], [_table with { State = "rows 10 pages 3" }], "Only the candidate has*pages 3");
-        Refuse([_table], [_table, new("IX_Other", "rows 10")], "Only the candidate has*IX_Other");
+        Refuse(
+            [_table],
+            [_table, new("IX_Other", "rows 10", "t.Contact")],
+            "Only the candidate has*IX_Other"
+        );
         Refuse([_table, _added], [_table, _added], "Only the baseline has*IX_Added");
         Refuse([_table], [_table, _table], "1 and 2 objects");
         Refuse([], [], "0 and 0 objects");

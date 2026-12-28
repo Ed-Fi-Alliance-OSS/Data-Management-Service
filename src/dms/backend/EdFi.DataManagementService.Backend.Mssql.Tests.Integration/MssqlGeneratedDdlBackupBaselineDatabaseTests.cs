@@ -214,6 +214,54 @@ public class Given_MssqlGeneratedDdlBackupBaselineDatabase
         }
     }
 
+    [Test]
+    public async Task It_keeps_two_backups_of_one_database_apart()
+    {
+        await using MssqlGeneratedDdlTestDatabase source =
+            await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(_fixture.GeneratedDdl);
+        await using var first = await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+            source.DatabaseName,
+            300
+        );
+        await InsertSchoolDocumentAsync(source, Guid.Parse("11111111-1111-1111-1111-111111111111"), 100);
+        await using var second = await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+            source.DatabaseName,
+            300
+        );
+        await using (MssqlGeneratedDdlTestDatabase later = await second.RestoreAsync())
+        {
+            (await ReadMutableCountsAsync(later)).SchoolCount.Should().Be(1);
+        }
+
+        Func<Task> disposeSecond = () => second.DisposeAsync().AsTask();
+        await disposeSecond();
+        await disposeSecond();
+
+        Func<Task> restoreSecond = async () =>
+        {
+            await using MssqlGeneratedDdlTestDatabase unexpected = await second.RestoreAsync();
+        };
+        await restoreSecond.Should().ThrowAsync<SqlException>();
+        await using MssqlGeneratedDdlTestDatabase earlier = await first.RestoreAsync();
+        (await ReadMutableCountsAsync(earlier)).SchoolCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task It_backs_up_no_database_of_another_run()
+    {
+        string foreignName = $"foreign{Guid.NewGuid():N}";
+        Func<Task> backUp = async () =>
+        {
+            await using var unexpected =
+                await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(foreignName, 300);
+        };
+
+        await backUp
+            .Should()
+            .ThrowAsync<ArgumentException>()
+            .WithMessage($"'{foreignName}' is not a database of this run.*");
+    }
+
     private static async Task<MssqlGeneratedDdlBackupMutableCounts> ReadMutableCountsAsync(
         MssqlGeneratedDdlTestDatabase database
     )

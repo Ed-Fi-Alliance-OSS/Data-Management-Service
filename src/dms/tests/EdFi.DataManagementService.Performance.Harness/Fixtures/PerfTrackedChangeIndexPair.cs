@@ -147,12 +147,38 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         );
 
     /// <summary>
-    /// Runs one bulk insert once in one database, which it leaves changed: the pair is no longer alike.
+    /// Prepares the bulk inserts into one tracked table. They run in copies, so this pair stays as it is
+    /// and can be read again afterwards. Its connections are closed while it is copied.
     /// </summary>
-    public Task<PerfTrackedChangeWriteEvidence> InsertAsync(
-        PerfTrackedChangeWriteInput input,
-        PerfVariant variant
-    ) => PerfTrackedChangeWriteEvidence.CaptureAsync(Connection(variant), input, variant);
+    public async Task<PerfTrackedChangeWriteBench> PrepareWritesAsync(string resourceName)
+    {
+        await RequireEquivalentAsync();
+        foreach (DbConnection connection in _connections.Values)
+        {
+            await connection.CloseAsync();
+        }
+
+        PerfTrackedChangeWriteBench bench = await PerfTrackedChangeWriteBench.CreateAsync(
+            _configuration,
+            _databases,
+            Fixture,
+            resourceName
+        );
+        try
+        {
+            foreach ((PerfVariant variant, PerfTrackedChangeIndexDatabase database) in _databases)
+            {
+                await database.OpenAsync(Connection(variant));
+            }
+
+            return bench;
+        }
+        catch (Exception failure)
+        {
+            await OwnedResource.ReleaseAfterAsync(failure, bench);
+            throw;
+        }
+    }
 
     /// <summary>
     /// Releases everything even when one release fails, and then reports the failures.
@@ -234,8 +260,8 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         );
 
     /// <summary>
-    /// Copying makes PostgreSQL write checkpoints for the whole server and leaves a SQL Server backup file
-    /// that only removing the server removes, so a server anyone else uses is refused before the load.
+    /// Copying makes PostgreSQL write checkpoints for the whole server and fills the disk and memory of
+    /// either, so a server anyone else uses is refused before the load.
     /// </summary>
     private static async Task RequireDedicatedServerAsync(DbConnection connection, PerfProvider provider)
     {

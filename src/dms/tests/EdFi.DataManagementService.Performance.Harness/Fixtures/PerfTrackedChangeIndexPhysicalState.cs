@@ -13,7 +13,8 @@ namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 /// </summary>
 /// <param name="Name">The name of the table, index or statistics.</param>
 /// <param name="State">Where it is, its size, and its statistics or a hash of them.</param>
-internal sealed record PerfPhysicalObject(string Name, string State);
+/// <param name="Table">The table it belongs to, with its schema; empty for the database itself.</param>
+internal sealed record PerfPhysicalObject(string Name, string State, string Table);
 
 /// <summary>
 /// Prepares a loaded database once and then keeps the engine from changing it, so that two copies of it
@@ -87,17 +88,21 @@ internal static class PerfTrackedChangeIndexPhysicalState
         """;
 
     private const string PostgresqlReadSql = """
-        SELECT 'database', concat_ws(' ', pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype)
+        SELECT 'database', concat_ws(' ', pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype), ''
         FROM pg_database WHERE datname = current_database()
         UNION ALL
         SELECT c.relname, concat_ws(' ', c.relkind, n.nspname, 'pages', c.relpages, 'rows', c.reltuples,
             'visible', c.relallvisible, 'bytes', pg_relation_size(c.oid),
-            CASE c.relkind WHEN 'r' THEN pg_table_size(c.oid) END, c.reloptions)
+            CASE c.relkind WHEN 'r' THEN pg_table_size(c.oid) END, c.reloptions),
+            concat(n.nspname, '.', COALESCE(t.relname, c.relname))
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_index x ON x.indexrelid = c.oid
+        LEFT JOIN pg_class t ON t.oid = x.indrelid
         WHERE c.relkind IN ('r', 'i') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
         UNION ALL
-        SELECT s.tablename, concat_ws(' ', 'statistics', s.schemaname, s.attname, md5(s::text))
+        SELECT s.tablename, concat_ws(' ', 'statistics', s.schemaname, s.attname, md5(s::text)),
+            concat(s.schemaname, '.', s.tablename)
         FROM pg_stats s
         WHERE s.schemaname <> 'information_schema' AND s.schemaname !~ '^pg_';
         """;
@@ -107,12 +112,13 @@ internal static class PerfTrackedChangeIndexPhysicalState
             collation_name COLLATE DATABASE_DEFAULT, 'snapshot', snapshot_isolation_state,
             is_read_committed_snapshot_on, 'statistics', is_auto_create_stats_on, is_auto_update_stats_on,
             is_auto_update_stats_async_on, 'query store', is_query_store_on, 'recovery', recovery_model,
-            is_accelerated_database_recovery_on, 'parameterization', is_parameterization_forced)
+            is_accelerated_database_recovery_on, 'parameterization', is_parameterization_forced), ''
         FROM sys.databases WHERE name = DB_NAME()
         UNION ALL
         SELECT COALESCE(i.name, 'heap') COLLATE DATABASE_DEFAULT, CONCAT_WS(' ', 'index',
             CONCAT(s.name, '.', t.name) COLLATE DATABASE_DEFAULT, p.index_id, p.partition_number,
-            'rows', p.row_count, 'pages', p.used_page_count)
+            'rows', p.row_count, 'pages', p.used_page_count),
+            CONCAT(s.name, '.', t.name) COLLATE DATABASE_DEFAULT
         FROM sys.dm_db_partition_stats p
         JOIN sys.tables t ON t.object_id = p.object_id
         JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -121,7 +127,8 @@ internal static class PerfTrackedChangeIndexPhysicalState
         SELECT st.name COLLATE DATABASE_DEFAULT, CONCAT_WS(' ', 'statistics',
             CONCAT(s.name, '.', t.name) COLLATE DATABASE_DEFAULT, 'rows', p.rows, p.rows_sampled,
             'steps', p.steps, 'modified', p.modification_counter, CONVERT(varchar(33), p.last_updated, 126),
-            h.histogram)
+            h.histogram),
+            CONCAT(s.name, '.', t.name) COLLATE DATABASE_DEFAULT
         FROM sys.stats st
         JOIN sys.tables t ON t.object_id = st.object_id
         JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -210,7 +217,7 @@ internal static class PerfTrackedChangeIndexPhysicalState
             connection,
             provider == PerfProvider.Postgresql ? PostgresqlReadSql : MssqlReadSql
         );
-        return [.. rows.Select(row => new PerfPhysicalObject(row[0], row[1]))];
+        return [.. rows.Select(row => new PerfPhysicalObject(row[0], row[1], row[2]))];
     }
 
     /// <summary>
@@ -240,7 +247,7 @@ internal static class PerfTrackedChangeIndexPhysicalState
         }
     }
 
-    private static async Task<List<string[]>> QueryAsync(DbConnection connection, string sql)
+    internal static async Task<List<string[]>> QueryAsync(DbConnection connection, string sql)
     {
         await using DbCommand command = PerfSeederDatabase.CreateCommand(connection, sql);
         command.CommandTimeout = CommandTimeoutSeconds;
