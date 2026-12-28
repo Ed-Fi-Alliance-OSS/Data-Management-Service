@@ -30,6 +30,7 @@
     </ItemGroup>
     <ItemGroup>
         <None Update="Configuration\benchmark-profile.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="Configuration\TrackedChangeIndexes\*.sql" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="NUnit.Framework" />
