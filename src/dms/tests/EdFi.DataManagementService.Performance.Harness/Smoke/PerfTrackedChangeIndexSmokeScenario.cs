@@ -194,46 +194,18 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         Dictionary<string, PerfTrackedChangeReadEvidence> evidence
     ) => evidence.ToDictionary(pair => pair.Key, pair => pair.Value.Result);
 
-    /// <summary>
-    /// Holds what the reader finds to what every plan of a shape must contain, whichever plan the
-    /// optimizer chose: an endpoint reads its own tracked table, and /deletes alone looks for a live row
-    /// that replaced the deleted one.
-    /// </summary>
     private static void AssertPlansAreInterpreted(
         PerfProvider provider,
         Dictionary<string, PerfTrackedChangeReadEvidence> evidence
     )
     {
-        foreach (PerfTrackedChangeEndpointShape shape in PerfTrackedChangeIndexScenarios.EndpointShapes)
+        foreach (string shapeId in PerfTrackedChangeIndexScenarios.ShapeIds)
         {
-            string resource = shape.Cell.Resource.ResourceName;
-            AssertPlan(
-                shape.Id,
-                resource,
-                shape.Cell.Endpoint == PerfTrackedChangeEndpoint.Deletes ? $"edfi.{resource}" : null
+            PerfTrackedChangePlanCoverage.Require(
+                provider,
+                shapeId,
+                PerfTrackedChangePlan.Read(provider, evidence[shapeId].ActualPlan)
             );
-        }
-
-        foreach (PerfDescriptorControlShape shape in PerfTrackedChangeIndexScenarios.DescriptorControlShapes)
-        {
-            AssertPlan(shape.Id, "Descriptor", "dms.Descriptor");
-        }
-
-        void AssertPlan(string shapeId, string trackedTable, string? liveTable)
-        {
-            PerfTrackedChangePlan plan = PerfTrackedChangePlan.Read(provider, evidence[shapeId].ActualPlan);
-
-            plan.Accesses.Should().Contain(access => access.Table == trackedTable, shapeId);
-            if (provider == PerfProvider.Postgresql)
-            {
-                string[][] expected = liveTable is null
-                    ? []
-                    :
-                    [
-                        [liveTable],
-                    ];
-                plan.AntiJoins.Select(join => join.ProbedTables).Should().BeEquivalentTo(expected, shapeId);
-            }
         }
     }
 

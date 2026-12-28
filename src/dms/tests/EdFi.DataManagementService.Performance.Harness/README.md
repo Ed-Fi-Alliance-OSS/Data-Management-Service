@@ -15,7 +15,7 @@ approved reference build with a candidate and reports advisory timing warnings.
 | --- | --- |
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
-| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedIndexSeekUse.cs`) |
+| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedChangePlanCoverage.cs`, `PerfTrackedIndexSeekUse.cs`); the paired sampling protocol (`PerfPairedProtocol.cs`) and the read gates decided from it (`PerfTrackedChangeReadDecision.cs`) |
 | `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
@@ -105,6 +105,29 @@ What a DMS-1357 sample does and does not show:
   with a value of the outer row. A join filter over such a probe is reported but not prohibited.
 - SQL Server reads are the sum of `STATISTICS IO`, which can exceed the counters in the plan. The
   raw text is kept with the raw plan.
+
+### Read decisions
+
+The rules are those of `22-spike-findings.md` § "Tracked-index evidence protocol". What the code adds:
+
+- A comparison is one shape in one configuration: PostgreSQL, SQL Server at 160 or SQL Server at 170.
+  Warm-ups alternate like the measured pairs, `AB` then `BA`.
+- Each raw sample is handed over before its plan is interpreted. The decision keeps the numbers and
+  the operators of every attempt, but not the raw plans.
+- Times come from the last attempt only. Results and plans of a noisy attempt still count, because
+  noise does not change them: one pair in which only the candidate compares row by row fails the
+  shape.
+- Benefit counts from the eight view probes only. An index is verified by a view probe that seeks it
+  cleanly in every candidate sample; other probes that do not are kept but do not block.
+- Missing, repeated, reordered or contradictory evidence is refused with an error. It is never a
+  failed gate, and never a passed one.
+- A failure is marked as the known flip only on PostgreSQL, for the narrow-window `/deletes` of a
+  PrimaryAssociation whose own plans acquired the prohibited anti join. That shape's elapsed
+  regression is marked with it only when all twenty pairs of the deciding attempt acquired it. A
+  regression with fewer, or with the flip only in the noisy attempt, is a failure of its own.
+  Everything else returns the design for review.
+- Data below the workload floors, such as the smoke fixture, gives `NotEvidence` whatever its
+  numbers are. `Passed` covers the read gates only and authorizes no index.
 
 ## Evidence runs
 
