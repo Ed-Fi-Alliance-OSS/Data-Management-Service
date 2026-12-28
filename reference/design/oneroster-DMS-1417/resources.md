@@ -1,0 +1,211 @@
+# Resource mappings and identity
+
+[Design overview](README.md) · [Compiler](mappings.md) · [Source access matrix](security.md#source-access-matrix)
+
+The seven projections supply all [12 collections](protocol.md#operation-catalog). These rules
+apply to authorized facts before consumer filtering. The [OneRoster information model][model]
+defines required fields and cardinalities. The [ODS/API mappings][ods] establish the Ed-Fi
+baseline. The examples below define proposed DMS behavior when those mappings leave a choice.
+
+## Identity and references
+
+Use one named rule for each public identity. Reuse that rule for items, links, references
+and subsets. Internal document IDs are useful join keys but cannot appear in the public ID.
+Use the ODS/API convention of a lowercase hexadecimal MD5 digest of the UTF-8 rendering of
+the following components joined by a literal hyphen. This is an opaque compatibility identifier
+and conveys no authority. Preserve text exactly except where `lower` is shown, using invariant
+lowercasing. Use unpadded decimal integers and ISO `yyyy-MM-dd` dates.
+
+| Identity | Components in order |
+| --- | --- |
+| Organization | Education organization ID |
+| District year | LEA ID, school year |
+| Session | School ID, school year, session name |
+| Course | Owning education organization ID, course code |
+| Section | lower(local course code), school ID, school year, lower(section identifier), lower(session name) |
+| Student user and Demographics | `STU`, student unique ID, school ID |
+| Staff user | `STA`, staff unique ID, school ID |
+| Contact user | `PAR`, contact unique ID, selected school ID |
+| Student enrollment | lower(student unique ID), all five Section components, begin date |
+| Staff enrollment | `STA`, lower(staff unique ID), all five Section components, begin date |
+
+A student enrolled at schools 10 and 20 has two records. Re-enrollment at 10 retains the
+same student-at-10 key. Each Demographics row and each Enrollment's user reference use
+the matching school key. Separate section associations with different begin dates have
+different Enrollment keys. Use the components themselves when embedding a Section key in
+an Enrollment input.
+
+Use typed source keys to distinguish identities before rendering. Collapse duplicate inputs
+only for the same logical object. Detect competing objects that produce one public ID, reject
+the ambiguous publication and report the affected rule. Never choose by insertion order.
+Require stable, unrecycled source identifiers. If a deployment reuses source keys for different
+objects, escalation and remediation are necessary before migration. A pure formula cannot
+detect historical reuse after deletion. Do not introduce an ID registry in the initial design.
+
+Use deterministic formatting on both engines. Historical ODS/API SQL Server truncation of
+long 5.2 course codes, differing encodings and session-dependent date formatting may produce
+migration differences. Document these exceptions. Follow the [small ODS/API-only check](operations.md#identifier-compatibility).
+There is no legacy crosswalk or second reference target for ID compatibility.
+
+## Shared record rules
+
+- Emit `status = active` for published rows. Source deletion or lost visibility can remove
+  a record. Never infer a deletion solely from a missing page or an ended enrollment.
+- Use UTC `dateLastModified` from the designated visible source's authoritative
+  [root stamp](../../../docs/RELATIONAL-BACKEND.md#stored-stamps-and-tracked-change-tables).
+  Do not substitute refresh time. A reference or descriptor change can alter the result
+  without advancing that stamp. Use only authorized contributors for any maximum.
+- A whole-resource stamp can reveal edits to hidden properties. Use it only when the
+  policy permits that source's modification metadata at that scope. For a restricted
+  source with no safe timestamp, omit its contribution to an optional maximum. Withhold
+  a row lacking a safe required stamp. Review partial-profile cases with the security team.
+- Check required values, IDs and references before field selection. Omit missing optional
+  values, empty optional collections and references to hidden targets. Validate visibility
+  against the source facts captured for this request. A later read of another collection
+  may use newer data.
+- Where the Node.js mapping exposes `metadata.edfi`, allow only the corresponding resource
+  name, readable natural key fields and visible organization ID. Omit metadata that would
+  reveal a restricted key. Keep credentials, document keys and operational state private.
+- Use OneRoster inclusive start and exclusive end dates. Preserve supplied Session and
+  association dates initially, as ODS/API does. Validate the deployment's source convention
+  before release. Where a source date is the last included day, convert it to the following
+  day under a reviewed rule and document the difference. Avoid a blanket shift of all dates.
+
+## Organizations
+
+Project one **Org** per School, LocalEducationAgency or StateEducationAgency. Use
+`nameOfInstitution`, the numeric ID as a string for `identifier`, and respectively
+`school`, `district` or `state` for `type`. Use the organization's own modification stamp.
+Follow School → LEA → SEA references where present. Emit visible direct parents and children
+only, ordered by public ID. Never infer sibling access from a shared parent. An authorized
+school can remain visible without a parent link. Schools selects only school rows.
+
+## Academic sessions
+
+Project one **AcademicSession** per school Session. Use the term descriptor's code as
+`title`, its translation as `type`, the Session dates, ending school year and Session stamp.
+Require a mapped type and valid date interval. Terms selects `term` and GradingPeriods
+selects `gradingPeriod`. A semester remains available in AcademicSessions.
+
+Also derive one `schoolYear` per visible district and ending year. Within each school and
+year take the first and last instructional CalendarDate across calendars using the translated
+calendar events. Use the most frequent first and last days across visible schools, breaking
+ties toward the earlier date on both engines. Turn the last instructional day into an
+exclusive end. Title year 2027 as `2026-2027`. Use the maximum visible Session stamp for
+that district and year. Omit the synthetic row if dates, district or stamp are unavailable.
+Link a Session to that year only when the year is visible.
+
+## Courses
+
+Project one **Course** per owning organization and course code. Require `courseTitle` and
+`courseCode`. Use the Course stamp. Link to the visible owner. Find the latest year among
+visible offerings of that exact Course. For an LEA owner or a school with a visible LEA,
+link to the corresponding visible synthetic year if available. Omit the year for a state-owned
+Course. Repeated codes in two districts must never share offerings.
+
+## Classes
+
+A **Class** starts at one Section. Resolve the full CourseOffering reference, then its Course,
+School and Session. Joining by section identifier alone can mix two schools or years.
+
+| OneRoster field | Rule |
+| --- | --- |
+| `sourcedId`, `dateLastModified` | Section key and Section stamp. A Course-only change can leave the timestamp unchanged. |
+| `title` | Trim the visible local course title. For missing, hidden or whitespace-only text, use the visible Course title. Withhold a Class with no usable title. |
+| `classCode`, `classType` | Local course code and `scheduled`. |
+| `course`, `school` | Required references to the mapped Course and School. The Course must be visible even when the local title wins. |
+| `terms` | At least one visible AcademicSession via the offering's Session. Suppress the Class when an unmapped term leaves no valid reference. |
+| `location`, `periods` | Read the visible classroom identification code and distinct class period names from the Section references. Sort period names deterministically before sorting classes by the first period. |
+
+For example, a Section with a blank local title and Course title Algebra publishes Algebra.
+A Course rename appears at the next Class refresh. A Section with a visible local title
+keeps it. Both disappear for a caller that loses access to the required Course.
+
+## Users
+
+### Record selection
+
+| Branch | Row and role rule |
+| --- | --- |
+| Student | One row per distinct Student and School joined through StudentSchoolAssociation. Role `student`. Rank primary-school flag first, then latest entry date, then lowest school ID. |
+| Staff | One row per Staff and School through StaffSchoolAssociation. Prefer the school's authorized assignment classification, then that school's authorized LEA classification. Resolve equally ranked mapped roles in stable vocabulary order. Allow the ODS/API teacher fallback only when the classification source is readable and no visible classification maps. |
+| Contact | Join Contact through visible StudentContactAssociation and student school links. Emit one parent row using the latest visible student entry date and then lowest school ID. Collapse repeated links to a school. |
+
+Build roles from visible schools only. Use one primary school, then secondary roles ordered
+by school ID and role. For staff, prefer the most recently created visible school association,
+then the lowest school ID. Keep role and organization together through deduplication.
+A contact's selected school can change when visible student relationships change, as described
+in the [Ed-Fi identifier guidance][behavior]. Re-evaluate the selection using only visible
+facts. A hidden enrollment cannot select the parent key. Suppress people with no eligible
+school or required role. This deliberately excludes unassigned people who can appear in an
+unrestricted Node.js roster.
+
+### Fields and precedence
+
+- Map `givenName` from first name and `familyName` from last surname. Use the visible middle
+  and preferred names where present. Require a visible role with organization, both names
+  and `enabledUser` (the string `true`). Use the person root stamp. Set `identifier` to
+  the source unique ID and include its typed entry in `userIds` when allowed.
+- Take additional identifiers only from eligible sources. Keep identifying system and value
+  together. Deduplicate and order by system and code. For students select the latest visible
+  school entry grade at that school, with descriptor code as the tie-breaker.
+- For email, discard inaccessible facts and suppressed addresses **before ranking**.
+  Prefer the row's school, then an eligible ancestor. Within a level prefer Home/Personal
+  for students and Work for staff, then type and address. For contacts require a primary
+  address explicitly marked publishable. Student and staff candidates allow an unset
+  suppression flag where the source permits it. Never fall back to a different district.
+- Use the selected address for `email` and `username`. With no publishable address omit
+  email and keep the ODS/API empty username convention. Do not populate passwords.
+  Apply restrictions to filter, sort and metadata paths too.
+
+| Source | 5.2 | 6.1 |
+| --- | --- | --- |
+| Student email | StudentEducationOrganizationAssociation | StudentDirectory |
+| Student local IDs | StudentEducationOrganizationAssociation | StudentIdentificationCode with its organization |
+| Staff email | StaffEducationOrganizationContactAssociation for scoped addresses. Exclude unscoped Staff email by default. | StaffDirectory with its organization |
+| Staff identification codes | Exclude unscoped Staff codes by default | StaffIdentificationCode with its organization |
+| Contact email | Contact, only through a permitted contact relationship and person-level property grant | Same rule |
+
+As an example, an A-only caller sees a staff member with no eligible email at A. Changing
+the same staff member's B-only directory email leaves A's email, username, timestamps,
+relative order, filters and total unchanged. Test this even if B has the only Work address.
+
+## Demographics
+
+Emit at most one record per visible student-school user identity. Require the separate
+Demographics scope. Do not require a simultaneous Users OAuth grant. Require source access
+to establish the student and school and to read the applicable demographic resource.
+
+1. In 5.2 select race and ethnicity from StudentEducationOrganizationAssociation. In 6.1
+   use StudentDemographic. Keep student and source education organization together.
+2. Prefer that school's visible facts, then the nearest eligible ancestor for a missing
+   property. Never borrow a sibling school's value. At equal priority, omit a conflicting
+   scalar and count the conflict. A visible `false` value is present.
+3. Within the selected level, union distinct mapped race categories. Emit the five race
+   flags and derive `demographicRaceTwoOrMoreRaces` from the distinct categories. Omit the
+   race flags when no usable evidence exists. Preserve unknown ethnicity by omission.
+4. Map permitted birth date, birth sex translation, country, state abbreviation and city
+   from Student. Restrict descriptor inputs too. Omit unsupported optional values.
+5. Use the maximum of the visible Student and selected demographic source stamps. A student
+   with no permitted demographic or birth information contributes no demographics row.
+
+For a student at A and B with ethnicity recorded as false at A and true at B, A's row
+remains false and B's true. This differs from the reference's person-wide aggregation.
+The difference prevents a hidden organization changing another school's result.
+
+## Enrollments
+
+Union StudentSectionAssociation and StaffSectionAssociation. Resolve each **Enrollment**
+to the visible Class, its School and the corresponding school-specific User. All three
+references are required. Use the association's own timestamp and begin date. Preserve
+an absent end date and retain ended associations with their end date while they exist.
+
+Use `student` and `teacher` for the two roles. Set student `primary` to the string `false`
+for compatibility. For teachers translate ClassroomPositionDescriptor, defaulting to
+`false` when no mapping exists. Flag overlapping primary designations for data review.
+Suppress an association missing a required identity input or visible target. Joining a
+student to a Section at B never grants access to B through a separate enrollment at A.
+
+[model]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html
+[ods]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/docs/design/oneroster-view-mappings.md
+[behavior]: https://docs.ed-fi.org/reference/oneroster/using-the-api/data-behaviors/#identifiers

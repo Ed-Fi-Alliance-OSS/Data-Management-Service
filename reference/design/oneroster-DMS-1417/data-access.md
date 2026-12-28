@@ -1,0 +1,166 @@
+# Read targets, publication and synchronization
+
+[Design overview](README.md) · [Source authorization](security.md) · [Operations](operations.md)
+
+## Placement
+
+The selection unit is the **authorized logical store**. A route resolves the store with the
+same tenant, route qualifiers and effective client limits as other DMS traffic. Only then
+does the OneRoster selector resolve the physical destination assigned to that store.
+No request parameter or `Use-Snapshot` header can change that assignment. Leave the
+[Ed-Fi selector](../../../src/dms/core/EdFi.DataManagementService.Core/Middleware/EffectiveTargetSelector.cs),
+snapshot routing, replicas, writes and Change Queries unchanged.
+
+| Mode | Read path | Responsibility and cost |
+| --- | --- | --- |
+| Managed projections, default | Read immutable, indexed source facts in a dedicated OneRoster schema. Start with the authorized store's database. Allow a separately provisioned compatible reporting target for isolation. | CMS schedules. DMS extracts and stages the facts. Requires refresh capacity and extra storage. |
+| Operator snapshot | Read a registered frozen DMS copy using the same bound source queries over the copied tables. | Operator creates, marks, schedules, replaces and retires the copy. Avoids projection writes but pays query cost and stores the full copy. |
+
+A live primary, a moving replica and a free-form warehouse are ineligible as direct roster
+read sources. A managed projection can reside on the primary because only the published
+facts serve roster traffic. Defer live roster queries.
+
+## CMS configuration
+
+Proposed management contracts use the existing CMS tenant context and authorization helpers.
+Persist equivalent constraints and migrations on both engines. A missing configuration
+means disabled. Example names below describe new resources.
+
+| Contract | Contents and validation |
+| --- | --- |
+| `/v3/oneRosterServices/{id}` | Public route context, enabled operation IDs, enabled flag and revision. Reject duplicate contexts and unknown operation IDs. |
+| `/v3/dataStores/{id}/oneRoster` | One binding per tenant and store to a service, mode, named target, expected origin, capture schedule, maximum source age and revision. Verify the store belongs to the route context. |
+| Target record | Engine, encrypted read connection or approved local reader reference, immutable target version, trusted parent source identity and snapshot capture time where applicable. A dedicated builder identity resolves write access separately. |
+| Publication record | Binding revision, projection name, generation ID, model and bundle revisions, policy evidence version, source capture start, completion and activation times. One active reference per binding and projection. Store failures separately. |
+
+Use one service entry per public context and validate that its participating stores agree on
+the operation list. Service and binding changes use revision checks to prevent stale updates.
+Disable a binding on store deletion or replacement until revalidated. Never reuse an active
+reference after an origin, mode, model or target change. Apply settings through the CMS
+catalog with existing refresh and expiry semantics. DMS reads only the metadata appropriate
+to its role. The public API never returns a connection, store ID or publication token.
+
+For example, an operator could select a managed target for Classes, refresh every 60 minutes
+on a UTC hour boundary, and allow up to 150 minutes of source age. This is an example of a
+deployment choice. The maximum age must allow for the normal interval and measured job
+duration. Set and communicate both values before enabling a service.
+
+## Extraction and storage
+
+The DMS team provisions a separate versioned schema for managed facts. The provisioner owns
+DDL. The builder can read required sources and write staging data. Request connections can
+only read published data through the selected generation. A dedicated reporting target must
+match the parent's dialect, DMS model, resource keys and verified origin. Extract from the
+authorized parent and stream bounded batches to that target under separate credentials.
+Keep the same query contract for colocated and separate storage.
+
+Store a generation header and typed relations keyed by generation and source identity. For
+Classes these include Section, offering, Course, school, Session, term translation and a
+child relation for periods. Each source retains its owner organization, reference keys,
+required policy evidence and permitted stamp candidates. Include any hierarchy, relationship,
+namespace, profile inputs and ownership evidence required to authorize the captured facts.
+For Users keep addresses, IDs, roles and memberships as separate candidates. A refresh
+applies source publication restrictions before retaining publishable candidates. No published
+email, username or fallback may use a suppressed address.
+
+Index each relation by generation plus subject or join key. Include generation and organization
+for school-restricted scans. Validate plans for known-ID lookup, count and ordered subset
+reads on both engines. Avoid storing an application-specific copy. Bind access predicates and
+finish [record shaping](mappings.md#binding-and-execution) on each read.
+
+Give each projection the dependency facts it needs for that generation. For example,
+Enrollments validates its school, user and class references against its own captured sources.
+It never consults whichever Users generation happens to be newest during paging. This can
+duplicate facts and avoid coordinating a refresh across collections. Share storage later
+only if measurement justifies additional retention rules.
+
+## Scheduled refresh
+
+Reuse [durable CMS jobs](../jobs-DMS-1437/spec.md) and the
+[education organization refresh pattern](../edorg-refresh-DMS-1441/spec.md). CMS has one
+schedule per tenant and schedule type. Use one `OneRoster.RefreshDue` schedule per tenant
+to find due managed bindings. Keep next due time per binding. Coalesce missed intervals,
+advance from the configured UTC anchor and enqueue work once per due store and projection.
+Use identifier-only job payloads. Manual recovery enqueues the same work.
+
+Keep preparation separate from public enablement. An operator can prepare the configured
+projection set for a disabled service using the worker-only operation. Ordinary client
+credentials cannot invoke it, including when public roster reads are enabled. Run the
+builder on designated DMS instances with write credentials. Public read instances need
+only the reader role. Disable recurring work when retiring a binding.
+
+```mermaid
+sequenceDiagram
+    participant J as CMS job
+    participant B as DMS builder
+    participant S as Source store
+    participant T as Projection target
+    participant C as CMS catalog
+    J->>B: Prepare binding revision and generation
+    B->>C: Resolve approved source and target
+    B->>S: Read bound candidates and access evidence
+    B->>T: Stage and validate new generation
+    B-->>J: Ready with capture time and revisions
+    J->>C: Check ownership and revision, activate
+    Note over T,C: Readers keep using the previous generation until activation
+```
+
+1. Claim one refresh per binding and projection. Allocate an attempt-specific generation.
+   Use a versioned, internal prepare call between CMS and the DMS builder. Require a
+   dedicated authenticated worker identity bound to the tenant and store. The call carries
+   a job ID, attempt, binding ID and revision, projection and generation. Accept no connection
+   details, SQL or arbitrary filters. Keep this management operation off the OneRoster API.
+2. The builder re-resolves the assignment and verifies engine, effective schema, resource
+   keys, origin and plan compatibility. Read the source facts and associated restrictions
+   together. Use a repeatable snapshot on PostgreSQL and snapshot isolation where available
+   on SQL Server. With snapshot isolation disabled, use a bounded serializable extraction
+   per projection with timeouts and retries. Measure writer impact before rollout.
+3. Stage under the new generation. Capture the source read start as the conservative age
+   basis. Validate required bindings, relation integrity and identity uniqueness. Track
+   missing translations or incomplete records separately from structural failures.
+   Commit a ready marker only after all relations are complete. A repeated prepare for
+   the same completed generation returns the same result.
+4. Activate by updating the CMS publication reference through the [job ownership
+   fence](../../../src/config/backend/EdFi.DmsConfigurationService.Backend/Jobs/JobExecutionContext.cs).
+   Recheck target, configuration revision, active attempt and capture ordering in the
+   transaction. External work stays outside the fence. A late worker cannot activate over a
+   newer attempt. If the acknowledgment is lost, reconcile by generation before retrying.
+5. Retain superseded generations through the bounded catalog lifetime plus the maximum
+   request duration and a cleanup margin. Enforce those bounds. Remove abandoned staging
+   data and unreferenced generations without deleting active data. A partially loaded
+   generation is never a valid fallback.
+
+If a refresh fails, keep the last verified generation available within its age limit and
+report the failure. Retry transient errors through CMS. Configuration errors need correction.
+A failed attempt never resets data age. Independent collections may continue to refresh.
+
+## Verification on every read
+
+Resolve a single binding revision, target and publication for the entire request. Validate
+the connected target against the trusted parent identity and [DMS fingerprint](../../../src/dms/core/EdFi.DataManagementService.Core/Middleware/ValidateDatabaseFingerprintMiddleware.cs).
+A [source identity](../../../src/dms/backend/EdFi.DataManagementService.Backend/DocumentCachePhysicalSourceFingerprintReaderSupport.cs)
+can survive copying. Verify capture time independently. Require matching target and generation
+markers, current model and evidence format, and bounded source age. Fail with 503 on an
+expired, future-dated, unreachable or unverifiable publication. Never fall back to another
+store or live data.
+
+For operator snapshots register a new immutable version and capture instant using trusted
+operator metadata. Validate against the authorized parent before activation. Use read-only
+credentials and keep the old copy available to in-flight requests as described above.
+Follow the [snapshot guidance](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md) for creating
+a frozen copy. An advancing standby violates this contract.
+
+## Consumer synchronization window
+
+Ordinary source changes wait until the next successful refresh. Publish the expected schedule,
+duration and maximum age to consumers. Recommend starting imports after completion with enough
+time to finish before the next refresh. Manual replacement and deployment can shorten a window.
+An application's access can change on any request. Publication age includes source membership
+and email restrictions, even during an otherwise stable window.
+
+A request sees one publication for count and page. The next request may see another.
+For example, deleting a row on page one before fetching page two can hide an additional
+record from the import even when the total stays constant. Consumers should compare complete
+authorized reads and confirm unexpected absences before acting on removals. A timestamp
+filter cannot detect every related edit or deletion. Stronger guarantees and their costs
+remain in the [ADR](../../adr-oneroster-support-DMS-1417.md#options-if-consumers-need-stronger-synchronization).

@@ -1,0 +1,127 @@
+---
+jira: DMS-1417
+---
+
+# OneRoster 1.2 Rostering in DMS
+
+**Draft for design review · 28 December 2026**
+
+[Design spike](https://edfi.atlassian.net/browse/DMS-1417) · [OneRoster epic](https://edfi.atlassian.net/browse/DMS-1416) · [Proposed ADR](../../adr-oneroster-support-DMS-1417.md) · [Investigation](https://edfi.atlassian.net/browse/DMS-1781)
+
+An instructional application uses its Ed-Fi client credentials to request a OneRoster token,
+discovers the configured service, then imports the records it can see. A district can schedule
+that import between refreshes. An operator can move roster reads to a separate database without
+changing where DMS sends Ed-Fi requests.
+
+The first implementation milestone is a working **Classes collection and item**. It exercises
+token issuance, a scheduled publication and the visibility of the referenced Course, School
+and Session. Users and Demographics come next because a person can belong to multiple schools
+and a single field can have different sources across Data Standards.
+
+## Review guide
+
+| Question | Design |
+| --- | --- |
+| What can a vendor request and how does DMS respond? | [Protocol, Discovery and OpenAPI](protocol.md) |
+| How do we avoid separate business rules per database engine? | [Mapping format and compilation](mappings.md) |
+| What does each object represent and how are its fields derived? | [Seven resource mappings and identifiers](resources.md) |
+| Which applications, schools and source fields may contribute? | [Authorization and token issuance](security.md) |
+| What is stored, where does a request read it and what changes on refresh? | [Read targets, publication and synchronization](data-access.md) |
+| How do we deploy, recover and verify compatibility? | [Operations and validation](operations.md) |
+| What do we deliver first and how much work is involved? | [Candidate stories, dependencies and estimates](backlog.md) |
+
+The documents describe proposed changes. Existing capabilities are identified by links to the
+repository. New contract names, settings, estimates and defaults are review proposals.
+
+## Scope and release assumptions
+
+- Offer 12 collection GETs and 12 corresponding item GETs. The [provider conformance
+  guide, table 4.1][cert] lists 22 required rostering operations. Add the two Demographics
+  operations for Ed-Fi compatibility. Aim for Rostering Core certification readiness.
+- Target PostgreSQL and SQL Server with Data Standards 5.2, 6.1 and 6.2. Validate 6.2 when
+  [DMS-1693](https://edfi.atlassian.net/browse/DMS-1693) supplies the supported model.
+  Exercise core and extended schemas. A successful model bind alone does not establish support.
+- Plan against Ed-Fi API v8.2. Product still needs to confirm certification submission,
+  delivery expectations and any school-year deadlines for Tennessee, Delaware and Wisconsin.
+  Record those decisions on the epic before making a release commitment.
+- The DMS team authors, reviews, versions and ships mappings. Operators manage access,
+  enablement, read targets and refresh settings. There is no customer mapping loader.
+- Exclude assessment registration, mutations, other OneRoster services, additional nested
+  routes, a general API framework and guaranteed incremental synchronization.
+
+## Components and ownership
+
+```mermaid
+flowchart LR
+    App[Instructional application] -->|client credentials| Token[DMS OAuth endpoint]
+    Token --> IdP[CMS and identity provider]
+    App -->|bearer token| API[DMS OneRoster module]
+    API -->|assignment and publication| Catalog[CMS catalog]
+    API -->|authorized read| Target[(Published facts or frozen DMS copy)]
+    Jobs[CMS scheduled job] -->|prepare| Builder[DMS projection builder]
+    Builder -->|read| Source[(Ed-Fi store)]
+    Builder -->|stage facts| Target
+    Jobs -->|activate validated publication| Catalog
+    Models[Bundled mappings and installed model] --> Builder
+    Models --> API
+```
+
+| Boundary | Existing integration point | Proposed change |
+| --- | --- | --- |
+| DMS frontend | [Endpoint modules](../../../src/dms/frontend/EdFi.DataManagementService.Frontend.AspNetCore/Modules) | Register optional fixed routes, adapt queries and failures, localize OpenAPI and project the public operation list. |
+| DMS core | [Request orchestration](../../../src/dms/core/EdFi.DataManagementService.Core/ApiService.cs) | Give roster reads their own pipeline. Share authentication, application resolution, store matching and policy primitives. Keep Ed-Fi resource query parsing separate. |
+| DMS backend | [Plan compiler](../../../src/dms/backend/EdFi.DataManagementService.Backend.Plans) and [model contracts](../../../src/dms/backend/EdFi.DataManagementService.Backend.External/MappingSetContracts.cs) | Bind reviewed source paths, compile extraction and caller-specific reads, generate projection storage for both engines. |
+| CMS | [Applications](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApplicationModule.cs), store catalog and [jobs](../jobs-DMS-1437/spec.md) | Own grants, route settings, target assignments, schedules and the active publication reference. Extend both identity providers. |
+| Deployment | [DMS provisioning](../../../docs/RELATIONAL-BACKEND.md) and CMS migrations | Provision optional projection storage and separate reader and builder access. Existing Ed-Fi stores remain usable with the feature disabled. |
+
+## Two paths through the system
+
+**Scheduled publication.** A CMS job asks DMS to prepare one enabled collection's source
+facts for a store. DMS uses the installed schema to extract the approved columns, relationship
+evidence and descriptor inputs. It retains the organization and source of every candidate.
+CMS activates the validated result. Only identifiers and operational metadata cross the job
+boundary. The request handler has read-only access.
+
+**Application read.** DMS authenticates the token, checks the operation, resolves the effective
+client assignment and authorizes the logical store. It chooses the assigned read target and
+one publication for this request. It applies source permissions to the stored candidates,
+derives visible records, then filters, sorts, counts and pages. The response includes only
+authorized references and selected fields.
+
+For example, a Section can use its Course title when the local title is blank. A Course
+owned by an inaccessible district cannot supply the fallback or the required Course reference.
+That Class contributes nothing to the caller's total, even on a request for titles alone.
+
+## Why retain source facts?
+
+[DMS-1781](https://edfi.atlassian.net/browse/DMS-1781) showed that combining two districts'
+staff data before authorization let one district change the other's first page and count.
+It also showed that a stale copy retained a deleted relationship. Keeping separate source
+facts gives DMS the inputs to enforce today's application grants against the last refresh.
+It costs storage and some query work. A prebuilt user JSON document shared by all clients
+would lose the evidence required to enforce those grants.
+
+The investigation ran experimental queries and Ed-Fi requests. It did not exercise a production
+OneRoster endpoint, real token issuance or scheduled publication. See the [ADR evidence and
+limits](../../adr-oneroster-support-DMS-1417.md#evidence-and-limits) for measurements.
+
+## Decisions for review
+
+| Decision proposed here | Trade-off and point to revisit |
+| --- | --- |
+| Use CMS jobs to schedule DMS-managed projections, with an operator-supplied frozen copy as an alternative. | Avoid a new scheduler. Verify worker permissions, refresh duration and snapshot operating cost in the first deployment tests. |
+| Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | A recently restricted address can remain visible until refresh. Agree on a maximum usable age before enabling a deployment. |
+| Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
+| Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |
+| Share the operation catalog, typed source binding and target selection internally. | Revisit public extensions or MetaEd generation only when another concrete use demonstrates the need. |
+
+## Outstanding reviews
+
+| When | Reviewers | Evidence to record |
+| --- | --- | --- |
+| Before filing stories | Product and engineering | Confirm the operation and model matrix, certification expectations, school-year deadlines and revised estimates on DMS-1416. |
+| Before enabling either provider | CMS and security | Demonstrate separate token purposes, partial grants and effective client limits with real credentials. Resolve any Keycloak extension needs. |
+| Before publishing each resource | Data owners and implementers | Check source grants, identity continuity, dates, conflicting demographic values, role fallbacks and publication restrictions against representative examples. |
+| Before rollout | Operators and consumers | Agree on expected refresh time, maximum data age and acceptable access propagation delay using measured results. Validate complete imports and failure recovery. |
+
+[cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert
