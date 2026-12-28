@@ -18,9 +18,12 @@ other targets retain their existing timing settings.
 The [weekend workflow](.github/workflows/weekend-mutation-tests.yml) runs all eleven
 full targets, each in its own checkout on an Ubuntu runner, with at most four jobs
 at once and two Stryker workers per job. A failed target does not cancel the others.
-Each mutation step has a 210-minute limit inside a 240-minute job, leaving time to
-collect diagnostics. Stryker builds and runs the initial unmutated test suite and
-stops if an initial test fails. No databases or Docker services are required.
+The `dms-ddl` mutation step can run for 270 minutes within a 300-minute job.
+All other targets keep a 210-minute step limit within a 240-minute job. Each job
+reserves 30 minutes for setup, report validation, and artifact upload.
+
+Stryker builds and runs the initial unmutated test suite and stops if an initial
+test fails. No databases or Docker services are required.
 
 Weekend CI treats `Survived` and `NoCoverage` findings as **informational** while
 tests and survivor dispositions are improved. It preserves their exact native JSON
