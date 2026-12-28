@@ -65,7 +65,8 @@ Available smokes, per provider (`Given_Postgresql_*` / `Given_Mssql_*`):
   workload floors, so its timings are not evidence.
 - `TrackedChangeIndexPairSmoke` — loads the same fixture, copies it, and proves that the two databases
   differ only in the candidate indexes, that one shape is measured in alternation through both, and
-  that both are dropped, also when the copy is refused. It needs a server of its own, see
+  that both are dropped, also when the copy is refused. It also captures all ten
+  [bulk inserts](#bulk-insert-evidence) once in each database. It needs a server of its own, see
   [Paired databases and storage](#paired-databases-and-storage).
 
 ### Shared-descriptor regression controls
@@ -152,6 +153,37 @@ Pin both images by digest for an evidence run.
 
 `Given_Postgresql_TrackedChangeIndexPairSmoke` and `Given_Mssql_TrackedChangeIndexPairSmoke` prove
 the above on the smoke fixture. Their numbers are not evidence.
+
+### Bulk-insert evidence
+
+`PerfTrackedChangeIndexScenarios.WriteShapes` are ten inserts, tombstones and key changes separately into
+each of the five tracked tables that get a candidate index. `PerfTrackedChangeIndexPair.InsertAsync` runs
+one of them once in one database.
+
+- **What is measured.** One `INSERT … SELECT … ORDER BY "ChangeVersion"` straight into the tracked table,
+  without parameters: 100,000 rows at full scale, one percent of the table, and 400 in the smoke fixture.
+  It isolates what the index costs. In production a trigger writes these rows and also updates the
+  document and joins it. None of that is measured, so the ratio is not the one a production write has.
+- **Input.** Each shape has a `perf_input` table, loaded, verified and settled with the fixture and copied
+  with it, so both variants read the same pages. The rows have new documents and ChangeVersions past the
+  fixture's. Their people and organizations come from cycles across the whole fixture, in shuffled
+  order, so a candidate index is written all over.
+- **Synthetic rows.** The API allows identity changes on StudentSchoolAssociation only. The key changes of
+  the other four tables cannot occur there and only show what such rows would cost.
+- **One execution.** A second insert would meet a changed table, so nothing is replayed: time, reads and
+  plan come from the same instrumented execution. PostgreSQL runs
+  `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, TIMING OFF, FORMAT JSON)`, SQL Server runs under
+  `STATISTICS XML, IO, TIME`.
+- **What the time includes.** It is client-side and covers a round trip, planning, reading the input in
+  order, the insert, the commit, the instrumentation and returning the plan. What each of these adds, and
+  whether it moves the ratio, is not measured. Reads include those of the input.
+- **Refused evidence.** The tracked table must have exactly the variant's indexes before the insert, and
+  on SQL Server the plan must maintain exactly those; PostgreSQL's plan does not show them. The plan's
+  only scan must be of the shape's own input table, which tells the two kinds apart. Afterwards
+  every input row must be in the table with the values given. Missing counters, another statement's
+  plan or a time or read count of zero are refused too.
+- **State.** The insert is committed and nothing restores the database yet, so a pair is not alike after
+  it. The smoke runs each shape once in each database and compares no times.
 
 ### Read decisions
 

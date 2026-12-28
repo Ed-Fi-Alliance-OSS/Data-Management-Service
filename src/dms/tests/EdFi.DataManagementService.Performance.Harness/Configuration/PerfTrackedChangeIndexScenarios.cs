@@ -49,6 +49,24 @@ public enum PerfTrackedChangeStatement
 /// </summary>
 public sealed record PerfTrackedChangeResource(string ResourceName, string AuthorizationStrategyName);
 
+public enum PerfTrackedWriteKind
+{
+    /// <summary>
+    /// The row a delete leaves: the old values and no new ones.
+    /// </summary>
+    Tombstone,
+
+    /// <summary>
+    /// The row an identity change leaves: the old values and the new ones.
+    /// </summary>
+    KeyChange,
+}
+
+public sealed record PerfTrackedWriteShape(PerfTrackedWriteKind Kind, string ResourceName)
+{
+    public string Id => $"{Kind}-{ResourceName}";
+}
+
 public sealed record PerfReadChangesViewCell(ReadChangesAuthViewKind View, PerfSubjectCardinality Cardinality)
 {
     public string Id => $"view-{View}-{Cardinality}";
@@ -172,6 +190,17 @@ public static class PerfTrackedChangeIndexScenarios
         .. from cell in DescriptorControlCells
         from statement in Enum.GetValues<PerfTrackedChangeStatement>()
         select new PerfDescriptorControlShape(cell, statement),
+    ];
+
+    /// <summary>
+    /// The bulk inserts that measure what an index costs, each kind by itself on each table that gets one.
+    /// They are not among <see cref="ShapeIds"/>, which are reads.
+    /// </summary>
+    public static readonly IReadOnlyList<PerfTrackedWriteShape> WriteShapes =
+    [
+        .. from resourceName in AuthObjectDefinitions.RequiredPeopleAuthAssociationResourceNames
+        from kind in Enum.GetValues<PerfTrackedWriteKind>()
+        select new PerfTrackedWriteShape(kind, resourceName),
     ];
 
     /// <summary>

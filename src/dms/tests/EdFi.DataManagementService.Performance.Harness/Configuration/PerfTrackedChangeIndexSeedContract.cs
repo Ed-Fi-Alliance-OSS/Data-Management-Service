@@ -66,6 +66,11 @@ public sealed record PerfTrackedChangeIndexSeedContract
     /// </summary>
     public long NarrowWindowRows => RowsPerTrackedTable / 100;
 
+    /// <summary>
+    /// The rows one bulk insert adds: one percent of its table, so 100,000 at full scale.
+    /// </summary>
+    public long WriteBatchRows => RowsPerTrackedTable / 100;
+
     public static long ClaimEducationOrganizationId(PerfSubjectCardinality cardinality) =>
         cardinality switch
         {

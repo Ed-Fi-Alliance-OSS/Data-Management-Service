@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Performance.Harness.Results;
 using Microsoft.Data.SqlClient;
@@ -20,7 +21,14 @@ public sealed record MssqlPlanCaptureResult(
     IReadOnlyList<string> ShowplanXmlDocuments,
     string StatisticsText,
     PerfDatabaseMetrics Metrics
-);
+)
+{
+    /// <summary>
+    /// Client-side time from sending the instrumented batch to its last result. It includes producing and
+    /// returning the plan.
+    /// </summary>
+    public TimeSpan Elapsed { get; init; }
+}
 
 /// <summary>
 /// Replays the full recorded hydration batch — the one DbCommand the measured request
@@ -88,10 +96,12 @@ public static class MssqlPlanCapture
 
         await ExecuteNonQueryAsync(connection, command.Transaction, StatisticsOnSql);
         List<string> showplanXmlDocuments = [];
+        TimeSpan elapsed;
         try
         {
             connection.InfoMessage += handler;
 
+            long started = Stopwatch.GetTimestamp();
             await using DbDataReader reader = await command.ExecuteReaderAsync();
             do
             {
@@ -115,6 +125,8 @@ public static class MssqlPlanCapture
                     }
                 }
             } while (await reader.NextResultAsync());
+
+            elapsed = Stopwatch.GetElapsedTime(started);
         }
         finally
         {
@@ -137,7 +149,10 @@ public static class MssqlPlanCapture
             showplanXmlDocuments,
             statisticsText,
             MssqlStatisticsParser.Parse(statisticsText)
-        );
+        )
+        {
+            Elapsed = elapsed,
+        };
     }
 
     /// <summary>

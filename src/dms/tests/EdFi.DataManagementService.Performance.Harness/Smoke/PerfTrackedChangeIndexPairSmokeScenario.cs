@@ -85,6 +85,67 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
     }
 
     /// <summary>
+    /// Runs every bulk insert once in each database. Each insert finds what the earlier ones left, in both
+    /// databases alike, which is enough to prove the capture and not enough to compare a time.
+    /// </summary>
+    public static async Task InsertAsync(PerfReadConfiguration configuration)
+    {
+        await using PerfTrackedChangeIndexPair pair = await PerfTrackedChangeIndexPair.CreateAsync(
+            configuration,
+            PerfTrackedChangeIndexSeedContract.Smoke
+        );
+        IReadOnlyList<PerfTrackedChangeWriteInput> inputs = pair.Fixture.WriteInputs;
+        foreach (PerfTrackedChangeWriteInput input in inputs)
+        {
+            foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
+            {
+                PerfTrackedChangeWriteEvidence evidence = await pair.InsertAsync(input, variant);
+                evidence.InsertedRows.Should().Be(PerfTrackedChangeIndexSeedContract.Smoke.WriteBatchRows);
+                await TestContext.Out.WriteLineAsync(
+                    $"{configuration}: {evidence.ShapeId} {variant} {evidence.ElapsedMs:0.0} ms, "
+                        + $"{evidence.Reads} reads"
+                );
+            }
+        }
+
+        // The other variant's indexes, and a state that already has the rows, are both refused.
+        await FluentActions
+            .Awaiting(() =>
+                PerfTrackedChangeWriteEvidence.CaptureAsync(
+                    pair.Connection(PerfVariant.Baseline),
+                    inputs[0],
+                    PerfVariant.Candidate
+                )
+            )
+            .Should()
+            .ThrowAsync<PerfObservationException>()
+            .WithMessage("*has indexes*");
+        await FluentActions
+            .Awaiting(() => pair.InsertAsync(inputs[0], PerfVariant.Candidate))
+            .Should()
+            .ThrowAsync<DbException>();
+
+        foreach (
+            IGrouping<string, PerfTrackedChangeWriteInput> table in inputs.GroupBy(input =>
+                input.Shape.ResourceName
+            )
+        )
+        {
+            foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
+            {
+                (
+                    await PerfSeederDatabase.ExecuteScalarAsync(
+                        pair.Connection(variant),
+                        $"SELECT COUNT(*) FROM \"tracked_changes_edfi\".\"{table.Key}\";"
+                    )
+                )
+                    .Should()
+                    .Be(pair.Fixture.HighestTrackedChangeVersion + table.Sum(input => input.Rows), table.Key);
+            }
+        }
+    }
+
+    /// <summary>
     /// A copy that is not like its source is refused, and both databases are dropped all the same.
     /// </summary>
     public static async Task RefuseAsync(PerfReadConfiguration configuration, string disturbance)
@@ -143,6 +204,7 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
             .. pair.Fixture.LiveTables,
             .. pair.Fixture.TrackedTables,
             pair.Fixture.DescriptorHistory,
+            .. pair.Fixture.WriteInputs.Select(input => input.Table),
         ];
         foreach (PerfSeedTable table in tables)
         {

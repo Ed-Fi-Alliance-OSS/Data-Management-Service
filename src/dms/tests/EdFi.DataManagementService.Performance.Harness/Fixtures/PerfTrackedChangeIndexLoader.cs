@@ -61,9 +61,15 @@ internal static class PerfTrackedChangeIndexLoader
     public static async Task LoadAndVerifyAsync(
         DbConnection connection,
         PerfProvider provider,
-        PerfTrackedChangeIndexFixture fixture
+        PerfTrackedChangeIndexFixture fixture,
+        IReadOnlyList<PerfTrackedChangeWriteInput>? writeInputs = null
     )
     {
+        if (writeInputs is not null)
+        {
+            await PerfTrackedChangeWriteInput.CreateTablesAsync(connection, provider, writeInputs);
+        }
+
         PerfSeedTable[] tables =
         [
             fixture.Documents,
@@ -71,6 +77,7 @@ internal static class PerfTrackedChangeIndexLoader
             .. fixture.LiveTables,
             .. fixture.TrackedTables,
             fixture.DescriptorHistory,
+            .. (writeInputs ?? []).Select(input => input.Table),
         ];
         Dictionary<DbTableName, Content> generated = [];
         foreach (PerfSeedTable table in tables)

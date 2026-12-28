@@ -148,6 +148,9 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
         ContentSha256([_descriptorHistory])
             .Should()
             .Be("82d1ea046cde479448bbe134fb23e35418e7ae7dd3ae3f98e3737fe3fc05fe23");
+        ContentSha256(_fixture.WriteInputs.Select(input => new LoadedTable(input.Table)))
+            .Should()
+            .Be("1f4b9363ef059348b9e02b294a1ce7107d3582ee8eff4844572b950ec579bb8b");
     }
 
     private static string ContentSha256(IEnumerable<LoadedTable> tables)

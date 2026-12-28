@@ -36,7 +36,7 @@ public sealed record PerfSeedTable(
 /// nothing in it changes another row.
 /// </para>
 /// </summary>
-public sealed class PerfTrackedChangeIndexFixture
+public sealed partial class PerfTrackedChangeIndexFixture
 {
     /// <summary>
     /// Raise when any generated value changes, so evidence names the data it measured.

@@ -147,6 +147,14 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         );
 
     /// <summary>
+    /// Runs one bulk insert once in one database, which it leaves changed: the pair is no longer alike.
+    /// </summary>
+    public Task<PerfTrackedChangeWriteEvidence> InsertAsync(
+        PerfTrackedChangeWriteInput input,
+        PerfVariant variant
+    ) => PerfTrackedChangeWriteEvidence.CaptureAsync(Connection(variant), input, variant);
+
+    /// <summary>
     /// Releases everything even when one release fails, and then reports the failures.
     /// </summary>
     public async ValueTask DisposeAsync()
@@ -177,7 +185,12 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         await using (DbConnection loading = await baseline.OpenConnectionAsync())
         {
             await RequireDedicatedServerAsync(loading, provider);
-            await PerfTrackedChangeIndexLoader.LoadAndVerifyAsync(loading, provider, Fixture);
+            await PerfTrackedChangeIndexLoader.LoadAndVerifyAsync(
+                loading,
+                provider,
+                Fixture,
+                Fixture.WriteInputs
+            );
         }
 
         PerfTrackedChangeIndexDatabase candidate = await baseline.CloneAsync();

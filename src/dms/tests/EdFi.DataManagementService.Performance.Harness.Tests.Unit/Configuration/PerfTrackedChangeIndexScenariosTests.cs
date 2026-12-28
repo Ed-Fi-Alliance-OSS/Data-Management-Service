@@ -100,6 +100,28 @@ public class Given_The_Tracked_Change_Index_Read_Matrix
                     .Concat(controls)
             );
     }
+
+    [Test]
+    public void It_inserts_each_kind_by_itself_into_each_primary_association()
+    {
+        PerfTrackedChangeIndexScenarios
+            .WriteShapes.Select(shape => shape.Id)
+            .Should()
+            .Equal(
+                "Tombstone-StudentSchoolAssociation",
+                "KeyChange-StudentSchoolAssociation",
+                "Tombstone-StudentContactAssociation",
+                "KeyChange-StudentContactAssociation",
+                "Tombstone-StaffEducationOrganizationAssignmentAssociation",
+                "KeyChange-StaffEducationOrganizationAssignmentAssociation",
+                "Tombstone-StaffEducationOrganizationEmploymentAssociation",
+                "KeyChange-StaffEducationOrganizationEmploymentAssociation",
+                "Tombstone-StudentEducationOrganizationResponsibilityAssociation",
+                "KeyChange-StudentEducationOrganizationResponsibilityAssociation"
+            );
+        PerfTrackedChangeIndexSeedContract.Full.WriteBatchRows.Should().Be(100_000);
+        PerfTrackedChangeIndexSeedContract.Smoke.WriteBatchRows.Should().Be(400);
+    }
 }
 
 [TestFixture(PerfProvider.Postgresql, SqlDialect.Pgsql)]
