@@ -179,17 +179,21 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
         new NpgsqlConnectionStringBuilder(connectionString) { MaxAutoPrepare = 0 }.ConnectionString;
 
     /// <summary>
-    /// Turns the baseline into the candidate, then holds the deployed indexes to their pins.
+    /// Turns the baseline into the candidate, holding the deployed indexes to their pins before and after.
+    /// The shipped shared-descriptor index is in both.
     /// </summary>
     public async Task ApplyOverlayAsync(DbConnection connection)
     {
-        await RequireIndexesAsync(connection, []);
+        await RequireIndexesAsync(connection, [PerfTrackedIndexDefinition.SharedDescriptor]);
         foreach (string statement in PerfTrackedChangeIndexInputs.ReadPrimaryAssociationOverlay(Provider))
         {
             await PerfSeederDatabase.ExecuteNonQueryAsync(connection, statement);
         }
 
-        await RequireIndexesAsync(connection, PerfTrackedIndexDefinition.FromOverlay(Provider));
+        await RequireIndexesAsync(
+            connection,
+            [PerfTrackedIndexDefinition.SharedDescriptor, .. PerfTrackedIndexDefinition.FromOverlay(Provider)]
+        );
     }
 
     private async Task RequireIndexesAsync(

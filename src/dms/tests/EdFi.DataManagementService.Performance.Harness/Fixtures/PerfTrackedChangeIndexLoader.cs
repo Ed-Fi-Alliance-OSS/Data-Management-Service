@@ -70,6 +70,7 @@ internal static class PerfTrackedChangeIndexLoader
             fixture.Descriptors,
             .. fixture.LiveTables,
             .. fixture.TrackedTables,
+            fixture.DescriptorHistory,
         ];
         Dictionary<DbTableName, Content> generated = [];
         foreach (PerfSeedTable table in tables)

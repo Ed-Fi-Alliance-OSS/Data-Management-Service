@@ -74,6 +74,11 @@ Names follow the standard `_Auth` authorization-index convention.
 After category selection, gating is per table (the tracked table must be present in the inventory and carry both mapped columns), deliberately not the all-five gating the `*IncludingDeletes` views use: an index without its view is harmless, and the views degrade gracefully without indexes.
 
 **2. Shared-descriptor Discriminator index.**
+
+> **Superseded by DMS-1404:** `Discriminator` no longer exists. The shared tracked table carries `ResourceKeyId`, every descriptor `/deletes` filters on it, and DMS ships `IX_Descriptor_ResourceKeyId_ChangeVersion` on `(ResourceKeyId, ChangeVersion)`.
+> Story 33 therefore evaluates no descriptor candidate. It keeps the shipped index in every variant and measures descriptor `/deletes` as regression controls for the PA category.
+> The text below is kept as the spike recorded it.
+
 If Story 33 selects the shared-descriptor category, the `SharedDescriptor` tracked-change table gets one `DbIndexKind.Explicit` index with key order `[Discriminator, ChangeVersion]`.
 Every descriptor `/deletes` filters the shared table by `Discriminator IN (<bare>, <qualified>)` plus a `ChangeVersion` window with `ORDER BY ChangeVersion`, for all descriptor kinds sharing the table, so `Discriminator` leads and `ChangeVersion` completes the windowed seek.
 Because the two-value `IN` produces one seek range per discriminator, the index returns rows in `ChangeVersion` order only within each range; the global `ORDER BY ChangeVersion` still requires the engine to merge or sort the windowed rows, and implementations must not rely on the index alone for the final ordering.
@@ -190,7 +195,7 @@ The spike concludes with the following category dispositions:
 | Category | DMS-1185 disposition | Future acceptance state |
 |---|---|---|
 | Five tracked PrimaryAssociation covering indexes | Not adopted. Historical PostgreSQL results showed benefit, but the narrow-window anti-join flip remains blocking; the bounded follow-up produced a `1.5532` contact multi-subject regression on PostgreSQL and a `1.7945` staff multi-subject regression on SQL Server. | Story 33 evaluates the PA-only overlay on both providers. Independent read, write, storage, and plan-shape gates determine eligibility; emit all five only when the final disposition selects the category, otherwise assert that all five remain absent. |
-| Shared tracked-descriptor `(Discriminator, ChangeVersion)` index | Not adopted. The bounded follow-up did not meet the 20% minimum-benefit gate on either provider. | Story 33 evaluates the shared-descriptor-only overlay on both providers. Independent gates determine eligibility; emit the index only when the final disposition selects the category, otherwise assert its absence. |
+| Shared tracked-descriptor `(Discriminator, ChangeVersion)` index | Not adopted. The bounded follow-up did not meet the 20% minimum-benefit gate on either provider. Superseded by DMS-1404: `Discriminator` no longer exists, and DMS ships `IX_Descriptor_ResourceKeyId_ChangeVersion`. | Story 33 evaluates and emits no descriptor index. It keeps the shipped index in every variant and measures descriptor `/deletes` as regression controls. |
 | Live descriptor identity `(Discriminator, Namespace, CodeValue)` index | Deferred on PostgreSQL; selected for future SQL Server adoption by the isolated comparison. Superseded by DMS-1359: `Discriminator` no longer exists, and both probes are served by the existing `UX_Descriptor_UriLowered_ResourceKeyId`. | Story 35 adds no index. It pins the SQL Server page-statement seek on both keys at compatibility levels 170 and 160 and removes the level-160 key lookup. PostgreSQL remains unchanged. |
 | Per-resource tracked EdOrg/person indexes | Deferred until the subject-cardinality query shape is selected. | Stories 34 and 36 own the query-shape prerequisite and provider-neutral evidence/emission gate. |
 | Per-resource tracked Namespace indexes | Deferred until the live Namespace predicate/index mechanism is selected. | Authorization Story 22 and Change Query Story 37 own the prerequisite and tracked implementation gate. |

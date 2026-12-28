@@ -31,6 +31,10 @@ public sealed record PerfSeedTable(
 /// whole is not one the API could produce, because each tracked table numbers its ChangeVersions
 /// independently. Cycle 0 is the group of the single-subject school.
 /// </para>
+/// <para>
+/// The shared descriptor history serves only the regression controls. It is a table of its own, and
+/// nothing in it changes another row.
+/// </para>
 /// </summary>
 public sealed class PerfTrackedChangeIndexFixture
 {
@@ -88,6 +92,24 @@ public sealed class PerfTrackedChangeIndexFixture
         "GradeLevelDescriptor",
         "StaffClassificationDescriptor",
         "EmploymentStatusDescriptor",
+        "ResponsibilityDescriptor",
+    ];
+
+    /// <summary>
+    /// The descriptor type each cycle deletes, repeated every ten cycles: one tenth of the history is of
+    /// the measured type and the other types have between one and three tenths.
+    /// </summary>
+    private static readonly string[] _deletedDescriptorTypes =
+    [
+        PerfTrackedChangeIndexScenarios.DescriptorControlResourceName,
+        "LocalEducationAgencyCategoryDescriptor",
+        "StaffClassificationDescriptor",
+        "StaffClassificationDescriptor",
+        "EmploymentStatusDescriptor",
+        "EmploymentStatusDescriptor",
+        "EmploymentStatusDescriptor",
+        "ResponsibilityDescriptor",
+        "ResponsibilityDescriptor",
         "ResponsibilityDescriptor",
     ];
 
@@ -230,6 +252,14 @@ public sealed class PerfTrackedChangeIndexFixture
             ),
             Tracked("Contact", ContactDelete, "OldContactUniqueId"),
         ];
+
+        DescriptorHistory = Tracked(
+            "Descriptor",
+            DescriptorDelete,
+            "ResourceKeyId",
+            "OldNamespace",
+            "OldCodeValue"
+        );
     }
 
     public static IReadOnlyDictionary<string, short> ResourceKeyIds(EffectiveSchemaSet schema) =>
@@ -240,7 +270,7 @@ public sealed class PerfTrackedChangeIndexFixture
     /// <summary>
     /// No supplied DocumentId is higher, whether its document is live or only remembered in tracked rows.
     /// </summary>
-    public long HighestDocumentId => CycleDocument(_cycles, 0) - 1;
+    public long HighestDocumentId => DeletedDescriptorDocument(_cycles, 0) - 1;
 
     public static long HighestDescriptorId => _descriptorTypes.Length * DescriptorValues;
 
@@ -253,9 +283,19 @@ public sealed class PerfTrackedChangeIndexFixture
     public IReadOnlyList<PerfSeedTable> LiveTables { get; }
 
     /// <summary>
-    /// The six measured tables, each in ChangeVersion order.
+    /// The six measured resource tables, each in ChangeVersion order.
     /// </summary>
     public IReadOnlyList<PerfSeedTable> TrackedTables { get; }
+
+    /// <summary>
+    /// The shared table of deleted descriptors, in ChangeVersion order. A descriptor's identity never
+    /// changes, so every row is a delete.
+    /// </summary>
+    public PerfSeedTable DescriptorHistory { get; }
+
+    public static IReadOnlyList<string> DescriptorTypes => _descriptorTypes;
+
+    public short ResourceKeyIdOf(string resourceName) => _resourceKeyIds[resourceName];
 
     /// <summary>
     /// One document for each descriptor and each row of <see cref="LiveTables"/>. Deleted documents are
@@ -425,6 +465,35 @@ public sealed class PerfTrackedChangeIndexFixture
         Person contact = Contact(cycle, position);
         return (contact.DocumentId, [contact.UniqueId]);
     }
+
+    /// <summary>
+    /// Of each cycle's ten deletes, two are of a value that is live again, one of them in another case,
+    /// and two are of retired values in the same namespace. The other six are of values that belonged to
+    /// a district. Each retired or district value was deleted twice, ten cycles apart.
+    /// </summary>
+    private (long, object?[]) DescriptorDelete(long cycle, int position, int step)
+    {
+        string type = _deletedDescriptorTypes[cycle % _deletedDescriptorTypes.Length];
+        DescriptorValue live = Descriptor(type, cycle, 100);
+        long firstDeletedIn =
+            cycle - (cycle / _deletedDescriptorTypes.Length % 2 * _deletedDescriptorTypes.Length);
+        long district = District((int)(Vary(firstDeletedIn, 300 + position) % Districts)).Id;
+        (string valueNamespace, string codeValue) = position switch
+        {
+            0 => (live.Namespace, live.CodeValue),
+            1 => (live.Namespace, live.CodeValue.ToUpperInvariant()),
+            2 or 3 => (live.Namespace, $"Retired {firstDeletedIn}-{position}"),
+            _ => ($"uri://district-{district}.example.org/{type}", $"Local {firstDeletedIn}-{position}"),
+        };
+        return (
+            DeletedDescriptorDocument(cycle, position),
+            [_resourceKeyIds[type], valueNamespace, codeValue]
+        );
+    }
+
+    // After every cycle's block, one document for each deleted descriptor.
+    private long DeletedDescriptorDocument(long cycle, int position) =>
+        CycleDocument(_cycles, 0) + (cycle * RowsPerCycle) + position;
 
     private static AssociationKey EnrollmentKey(long cycle, int document, int step)
     {

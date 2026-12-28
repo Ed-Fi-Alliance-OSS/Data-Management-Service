@@ -77,6 +77,29 @@ public class Given_The_Tracked_Change_Index_Read_Matrix
                 )
             );
     }
+
+    [Test]
+    public void It_adds_twenty_descriptor_controls_after_the_248_primary_association_shapes()
+    {
+        string[] controls =
+        [
+            .. from strategy in new[] { "NoFurtherAuthorizationRequired", "NamespaceBased" }
+            from window in new[] { "NoBounds", "MinOnly", "MaxOnly", "BothFull", "BothNarrow" }
+            from statement in new[] { "Page", "Count" }
+            select $"Deletes-GradeLevelDescriptor-{strategy}-{window}-{statement}",
+        ];
+
+        controls.Should().HaveCount(20);
+        PerfTrackedChangeIndexScenarios.ShapeIds.Should().HaveCount(268).And.OnlyHaveUniqueItems();
+        PerfTrackedChangeIndexScenarios
+            .ShapeIds.Should()
+            .Equal(
+                PerfTrackedChangeIndexScenarios
+                    .ViewCells.Select(cell => cell.Id)
+                    .Concat(PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape => shape.Id))
+                    .Concat(controls)
+            );
+    }
 }
 
 [TestFixture(PerfProvider.Postgresql, SqlDialect.Pgsql)]
@@ -125,7 +148,17 @@ public class Given_The_Tracked_Change_Index_Inputs_Over_The_Strict_Ds52_Model(
     {
         IReadOnlyList<string> objects = PerfTrackedChangeIndexInputs.SelectBaselineObjects(_baselineDdl);
 
-        objects.Should().HaveCount(9, "five tables, four views, and no tracked secondary index");
+        objects.Should().HaveCount(11, "six tables, four views, and the shipped shared-descriptor index");
+        PerfTrackedIndexDefinition descriptorIndex = PerfTrackedIndexDefinition.SharedDescriptor;
+        objects
+            .Where(statement => statement.Contains(" INDEX "))
+            .Should()
+            .ContainSingle()
+            .Which.Replace('[', '"')
+            .Replace(']', '"')
+            .Should()
+            .Contain($"\"{descriptorIndex.Name}\" ON \"tracked_changes_edfi\".\"{descriptorIndex.Table}\"")
+            .And.EndWith($"(\"{descriptorIndex.KeyColumns.Replace(",", "\", \"")}\");");
         PerfTrackedChangeIndexInputs
             .ComputeSha256(objects)
             .Should()

@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace EdFi.DataManagementService.Performance.Harness.Configuration;
 
 /// <summary>
-/// A tracked-change index as key column, included column and name. The overlay's statements and a
+/// A tracked-change index as key columns, included columns and name. The overlay's statements and a
 /// database's catalog both reduce to this, so a deployed index can be held to its pin.
 /// </summary>
 internal sealed partial record PerfTrackedIndexDefinition(
@@ -19,6 +19,12 @@ internal sealed partial record PerfTrackedIndexDefinition(
     string IncludedColumns
 )
 {
+    /// <summary>
+    /// The index DMS ships on the shared descriptor history. It belongs to every variant.
+    /// </summary>
+    public static PerfTrackedIndexDefinition SharedDescriptor { get; } =
+        new("Descriptor", "IX_Descriptor_ResourceKeyId_ChangeVersion", "ResourceKeyId,ChangeVersion", "");
+
     // Each query excludes the primary keys and marks anything but a plain, usable, ascending index, so
     // such an index matches no pinned definition.
     private const string PostgresqlCatalogSql = """
@@ -34,7 +40,7 @@ internal sealed partial record PerfTrackedIndexDefinition(
         JOIN pg_am am ON am.oid = i.relam
         CROSS JOIN LATERAL unnest(x.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ordinality)
         LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-        WHERE n.nspname = 'tracked_changes_edfi' AND t.relname <> 'Descriptor' AND NOT x.indisprimary
+        WHERE n.nspname = 'tracked_changes_edfi' AND NOT x.indisprimary
         GROUP BY t.relname, i.relname, am.amname, x.indisvalid, x.indisready, x.indisunique,
             x.indpred, x.indexprs, x.indoption
         ORDER BY t.relname, i.relname;
@@ -53,7 +59,7 @@ internal sealed partial record PerfTrackedIndexDefinition(
         JOIN sys.schemas s ON s.schema_id = t.schema_id
         JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
         JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-        WHERE s.name = 'tracked_changes_edfi' AND t.name <> 'Descriptor' AND i.is_primary_key = 0
+        WHERE s.name = 'tracked_changes_edfi' AND i.is_primary_key = 0
         GROUP BY t.name, i.name, i.type, i.is_disabled, i.is_unique, i.has_filter
         ORDER BY t.name, i.name;
         """;
@@ -77,7 +83,7 @@ internal sealed partial record PerfTrackedIndexDefinition(
         ];
 
     /// <summary>
-    /// Every secondary index on the resource tracked-change tables of the connected database.
+    /// Every secondary index on the tracked-change tables of the connected database.
     /// </summary>
     public static async Task<IReadOnlyList<PerfTrackedIndexDefinition>> ReadDeployedAsync(
         DbConnection connection,

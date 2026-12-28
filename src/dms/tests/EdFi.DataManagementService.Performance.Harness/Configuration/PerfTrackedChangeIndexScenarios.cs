@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Core.External.Security;
 
 namespace EdFi.DataManagementService.Performance.Harness.Configuration;
 
@@ -72,6 +73,27 @@ public sealed record PerfTrackedChangeEndpointShape(
 }
 
 /// <summary>
+/// One shared-descriptor <c>/deletes</c> read. No candidate index is on its table, so it can only show a
+/// regression.
+/// </summary>
+public sealed record PerfDescriptorControlCell(
+    string AuthorizationStrategyName,
+    PerfChangeVersionWindow Window
+)
+{
+    public string Id =>
+        $"Deletes-{PerfTrackedChangeIndexScenarios.DescriptorControlResourceName}-{AuthorizationStrategyName}-{Window}";
+}
+
+public sealed record PerfDescriptorControlShape(
+    PerfDescriptorControlCell Cell,
+    PerfTrackedChangeStatement Statement
+)
+{
+    public string Id => $"{Cell.Id}-{Statement}";
+}
+
+/// <summary>
 /// The closed read matrix for the tracked PrimaryAssociation index category (DMS-1357), measured
 /// identically for every index variant on every provider. The evidence rules live in
 /// <c>22-spike-findings.md</c> § "Tracked-index evidence protocol".
@@ -121,5 +143,44 @@ public static class PerfTrackedChangeIndexScenarios
         .. from cell in EndpointCells
         from statement in Enum.GetValues<PerfTrackedChangeStatement>()
         select new PerfTrackedChangeEndpointShape(cell, statement),
+    ];
+
+    /// <summary>
+    /// Both strategies read this one type, so they differ only by the namespace predicate. DS 5.2 claims
+    /// default it to <c>NoFurtherAuthorizationRequired</c>.
+    /// </summary>
+    public const string DescriptorControlResourceName = "GradeLevelDescriptor";
+
+    /// <summary>
+    /// Regression controls only. DMS-1404 replaced the descriptor <c>Discriminator</c> with a
+    /// ResourceKeyId and ships <see cref="PerfTrackedIndexDefinition.SharedDescriptor"/>, which supersedes
+    /// the spike's descriptor candidate, so both variants have that index and none is under evaluation.
+    /// </summary>
+    public static readonly IReadOnlyList<PerfDescriptorControlCell> DescriptorControlCells =
+    [
+        .. from strategy in new[]
+        {
+            AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired,
+            AuthorizationStrategyNameConstants.NamespaceBased,
+        }
+        from window in Enum.GetValues<PerfChangeVersionWindow>()
+        select new PerfDescriptorControlCell(strategy, window),
+    ];
+
+    public static readonly IReadOnlyList<PerfDescriptorControlShape> DescriptorControlShapes =
+    [
+        .. from cell in DescriptorControlCells
+        from statement in Enum.GetValues<PerfTrackedChangeStatement>()
+        select new PerfDescriptorControlShape(cell, statement),
+    ];
+
+    /// <summary>
+    /// Every measured statement: view probes, endpoint shapes, then descriptor controls.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ShapeIds =
+    [
+        .. ViewCells.Select(cell => cell.Id),
+        .. EndpointShapes.Select(shape => shape.Id),
+        .. DescriptorControlShapes.Select(shape => shape.Id),
     ];
 }

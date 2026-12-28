@@ -29,6 +29,12 @@ public sealed record PerfTrackedChangeIndexSeedContract
     /// </summary>
     public const long DistrictEducationOrganizationId = 255_901;
 
+    /// <summary>
+    /// The one namespace prefix the descriptor controls claim. Its case matches the seeded namespaces, so
+    /// both engines' LIKE agree on it.
+    /// </summary>
+    public const string ClaimNamespacePrefix = "uri://ed-fi.org";
+
     private PerfTrackedChangeIndexSeedContract(string name, long rowsPerTrackedTable)
     {
         Name = name;

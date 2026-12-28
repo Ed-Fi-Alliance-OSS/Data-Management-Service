@@ -7,6 +7,7 @@ using System.Data.Common;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 
@@ -39,14 +40,63 @@ public sealed class PerfTrackedChangeStatementCompiler(
     private readonly SqlDialect _dialect = mappingSet.Key.Dialect;
 
     /// <summary>
-    /// The view probes, then the endpoint shapes, each in matrix order.
+    /// What a cell asks production for, whichever part of the matrix it belongs to.
+    /// </summary>
+    private sealed record Query(
+        string Id,
+        ChangeQueryEndpointOperation Operation,
+        PerfTrackedChangeResource Resource,
+        PerfChangeVersionWindow Window,
+        RelationalAuthorizationContext Authorization
+    )
+    {
+        public static Query For(PerfTrackedChangeEndpointCell cell) =>
+            new(
+                cell.Id,
+                cell.Endpoint switch
+                {
+                    PerfTrackedChangeEndpoint.Deletes => ChangeQueryEndpointOperation.Deletes,
+                    PerfTrackedChangeEndpoint.KeyChanges => ChangeQueryEndpointOperation.KeyChanges,
+                    _ => throw new ArgumentOutOfRangeException(nameof(cell), cell.Endpoint, null),
+                },
+                cell.Resource,
+                cell.Window,
+                new RelationalAuthorizationContext([
+                    PerfTrackedChangeIndexSeedContract.ClaimEducationOrganizationId(cell.Cardinality),
+                ])
+            );
+
+        public static Query For(PerfDescriptorControlCell cell) =>
+            new(
+                cell.Id,
+                ChangeQueryEndpointOperation.Deletes,
+                new PerfTrackedChangeResource(
+                    PerfTrackedChangeIndexScenarios.DescriptorControlResourceName,
+                    cell.AuthorizationStrategyName
+                ),
+                cell.Window,
+                new RelationalAuthorizationContext(
+                    [],
+                    [PerfTrackedChangeIndexSeedContract.ClaimNamespacePrefix]
+                )
+            );
+    }
+
+    /// <summary>
+    /// The statements of <see cref="PerfTrackedChangeIndexScenarios.ShapeIds"/>, in that order.
     /// </summary>
     public async Task<IReadOnlyList<PerfTrackedChangeStatementInput>> CompileAsync()
     {
         List<PerfTrackedChangeStatementInput> endpointInputs = [];
-        foreach (PerfTrackedChangeEndpointShape[] shapes in CellShapes())
+        foreach (PerfTrackedChangeEndpointCell cell in PerfTrackedChangeIndexScenarios.EndpointCells)
         {
-            endpointInputs.AddRange(await CompileCellAsync(shapes));
+            endpointInputs.AddRange(await CompileCellAsync(Query.For(cell)));
+        }
+
+        List<PerfTrackedChangeStatementInput> controlInputs = [];
+        foreach (PerfDescriptorControlCell cell in PerfTrackedChangeIndexScenarios.DescriptorControlCells)
+        {
+            controlInputs.AddRange(await CompileCellAsync(Query.For(cell)));
         }
 
         return
@@ -55,43 +105,58 @@ public sealed class PerfTrackedChangeStatementCompiler(
                 CompileViewProbe(cell, endpointInputs)
             ),
             .. endpointInputs,
+            .. controlInputs,
         ];
     }
 
-    private static IEnumerable<PerfTrackedChangeEndpointShape[]> CellShapes() =>
-        PerfTrackedChangeIndexScenarios
-            .EndpointShapes.GroupBy(shape => shape.Cell)
-            .Select(shapes => shapes.ToArray());
+    /// <summary>
+    /// Asks production for a control's <c>/keyChanges</c> with its total count. Descriptor identities never
+    /// change, so production must answer without a statement, and there is nothing to measure.
+    /// </summary>
+    public async Task<TrackedChangeQueryResult> QueryDescriptorKeyChangesAsync(PerfDescriptorControlCell cell)
+    {
+        (TrackedChangeQueryResult result, RelationalCommand? command) = await SendAsync(
+            Query.For(cell) with
+            {
+                Operation = ChangeQueryEndpointOperation.KeyChanges,
+            },
+            PageSize,
+            totalCount: true
+        );
+        return command is null
+            ? result
+            : throw new InvalidOperationException(
+                $"Production executes a statement for descriptor key changes: {command.CommandText}"
+            );
+    }
 
     /// <summary>
     /// Production sends count and page in one batch. Each is compiled alone by asking for only that
     /// result, held to being the exact text of its half of the batch, and given the batch's parameters.
     /// </summary>
-    private async Task<IEnumerable<PerfTrackedChangeStatementInput>> CompileCellAsync(
-        PerfTrackedChangeEndpointShape[] shapes
-    )
+    private async Task<IEnumerable<PerfTrackedChangeStatementInput>> CompileCellAsync(Query query)
     {
-        PerfTrackedChangeEndpointCell cell = shapes[0].Cell;
-        RelationalCommand batch = await CaptureAsync(cell, PageSize, totalCount: true);
-        string page = (await CaptureAsync(cell, PageSize, totalCount: false)).CommandText;
-        string count = (await CaptureAsync(cell, limit: 0, totalCount: true)).CommandText;
+        RelationalCommand batch = await CaptureAsync(query, PageSize, totalCount: true);
+        string page = (await CaptureAsync(query, PageSize, totalCount: false)).CommandText;
+        string count = (await CaptureAsync(query, limit: 0, totalCount: true)).CommandText;
 
         if (batch.CommandText != $"{count};\n{page}")
         {
             throw new InvalidOperationException(
-                $"The separate statements of '{cell.Id}' are not the ones production sends together."
+                $"The separate statements of '{query.Id}' are not the ones production sends together."
             );
         }
 
-        return shapes.Select(shape => new PerfTrackedChangeStatementInput(
-            shape.Id,
-            cell.Resource.AuthorizationStrategyName,
-            shape.Statement is PerfTrackedChangeStatement.Page,
-            new RelationalCommand(
-                shape.Statement is PerfTrackedChangeStatement.Page ? page : count,
-                batch.Parameters
-            )
-        ));
+        return Enum.GetValues<PerfTrackedChangeStatement>()
+            .Select(statement => new PerfTrackedChangeStatementInput(
+                $"{query.Id}-{statement}",
+                query.Resource.AuthorizationStrategyName,
+                statement is PerfTrackedChangeStatement.Page,
+                new RelationalCommand(
+                    statement is PerfTrackedChangeStatement.Page ? page : count,
+                    batch.Parameters
+                )
+            ));
     }
 
     /// <summary>
@@ -159,42 +224,48 @@ public sealed class PerfTrackedChangeStatementCompiler(
         throw new InvalidOperationException($"Unbalanced parentheses around '{fragment}'.");
     }
 
-    private async Task<RelationalCommand> CaptureAsync(
-        PerfTrackedChangeEndpointCell cell,
+    private async Task<RelationalCommand> CaptureAsync(Query query, int limit, bool totalCount) =>
+        (await SendAsync(query, limit, totalCount)).Command
+        ?? throw new InvalidOperationException($"Production executes no statement for '{query.Id}'.");
+
+    /// <summary>
+    /// Runs one query through production up to the database. When production would execute a statement,
+    /// that is returned and the result means nothing.
+    /// </summary>
+    private async Task<(TrackedChangeQueryResult Result, RelationalCommand? Command)> SendAsync(
+        Query query,
         int limit,
         bool totalCount
     )
     {
-        QualifiedResourceName resource = new("Ed-Fi", cell.Resource.ResourceName);
+        QualifiedResourceName resource = new("Ed-Fi", query.Resource.ResourceName);
         ConcreteResourceModel resourceModel = mappingSet.Model.ConcreteResourcesInNameOrder.Single(model =>
             model.ResourceKey.Resource == resource
         );
+        // The request handler finds a descriptor's tracked table the same way.
+        bool isDescriptor = resourceModel.StorageKind is ResourceStorageKind.SharedDescriptorTable;
         CapturingExecutor executor = new(_dialect);
 
-        await new RelationalChangeQueryRepository(executor, executor).QueryTrackedChanges(
+        TrackedChangeQueryResult result = await new RelationalChangeQueryRepository(
+            executor,
+            executor
+        ).QueryTrackedChanges(
             new Request(
                 new ResourceInfo(
                     new ProjectName(resource.ProjectName),
                     new ResourceName(resource.ResourceName),
-                    IsDescriptor: false,
+                    isDescriptor,
                     new SemVer(resourceModel.ResourceKey.ResourceVersion),
                     AllowIdentityUpdates: false
                 ),
-                cell.Endpoint switch
-                {
-                    PerfTrackedChangeEndpoint.Deletes => ChangeQueryEndpointOperation.Deletes,
-                    PerfTrackedChangeEndpoint.KeyChanges => ChangeQueryEndpointOperation.KeyChanges,
-                    _ => throw new ArgumentOutOfRangeException(nameof(cell), cell.Endpoint, null),
-                },
+                query.Operation,
                 new PaginationParameters(limit, Offset: 0, totalCount, MaximumPageSize: PageSize),
-                contract.ChangeVersionRange(cell.Window),
-                new TraceId(cell.Id),
-                new RelationalAuthorizationContext([
-                    PerfTrackedChangeIndexSeedContract.ClaimEducationOrganizationId(cell.Cardinality),
-                ]),
+                contract.ChangeVersionRange(query.Window),
+                new TraceId(query.Id),
+                query.Authorization,
                 [
                     new AuthorizationStrategyEvaluator(
-                        cell.Resource.AuthorizationStrategyName,
+                        query.Resource.AuthorizationStrategyName,
                         [],
                         FilterOperator.Or
                     ),
@@ -202,13 +273,14 @@ public sealed class PerfTrackedChangeStatementCompiler(
                 mappingSet,
                 resourceModel,
                 mappingSet.Model.TrackedChangeTablesInNameOrder.Single(table =>
-                    table.SourceTable == resourceModel.RelationalModel.Root.Table
+                    isDescriptor
+                        ? table.Kind is TrackedChangeTableKind.SharedDescriptor
+                        : table.SourceTable == resourceModel.RelationalModel.Root.Table
                 )
             )
         );
 
-        return executor.Command
-            ?? throw new InvalidOperationException($"Production executes no statement for '{cell.Id}'.");
+        return (result, executor.Command);
     }
 
     private sealed record Request(

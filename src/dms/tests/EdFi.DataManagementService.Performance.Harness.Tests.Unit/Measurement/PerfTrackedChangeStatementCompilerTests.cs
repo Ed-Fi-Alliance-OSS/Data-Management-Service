@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Backend.Tests.Common;
+using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
 using FluentAssertions;
@@ -24,6 +25,8 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
     private const string Staff = "EducationOrganizationIdToStaffDocumentIdIncludingDeletes";
     private const string Responsibility = "EducationOrganizationIdToStudentDocumentIdDeletedResponsibility";
 
+    private PerfTrackedChangeStatementCompiler _compiler = null!;
+    private MappingSet _mappingSet = null!;
     private IReadOnlyList<PerfTrackedChangeStatementInput> _inputs = null!;
     private Dictionary<string, RelationalCommand> _commands = null!;
 
@@ -36,37 +39,35 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
                 PerfTrackedChangeIndexInputs.BaselineFixtureDirectory
             )
         );
-        MappingSet mappingSet = new MappingSetCompiler().Compile(
+        _mappingSet = new MappingSetCompiler().Compile(
             DdlPipelineHelpers.BuildDdlForDialect(schema, dialect).ModelSet
         );
 
-        _inputs = await new PerfTrackedChangeStatementCompiler(
-            mappingSet,
+        _compiler = new PerfTrackedChangeStatementCompiler(
+            _mappingSet,
             PerfTrackedChangeIndexSeedContract.Full
-        ).CompileAsync();
+        );
+        _inputs = await _compiler.CompileAsync();
         _commands = _inputs.ToDictionary(input => input.ShapeId, input => input.Command);
     }
 
     [Test]
     public void It_compiles_every_matrix_shape_once_with_its_strategy()
     {
-        _inputs.Should().HaveCount(248);
-        _inputs
-            .Select(input => input.ShapeId)
-            .Should()
-            .Equal(
-                PerfTrackedChangeIndexScenarios
-                    .ViewCells.Select(cell => cell.Id)
-                    .Concat(PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape => shape.Id))
-            );
+        _inputs.Should().HaveCount(268);
+        _inputs.Select(input => input.ShapeId).Should().Equal(PerfTrackedChangeIndexScenarios.ShapeIds);
         _inputs
             .Skip(8)
             .Select(input => input.AuthorizationStrategyName)
             .Should()
             .Equal(
-                PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape =>
-                    shape.Cell.Resource.AuthorizationStrategyName
-                )
+                PerfTrackedChangeIndexScenarios
+                    .EndpointShapes.Select(shape => shape.Cell.Resource.AuthorizationStrategyName)
+                    .Concat(
+                        PerfTrackedChangeIndexScenarios.DescriptorControlShapes.Select(shape =>
+                            shape.Cell.AuthorizationStrategyName
+                        )
+                    )
             );
     }
 
@@ -101,15 +102,22 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
             ["BothNarrow"] = (9_900_001, 10_000_000),
         };
 
-        foreach (PerfTrackedChangeEndpointShape shape in PerfTrackedChangeIndexScenarios.EndpointShapes)
+        IEnumerable<(string Id, PerfChangeVersionWindow Window)> shapes =
+        [
+            .. PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape => (shape.Id, shape.Cell.Window)),
+            .. PerfTrackedChangeIndexScenarios.DescriptorControlShapes.Select(shape =>
+                (shape.Id, shape.Cell.Window)
+            ),
+        ];
+        foreach ((string id, PerfChangeVersionWindow window) in shapes)
         {
-            RelationalCommand command = _commands[shape.Id];
-            (long? min, long? max) = bounds[shape.Cell.Window.ToString()];
+            RelationalCommand command = _commands[id];
+            (long? min, long? max) = bounds[window.ToString()];
 
-            Value(command, "@MinChangeVersion").Should().Be(min, shape.Id);
-            Value(command, "@MaxChangeVersion").Should().Be(max, shape.Id);
-            command.CommandText.Contains(">= @MinChangeVersion").Should().Be(min is not null, shape.Id);
-            command.CommandText.Contains("<= @MaxChangeVersion").Should().Be(max is not null, shape.Id);
+            Value(command, "@MinChangeVersion").Should().Be(min, id);
+            Value(command, "@MaxChangeVersion").Should().Be(max, id);
+            command.CommandText.Contains(">= @MinChangeVersion").Should().Be(min is not null, id);
+            command.CommandText.Contains("<= @MaxChangeVersion").Should().Be(max is not null, id);
         }
     }
 
@@ -141,14 +149,89 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
     [Test]
     public void It_separates_the_page_statement_from_the_count_statement()
     {
-        foreach (PerfTrackedChangeEndpointCell cell in PerfTrackedChangeIndexScenarios.EndpointCells)
+        foreach (
+            string cellId in PerfTrackedChangeIndexScenarios
+                .EndpointCells.Select(cell => cell.Id)
+                .Concat(PerfTrackedChangeIndexScenarios.DescriptorControlCells.Select(cell => cell.Id))
+        )
         {
-            string page = _commands[$"{cell.Id}-Page"].CommandText;
-            string count = _commands[$"{cell.Id}-Count"].CommandText;
+            string page = _commands[$"{cellId}-Page"].CommandText;
+            string count = _commands[$"{cellId}-Count"].CommandText;
 
             page.Should().Contain("ORDER BY").And.Contain("@Limit").And.NotContain("__TotalCount");
             count.Should().Contain("__TotalCount").And.NotContain("ORDER BY").And.NotContain("@Limit");
-            Value(_commands[$"{cell.Id}-Page"], "@Limit").Should().Be(500L);
+            Value(_commands[$"{cellId}-Page"], "@Limit").Should().Be(500L);
+        }
+    }
+
+    [Test]
+    public void It_reads_one_descriptor_type_from_the_shared_history_in_every_control()
+    {
+        short gradeLevelKeyId = _mappingSet.ResourceKeyIdByResource[
+            new QualifiedResourceName("Ed-Fi", "GradeLevelDescriptor")
+        ];
+
+        foreach (PerfDescriptorControlShape shape in PerfTrackedChangeIndexScenarios.DescriptorControlShapes)
+        {
+            RelationalCommand command = _commands[shape.Id];
+
+            command
+                .CommandText.Should()
+                .Contain(Quote("tracked_changes_edfi", "Descriptor") + " c")
+                .And.Contain($"LEFT JOIN {Quote("dms", "Descriptor")} live ON ")
+                .And.Contain($"c.{Quote("ResourceKeyId")} = @ResourceKeyId")
+                .And.Contain($"live.{Quote("DescriptorId")} IS NULL")
+                .And.NotContain(Quote("auth"));
+            Value(command, "@ResourceKeyId").Should().Be(gradeLevelKeyId);
+        }
+    }
+
+    [Test]
+    public void It_adds_only_the_namespace_predicate_to_a_namespace_authorized_control()
+    {
+        string column = $"c.{Quote("OldNamespace")}";
+        string predicate =
+            dialect is SqlDialect.Pgsql
+                ? $"({column} IS NOT NULL AND ({column} LIKE ANY(@ReadChangesNamespacePrefix)))"
+                : $"({column} IS NOT NULL AND ({column} LIKE @ReadChangesNamespacePrefix_0 ESCAPE '\\'))";
+
+        foreach (
+            string id in PerfTrackedChangeIndexScenarios
+                .DescriptorControlShapes.Select(shape => shape.Id)
+                .Where(id => id.Contains("-NamespaceBased-"))
+        )
+        {
+            RelationalCommand authorized = _commands[id];
+            RelationalCommand open = _commands[
+                id.Replace("-NamespaceBased-", "-NoFurtherAuthorizationRequired-")
+            ];
+
+            WithoutWhitespace(authorized.CommandText)
+                .Replace(WithoutWhitespace($"AND {predicate}"), "")
+                .Should()
+                .Be(WithoutWhitespace(open.CommandText))
+                .And.NotBe(WithoutWhitespace(authorized.CommandText));
+            object? pattern = authorized
+                .Parameters.ExceptBy(open.Parameters.Select(parameter => parameter.Name), p => p.Name)
+                .Should()
+                .ContainSingle()
+                .Which.Value;
+            (pattern is string text ? [text] : (IEnumerable<string>)pattern!)
+                .Should()
+                .Equal("uri://ed-fi.org%");
+        }
+    }
+
+    [Test]
+    public async Task It_answers_descriptor_key_changes_with_zero_rows_and_no_statement()
+    {
+        foreach (PerfDescriptorControlCell cell in PerfTrackedChangeIndexScenarios.DescriptorControlCells)
+        {
+            TrackedChangeQueryResult result = await _compiler.QueryDescriptorKeyChangesAsync(cell);
+
+            result.AuthorizationFailure.Should().BeNull(cell.Id);
+            result.Items.Should().BeEmpty(cell.Id);
+            result.TotalCount.Should().Be(0L, cell.Id);
         }
     }
 
@@ -217,6 +300,11 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
 
     private string Quote(string schema, string name) =>
         SqlIdentifierQuoter.QuoteTableName(dialect, new DbTableName(new DbSchemaName(schema), name));
+
+    private string Quote(string name) => SqlIdentifierQuoter.QuoteIdentifier(dialect, new DbColumnName(name));
+
+    private static string WithoutWhitespace(string sql) =>
+        string.Concat(sql.Where(character => !char.IsWhiteSpace(character)));
 
     private static object? Value(RelationalCommand command, string parameterName) =>
         command.Parameters.SingleOrDefault(parameter => parameter.Name == parameterName)?.Value;

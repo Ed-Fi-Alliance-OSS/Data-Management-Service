@@ -27,8 +27,8 @@ public static class PerfTrackedChangeIndexInputs
     public static string BaselineObjectsSha256(PerfProvider provider) =>
         provider switch
         {
-            PerfProvider.Postgresql => "3f540ed003fd0f43d4fb9da8cca1f7b575d51fbbcda63d304173427ca8650d47",
-            PerfProvider.Mssql => "333f8cc04c477925cf835d98b6e278ac12608de957d5b7969fe15d24272a425a",
+            PerfProvider.Postgresql => "582bc6f75759a65f9ba55577bb008e69372210d58e0f42ca677cd018ddc3449c",
+            PerfProvider.Mssql => "42be0b8aaea32dd41141df28142450575ba9eb8682567ebb2d47bde6921ff0f3",
             _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, null),
         };
 
@@ -51,8 +51,8 @@ public static class PerfTrackedChangeIndexInputs
         ];
 
     /// <summary>
-    /// The tables and indexes of the five tracked PrimaryAssociations, and the four ReadChanges
-    /// authorization views. Limited to these so that unrelated DDL changes do not move the pin.
+    /// The tables and indexes of the five tracked PrimaryAssociations and the shared descriptor history,
+    /// and the four ReadChanges authorization views. Limited to these so that unrelated DDL changes do not move the pin.
     /// </summary>
     public static IReadOnlyList<string> SelectBaselineObjects(string generatedDdl)
     {
@@ -61,6 +61,7 @@ public static class PerfTrackedChangeIndexInputs
             .. AuthObjectDefinitions.RequiredPeopleAuthAssociationResourceNames.SelectMany(name =>
                 QuotedNames("tracked_changes_edfi", name)
             ),
+            .. QuotedNames("tracked_changes_edfi", PerfTrackedIndexDefinition.SharedDescriptor.Table),
             .. AuthObjectDefinitions.ReadChangesAuthViews.SelectMany(view =>
                 QuotedNames(view.View.Schema.Value, view.View.Name)
             ),

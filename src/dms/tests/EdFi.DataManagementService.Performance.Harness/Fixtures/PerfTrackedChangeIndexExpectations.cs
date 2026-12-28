@@ -6,13 +6,23 @@
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.External.Model;
+using EdFi.DataManagementService.Core.External.Security;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 
 namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 
 /// <summary>
+/// Rows of the shared descriptor history that the descriptor predicates treat alike.
+/// </summary>
+public sealed record PerfDescriptorHistoryGroup(
+    string DescriptorType,
+    bool IsInClaimedNamespace,
+    bool IsLiveAgain
+);
+
+/// <summary>
 /// What the matrix must return over a fixture: the people each view cell resolves and the total count of
-/// each endpoint cell, keyed by cell id. They come from reading the fixture's rows and applying the
+/// each endpoint and descriptor control cell, keyed by cell id. They come from reading the fixture's rows and applying the
 /// view, authorization, window and recreated-resource rules, never from how the rows were generated, so
 /// a database that disagrees has the wrong rows or the wrong rules.
 /// <para>
@@ -21,7 +31,8 @@ namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 /// </summary>
 public sealed record PerfTrackedChangeIndexExpectations(
     IReadOnlyDictionary<string, long> ResolvedSubjects,
-    IReadOnlyDictionary<string, long> TotalCounts
+    IReadOnlyDictionary<string, long> TotalCounts,
+    IReadOnlyDictionary<PerfDescriptorHistoryGroup, long> DescriptorHistory
 )
 {
     /// <summary>
@@ -158,7 +169,90 @@ public sealed record PerfTrackedChangeIndexExpectations(
             }
         }
 
-        return new PerfTrackedChangeIndexExpectations(resolvedSubjects, totalCounts);
+        return new PerfTrackedChangeIndexExpectations(
+            resolvedSubjects,
+            totalCounts,
+            CountDescriptorHistory(fixture, contract, totalCounts)
+        );
+    }
+
+    /// <summary>
+    /// Adds the total count of every descriptor control and returns how the whole history is distributed.
+    /// </summary>
+    private static Dictionary<PerfDescriptorHistoryGroup, long> CountDescriptorHistory(
+        PerfTrackedChangeIndexFixture fixture,
+        PerfTrackedChangeIndexSeedContract contract,
+        Dictionary<string, long> totalCounts
+    )
+    {
+        PerfSeedTable live = fixture.Descriptors;
+        int liveType = IndexOf(live, "ResourceKeyId");
+        int[] liveUri = [IndexOf(live, "Namespace"), IndexOf(live, "CodeValue")];
+        HashSet<(short, string)> liveUris =
+        [
+            .. live.Rows.Select(row => ((short)row[liveType]!, FoldedUri(liveUri, row))),
+        ];
+
+        PerfSeedTable history = fixture.DescriptorHistory;
+        int version = IndexOf(history, "ChangeVersion");
+        int type = IndexOf(history, "ResourceKeyId");
+        int[] uri = [IndexOf(history, "OldNamespace"), IndexOf(history, "OldCodeValue")];
+        Dictionary<short, string> typeNames = PerfTrackedChangeIndexFixture.DescriptorTypes.ToDictionary(
+            fixture.ResourceKeyIdOf
+        );
+        (PerfDescriptorControlCell Cell, ChangeVersionRange Window)[] controls =
+        [
+            .. PerfTrackedChangeIndexScenarios.DescriptorControlCells.Select(cell =>
+                (cell, contract.ChangeVersionRange(cell.Window))
+            ),
+        ];
+        foreach (PerfDescriptorControlCell cell in PerfTrackedChangeIndexScenarios.DescriptorControlCells)
+        {
+            totalCounts.Add(cell.Id, 0);
+        }
+
+        Dictionary<PerfDescriptorHistoryGroup, long> groups = [];
+        foreach (object?[] row in history.Rows)
+        {
+            PerfDescriptorHistoryGroup group = new(
+                typeNames[(short)row[type]!],
+                ((string)row[uri[0]]!).StartsWith(
+                    PerfTrackedChangeIndexSeedContract.ClaimNamespacePrefix,
+                    StringComparison.Ordinal
+                ),
+                liveUris.Contains(((short)row[type]!, FoldedUri(uri, row)))
+            );
+            groups[group] = groups.GetValueOrDefault(group) + 1;
+            if (
+                group.IsLiveAgain
+                || group.DescriptorType != PerfTrackedChangeIndexScenarios.DescriptorControlResourceName
+            )
+            {
+                continue;
+            }
+
+            long changeVersion = (long)row[version]!;
+            foreach ((PerfDescriptorControlCell cell, ChangeVersionRange window) in controls)
+            {
+                if (
+                    changeVersion >= (window.MinChangeVersion ?? long.MinValue)
+                    && changeVersion <= (window.MaxChangeVersion ?? long.MaxValue)
+                    && (
+                        group.IsInClaimedNamespace
+                        || cell.AuthorizationStrategyName != AuthorizationStrategyNameConstants.NamespaceBased
+                    )
+                )
+                {
+                    totalCounts[cell.Id]++;
+                }
+            }
+        }
+
+        return groups;
+
+        // A descriptor's identity is its whole URI without regard to case.
+        static string FoldedUri(int[] columns, object?[] row) =>
+            $"{row[columns[0]]}#{row[columns[1]]}".ToLowerInvariant();
     }
 
     /// <summary>
@@ -168,14 +262,23 @@ public sealed record PerfTrackedChangeIndexExpectations(
     public IReadOnlyDictionary<string, long> StatementResults(int pageSize) =>
         ResolvedSubjects
             .Concat(
-                PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape =>
-                {
-                    long total = TotalCounts[shape.Cell.Id];
-                    return KeyValuePair.Create(
-                        shape.Id,
-                        shape.Statement is PerfTrackedChangeStatement.Page ? Math.Min(total, pageSize) : total
-                    );
-                })
+                PerfTrackedChangeIndexScenarios
+                    .EndpointShapes.Select(shape => (shape.Id, CellId: shape.Cell.Id, shape.Statement))
+                    .Concat(
+                        PerfTrackedChangeIndexScenarios.DescriptorControlShapes.Select(shape =>
+                            (shape.Id, CellId: shape.Cell.Id, shape.Statement)
+                        )
+                    )
+                    .Select(shape =>
+                    {
+                        long total = TotalCounts[shape.CellId];
+                        return KeyValuePair.Create(
+                            shape.Id,
+                            shape.Statement is PerfTrackedChangeStatement.Page
+                                ? Math.Min(total, pageSize)
+                                : total
+                        );
+                    })
             )
             .ToDictionary();
 
@@ -208,6 +311,11 @@ public sealed record PerfTrackedChangeIndexExpectations(
                     != (PerfTrackedChangeIndexSeedContract.ExpectedEmptyReason(cell) is not null)
                 )
                 .Select(cell => $"{cell.Id} returns {TotalCounts[cell.Id]} rows.")
+        );
+        failures.AddRange(
+            PerfTrackedChangeIndexScenarios
+                .DescriptorControlCells.Where(cell => TotalCounts[cell.Id] == 0)
+                .Select(cell => $"{cell.Id} returns 0 rows.")
         );
         return failures;
     }

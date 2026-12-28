@@ -13,9 +13,9 @@ approved reference build with a candidate and reports advisory timing warnings.
 
 | Area | Contents |
 | --- | --- |
-| `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
+| `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
-| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`) the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedIndexSeekUse.cs`) |
+| `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedIndexSeekUse.cs`) |
 | `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
@@ -58,11 +58,32 @@ Available smokes, per provider (`Given_Postgresql_*` / `Given_Mssql_*`):
 - `ScenarioExecutorSmoke` — the six-cell matrix with per-request guardrails.
 - `BaselineRunSmoke` — the full pipeline writing validated artifacts to a temp directory.
 - `TrackedChangeIndexSmoke` — loads the DMS-1357 tracked-change fixture at 40,000 rows per table
-  and holds all 248 statements to their expected results before and after the candidate indexes;
+  and holds all 268 statements to their expected results before and after the candidate indexes;
   on SQL Server at compatibility levels 160 and 170. Each statement is captured as a measured
   sample would be: timed once without instrumentation, then replayed untimed for its reads and
   actual plan, and refused if any of that evidence is missing or inconsistent. Correctness only: the data is far below the
   workload floors, so its timings are not evidence.
+
+### Shared-descriptor regression controls
+
+DMS-1357 measures 248 shapes for the tracked PrimaryAssociation indexes and 20 shared-descriptor
+`/deletes` controls beside them: `NoFurtherAuthorizationRequired` and `NamespaceBased`, each over the
+five windows, page and count.
+
+- They are controls because there is no descriptor candidate left. The spike proposed a
+  `(Discriminator, ChangeVersion)` index; DMS-1404 removed `Discriminator` and ships
+  `IX_Descriptor_ResourceKeyId_ChangeVersion` instead. That index is in the baseline and in the
+  candidate, and a run stops if either lacks it or has another. The controls carry no benefit, write
+  or storage gate; they can only show that the PrimaryAssociation indexes slow descriptor reads.
+- Every control reads `GradeLevelDescriptor`, so the two strategies differ only by the namespace
+  predicate. DS 5.2 claims authorize that type with `NoFurtherAuthorizationRequired`;
+  `NamespaceBased` stands for the few types and claim sets that use it.
+- The history has as many rows as each other tracked table, over five descriptor types. One tenth is
+  `GradeLevelDescriptor`. Of each type, 40% is in the claimed namespace, and half of that is live
+  again, so `/deletes` must leave it out. The live values are the fixture's own eight for each type;
+  the live descriptor table is small, and each value was deleted and created again many times.
+- `/keyChanges` is not measured. Production answers it for descriptors without a statement, which
+  the unit tests hold to no rows and a total count of zero.
 
 ### Tracked-change read evidence
 

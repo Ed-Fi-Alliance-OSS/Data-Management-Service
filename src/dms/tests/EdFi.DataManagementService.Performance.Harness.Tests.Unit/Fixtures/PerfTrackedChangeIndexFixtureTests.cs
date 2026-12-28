@@ -115,6 +115,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     private Dictionary<string, LoadedTable> _tracked = null!;
     private LoadedTable _documents = null!;
     private LoadedTable _descriptors = null!;
+    private LoadedTable _descriptorHistory = null!;
     private PerfTrackedChangeIndexExpectations _expectations = null!;
 
     [OneTimeSetUp]
@@ -128,6 +129,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
         );
         _documents = new LoadedTable(_fixture.Documents);
         _descriptors = new LoadedTable(_fixture.Descriptors);
+        _descriptorHistory = new LoadedTable(_fixture.DescriptorHistory);
         _expectations = PerfTrackedChangeIndexExpectations.Evaluate(
             _fixture,
             PerfTrackedChangeIndexSeedContract.Smoke
@@ -137,8 +139,21 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     [Test]
     public void It_generates_the_pinned_rows()
     {
+        // A change here means new data: raise GeneratorVersion with it.
+        PerfTrackedChangeIndexFixture.GeneratorVersion.Should().Be(1);
+        PerfTrackedChangeIndexFixture.Seed.Should().Be(1357);
+        ContentSha256(PrimaryAssociationTables())
+            .Should()
+            .Be("ab708e800b8aa471b40a9f25d4a9c0746ef20e6543c517c86fb1baaac7b54011");
+        ContentSha256([_descriptorHistory])
+            .Should()
+            .Be("82d1ea046cde479448bbe134fb23e35418e7ae7dd3ae3f98e3737fe3fc05fe23");
+    }
+
+    private static string ContentSha256(IEnumerable<LoadedTable> tables)
+    {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (LoadedTable table in AllTables())
+        foreach (LoadedTable table in tables)
         {
             hash.AppendData(
                 Encoding.UTF8.GetBytes(
@@ -153,13 +168,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
             }
         }
 
-        // A change here means new data: raise GeneratorVersion with it.
-        PerfTrackedChangeIndexFixture.GeneratorVersion.Should().Be(1);
-        PerfTrackedChangeIndexFixture.Seed.Should().Be(1357);
-        Convert
-            .ToHexStringLower(hash.GetHashAndReset())
-            .Should()
-            .Be("ab708e800b8aa471b40a9f25d4a9c0746ef20e6543c517c86fb1baaac7b54011");
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     [Test]
@@ -204,7 +213,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     public void It_numbers_each_tracked_table_without_gaps()
     {
         _tracked.Keys.Should().Equal(PerfTrackedChangeIndexScenarios.Resources.Select(r => r.ResourceName));
-        foreach (LoadedTable table in _tracked.Values)
+        foreach (LoadedTable table in _tracked.Values.Append(_descriptorHistory))
         {
             table
                 .Rows.Select(row => table.Get<long>(row, "ChangeVersion"))
@@ -368,6 +377,104 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     }
 
     [Test]
+    public void It_deletes_each_descriptor_document_once_and_keeps_no_deleted_document()
+    {
+        _descriptorHistory
+            .Rows.Select(row => _descriptorHistory.Get<long>(row, "DocumentId"))
+            .Should()
+            .OnlyHaveUniqueItems()
+            .And.NotIntersectWith(_documents.Rows.Select(row => _documents.Get<long>(row, "DocumentId")))
+            .And.NotIntersectWith(
+                _tracked.Values.SelectMany(table =>
+                    table.Rows.Select(row => table.Get<long>(row, "DocumentId"))
+                )
+            );
+        _descriptorHistory
+            .Rows.Select(row => _descriptorHistory.Get<Guid>(row, "Id"))
+            .Should()
+            .OnlyHaveUniqueItems();
+    }
+
+    [Test]
+    public void It_varies_the_deleted_descriptor_values()
+    {
+        // Counted as the database would, by type and folded URI.
+        int[] deletesPerValue =
+        [
+            .. _descriptorHistory
+                .Rows.GroupBy(row =>
+                    _descriptorHistory
+                        .Text(row, "ResourceKeyId", "OldNamespace", "OldCodeValue")
+                        .ToLowerInvariant()
+                )
+                .Select(value => value.Count()),
+        ];
+
+        // Eight values for each of five types are live and deleted again and again; every other value was
+        // deleted exactly twice.
+        deletesPerValue.Where(count => count > 2).Should().HaveCount(40);
+        deletesPerValue.Where(count => count > 2).Sum().Should().Be(8_000);
+        deletesPerValue.Where(count => count <= 2).Should().HaveCount(16_000).And.OnlyContain(c => c == 2);
+        _descriptorHistory
+            .Rows.Select(row => _descriptorHistory.Get<string>(row, "OldNamespace"))
+            .Distinct()
+            .Count()
+            .Should()
+            .BeGreaterThan(300, "five shared namespaces and those of the districts");
+    }
+
+    [Test]
+    public void It_distributes_the_descriptor_history_as_pinned()
+    {
+        (string Type, long Cycles)[] types =
+        [
+            ("GradeLevelDescriptor", 400),
+            ("LocalEducationAgencyCategoryDescriptor", 400),
+            ("StaffClassificationDescriptor", 800),
+            ("EmploymentStatusDescriptor", 1_200),
+            ("ResponsibilityDescriptor", 1_200),
+        ];
+
+        // Of each cycle's ten: two live again and two retired in the claimed namespace, six outside it.
+        _expectations
+            .DescriptorHistory.Should()
+            .BeEquivalentTo(
+                types
+                    .SelectMany(type => new Dictionary<PerfDescriptorHistoryGroup, long>
+                    {
+                        [new(type.Type, IsInClaimedNamespace: true, IsLiveAgain: true)] = type.Cycles * 2,
+                        [new(type.Type, IsInClaimedNamespace: true, IsLiveAgain: false)] = type.Cycles * 2,
+                        [new(type.Type, IsInClaimedNamespace: false, IsLiveAgain: false)] = type.Cycles * 6,
+                    })
+                    .ToDictionary()
+            );
+    }
+
+    [Test]
+    public void It_counts_the_pinned_descriptor_controls()
+    {
+        // The type's 4,000 deletes less the 800 that are live again, then the 800 left in the claimed
+        // namespace. The windows follow the shuffled versions.
+        DescriptorControlCounts(_expectations)
+            .Should()
+            .Equal(
+                new Dictionary<string, long>
+                {
+                    ["NoFurtherAuthorizationRequired-NoBounds"] = 3_200,
+                    ["NoFurtherAuthorizationRequired-MinOnly"] = 1_584,
+                    ["NoFurtherAuthorizationRequired-MaxOnly"] = 1_616,
+                    ["NoFurtherAuthorizationRequired-BothFull"] = 3_200,
+                    ["NoFurtherAuthorizationRequired-BothNarrow"] = 38,
+                    ["NamespaceBased-NoBounds"] = 800,
+                    ["NamespaceBased-MinOnly"] = 389,
+                    ["NamespaceBased-MaxOnly"] = 411,
+                    ["NamespaceBased-BothFull"] = 800,
+                    ["NamespaceBased-BothNarrow"] = 13,
+                }
+            );
+    }
+
+    [Test]
     public void It_resolves_the_pinned_subjects()
     {
         _expectations
@@ -411,7 +518,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
             .. _expectations.TotalCounts.Where(pair => pair.Value == 0).Select(pair => pair.Key),
         ];
 
-        empty.Should().HaveCount(51);
+        empty.Should().HaveCount(51, "no descriptor control is empty");
         empty
             .Should()
             .BeEquivalentTo(
@@ -428,17 +535,13 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     {
         IReadOnlyDictionary<string, long> results = _expectations.StatementResults(pageSize: 500);
 
-        results
-            .Keys.Should()
-            .BeEquivalentTo(
-                PerfTrackedChangeIndexScenarios
-                    .ViewCells.Select(cell => cell.Id)
-                    .Concat(PerfTrackedChangeIndexScenarios.EndpointShapes.Select(shape => shape.Id))
-            );
+        results.Keys.Should().BeEquivalentTo(PerfTrackedChangeIndexScenarios.ShapeIds);
         results["view-Contact-District"].Should().Be(628);
         results["Deletes-Contact-NoBounds-District-Count"].Should().Be(567);
         results["Deletes-Contact-NoBounds-District-Page"].Should().Be(500);
         results["Deletes-Contact-NoBounds-SingleSubject-Page"].Should().Be(1);
+        results["Deletes-GradeLevelDescriptor-NamespaceBased-NoBounds-Count"].Should().Be(800);
+        results["Deletes-GradeLevelDescriptor-NamespaceBased-NoBounds-Page"].Should().Be(500);
     }
 
     [Test]
@@ -496,8 +599,21 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
             [Contact] = ["ContactUniqueId"],
         };
 
-    private IEnumerable<LoadedTable> AllTables() =>
+    /// <summary>
+    /// Everything but the shared descriptor history, which must leave these rows as they were without it.
+    /// </summary>
+    private IEnumerable<LoadedTable> PrimaryAssociationTables() =>
         [_documents, _descriptors, .. _live.Values, .. _tracked.Values];
+
+    private IEnumerable<LoadedTable> AllTables() => [.. PrimaryAssociationTables(), _descriptorHistory];
+
+    internal static Dictionary<string, long> DescriptorControlCounts(
+        PerfTrackedChangeIndexExpectations expectations
+    ) =>
+        PerfTrackedChangeIndexScenarios.DescriptorControlCells.ToDictionary(
+            cell => $"{cell.AuthorizationStrategyName}-{cell.Window}",
+            cell => expectations.TotalCounts[cell.Id]
+        );
 
     private static bool IsDelete(LoadedTable table, object?[] row) =>
         !table.Definition.Columns.Contains("NewEntryDate")
@@ -537,7 +653,7 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
 }
 
 [TestFixture]
-[Explicit("Generates the 60 million tracked rows of the full fixture several times")]
+[Explicit("Generates the 70 million tracked rows of the full fixture several times")]
 public class Given_The_Tracked_Change_Index_Full_Fixture
 {
     [Test]
@@ -551,9 +667,18 @@ public class Given_The_Tracked_Change_Index_Full_Fixture
 
         string totalCounts = string.Join(
             '\n',
-            expectations.TotalCounts.Select(pair => $"{pair.Key} {pair.Value}")
+            expectations
+                .TotalCounts.ExceptBy(
+                    PerfTrackedChangeIndexScenarios.DescriptorControlCells.Select(cell => cell.Id),
+                    pair => pair.Key
+                )
+                .Select(pair => $"{pair.Key} {pair.Value}")
         );
         TestContext.Out.WriteLine(totalCounts);
+        Dictionary<string, long> controls =
+            Given_The_Tracked_Change_Index_Smoke_Fixture.DescriptorControlCounts(expectations);
+        TestContext.Out.WriteLine(string.Join('\n', controls.Select(pair => $"{pair.Key} {pair.Value}")));
+        TestContext.Out.WriteLine(string.Join('\n', expectations.DescriptorHistory));
 
         expectations.AcceptanceFailures(contract).Should().BeEmpty();
         expectations
@@ -575,5 +700,23 @@ public class Given_The_Tracked_Change_Index_Full_Fixture
             .ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(totalCounts)))
             .Should()
             .Be("ede082b7d5a51e69dfd3e5b1fb64d8fb194fe897c17f810a2ceef15ad5a6c4c5");
+        controls
+            .Should()
+            .Equal(
+                new Dictionary<string, long>
+                {
+                    ["NoFurtherAuthorizationRequired-NoBounds"] = 800_000,
+                    ["NoFurtherAuthorizationRequired-MinOnly"] = 400_497,
+                    ["NoFurtherAuthorizationRequired-MaxOnly"] = 399_503,
+                    ["NoFurtherAuthorizationRequired-BothFull"] = 800_000,
+                    ["NoFurtherAuthorizationRequired-BothNarrow"] = 7_977,
+                    ["NamespaceBased-NoBounds"] = 200_000,
+                    ["NamespaceBased-MinOnly"] = 100_172,
+                    ["NamespaceBased-MaxOnly"] = 99_828,
+                    ["NamespaceBased-BothFull"] = 200_000,
+                    ["NamespaceBased-BothNarrow"] = 1_983,
+                }
+            );
+        expectations.DescriptorHistory.Values.Sum().Should().Be(10_000_000);
     }
 }

@@ -12,7 +12,7 @@ using FluentAssertions;
 namespace EdFi.DataManagementService.Performance.Harness.Smoke;
 
 /// <summary>
-/// Loads the smoke fixture into a database of its own and proves that all 248 statements return what the
+/// Loads the smoke fixture into a database of its own and proves that all 268 statements return what the
 /// fixture says they must, before and after the candidate indexes. It proves correctness only: the data
 /// is below the workload floors, so nothing here may be read as performance evidence.
 /// </summary>
@@ -80,11 +80,12 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         IReadOnlyDictionary<string, long> expected = expectations.StatementResults(
             PerfTrackedChangeStatementCompiler.PageSize
         );
-        expected.Should().HaveCount(248);
+        expected.Should().HaveCount(268);
 
         await using DbConnection connection = await database.OpenConnectionAsync();
         await PerfTrackedChangeIndexLoader.LoadAndVerifyAsync(connection, provider, fixture);
         await AssertTrackedRowsAsync(connection, contract);
+        await AssertDescriptorHistoryAsync(connection, contract);
         await AssertNextWriteIsNewerAsync(connection, fixture);
 
         Dictionary<string, PerfTrackedChangeReadEvidence> baseline = await CaptureAllAsync(
@@ -123,6 +124,31 @@ internal static class PerfTrackedChangeIndexSmokeScenario
                 .CountBy(join => join.Form)
                 .Select(pair => $"{pair.Value} {pair.Key}");
             await TestContext.Out.WriteLineAsync($"Anti joins {variant}: {string.Join(", ", forms)}");
+        }
+
+        foreach ((PerfDescriptorHistoryGroup group, long rows) in expectations.DescriptorHistory)
+        {
+            await TestContext.Out.WriteLineAsync(
+                $"Descriptor history: {rows} {group.DescriptorType}, "
+                    + $"claimed namespace {group.IsInClaimedNamespace}, live again {group.IsLiveAgain}"
+            );
+        }
+
+        foreach (PerfDescriptorControlShape shape in PerfTrackedChangeIndexScenarios.DescriptorControlShapes)
+        {
+            await TestContext.Out.WriteLineAsync(
+                $"{shape.Id}: {expected[shape.Id]}, read by {Reads(baseline)} before and {Reads(candidate)} after"
+            );
+
+            string Reads(Dictionary<string, PerfTrackedChangeReadEvidence> evidence) =>
+                string.Join(
+                    " + ",
+                    PerfTrackedChangePlan
+                        .Read(provider, evidence[shape.Id].ActualPlan)
+                        .Accesses.Select(access =>
+                            $"{access.Operator} {access.Index} [{string.Join(",", access.SeekColumns)}]"
+                        )
+                );
         }
 
         foreach (
@@ -181,19 +207,32 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         foreach (PerfTrackedChangeEndpointShape shape in PerfTrackedChangeIndexScenarios.EndpointShapes)
         {
             string resource = shape.Cell.Resource.ResourceName;
-            PerfTrackedChangePlan plan = PerfTrackedChangePlan.Read(provider, evidence[shape.Id].ActualPlan);
+            AssertPlan(
+                shape.Id,
+                resource,
+                shape.Cell.Endpoint == PerfTrackedChangeEndpoint.Deletes ? $"edfi.{resource}" : null
+            );
+        }
 
-            plan.Accesses.Should().Contain(access => access.Table == resource, shape.Id);
+        foreach (PerfDescriptorControlShape shape in PerfTrackedChangeIndexScenarios.DescriptorControlShapes)
+        {
+            AssertPlan(shape.Id, "Descriptor", "dms.Descriptor");
+        }
+
+        void AssertPlan(string shapeId, string trackedTable, string? liveTable)
+        {
+            PerfTrackedChangePlan plan = PerfTrackedChangePlan.Read(provider, evidence[shapeId].ActualPlan);
+
+            plan.Accesses.Should().Contain(access => access.Table == trackedTable, shapeId);
             if (provider == PerfProvider.Postgresql)
             {
-                string[][] expected =
-                    shape.Cell.Endpoint == PerfTrackedChangeEndpoint.Deletes
-                        ?
-                        [
-                            [$"edfi.{resource}"],
-                        ]
-                        : [];
-                plan.AntiJoins.Select(join => join.ProbedTables).Should().BeEquivalentTo(expected, shape.Id);
+                string[][] expected = liveTable is null
+                    ? []
+                    :
+                    [
+                        [liveTable],
+                    ];
+                plan.AntiJoins.Select(join => join.ProbedTables).Should().BeEquivalentTo(expected, shapeId);
             }
         }
     }
@@ -233,6 +272,11 @@ internal static class PerfTrackedChangeIndexSmokeScenario
                         }
                 )
                 .Select(shape => shape.Id),
+            .. PerfTrackedChangeIndexScenarios
+                .DescriptorControlShapes.Where(shape =>
+                    shape.Cell.Window == PerfChangeVersionWindow.BothNarrow
+                )
+                .Select(shape => shape.Id),
         ];
 
         await SetAsync("off");
@@ -243,14 +287,14 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         );
         await SetAsync("on");
 
-        forced.Should().HaveCount(12);
+        forced.Should().HaveCount(16);
         forced
             .Values.SelectMany(evidence =>
                 PerfTrackedChangePlan.Read(PerfProvider.Postgresql, evidence.ActualPlan).AntiJoins
             )
             .Select(join => join.Form)
             .Should()
-            .Equal(Enumerable.Repeat(PerfAntiJoinForm.PerRowJoinFilter, 12));
+            .Equal(Enumerable.Repeat(PerfAntiJoinForm.PerRowJoinFilter, 16));
 
         Task SetAsync(string value) =>
             PerfSeederDatabase.ExecuteNonQueryAsync(
@@ -291,6 +335,48 @@ internal static class PerfTrackedChangeIndexSmokeScenario
                 .Should()
                 .Be(RecreatedDeletes, resource);
         }
+
+        Task<long> CountAsync(string sql) => PerfSeederDatabase.ExecuteScalarAsync(connection, sql);
+    }
+
+    /// <summary>
+    /// Counts the shared descriptor history in the database itself.
+    /// </summary>
+    private static async Task AssertDescriptorHistoryAsync(
+        DbConnection connection,
+        PerfTrackedChangeIndexSeedContract contract
+    )
+    {
+        const string history = """FROM "tracked_changes_edfi"."Descriptor" c""";
+        (await CountAsync($"SELECT COUNT(*) {history};")).Should().Be(contract.RowsPerTrackedTable);
+        (await CountAsync($"""SELECT MIN(c."ChangeVersion") {history};""")).Should().Be(1);
+        (await CountAsync($"""SELECT MAX(c."ChangeVersion") {history};"""))
+            .Should()
+            .Be(contract.RowsPerTrackedTable);
+        (await CountAsync($"""SELECT COUNT(DISTINCT c."ResourceKeyId") {history};""")).Should().Be(5);
+        (
+            await CountAsync(
+                $"""
+                SELECT COUNT(*) {history}
+                WHERE c."NewNamespace" IS NOT NULL OR c."NewCodeValue" IS NOT NULL;
+                """
+            )
+        )
+            .Should()
+            .Be(0, "a descriptor's identity never changes");
+        (
+            await CountAsync(
+                $"""
+                SELECT COUNT(*) {history} WHERE EXISTS (
+                    SELECT 1 FROM "dms"."Descriptor" live
+                    WHERE live."ResourceKeyId" = c."ResourceKeyId"
+                    AND LOWER(CONCAT(live."Namespace", '#', live."CodeValue"))
+                        = LOWER(CONCAT(c."OldNamespace", '#', c."OldCodeValue")));
+                """
+            )
+        )
+            .Should()
+            .Be(8_000, "two deletes in each of the 4,000 cycles");
 
         Task<long> CountAsync(string sql) => PerfSeederDatabase.ExecuteScalarAsync(connection, sql);
     }

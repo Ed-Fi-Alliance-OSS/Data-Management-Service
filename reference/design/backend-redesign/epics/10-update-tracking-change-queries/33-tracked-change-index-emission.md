@@ -5,6 +5,11 @@ jira_url: https://edfi.atlassian.net/browse/DMS-1357
 
 # Story: Evaluate and Conditionally Emit Tier-1 Auth-Check Indexes on `tracked_changes_*` Tables
 
+> **Shared-descriptor category superseded by DMS-1404.** `Discriminator` no longer exists, and DMS ships `IX_Descriptor_ResourceKeyId_ChangeVersion` on the shared tracked table.
+> This story evaluates only the PA category. The shipped index stays in both the baseline and the PA overlay.
+> The shared-descriptor `/deletes` cells below are measured as regression controls in that comparison: they are held to the read-regression ceiling and the prohibited-plan rule, and have no benefit, write or storage gate.
+> There is no shared-descriptor-only variant, eligibility decision, combined variant or emission. The text below is kept as approved.
+
 ## Description
 
 Evaluate the two Tier-1 candidate categories proposed by spike DMS-1185 and specified in `22-spike-findings.md` § "Indexes on the `tracked_changes*` tables", then implement only categories that pass their independent gates: the five tracked PrimaryAssociation covering indexes and the shared-descriptor `(Discriminator, ChangeVersion)` index.
