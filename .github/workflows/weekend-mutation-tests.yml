@@ -19,7 +19,7 @@ jobs:
     # Forks inherit schedules but not the Alliance Slack webhook. Manual runs work anywhere.
     if: github.event_name != 'schedule' || github.repository_owner == 'Ed-Fi-Alliance-OSS'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: ${{ matrix.target == 'dms-ddl' && 300 || 240 }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -86,7 +86,7 @@ jobs:
       - name: Run full mutation target
         id: mutation
         # Leave time for the always-run diagnostics and upload after a step timeout.
-        timeout-minutes: 210
+        timeout-minutes: ${{ matrix.target == 'dms-ddl' && 270 || 210 }}
         working-directory: ${{ matrix.directory }}
         shell: bash
         run: |

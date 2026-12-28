@@ -160,6 +160,14 @@ Describe 'Weekend mutation workflow' {
         Compare-Object ($configured | Sort-Object) ($named | Sort-Object) | Should -BeNullOrEmpty
     }
 
+    It 'gives only DDL an extra hour and keeps 30 minutes for setup and diagnostics' {
+        $job = [regex]::Match($script:workflow, '(?ms)^  mutation-tests:.*?(?=^  \S|\z)').Value
+        $step = [regex]::Match($job, '(?ms)^      - name: Run full mutation target\r?\n.*?(?=^      - |\z)').Value
+        $job -split '\r?\n' | Should -Contain '          - target: dms-ddl'
+        $job -split '\r?\n' | Should -Contain '    timeout-minutes: ${{ matrix.target == ''dms-ddl'' && 300 || 240 }}'
+        $step -split '\r?\n' | Should -Contain '        timeout-minutes: ${{ matrix.target == ''dms-ddl'' && 270 || 210 }}'
+    }
+
     It 'runs all targets through failures and always attempts report validation and artifact upload' {
         $script:workflow | Should -Match 'fail-fast: false'
         $script:workflow | Should -Match 'set -euo pipefail'
