@@ -87,18 +87,19 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         await AssertTrackedRowsAsync(connection, contract);
         await AssertNextWriteIsNewerAsync(connection, fixture);
 
-        Dictionary<string, PerfTrackedChangeStatementResult> baseline = await ExecuteAllAsync(
+        Dictionary<string, PerfTrackedChangeStatementResult> baseline = await CaptureAllAsync(
             connection,
-            inputs
+            inputs,
+            expected
         );
-        Values(baseline).Should().BeEquivalentTo(expected);
 
         await database.ApplyOverlayAsync(connection);
-        Dictionary<string, PerfTrackedChangeStatementResult> candidate = await ExecuteAllAsync(
+        Dictionary<string, PerfTrackedChangeStatementResult> candidate = await CaptureAllAsync(
             connection,
-            inputs
+            inputs,
+            expected
         );
-        Values(candidate).Should().BeEquivalentTo(expected);
+        baseline.Should().HaveCount(expected.Count);
         candidate.Should().BeEquivalentTo(baseline, "an index changes no returned value");
 
         int empty = expected.Count(pair => pair.Value == 0);
@@ -108,26 +109,30 @@ internal static class PerfTrackedChangeIndexSmokeScenario
         );
     }
 
-    private static async Task<Dictionary<string, PerfTrackedChangeStatementResult>> ExecuteAllAsync(
+    /// <summary>
+    /// Captures full read evidence for every statement, which is refused unless it returned what the
+    /// fixture expects.
+    /// </summary>
+    private static async Task<Dictionary<string, PerfTrackedChangeStatementResult>> CaptureAllAsync(
         DbConnection connection,
-        IReadOnlyList<PerfTrackedChangeStatementInput> inputs
+        IReadOnlyList<PerfTrackedChangeStatementInput> inputs,
+        IReadOnlyDictionary<string, long> expected
     )
     {
         Dictionary<string, PerfTrackedChangeStatementResult> results = [];
         foreach (PerfTrackedChangeStatementInput input in inputs)
         {
-            results.Add(
-                input.ShapeId,
-                await PerfTrackedChangeStatementExecutor.ExecuteAsync(connection, input)
+            await PerfTrackedChangeReadEvidence.DiscardCachedPlansAsync(connection);
+            PerfTrackedChangeReadEvidence evidence = await PerfTrackedChangeReadEvidence.CaptureAsync(
+                connection,
+                input,
+                expected[input.ShapeId]
             );
+            results.Add(evidence.ShapeId, evidence.Result);
         }
 
         return results;
     }
-
-    private static Dictionary<string, long> Values(
-        Dictionary<string, PerfTrackedChangeStatementResult> results
-    ) => results.ToDictionary(pair => pair.Key, pair => pair.Value.Value);
 
     /// <summary>
     /// Counts deletes, key changes, gaps and recreated identities in the database itself.

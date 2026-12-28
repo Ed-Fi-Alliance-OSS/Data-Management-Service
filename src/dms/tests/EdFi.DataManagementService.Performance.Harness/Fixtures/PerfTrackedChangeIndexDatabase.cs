@@ -123,17 +123,26 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// Opens a connection, refusing a SQL Server that is not 2025 at the requested compatibility level.
+    /// Opens a connection that plans every PostgreSQL execution for its own values, or that refuses a SQL
+    /// Server that is not 2025 at the requested compatibility level.
     /// </summary>
     public async Task<DbConnection> OpenConnectionAsync()
     {
         DbConnection connection =
             Provider == PerfProvider.Postgresql
-                ? new NpgsqlConnection(_connectionString)
+                ? new NpgsqlConnection(WithoutAutoPreparation(_connectionString))
                 : new SqlConnection(_connectionString);
         try
         {
             await connection.OpenAsync();
+            if (Provider == PerfProvider.Postgresql)
+            {
+                await PerfSeederDatabase.ExecuteNonQueryAsync(
+                    connection,
+                    "SET plan_cache_mode = force_custom_plan;"
+                );
+            }
+
             if (_compatibilityLevel is { } expected)
             {
                 long actual = await PerfSeederDatabase.ExecuteScalarAsync(
@@ -160,6 +169,14 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// Production has Npgsql prepare a statement on its third use, after which PostgreSQL may keep one
+    /// generic plan for all parameter values. Shapes that share their SQL text would then be timed on a
+    /// plan their EXPLAIN does not show, so the benchmark overrides whatever the configuration says.
+    /// </summary>
+    internal static string WithoutAutoPreparation(string connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString) { MaxAutoPrepare = 0 }.ConnectionString;
 
     /// <summary>
     /// Turns the baseline into the candidate, then holds the deployed indexes to their pins.

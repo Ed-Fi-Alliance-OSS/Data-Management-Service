@@ -53,6 +53,30 @@ public static class MssqlPlanCapture
             );
         }
 
+        await using DbCommand command = connection.CreateCommand();
+        command.CommandText = hydrationBatchSql;
+        foreach ((string name, object? value) in parameterValues)
+        {
+            DbParameter parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        return await CaptureAsync(sqlConnection, command, onRow: null);
+    }
+
+    /// <summary>
+    /// Replays an already bound command, in its own transaction when it has one, and hands every row
+    /// that is not a plan to <paramref name="onRow"/>.
+    /// </summary>
+    internal static async Task<MssqlPlanCaptureResult> CaptureAsync(
+        SqlConnection connection,
+        DbCommand command,
+        Action<object[]>? onRow
+    )
+    {
+        command.CommandTimeout = CommandTimeoutSeconds;
         List<string> messages = [];
         SqlInfoMessageEventHandler handler = (_, args) =>
         {
@@ -62,22 +86,11 @@ public static class MssqlPlanCapture
             }
         };
 
-        await ExecuteNonQueryAsync(connection, StatisticsOnSql);
+        await ExecuteNonQueryAsync(connection, command.Transaction, StatisticsOnSql);
         List<string> showplanXmlDocuments = [];
         try
         {
-            sqlConnection.InfoMessage += handler;
-
-            await using DbCommand command = connection.CreateCommand();
-            command.CommandText = hydrationBatchSql;
-            command.CommandTimeout = CommandTimeoutSeconds;
-            foreach ((string name, object? value) in parameterValues)
-            {
-                DbParameter parameter = command.CreateParameter();
-                parameter.ParameterName = name;
-                parameter.Value = value ?? DBNull.Value;
-                command.Parameters.Add(parameter);
-            }
+            connection.InfoMessage += handler;
 
             await using DbDataReader reader = await command.ExecuteReaderAsync();
             do
@@ -90,15 +103,23 @@ public static class MssqlPlanCapture
                         if (value.Contains("<ShowPlanXML", StringComparison.Ordinal))
                         {
                             showplanXmlDocuments.Add(value);
+                            continue;
                         }
+                    }
+
+                    if (onRow is not null)
+                    {
+                        object[] values = new object[reader.FieldCount];
+                        reader.GetValues(values);
+                        onRow(values);
                     }
                 }
             } while (await reader.NextResultAsync());
         }
         finally
         {
-            sqlConnection.InfoMessage -= handler;
-            await ExecuteNonQueryAsync(connection, StatisticsOffSql);
+            connection.InfoMessage -= handler;
+            await ExecuteNonQueryAsync(connection, command.Transaction, StatisticsOffSql);
         }
 
         if (showplanXmlDocuments.Count == 0)
@@ -145,9 +166,14 @@ public static class MssqlPlanCapture
         );
     }
 
-    private static async Task ExecuteNonQueryAsync(DbConnection connection, string sql)
+    private static async Task ExecuteNonQueryAsync(
+        DbConnection connection,
+        DbTransaction? transaction,
+        string sql
+    )
     {
         await using DbCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         command.CommandTimeout = CommandTimeoutSeconds;
         await command.ExecuteNonQueryAsync();
