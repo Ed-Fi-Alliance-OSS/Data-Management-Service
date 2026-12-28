@@ -30,7 +30,7 @@ services:
     # re-pin to an image they have approved; a mutable tag would leave the step that verifies the
     # package digest running on bytes nobody pinned. This one is alpine:3.25.0, carrying BusyBox
     # 1.38.0, which supplies wget, sha256sum and unzip.
-    image: alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     environment:
       PLUGIN_PACKAGE_URL: ${PLUGIN_PACKAGE_URL:?set the .nupkg download address}
       PLUGIN_PACKAGE_SHA256: ${PLUGIN_PACKAGE_SHA256:?set the SHA-256 of the pinned .nupkg}
