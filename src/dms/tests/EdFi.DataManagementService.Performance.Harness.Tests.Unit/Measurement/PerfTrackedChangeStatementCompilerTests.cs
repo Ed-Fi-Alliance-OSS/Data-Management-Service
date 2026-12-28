@@ -40,7 +40,10 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
             DdlPipelineHelpers.BuildDdlForDialect(schema, dialect).ModelSet
         );
 
-        _inputs = await new PerfTrackedChangeStatementCompiler(mappingSet).CompileAsync();
+        _inputs = await new PerfTrackedChangeStatementCompiler(
+            mappingSet,
+            PerfTrackedChangeIndexSeedContract.Full
+        ).CompileAsync();
         _commands = _inputs.ToDictionary(input => input.ShapeId, input => input.Command);
     }
 

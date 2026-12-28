@@ -27,7 +27,10 @@ public sealed record PerfTrackedChangeStatementInput(
 /// the production <see cref="RelationalChangeQueryRepository"/> and capturing the command it would have
 /// executed. No SQL is restated here, so the measured statements follow the shipped query shapes.
 /// </summary>
-public sealed class PerfTrackedChangeStatementCompiler(MappingSet mappingSet)
+public sealed class PerfTrackedChangeStatementCompiler(
+    MappingSet mappingSet,
+    PerfTrackedChangeIndexSeedContract contract
+)
 {
     private const int PageSize = 500;
 
@@ -180,7 +183,7 @@ public sealed class PerfTrackedChangeStatementCompiler(MappingSet mappingSet)
                     _ => throw new ArgumentOutOfRangeException(nameof(cell), cell.Endpoint, null),
                 },
                 new PaginationParameters(limit, Offset: 0, totalCount, MaximumPageSize: PageSize),
-                PerfTrackedChangeIndexSeedContract.ChangeVersionRange(cell.Window),
+                contract.ChangeVersionRange(cell.Window),
                 new TraceId(cell.Id),
                 new RelationalAuthorizationContext([
                     PerfTrackedChangeIndexSeedContract.ClaimEducationOrganizationId(cell.Cardinality),
