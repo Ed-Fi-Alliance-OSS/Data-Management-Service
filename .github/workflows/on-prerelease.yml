@@ -469,7 +469,7 @@ jobs:
       - publish-package-plugins
       - publish-package-custom-validation
       - publish-package-identity
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
@@ -515,7 +515,7 @@ jobs:
       - publish-package-plugins
       - publish-package-custom-validation
       - publish-package-identity
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
@@ -562,7 +562,7 @@ jobs:
       - publish-package-plugins
       - publish-package-custom-validation
       - publish-package-identity
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
@@ -1231,7 +1231,7 @@ jobs:
     # makes the dispatch a dry run. Every publishing job here also requires the release's own
     # dms-pre-* or cs-pre-* tag (ref_type, so a branch named like one cannot pass) and runs in the
     # 'publishing' environment, which holds the publishing tokens behind its protection rules.
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     # Serialized across workflow runs, because the decision is check-then-push and a contract's
     # version is the same in every run. Two prereleases created minutes apart would otherwise both
     # find 1.0.0 absent and both push it, and the loser fails on a version the feed will not let it
@@ -1307,7 +1307,7 @@ jobs:
       - check-custom-validation-contract
     # Not on a dispatch, for the reason publish-package-plugins records: the push is here, and a
     # dry run must not push.
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     # Serialized across runs, for the reason publish-package-plugins records.
     concurrency:
       group: publish-package-custom-validation
@@ -1376,7 +1376,7 @@ jobs:
       - check-identity-contract
     # Not on a dispatch, for the reason publish-package-plugins records: the push is here, and a
     # dry run must not push.
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     # Serialized across runs, for the reason publish-package-plugins records.
     concurrency:
       group: publish-package-identity
@@ -1601,7 +1601,7 @@ jobs:
 
   docker-publish-dms:
     name: Publish DMS to Docker Hub
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     needs:
@@ -1971,7 +1971,7 @@ jobs:
       - check-secrets-contract
     # Not on a dispatch, for the reason publish-package-plugins records: the push is here, and a
     # dry run must not push.
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
     # Serialized across runs, for the reason publish-package-plugins records.
     concurrency:
       group: publish-package-secrets
@@ -2253,7 +2253,7 @@ jobs:
     needs:
       - pack-cs
       - publish-package-secrets
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
@@ -2346,7 +2346,7 @@ jobs:
 
   docker-publish-cs:
     name: Publish Config to Docker Hub
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     needs:
@@ -2554,7 +2554,7 @@ jobs:
     needs:
       - pack-security-metadata-tools
       - publish-package-secrets
-    if: ${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/cs-pre-') }}
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
