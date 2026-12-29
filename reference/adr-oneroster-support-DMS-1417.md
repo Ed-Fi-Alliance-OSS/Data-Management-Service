@@ -157,10 +157,12 @@ stores, even when a list is empty. Never substitute the application's broader gr
 3. Resolve applicable profiles per source from trusted assignments. A OneRoster `Accept` header
    cannot select Ed-Fi profiles. Apply profile, relationship, ownership and namespace restrictions
    **before** using facts in joins, fallbacks, aggregates, filters, sorts, counts or pages.
-4. Withhold records that lack a visible required value or reference, such as a district-owned
-   Course referenced by a school's Section. Omit optional values only under a declared rule.
-   Apply these checks to items, nested parents, references and collections. Restrict organizations
-   to the authorized roster hierarchy even where Ed-Fi allows broader reads.
+4. Allow a school to use ancestor-owned reference data, such as a district's Course, when
+   the source policy permits it. This grants no access to the district's other schools,
+   people or rosters. Keep organizations within the authorized roster hierarchy.
+5. Withhold records missing a visible required value or reference. An inaccessible Course
+   removes its Classes and their Enrollments from the caller's results. Omit optional values
+   only under a declared rule. Apply these checks to items, nested parents, references and collections.
 
 Use one consistent client assignment for the token grants, store, organization limits and
 source policy. [Issued tokens can outlive a client move][client-move]. Reject a token from
@@ -185,15 +187,22 @@ authorized store, including after replacement. A copy can retain the store's
 [`SourceIdentity`][origin] long after its data falls behind. Reject the request if DMS cannot
 verify the assignment, reach the approved target or enforce the caller's restrictions.
 
-Serve periodically refreshed roster data by default, as in the Node.js implementations.
-Operators configure the refresh schedule, share it with consumers, monitor refresh failures
-and document expected data age.
+Refresh roster data on a schedule by default, as in the Node.js implementations. Operators
+monitor failures and share the schedule and age limits with consumers. Record each collection's
+source capture time and last successful refresh. After a missed or failed refresh, serve the
+last verified data only until the first applicable age limit expires. Reject affected reads
+whenever DMS cannot verify data age or access.
 
-Materialized roster projections and database snapshots are candidates for scheduled refreshes.
-Both require storage and refresh work. If DMS offers live reads, operators can opt in when
-freshness outweighs stability during imports and the added load on the source. Evaluate access
-separately. A stale membership or consent decision can expose a record even when its age is
-acceptable for rostering.
+Recheck grants and client limits against the effective CMS assignment on every request.
+The authorized Ed-Fi store supplies relationships and publication restrictions, including
+consent where applicable. They may refresh with the roster only if the resulting delay
+meets the agreed revocation limit. This can delay removal compared with the [Node.js
+relationship checks][port-people] against current data. Rechecking a stale copy cannot
+detect a newer removal.
+
+Materialized projections and database snapshots require storage and refresh work. Checking
+access against a live source can shorten revocation delays but adds load and makes reads
+depend on source availability. Live roster reads also reduce stability during imports.
 
 ### Support full roster reads and timestamp filters
 
@@ -215,20 +224,24 @@ Defer guaranteed incremental synchronization and deletion notifications.
   regardless of the read target. Never reassign it to another object. Use it as the final sort
   key. For the same query, data, mappings and permissions, both engines must return the same
   pages and authorized total.
-- **Changes between requests.** A data or access change can [shift page boundaries][paging],
-  causing skipped or repeated records. An enrollment may reference a user missing from an
-  earlier read of users.
+- **Range paging.** Default to ascending `sourcedId` order. To [page by ID][range], keep
+  `offset=0` and request `filter=sourcedId>'<last sourcedId>'` without a custom sort.
+  Deleting an earlier record cannot shift the next page. An import can still miss records
+  added or made visible behind the last ID.
+  An enrollment may reference a user missing from an earlier read of users.
 - **Modification times.** Each mapping defines how it derives the required UTC
   [`dateLastModified`][model] from authorized data. Support filtering on that value and
   document which changes it captures. A Course change can alter a class title without
-  advancing the Section's [timestamp][stamps]. As in the [reference service][timestamps],
-  timestamp filters can miss derived changes and cannot report which records disappeared.
+  advancing the Section's [timestamp][stamps]. Even a direct edit can first appear after a
+  sync with an earlier timestamp. Overlap queries to cover publication delay. [Ed-Fi suggests][overlap]
+  starting two refresh intervals before the previous sync began. Longer delays can exceed
+  that estimate. Filters still miss some derived changes and cannot report removals.
 
 #### Interpreting missing records
 
-Suppose a client reads the first page of enrollments. A refresh removes one of those records,
-moving the first enrollment on page two onto page one. The client skips it and may unenroll
-a student by mistake. If the same refresh adds a record at the end, the total stays unchanged.
+With [offset paging][paging], a refresh that removes a record from page one can move the first
+enrollment on page two onto page one. A client requesting the next offset skips it and may
+unenroll a student by mistake. A new record at the end can leave the total unchanged.
 
 Consumers can [compare successive full reads][sync] by `sourcedId` for the same authorized
 scope. An absence may reflect a paging gap, a loss of visibility or a deletion. Conversely,
@@ -237,48 +250,24 @@ absences before removing local records.
 
 ## Evidence and limits
 
-[DMS-1781] tested DMS revision `80335adf1b0d9336bbb2d9aa61f7f39dd8c11097` with synthetic data
-on PostgreSQL 18.6 and SQL Server 2025 CU11. **The hosts ran the Ed-Fi API. No OneRoster
-endpoint was deployed.** Experimental queries and routing simulations exercised proposed
-behavior separately.
+The [DMS-1781 findings, queries and measurements](spikes/DMS-1781/README.md) cover synthetic
+data on PostgreSQL and SQL Server. The hosts ran the Ed-Fi API. Experimental queries and
+routing simulations tested parts of the proposal separately.
 
-All 105 existing controls and 18 temporary cases passed. The controls covered [routing][route-tests],
-[authorization of the logical store][parent-tests], [snapshot availability][snapshot-tests]
-and [people relationships][people-tests]. The temporary cases recorded 2,010 HTTP exchanges,
-including expected failures.
+- **Mappings and changes.** The class title and ethnicity rules worked on 5.2 and 6.1 with
+  and without Sample. A Course rename changed only the fallback title. Neither Section's
+  timestamp advanced. Taking the latest timestamp across dependencies flagged both Classes.
+- **Access.** Combining facts before restricting contributors let district B change district
+  A's first page and filtered count. Restricting contributors first kept A's results stable.
+  Narrower grants took effect once supplied, but an older copy still returned a student
+  whose last school association had been removed on the primary.
+- **Routing.** An unrelated store passed schema validation. Physical copies retained the
+  original store's identity as they fell behind. Verify compatibility, origin and age separately.
+- **Cost.** A refreshed table reduced count and page times in a single-client comparison.
+  Checking current membership consumed much of the saving and left stale attributes unresolved.
 
-- **Mappings.** The class title and ethnicity examples ran on both engines for Data Standards
-  5.2 and 6.1, with and without the Sample extension. The experimental binder rejected the
-  obsolete ethnicity path on 6.1. These results cover only the tested paths.
-- **Access.** Combining records for shared staff before applying organization restrictions
-  let district B's changes move staff onto district A's first page and change A's filtered
-  count from one to zero. Restricting contributors first kept A's results identical. A narrower
-  grant took effect once supplied to the request. An older copy still returned a student whose
-  membership had been removed on the primary.
-- **Routing.** An independently seeded database passed the schema check and served different
-  records when configured as a replica. In a separate test, a PostgreSQL clone and a SQL Server
-  snapshot retained the original store's identity after their contents fell behind. Schema
-  compatibility, origin and freshness therefore need distinct checks.
-- **Changes.** Updating only the Course changed the fallback class title from Algebra to Algebra I.
-  The class with a local title stayed the same. Both Sections retained their change versions and
-  timestamps. Taking the latest timestamp across all three resources flagged both classes.
-- **Cost.** A database-only comparison used 10,000 people, 2,000 shared across two schools.
-  The table shows median time to count matches and fetch a 50-row page for one district over
-  30 trials per query. The count and page ran as separate statements without concurrent writes.
-
-  | Engine | Live query | Ordinary view | Refreshed table | Table with current membership check |
-  | --- | ---: | ---: | ---: | ---: |
-  | PostgreSQL | 7.00 ms | 7.07 ms | 4.40 ms | 6.81 ms |
-  | SQL Server with read committed snapshot | 15.53 ms | 15.79 ms | 8.75 ms | 14.66 ms |
-
-  The unchecked table retained a departed person. Rechecking membership consumed much of the
-  saving and still left attribute and consent freshness unresolved. These figures describe
-  a simplified model with one client. Production throughput remains unmeasured.
-
-Identity, application context and catalog inputs used test doubles. The study simulated
-independent routing with distinguishable records. It did not test scheduled publication or
-complete imports across refreshes. Real token issuance, CMS propagation, operator-managed
-replication, extension-specific access and OneRoster conformance remain unverified.
+The spike did not exercise OneRoster endpoints, real token issuance, CMS propagation,
+scheduled publication or complete imports. Production throughput and conformance remain open.
 
 ## Consequences
 
@@ -295,17 +284,18 @@ changes during retrieval when deciding whether to act on missing records.
 2. **API isolation.** With OpenIddict and Keycloak, test omitted, mixed and partially granted
    scopes, narrow and empty client assignments, and tokens issued before a client moves.
    Verify token separation across APIs, including Change Queries, and preserve Ed-Fi behavior.
-3. **Multi-school access.** Test shared users and demographics across tenants, districts, source
-   permissions and profiles. Verify that hidden facts cannot affect visible values, timestamps,
-   references, totals or pages.
+3. **Multi-school access.** Test shared people and demographics across tenants, districts and
+   profiles. On 5.2 and 6.1, verify a school can read Classes and Enrollments with an authorized
+   district Course and loses them when the Course is hidden. Check sibling isolation and
+   verify hidden facts cannot affect visible values, timestamps, references, totals or pages.
 4. **Full reads.** With fixed data, mappings and permissions, verify each ID appears once per
    collection, totals match and references resolve. With scheduled refreshes, verify that
-   ordinary source edits leave published data unchanged between refreshes and test paging
-   across a refresh. Distinguish ended enrollments from deleted ones and check timestamp
-   filters against each mapping's rules.
-5. **Routing and revocation.** Test wrong or replaced targets, stale access data, refresh failures
-   and CMS outages. Measure the delay after changes to grants, membership or consent between
-   requests. Verify that ordinary Ed-Fi routing remains unchanged.
+   ordinary edits wait for publication. Compare offset and ID range paging across a refresh
+   on both engines. Test delayed publication with overlapping timestamp filters and distinguish
+   ended enrollments from deleted ones.
+5. **Routing and revocation.** Test wrong or replaced targets, failed refreshes and CMS outages.
+   Verify reads stop at the applicable age limit. Measure propagation of grant, membership
+   and consent changes. Verify that ordinary Ed-Fi routing remains unchanged.
 6. **Compatibility and cost.** Use the [reference service's 24 read operations][endpoints] as a
    compatibility baseline. Measure import time, freshness, storage and impact on writes for
    live reads, projections and snapshots at realistic tenant sizes on both engines, including
@@ -366,9 +356,11 @@ product decisions. This ADR makes no release commitment.
 [certification]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert#service-provider-certification
 [paging]: https://docs.ed-fi.org/reference/oneroster/using-the-api/pagination/#data-that-changes-while-you-page
 [sync]: https://docs.ed-fi.org/reference/oneroster/using-the-api/common-tasks/#keeping-data-in-sync
-[timestamps]: https://docs.ed-fi.org/reference/oneroster/using-the-api/data-behaviors/#datelastmodified
+[range]: https://docs.ed-fi.org/reference/oneroster/using-the-api/pagination/#reading-large-collections
+[overlap]: https://docs.ed-fi.org/reference/oneroster/using-the-api/common-tasks/#incremental-sync
 [endpoints]: https://docs.ed-fi.org/reference/oneroster/data-model/endpoint-source-mapping/
 [port]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/tree/9339c9de29f5c86945b77703d89615d943e6ac55
+[port-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L256-L309
 [ods-paging]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L196-L222
 [port-paging]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/OneRosterQueryService.js#L190-L216
 [binding]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html
@@ -389,7 +381,3 @@ product decisions. This ADR makes no release commitment.
 [resolver]: ../src/dms/core/EdFi.DataManagementService.Core/Security/ClaimSetResolver.cs
 [routing]: ../docs/SNAPSHOTS-AND-READ-REPLICAS.md
 [origin]: ../src/dms/backend/EdFi.DataManagementService.Backend/DocumentCachePhysicalSourceFingerprintReaderSupport.cs
-[route-tests]: ../src/dms/tests/EdFi.DataManagementService.Tests.Integration/Scenarios/DerivativeRoutingScenario.cs
-[parent-tests]: ../src/dms/tests/EdFi.DataManagementService.Tests.Integration/Scenarios/DerivativeParentAuthorizationScenario.cs
-[snapshot-tests]: ../src/dms/tests/EdFi.DataManagementService.Tests.Integration/Scenarios/SnapshotUnavailableScenario.cs
-[people-tests]: ../src/dms/tests/EdFi.DataManagementService.Tests.Integration/Scenarios/PeopleRelationshipGetManyStudentScenario.cs
