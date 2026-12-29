@@ -117,6 +117,16 @@ literals and visible values. Preserve original spelling for output. Validate acc
 combining characters and non-Latin scripts on both engines. This deterministic ordering
 may differ from local database collation. Evaluate full Unicode collation in conformance tests.
 
+### Range paging
+
+For a [large collection](https://docs.ed-fi.org/reference/oneroster/using-the-api/pagination/#reading-large-collections),
+request the first page in default order and include `sourcedId` in any field selection.
+For each following request, keep `offset=0`, omit custom sorting and set
+`filter=sourcedId>'<last sourcedId>'` using the last ID returned. Stop on an empty page.
+Use the same comparison for the filter and ascending sort on both engines. Each page's
+`X-Total-Count` counts the remaining matches for that filter. The [limits during refresh](data-access.md#paging-and-timestamp-filters)
+still apply.
+
 ### Example page
 
 ```http
@@ -152,7 +162,7 @@ The OAuth token endpoint retains its own OAuth error contract.
 | 403 | `forbidden` | Missing grant or required source Read, or disallowed assignment |
 | 404 | `unknownobject` | Unknown route, missing or invisible item, or no authorized matching store |
 | 429 | `server_busy` | Request limit exceeded |
-| 503 | `server_busy` | Unverifiable target, expired publication or unavailable required catalog. Document as a DMS availability response. |
+| 503 | `server_busy` | Unverifiable target, expired publication or unavailable required catalog or access data. Document as a DMS availability response. |
 | 500 | `internal_server_error` | Unexpected implementation failure |
 
 For example, an invisible item and an absent item both produce the following body.

@@ -111,12 +111,33 @@ Then perform the following checks on every request, including an item by known I
    strategies and any restriction the compiler cannot enforce.
 4. Translate the DMS restrictions into predicates over the captured fact relations. Check
    ownership, namespace, relationships and organization scope at each contributing source.
-   Use the intersection of the client's authorized hierarchy and source policy. A school's
-   accessible ancestor may supply a fact only under an explicit grant for that ancestor.
-   Ancestor access never implies access to its other children through that path.
+   Restrict roster rows to the client's authorized hierarchy. An ancestor can supply
+   person facts only with an explicit grant for that ancestor. Evaluate
+   [ancestor-owned Courses](#ancestor-owned-courses) separately.
 5. Apply the [resource rules](resources.md) to the remaining inputs, then the public query.
    A caller with a restricted list covering all currently loaded schools still goes through
    the same checks. A person ID alone never authorizes all that person's records.
+
+### Ancestor-owned Courses
+
+Use the effective Course Read policy for both direct Course reads and Class references.
+Like [ODS/API][ods-course] and the [DMS port][port-course], allow schools to read a
+district's Courses through the inverse organization relationship. No district assignment
+is needed when the policy allows this. For inverse access, match the owner against ancestors
+of the client's assigned organizations. Never descend again to a sibling school. All other
+restrictions on the Course still apply.
+
+- [6.1 defaults](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds61/Claims.json#L2806-L2829)
+  include both `RelationshipsWithEdOrgsAndPeople` and `RelationshipsWithEdOrgsAndPeopleInverted`.
+- [5.2 defaults](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds52/Claims.json#L2790-L2811)
+  include only the first. For equivalent access, configure both strategies on Course Read
+  in the roster source claim set. Leave ordinary Ed-Fi grants unchanged. Without that
+  override a school-only client can lose every Class using a district Course and all
+  associated Enrollments.
+
+Permission to read a Course conveys no permission to read its owner Org, other schools,
+offerings or people. Resolve those separately. Omit an inaccessible [optional owner
+link][course-org] without dropping the Course.
 
 ## Source access matrix
 
@@ -132,7 +153,7 @@ cannot be bypassed by a materialized value.
 | Org | Corresponding School, LocalEducationAgency or StateEducationAgency | Parent and child sources |
 | Session | Session, School and term translation | District year |
 | District year | LocalEducationAgency, School, CalendarDate with instructional events, calendar event translation and Session | Additional visible schools |
-| Course | Course and permission for its owning organization | Owner Org link, CourseOffering and district year |
+| Course | Course under its effective Read policy, including any [ancestor access](#ancestor-owned-courses) | Owner Org link, CourseOffering and district year |
 | Class | Section, CourseOffering, Course, School and Session with term translation | Location and period references where permitted |
 | Student | Student, StudentSchoolAssociation, School | Entry grade, identification and email sources |
 | Staff | Staff, StaffSchoolAssociation, School, StaffEducationOrganizationAssignmentAssociation and classification translation access | Identification and email sources. StaffSectionAssociation for the teacher fallback only. |
@@ -149,17 +170,27 @@ profile and negative access cases in each operation's policy tests.
 
 ## When changes take effect
 
-**Client access** follows the existing token validation and CMS cache refresh path. Recheck
-on every request, including during imports. Measure propagation through both providers and
-multiple DMS instances. An expired assignment that cannot be refreshed fails closed.
+**Client access.** Recheck the token against the effective CMS assignment, claim set and
+profiles on every request, including during imports. Their [cache lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19)
+are independent of roster publication. A new publication cannot renew expired permissions.
+If required access data expires and cannot be reloaded, return 503. Deny known missing grants
+with 403. Measure propagation through both providers and multiple DMS instances.
 
-**Source membership and publication restrictions** follow the data refresh. For example,
-a newly suppressed email can still appear as both email and username until readers see
-the next successful Users publication. Apply the same age limit as other source facts.
-Document the window before deployment. There is no independent consent engine or live lookup
-per field. A site requiring faster changes can shorten the schedule or disable affected
-operations while it refreshes. Revisit live checks if a measured requirement warrants their
-load and availability cost.
+**Source relationships and publication restrictions.** Capture these together with the facts
+from the authorized Ed-Fi store, including consent and suppression flags where applicable.
+For both placements, use [one maximum source age](data-access.md#cms-configuration) bounded
+by the shortest acceptable delay for any captured restriction. A newly suppressed email can
+remain visible as both email and username until readers see a replacement or the publication
+expires. Each dependent projection must pass this check independently.
+
+**Difference from Node.js.** For organization-restricted reads of Users, Enrollments and
+Demographics, [ODS/API][ods-people] and the [DMS port][port-people] query relationship views
+on the selected database at request time. With current views, deleting the last qualifying
+link can hide a student before the roster refreshes. A stale copy can miss the deletion.
+DMS initially accepts a bounded delay to keep one read path for both placements. If the
+limit cannot be met, shorten the schedule and maximum age or leave the operation disabled.
+Live checks would add a dependency on a current source and would need to cover publication
+restrictions as well as membership.
 
 **Withdrawal and deletion have different effects.** The standard [DMS relationship checks](../../../src/dms/backend/EdFi.DataManagementService.Backend.External/AuthObjectDefinitions.cs#L361-L453)
 use the presence of a student school association, staff assignment or employment. Recording a
@@ -169,3 +200,8 @@ projection refreshes and readers see it. Other grants and source restrictions st
 Keep this behavior initially. Filtering by current dates would also hide historical affiliations.
 
 [binding]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html#Main4p3
+[course-org]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Course_org
+[ods-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L291-L323
+[port-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L326-L353
+[ods-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L221-L400
+[port-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L256-L430

@@ -88,9 +88,10 @@ one publication for this request. It applies source permissions to the stored ca
 derives visible records, then filters, sorts, counts and pages. The response includes only
 authorized references and selected fields.
 
-For example, a Section can use its Course title when the local title is blank. A Course
-owned by an inaccessible district cannot supply the fallback or the required Course reference.
-That Class contributes nothing to the caller's total, even on a request for titles alone.
+For example, a school can use a [district-owned Course](security.md#ancestor-owned-courses)
+for the required Class reference and title fallback even if the district Org is hidden.
+If the Course itself is hidden, the Class contributes nothing to the caller's total,
+even on a request for titles alone.
 
 ## Why retain source facts?
 
@@ -102,8 +103,8 @@ It costs storage and some query work. A prebuilt user JSON document shared by al
 would lose the evidence required to enforce those grants.
 
 The investigation ran experimental queries and Ed-Fi requests. It did not exercise a production
-OneRoster endpoint, real token issuance or scheduled publication. See the [ADR evidence and
-limits](../../adr-oneroster-support-DMS-1417.md#evidence-and-limits) for measurements.
+OneRoster endpoint, real token issuance or scheduled publication. See the
+[spike findings and measurements](../../spikes/DMS-1781/README.md).
 
 ## Decisions for review
 
@@ -111,7 +112,8 @@ limits](../../adr-oneroster-support-DMS-1417.md#evidence-and-limits) for measure
 | --- | --- |
 | Schedule DMS-managed projections through CMS, locally or on a reporting database. | Both placements use one read path. Defer operator-managed snapshots until a deployment needs them. |
 | Allow up to ten minutes for readers to observe a new publication. | Include this delay in the [import window](data-access.md#consumer-synchronization-window). Expired metadata requires a successful reload before reads resume. |
-| Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | A recently restricted address can remain visible until the new publication reaches readers. Agree on a maximum usable age before enabling a deployment. |
+| Allow [ancestor-owned Courses](security.md#ancestor-owned-courses) through the Course Read policy. | Preserves school rosters without a district-wide grant. The 5.2 roster source claim set needs an override for parity with 6.1. |
+| Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | [Revocation can lag Node.js](security.md#when-changes-take-effect) when its relationship views are current. Enable only where the maximum source age meets the access requirement. |
 | Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
 | Retain Node.js primary-school selection, contact roles and end dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
 | Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |

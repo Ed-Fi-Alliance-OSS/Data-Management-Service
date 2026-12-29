@@ -39,10 +39,11 @@ Disable a binding on store deletion or replacement until revalidated. Never reus
 reference after an origin, model or target change. DMS reads only the CMS catalog metadata
 appropriate to its role. The public API never returns a connection, store ID or publication token.
 
-For example, an operator could select a managed target for Classes, refresh every 60 minutes
-on a UTC hour boundary, and allow up to 150 minutes of source age. This is an example of a
-deployment choice. Allow for the normal interval, measured job duration and catalog
-propagation when setting the maximum age. Communicate these limits before enablement.
+Set one maximum source age per binding. Use the stricter of the agreed roster age and
+[source revocation limit](security.md#when-changes-take-effect). For example, if Classes
+can be 150 minutes old but access changes must take effect within 90 minutes, set 90 minutes.
+An hourly schedule then leaves 30 minutes for extraction, activation and catalog propagation.
+Shorten the interval if necessary. Each projection ages from the start of its own capture.
 
 ### Catalog lifetime
 
@@ -141,9 +142,10 @@ sequenceDiagram
    margin. Enforce those bounds. Remove abandoned staging data and unreferenced generations
    without deleting active data. A partially loaded generation is never a valid fallback.
 
-If a build fails, serve the last verified generation only while both catalog metadata and
-source facts remain valid. Report the failure and retry transient errors through CMS.
-A failed attempt never resets data age. Independent collections may continue to refresh.
+If a refresh fails or misses its schedule, serve the last verified generation only while
+catalog metadata, client access and source facts remain valid. Report the failure and retry
+transient errors through CMS. A failed attempt never resets data age or the last successful
+activation time. Independent collections may continue to refresh.
 
 ## Verification on every read
 
@@ -167,9 +169,18 @@ Manual replacement and deployment can shorten the window. An application's acces
 change on any request. Publication age includes source membership and email restrictions,
 even during an otherwise stable window.
 
+### Paging and timestamp filters
+
 A request sees one publication for count and page. The next request may see another.
-For example, deleting a row on page one before fetching page two can hide an additional
-record from the import even when the total stays constant. Consumers should compare complete
-authorized reads and confirm unexpected absences before acting on removals. A timestamp
-filter cannot detect every related edit or deletion. Stronger guarantees and their costs
-remain in the [ADR](../../adr-oneroster-support-DMS-1417.md#options-if-consumers-need-stronger-synchronization).
+With offsets, a deletion on page one can cause a skip on page two even if another insertion
+keeps the total constant. [Paging by ID](protocol.md#range-paging) avoids that shift.
+An insertion or newly visible record behind the last ID can still be missed. Collections
+can disagree during refresh. Confirm unexpected absences before acting on removals.
+
+Suppose a consumer starts an import at 10:15 UTC using the 10:00 capture. A direct edit
+at 10:10 first appears in the 11:00 capture and retains its 10:10 `dateLastModified`.
+Filtering from 10:15 misses it. Overlap from the previous import's start by at least the
+maximum publication lag, including retries and catalog propagation. [Ed-Fi's guidance](https://docs.ed-fi.org/reference/oneroster/using-the-api/common-tasks/#incremental-sync)
+uses two refresh intervals as an estimate. Deduplicate by `sourcedId` and use full reads
+to reconcile longer gaps, related edits and removals. See the [ADR](../../adr-oneroster-support-DMS-1417.md#options-if-consumers-need-stronger-synchronization)
+for stronger guarantees and their costs.

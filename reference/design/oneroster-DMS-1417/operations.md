@@ -10,10 +10,13 @@
 2. Select the tenant, route context, supported model, operations and logical stores. Validate
    the compiled mappings against each installed model. Review coverage diagnostics for
    required descriptors, district-owned courses, contact relationships and source grants.
+   Verify the [Course Read strategies](security.md#ancestor-owned-courses) with a school-only
+   client, especially on 5.2. Avoid granting the whole district to make a Course visible.
 3. Provision the projection schema and distinct builder, scheduler and reader credentials.
    Restrict the prepare operation to the trusted worker. Enable CMS scheduling and workers.
    Test the assigned target with distinguishable synthetic data before admitting real traffic.
-4. Set the refresh schedule and maximum source age. Allow for extraction, retries, the
+4. Agree on the permitted delay for membership and consent changes. Cap the maximum source
+   age accordingly. Set the refresh schedule to allow for extraction, retries, the
    [catalog lifetime](data-access.md#catalog-lifetime) and the consumer's import duration.
    Share the schedule, time zone, observed activation time, recommended [import window](data-access.md#consumer-synchronization-window),
    maximum exposure to stale restrictions and recovery contact with consumers.
@@ -49,11 +52,12 @@ origin validation fails, rebuild before resuming reads.
 | Missing translations or competing identities | Inspect rule and reason counts. Correct source data or release a reviewed mapping fix. | Incomplete rows are withheld. Conflicting identities block publication of the affected projection. |
 | CMS unreachable | Check connectivity and cache age. Never extend expiry or overwrite a valid binding with a partial catalog. | Return 503 when required OneRoster catalog metadata expires, even if the data is young enough. |
 
-Expose job status through the existing CMS jobs API. Record scheduled time, capture time,
-last success, duration, next due time, observed publication lag, retries, pending cleanup,
-stage size, input and withheld counts by reason, and mapping and target revisions. Alert
-on a missed occurrence, approaching maximum age, disabled workers with due work, failed
-activation and anomalous drops. Measure request latency, errors, database cost and impact
+Expose job status through the existing CMS jobs API. For each store and projection, record
+scheduled time, capture time, last successful activation, next due time, duration, observed
+publication lag, retries, pending cleanup, stage size, input and withheld counts by reason,
+and mapping and target revisions. Alert on a missed occurrence, approaching maximum age,
+disabled workers with due work, failed activation and anomalous drops. Measure request
+latency, errors, database cost and impact
 on ordinary Ed-Fi traffic. Restrict detailed counts to operators. Use bounded metric labels
 and sanitized correlation IDs. Avoid per-client IDs, names or filter values as dimensions.
 
@@ -65,10 +69,10 @@ research. Neither service is required to run in DMS CI.
 
 | Area | Behavior to keep | Intentional difference and reason |
 | --- | --- | --- |
-| REST | 24 GET operations, wrapper names, offset paging, multi-field sorting, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Return 400 for invalid sort paths that Node.js skips. Follow the binding's selection guidance for unknown fields. Field selection never widens data permissions. |
+| REST | 24 GET operations, wrapper names, offset and ID range paging, multi-field sorting, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Return 400 for invalid sort paths that Node.js skips. Follow the binding's selection guidance for unknown fields. Field selection never widens data permissions. |
 | Access | Three requested scopes and organization-limited reads | CMS owns grants and source policy. Keep separate API purposes and require permission before combining facts. This prevents hidden districts changing the output. |
 | Mapping | School-specific students and staff, Class title fallback, Session types and the [three documented Node.js behaviors](resources.md#known-compatibility-gaps) | Suppress invalid references and [unassigned people][report]. Prefer local demographic evidence. Stop at the [same-school teacher fallback][staff] because another school's role or section cannot establish this school's role. |
-| Refresh | Scheduled publication, practical import windows and independent collection refresh | Use managed projections. Stop serving expired data or metadata. Defer the port's optional refresh skipping until dependency coverage is proven. |
+| Refresh | Scheduled publication, practical import windows and independent collection refresh | [Captured relationships](security.md#when-changes-take-effect) can delay revocation compared with Node.js checks on current views. Stop serving expired data or metadata. Defer the port's optional refresh skipping until dependency coverage is proven. |
 | Interoperability | Public IDs and resolvable references where inputs agree | Standardize formatting across engines. Document exceptions in [identity rules](resources.md#identity-and-references). |
 
 ### Identifier compatibility
@@ -95,10 +99,12 @@ queries and simulated assignments. Its results alone cannot establish these outc
 | Protocol | Each collection and item, subset mismatch, required values, query and error schema, no-store, public links through a proxy, both discovery filenames and exact enabled operation IDs. Validate the OpenAPI 3.0 document. |
 | Identity providers | Real OpenIddict and Keycloak credentials, explicit, empty, mixed, partial and ungranted scopes, grant removal, token issued before a move, direct provider attempts and cross-API tokens including Change Queries. |
 | Source access | Two districts sharing people, clients authorized for A, B, both and neither. Change only B's email, code, demographics and membership. Assert identical A-only values, timestamps, filters, ordering, references, totals and pages. Include ownership, profiles, namespace limits and equal IDs in different tenants. |
-| Publication | Scheduled run without manual trigger, ordinary edit between runs, mid-import refresh, overlapping workers, abandoned attempt, replay, compatible schema with wrong origin and expiry after repeated failures. Use controlled clocks and explicit synchronization. |
+| Course access | With a school grant on 5.2 and 6.1, verify an allowed district Course, hidden owner link, visible Class and Enrollment, and no sibling access. Deny the ancestor relationship and verify all dependent rows disappear. Missing Course Read returns 403. |
+| Publication | Scheduled run without manual trigger, mid-import refresh, overlapping workers, abandoned attempt, replay and compatible schema with wrong origin. With controlled clocks, miss a refresh, fail a retry, serve the previous generation until expiry, return 503 at expiry and recover on activation. |
+| Access changes | Narrow a CMS grant without republishing. Let the assignment expire during a CMS outage with a fresh publication. Separately delete the last qualifying link and suppress an address in the source. Check each affected projection before and after refresh, including a failed refresh at the age limit. Test both placements. |
 | Catalog | Stagger two readers across activation. Cover disabled automatic store refresh, a CMS outage at expiry, successful reload and cleanup while a request is in flight. After the propagation bound a new read must use current metadata or fail. |
 | Data quality | A hidden Course removes its Class, a title-only change can miss a timestamp filter and an unmapped term never yields a dangling link. Compare [withdrawal and deletion](security.md#when-changes-take-effect) after refresh. Suppressed email cannot surface through username. |
-| Full import | With fixed inputs collect every page once, check the authorized count, subset membership and reference closure. During a refresh check per-request consistency and document possible skips and duplicates across requests. |
+| Full import | With fixed inputs compare offset and ID range reads, authorized counts, subsets and references. Delete an earlier row across a refresh and verify the range read continues without a skip. Test an insertion behind the last ID and a [late edit with and without overlap](data-access.md#paging-and-timestamp-filters). |
 | Isolation | Run Ed-Fi create, read, update, delete, replica and snapshot controls with the feature off, enabled, misconfigured and unavailable. Verify management and roster credentials cannot be interchanged. |
 
 Use [DMS API integration tests](../../../src/dms/tests/EdFi.DataManagementService.Tests.Integration/README.md)

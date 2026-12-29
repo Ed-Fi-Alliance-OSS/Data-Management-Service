@@ -97,10 +97,12 @@ are unavailable. Link a Session to that year only when the year is visible.
 ## Courses
 
 Project one **Course** per owning organization and course code. Require `courseTitle` and
-`courseCode`. Use the Course stamp. Link to the visible owner. Find the latest year among
-visible offerings of that exact Course. For an LEA owner or a school with a visible LEA,
-link to the corresponding visible synthetic year if available. Omit the year for a state-owned
-Course. Repeated codes in two districts must never share offerings.
+`courseCode`. Use the Course stamp. Apply the [Course Read policy](security.md#ancestor-owned-courses)
+even when the owner is outside the caller's roster. Include `org` only if the owner is
+independently visible. Find the latest year among visible offerings of that exact Course.
+For an LEA owner or a school with a visible LEA, link to the corresponding visible synthetic
+year if available. Omit the year for a state-owned Course. Repeated codes in two districts
+must never share offerings.
 
 ## Classes
 
