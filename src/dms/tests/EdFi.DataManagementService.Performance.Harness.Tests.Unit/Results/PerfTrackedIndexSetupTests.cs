@@ -70,6 +70,31 @@ internal static class SetupSamples
                 []
             )
         );
+
+    /// <summary>
+    /// The setup of a run as it should be, with indexes of a tenth of their tables.
+    /// </summary>
+    public static PerfTrackedIndexSetup SetupOf(string runId, PerfTrackedIndexRunSettings settings)
+    {
+        PerfTrackedIndexSetup setup = Setup();
+        IReadOnlyList<PerfTrackedIndexDefinition> indexes = PerfTrackedIndexDefinition.FromOverlay(
+            settings.Configuration.Provider
+        );
+        return setup with
+        {
+            RunId = runId,
+            Configuration = settings.Configuration,
+            Data = setup.Data with { Scale = settings.Plan.Scale },
+            State = setup.State with
+            {
+                TableSizes =
+                [
+                    .. indexes.Select(index => new PerfRelationSize(index.Table, index.Table, 1_000)),
+                ],
+                IndexSizes = [.. indexes.Select(index => new PerfRelationSize(index.Table, index.Name, 100))],
+            },
+        };
+    }
 }
 
 [TestFixture]

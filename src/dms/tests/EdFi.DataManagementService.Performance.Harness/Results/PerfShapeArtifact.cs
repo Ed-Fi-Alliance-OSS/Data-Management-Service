@@ -78,6 +78,15 @@ internal static class PerfShapeArtifact
         RespectRequiredConstructorParameters = true,
     };
 
+    /// <summary>
+    /// The same rules for a file that people read.
+    /// </summary>
+    public static readonly JsonSerializerOptions IndentedJson = new(Json)
+    {
+        WriteIndented = true,
+        NewLine = "\n",
+    };
+
     public static readonly UTF8Encoding Utf8 = new(
         encoderShouldEmitUTF8Identifier: false,
         throwOnInvalidBytes: true
@@ -167,6 +176,12 @@ internal static class PerfShapeArtifact
                 ElapsedCeiling = PerfWriteShapeDecision.ElapsedCeiling(configuration.Provider),
             }
         );
+
+    /// <summary>
+    /// The file of a shape, relative to the directory of its run.
+    /// </summary>
+    public static string FileOf(PerfReadConfiguration configuration, string shapeId) =>
+        $"{configuration.ArtifactName()}/{shapeId}.ndjson.gz";
 
     internal static PerfShapeArtifactHeader Header(
         string runId,
@@ -306,8 +321,6 @@ internal sealed class PerfShapeArtifact<TSample, TObservation, TDecision>(
 )
     where TSample : class
 {
-    private sealed record Cause(string Type, string Message);
-
     /// <summary>
     /// One line, which is a header, a sample with its execution, a result or the reason there is none.
     /// </summary>
@@ -319,20 +332,14 @@ internal sealed class PerfShapeArtifact<TSample, TObservation, TDecision>(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TSample? Sample = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Result = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-            IReadOnlyList<Cause>? Failure = null
+            IReadOnlyList<PerfFailureCause>? Failure = null
     );
 
     /// <summary>
     /// Where the finished file is.
     /// </summary>
     public string PathIn(string runDirectory) =>
-        Path.Combine(
-            runDirectory,
-            header.Configuration.Provider == PerfProvider.Postgresql
-                ? "postgresql"
-                : $"mssql-{header.Configuration.CompatibilityLevel}",
-            $"{header.ShapeId}.ndjson.gz"
-        );
+        Path.Combine(runDirectory, PerfShapeArtifact.FileOf(header.Configuration, header.ShapeId));
 
     /// <summary>
     /// Measures the shape into a file of this attempt's own and publishes that only once it is complete and
@@ -487,16 +494,9 @@ internal sealed class PerfShapeArtifact<TSample, TObservation, TDecision>(
 
     private static async Task WriteFailureAsync(GZipStream gzip, Exception failure)
     {
-        // Without stack traces, which hold the paths of the machine.
-        List<Cause> causes = [];
-        for (Exception? cause = failure; cause is not null; cause = cause.InnerException)
-        {
-            causes.Add(new Cause(cause.GetType().Name, cause.Message));
-        }
-
         try
         {
-            await WriteLineAsync(gzip, Serialize(new Line(Failure: causes)));
+            await WriteLineAsync(gzip, Serialize(new Line(Failure: PerfFailureCause.Of(failure))));
         }
         catch (Exception writeFailure)
         {

@@ -20,6 +20,30 @@ using NpgsqlTypes;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Results;
 
+internal static class FailureSamples
+{
+    public const string Secret = "s3cret-placeholder";
+
+    /// <summary>
+    /// What <see cref="WithSecrets"/> may leave in a file.
+    /// </summary>
+    public const string Causes =
+        """[{"type":"AggregateException","code":null},{"type":"TimeoutException","code":null},"""
+        + """{"type":"IOException","code":"0x80131620"},{"type":"PostgresException","code":"57014"}]""";
+
+    private const string Message = $"Failed at Host=127.0.0.1;Password={Secret}";
+
+    /// <summary>
+    /// Every message quotes a connection string, and that of an aggregate repeats those of its causes.
+    /// </summary>
+    public static AggregateException WithSecrets() =>
+        new(
+            Message,
+            new TimeoutException(Message, new IOException(Message)),
+            new PostgresException(Message, "ERROR", "ERROR", "57014")
+        );
+}
+
 /// <summary>
 /// Files written by the real measurements from raw samples that are all different, in a directory of their
 /// own.
@@ -465,7 +489,7 @@ public class Given_A_Damaged_Shape_Artifact : ShapeArtifactTests
                 lines.RemoveAt(lines.Count - 1);
                 break;
             case "failure instead of a result":
-                lines[^1] = """{"failure":[{"type":"Exception","message":"it stopped"}]}""";
+                lines[^1] = """{"failure":[{"type":"Exception","code":null}]}""";
                 break;
             case "something after the result":
                 lines.Add(lines[^1]);
@@ -676,7 +700,7 @@ public class Given_A_Shape_Artifact_That_Is_Not_Finished : ShapeArtifactTests
         kept[^1]
             .Should()
             .Be(
-                """{"failure":[{"type":"InvalidOperationException","message":"stopped"},{"type":"TimeoutException","message":"600 s"}]}"""
+                """{"failure":[{"type":"InvalidOperationException","code":null},{"type":"TimeoutException","code":null}]}"""
             );
         await artifact.Awaiting(it => it.ReadAsync(Directory)).Should().ThrowAsync<FileNotFoundException>();
 
@@ -686,6 +710,35 @@ public class Given_A_Shape_Artifact_That_Is_Not_Finished : ShapeArtifactTests
         Files().Should().BeEquivalentTo(partial, artifact.PathIn(Directory));
         Lines(artifact.PathIn(Directory)).Should().HaveCount(captured.Count + 2);
         Lines(partial).Should().Equal(kept);
+    }
+
+    [Test]
+    public async Task It_keeps_no_message_of_a_failure()
+    {
+        // Whoever measures still gets everything.
+        (
+            await ReadArtifact(_configuration)
+                .Awaiting(it =>
+                    it.WriteAsync(Directory, record =>
+                        MeasureReadAsync(_configuration, record, beforeCapture: number =>
+                        {
+                            if (number == 13)
+                            {
+                                throw FailureSamples.WithSecrets();
+                            }
+                        })
+                    )
+                )
+                .Should()
+                .ThrowAsync<AggregateException>()
+        )
+            .Which.ToString()
+            .Should()
+            .Contain(FailureSamples.Secret);
+
+        string[] lines = Lines(Files().Should().ContainSingle().Subject);
+        string.Join('\n', lines).Should().NotContain(FailureSamples.Secret).And.NotContain("Password");
+        lines[^1].Should().Be($"{{\"failure\":{FailureSamples.Causes}}}");
     }
 
     [Test]

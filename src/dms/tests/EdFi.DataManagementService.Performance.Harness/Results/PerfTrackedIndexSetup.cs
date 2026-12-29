@@ -174,14 +174,6 @@ internal sealed record PerfTrackedIndexSetup(
             throw new PerfObservationException("The container changed while it was inspected.");
         }
 
-        PerfEnvironmentIdentity environment = await PerfEnvironmentCapture.CaptureAsync(
-            baseline,
-            provider,
-            container.ImageTag,
-            container.ImageDigest,
-            $"volume at {container.DataVolume}, {container.StorageDriver}",
-            baseline.ConnectionString
-        );
         return new PerfTrackedIndexSetup(
             CurrentFormat,
             CurrentVersion,
@@ -191,20 +183,7 @@ internal sealed record PerfTrackedIndexSetup(
             pair.Configuration,
             VariantsOf(provider, pair.Baseline),
             container,
-            environment with
-            {
-                // The capture reports what production's data source would do, which is not used here. The
-                // connection string has what is.
-                Server = environment.Server with
-                {
-                    Settings =
-                    [
-                        .. environment.Server.Settings.Where(setting =>
-                            !setting.Name.StartsWith("npgsql_", StringComparison.Ordinal)
-                        ),
-                    ],
-                },
-            },
+            await CaptureEnvironmentAsync(provider, container, baseline),
             _policies,
             DataOf(
                 pair.Fixture,
@@ -220,7 +199,39 @@ internal sealed record PerfTrackedIndexSetup(
         );
     }
 
-    public string Serialize() => JsonSerializer.Serialize(this, _json);
+    /// <summary>
+    /// The capture reports what production's data source would do, which is not used here. The connection
+    /// string has what is.
+    /// </summary>
+    public static async Task<PerfEnvironmentIdentity> CaptureEnvironmentAsync(
+        PerfProvider provider,
+        PerfMeasuredContainer container,
+        DbConnection connection
+    )
+    {
+        PerfEnvironmentIdentity environment = await PerfEnvironmentCapture.CaptureAsync(
+            connection,
+            provider,
+            container.ImageTag,
+            container.ImageDigest,
+            $"volume at {container.DataVolume}, {container.StorageDriver}",
+            connection.ConnectionString
+        );
+        return environment with
+        {
+            Server = environment.Server with
+            {
+                Settings =
+                [
+                    .. environment.Server.Settings.Where(setting =>
+                        !setting.Name.StartsWith("npgsql_", StringComparison.Ordinal)
+                    ),
+                ],
+            },
+        };
+    }
+
+    public string Serialize() => JsonSerializer.Serialize(this, PerfShapeArtifact.IndentedJson);
 
     /// <summary>
     /// Refuses anything but a complete setup of this format and version.
@@ -230,7 +241,7 @@ internal sealed record PerfTrackedIndexSetup(
         PerfTrackedIndexSetup? setup;
         try
         {
-            setup = JsonSerializer.Deserialize<PerfTrackedIndexSetup>(json, _json);
+            setup = JsonSerializer.Deserialize<PerfTrackedIndexSetup>(json, PerfShapeArtifact.IndentedJson);
         }
         catch (JsonException damage)
         {
@@ -243,12 +254,6 @@ internal sealed record PerfTrackedIndexSetup(
                 $"Not a setup of version {CurrentVersion}: '{setup?.Format}' {setup?.Version}."
             );
     }
-
-    private static readonly JsonSerializerOptions _json = new(PerfShapeArtifact.Json)
-    {
-        WriteIndented = true,
-        NewLine = "\n",
-    };
 
     private static PerfTrackedIndexVariants VariantsOf(
         PerfProvider provider,

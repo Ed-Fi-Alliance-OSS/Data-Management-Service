@@ -8,6 +8,8 @@ using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
+using Microsoft.Data.SqlClient;
+using Npgsql;
 
 namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 
@@ -270,10 +272,37 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         );
 
     /// <summary>
+    /// Connects to the server pairs are made on, to none of their databases.
+    /// </summary>
+    public static async Task<DbConnection> OpenServerConnectionAsync(PerfProvider provider)
+    {
+        DbConnection connection =
+            provider == PerfProvider.Postgresql
+                ? new NpgsqlConnection(
+                    new NpgsqlConnectionStringBuilder(BaselineDatabaseConfiguration.DatabaseConnectionString)
+                    {
+                        Database = "postgres",
+                        Pooling = false,
+                    }.ConnectionString
+                )
+                : new SqlConnection(BaselineDatabaseConfiguration.MssqlAdminConnectionString);
+        try
+        {
+            await connection.OpenAsync();
+            return connection;
+        }
+        catch (Exception failure)
+        {
+            await OwnedResource.ReleaseAfterAsync(failure, connection);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Copying makes PostgreSQL write checkpoints for the whole server and fills the disk and memory of
     /// either, so a server anyone else uses is refused before the load.
     /// </summary>
-    private static async Task RequireDedicatedServerAsync(DbConnection connection, PerfProvider provider)
+    public static async Task RequireDedicatedServerAsync(DbConnection connection, PerfProvider provider)
     {
         long foreign = await PerfSeederDatabase.ExecuteScalarAsync(
             connection,

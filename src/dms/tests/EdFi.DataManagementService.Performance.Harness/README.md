@@ -16,7 +16,7 @@ approved reference build with a candidate and reports advisory timing warnings.
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 baseline and candidate databases (`PerfTrackedChangeIndexPair.cs`, `PerfTrackedChangeIndexPhysicalState.cs`), its synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
 | `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedChangePlanCoverage.cs`, `PerfTrackedIndexSeekUse.cs`); the paired sampling protocol (`PerfPairedProtocol.cs`) and the read gates decided from it (`PerfTrackedChangeReadDecision.cs`); the storage gate (`PerfTrackedIndexStorageDecision.cs`) |
-| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer; the DMS-1357 raw evidence file of each shape (`PerfShapeArtifact.cs`) and the setup of its run (`PerfTrackedIndexSetup.cs`) |
+| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer; the DMS-1357 raw evidence file of each shape (`PerfShapeArtifact.cs`) the setup of its run (`PerfTrackedIndexSetup.cs`) and the package of both (`PerfTrackedIndexPackage.cs`) |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
 | `HarnessAssemblyTeardown.cs` | Drops the cached per-fixture baseline databases when the harness's tests finish, so repeated runs do not accumulate databases on the server |
@@ -268,10 +268,11 @@ Its lines are:
 Each attempt to measure a shape writes a file of its own, whose name ends in `.partial`, and every sample
 is written out before the next execution starts. The file gets its final name only after it was read back
 and its samples gave the same result again, and it never replaces another. An attempt that fails leaves
-its `.partial` file, normally with a last `failure` line. Reading refuses a file of another run,
+its `.partial` file, normally with a last `failure` line. That has the type and error code of each exception,
+but not its message, which could quote a connection string. Reading refuses a file of another run,
 configuration or statement, and one with missing, repeated or reordered samples, a sample whose raw
 evidence does not show its reads, a damaged end, or a result its samples do not give. The environment and
-the setup belong to the run's manifest, not to these files.
+the setup are in the other files of the run.
 
 ### Run setup
 
@@ -311,6 +312,69 @@ docker run -d --name dms-perf-pair-mssql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=
 ```
 
 `It_records_the_setup_of_a_run` in the two pair smokes proves it on the smoke fixture.
+
+### Tracked-index runs
+
+`Runs/Given_TrackedIndexRun` collects the evidence of one configuration: all 10 inserts, then all 268 reads
+of the same two databases, one shape at a time.
+
+| Variable | Meaning |
+| --- | --- |
+| `PERF_TRACKED_INDEX_CONFIGURATION` | `postgresql`, `mssql-160` or `mssql-170` |
+| `PERF_TRACKED_INDEX_SCALE` | `full`, or `smoke` for one insert and one read on little data |
+| `PERF_TRACKED_INDEX_CONTAINER` | The container the connection string leads to |
+| `PERF_RESULTS_DIR` | Fully qualified base directory. Keep it outside the worktree, which must stay clean for the next run |
+
+All four are required, and a run refuses GitHub Actions. There is no way to leave out a part of the full
+protocol. A smoke run takes the same path, is named `smoke` in its directory and manifest, and never
+decides anything.
+
+1. **Preflight.** Before any database is made: a clean worktree and a harness built at its commit (full runs
+   only), the container and its volume, no other databases on the server, and a readable environment.
+2. **Setup.** The pair is made and `setup.json` is written before the first measurement. Data below the
+   floors ends a full run here.
+3. **Shapes.** Each goes into its own file as it is measured, and progress is reported after each. Every table
+   first gets a `write-setup-<table>.json` that says how its inserts were prepared.
+4. **Checks.** After the inserts and again after the reads, both databases must have the physical state the
+   setup recorded, and the container must be the same.
+5. **Package.** `manifest.json` has the size and SHA-256 of every file and, for a full run, what the write,
+   read and storage gates say of this configuration. An index needs all three in all configurations,
+   which no single run can say. The package is then verified as `PerfTrackedIndexPackage.ReadAsync` verifies
+   it for any reader: a complete manifest and setup of one run, configuration and scale, and exactly the
+   files of the plan, each as its hash says. That neither opens the shapes nor decides their samples or the
+   gates again.
+
+A run writes into `<run>.incomplete`, which gets its final name `<run>` last and never replaces anything. A
+gate that fails is a result and the run goes on. Any error ends the run, also the timeout of one statement. A
+refusal by the preflight leaves no directory. After any later error, and before the package is finished, the
+directory keeps its `.incomplete` name, every shape that was completed and the `.partial` file of the one
+that was not. `failure.json` says at which stage it ended and has the types and codes of the exceptions.
+Their messages are only in the output of the test. An unfinished directory is a diagnosis for whoever ran
+it. Do not publish it or take a result from it. A run cannot be resumed.
+
+When only dropping the databases fails, after the package was finished, the test fails too, but the package
+keeps its name and is valid: everything in it was measured and checked before. After any failure, databases
+or backup files may be left on the server. Remove the container with `docker rm -f -v` before the next run.
+
+The commands for a smoke run, with a container started as above. Set `$env:PROCESSOR_IDENTIFIER` on macOS.
+For SQL Server set `ConnectionStrings__MssqlAdmin` instead of the connection string here:
+
+```powershell
+$env:ConnectionStrings__DatabaseConnection = "Host=127.0.0.1;Port=54357;Username=postgres;Password=<password>;Database=postgres"
+$env:PERF_TRACKED_INDEX_CONFIGURATION = "postgresql"
+$env:PERF_TRACKED_INDEX_SCALE = "smoke"
+$env:PERF_TRACKED_INDEX_CONTAINER = "dms-perf-pair-postgresql"
+$env:PERF_RESULTS_DIR = "<directory outside the worktree>"
+git status --short
+dotnet build --no-incremental -c Release src/dms/tests/EdFi.DataManagementService.Performance.Harness
+dotnet test --no-build -c Release src/dms/tests/EdFi.DataManagementService.Performance.Harness `
+  --filter "FullyQualifiedName~Given_TrackedIndexRun" --logger "console;verbosity=normal"
+```
+
+For a full run set the scale to `full`, start from a commit with nothing printed by `git status`, and use a new
+container for each provider. PostgreSQL needs larger `shared_buffers` than its default, as `Write resets and
+the write gate` says. No full run has been made yet, so neither its duration nor whether every statement
+stays within the 600 seconds it is given is known.
 
 ## Evidence runs
 

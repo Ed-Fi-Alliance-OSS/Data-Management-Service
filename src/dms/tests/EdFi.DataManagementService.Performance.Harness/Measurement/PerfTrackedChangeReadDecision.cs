@@ -22,6 +22,14 @@ internal sealed record PerfReadConfiguration(PerfProvider Provider, int? Compati
         new(PerfProvider.Mssql, 160),
         new(PerfProvider.Mssql, 170),
     ];
+
+    /// <summary>
+    /// How files and settings name it: <c>postgresql</c>, <c>mssql-160</c> or <c>mssql-170</c>.
+    /// </summary>
+    public string ArtifactName() =>
+        CompatibilityLevel is { } level
+            ? $"{PerfProviders.ArtifactName(Provider)}-{level}"
+            : PerfProviders.ArtifactName(Provider);
 }
 
 /// <summary>

@@ -374,17 +374,9 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
 
     private static async Task<string[]> ReadDatabaseNamesAsync(PerfProvider provider)
     {
-        await using DbConnection connection =
-            provider == PerfProvider.Postgresql
-                ? new NpgsqlConnection(
-                    new NpgsqlConnectionStringBuilder(BaselineDatabaseConfiguration.DatabaseConnectionString)
-                    {
-                        Database = "postgres",
-                        Pooling = false,
-                    }.ConnectionString
-                )
-                : new SqlConnection(BaselineDatabaseConfiguration.MssqlAdminConnectionString);
-        await connection.OpenAsync();
+        await using DbConnection connection = await PerfTrackedChangeIndexPair.OpenServerConnectionAsync(
+            provider
+        );
         await using DbCommand command = PerfSeederDatabase.CreateCommand(
             connection,
             provider == PerfProvider.Postgresql

@@ -35,6 +35,16 @@ public static class PerfEnvironmentVariables
     /// </summary>
     public const string TrackedIndexContainer = "PERF_TRACKED_INDEX_CONTAINER";
 
+    /// <summary>
+    /// "postgresql", "mssql-160" or "mssql-170".
+    /// </summary>
+    public const string TrackedIndexConfiguration = "PERF_TRACKED_INDEX_CONFIGURATION";
+
+    /// <summary>
+    /// "full" for evidence or "smoke" for a proof of the same path on little data.
+    /// </summary>
+    public const string TrackedIndexScale = "PERF_TRACKED_INDEX_SCALE";
+
     // Benchmark comparison (DMS-1019). The wrapper sets these for each side process.
     public const string BenchmarkRunId = "PERF_BENCHMARK_RUN_ID";
     public const string BenchmarkRole = "PERF_BENCHMARK_ROLE";
