@@ -144,7 +144,7 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
 
         foreach ((PerfVariant variant, IReadOnlyList<string> files) in bench.Setup.DatabaseFiles)
         {
-            files.Should().HaveCount(configuration.Provider == PerfProvider.Mssql ? 2 : 0);
+            files.Should().HaveCount(configuration.Provider == PerfProvider.Mssql ? 3 : 0);
             await TestContext.Out.WriteLineAsync($"{configuration}: {variant} {string.Join(", ", files)}");
         }
 

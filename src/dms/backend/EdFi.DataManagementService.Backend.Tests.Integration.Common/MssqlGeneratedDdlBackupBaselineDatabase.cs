@@ -238,24 +238,155 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
             _commandTimeoutSeconds = commandTimeoutSeconds;
         }
 
+        /// <summary>
+        /// Backs up a database whose tables were just emptied, once that has freed their pages. SQL Server
+        /// frees them in the background, up to seconds after the statement, and a backup taken before then
+        /// holds them all, as does every copy made from it. Nothing is moved or shrunk to get there.
+        /// </summary>
+        /// <returns>The backup and the number of data pages in it.</returns>
+        /// <exception cref="TimeoutException">
+        /// The time was over before the pages were known to be free. Nothing was backed up.
+        /// </exception>
+        public static async Task<(CloneSource Source, long DataPages)> BackUpReducedAsync(
+            string sourceDatabaseName,
+            int commandTimeoutSeconds,
+            TimeSpan settleTimeout
+        )
+        {
+            RequireRunOwned(sourceDatabaseName);
+            long mostPages = await WaitForFreedPagesAsync(
+                sourceDatabaseName,
+                commandTimeoutSeconds,
+                settleTimeout
+            );
+            CloneSource source = await BackUpAsync(sourceDatabaseName, commandTimeoutSeconds);
+            try
+            {
+                long dataPages = await source.ReadDataPagesAsync();
+                return dataPages <= mostPages
+                    ? (source, dataPages)
+                    : throw new InvalidOperationException(
+                        $"The backup of '{sourceDatabaseName}' has {dataPages} data pages and its tables "
+                            + $"account for {mostPages} at most."
+                    );
+            }
+            catch (Exception failure)
+            {
+                await OwnedResource.ReleaseAfterAsync(failure, source);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Waits until no dropped storage is left and no more pages are allocated than the tables have.
+        /// Returns the most data pages that a backup may then hold: those of the tables, twice the one extent
+        /// in 64 MB of file that keeps track of free space, and 1 MB for the rest.
+        /// </summary>
+        private static async Task<long> WaitForFreedPagesAsync(
+            string databaseName,
+            int commandTimeoutSeconds,
+            TimeSpan settleTimeout
+        )
+        {
+            if (settleTimeout <= TimeSpan.Zero)
+            {
+                throw new TimeoutException(
+                    $"There is no time to wait for the pages of emptied tables in '{databaseName}': {settleTimeout}."
+                );
+            }
+
+            // Type 0 is storage that was dropped and is not freed yet. An uncommitted change is read too, so
+            // that one which is never committed ends in the timeout below and not in a wait for its locks.
+            string sql = $"""
+                EXEC {MssqlTestDatabaseHelper.QuoteIdentifier(databaseName)}.sys.sp_executesql N'
+                    SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+                    SELECT
+                        (SELECT COUNT_BIG(*) FROM sys.allocation_units WHERE type = 0),
+                        (SELECT SUM(allocated_extent_page_count) FROM sys.dm_db_file_space_usage),
+                        (SELECT SUM(total_pages) FROM sys.allocation_units WHERE type <> 0)
+                            + (SELECT SUM(CAST(size AS bigint)) FROM sys.database_files WHERE type = 0) / 500 + 128;';
+                """;
+            string lastSeen = "nothing read";
+            long started = Stopwatch.GetTimestamp();
+            using CancellationTokenSource deadline = new(settleTimeout);
+            // The clock is read as well, because the cancellation comes from a timer that can be late.
+            bool IsOver() =>
+                deadline.IsCancellationRequested || Stopwatch.GetElapsedTime(started) >= settleTimeout;
+            try
+            {
+                await using SqlConnection connection = new(
+                    BaselineDatabaseConfiguration.MssqlAdminConnectionString!
+                );
+                await connection.OpenAsync(deadline.Token);
+                await using SqlCommand command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.CommandTimeout = commandTimeoutSeconds;
+                while (true)
+                {
+                    await using (SqlDataReader reader = await command.ExecuteReaderAsync(deadline.Token))
+                    {
+                        await reader.ReadAsync(deadline.Token);
+                        long dropped = reader.GetInt64(0);
+                        long allocated = reader.GetInt64(1);
+                        long mostPages = reader.GetInt64(2);
+                        lastSeen =
+                            $"{dropped} dropped allocation units, {allocated} pages allocated, "
+                            + $"{mostPages} expected at most";
+                        if (IsOver())
+                        {
+                            throw new OperationCanceledException();
+                        }
+
+                        if (dropped == 0 && allocated <= mostPages)
+                        {
+                            return mostPages;
+                        }
+                    }
+
+                    await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+                }
+            }
+            // SqlClient reports a cancelled command as a SqlException, not as a cancellation.
+            catch (Exception failure) when (IsOver())
+            {
+                throw new TimeoutException(
+                    $"The pages of emptied tables in '{databaseName}' were not free within {settleTimeout}: {lastSeen}.",
+                    failure
+                );
+            }
+        }
+
+        /// <summary>
+        /// Reads from the backup file how many pages of data, not of log, it holds.
+        /// </summary>
+        public async Task<long> ReadDataPagesAsync()
+        {
+            await using SqlConnection connection = new(
+                BaselineDatabaseConfiguration.MssqlAdminConnectionString!
+            );
+            await connection.OpenAsync();
+            await using SqlCommand command = connection.CreateCommand();
+            command.CommandText =
+                $"RESTORE FILELISTONLY FROM DISK = N'{MssqlTestDatabaseHelper.EscapeSqlLiteral(_backupPath)}';";
+            command.CommandTimeout = _commandTimeoutSeconds;
+            await using SqlDataReader reader = await command.ExecuteReaderAsync();
+            int type = reader.GetOrdinal("Type");
+            int size = reader.GetOrdinal("BackupSizeInBytes");
+            long bytes = 0;
+            while (await reader.ReadAsync())
+            {
+                bytes += reader.GetString(type) == "D" ? reader.GetInt64(size) : 0;
+            }
+
+            return bytes / 8_192;
+        }
+
         public static async Task<CloneSource> BackUpAsync(
             string sourceDatabaseName,
             int commandTimeoutSeconds
         )
         {
-            if (
-                !sourceDatabaseName.StartsWith(
-                    MssqlTestDatabaseHelper.RunOwnedDatabasePrefix,
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                throw new ArgumentException(
-                    $"'{sourceDatabaseName}' is not a database of this run.",
-                    nameof(sourceDatabaseName)
-                );
-            }
-
+            RequireRunOwned(sourceDatabaseName);
             IReadOnlyList<MssqlDatabaseFileMetadata> files = await ReadDatabaseFilesAsync(
                 sourceDatabaseName,
                 commandTimeoutSeconds
@@ -283,6 +414,22 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
                 // It may have written part of the file.
                 await OwnedResource.ReleaseAfterAsync(failure, source);
                 throw;
+            }
+        }
+
+        private static void RequireRunOwned(string sourceDatabaseName)
+        {
+            if (
+                !sourceDatabaseName.StartsWith(
+                    MssqlTestDatabaseHelper.RunOwnedDatabasePrefix,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw new ArgumentException(
+                    $"'{sourceDatabaseName}' is not a database of this run.",
+                    nameof(sourceDatabaseName)
+                );
             }
         }
 

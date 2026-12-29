@@ -29,6 +29,11 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     /// </summary>
     private const int CopyTimeoutSeconds = 3_600;
 
+    /// <summary>
+    /// SQL Server began to free the pages of emptied tables within seconds in every probe.
+    /// </summary>
+    private static readonly TimeSpan _freedPagesTimeout = TimeSpan.FromMinutes(5);
+
     private readonly IAsyncDisposable _database;
     private readonly string _connectionString;
     private readonly int? _compatibilityLevel;
@@ -249,22 +254,29 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
 
     /// <summary>
     /// Gives this database up for a template that any number of copies can be made from. No connection to
-    /// it may be open. SQL Server keeps only a backup, so it does not hold the data twice.
+    /// it may be open. SQL Server keeps only a backup, so it does not hold the data twice. The backup waits
+    /// until the pages of emptied tables are free, or every copy would be made with them.
     /// </summary>
     public async Task<PerfTrackedChangeIndexTemplate> FreezeAsync()
     {
         if (_database is not MssqlGeneratedDdlTestDatabase mssql)
         {
-            return new PerfTrackedChangeIndexTemplate(CloneAsync, this);
+            return new PerfTrackedChangeIndexTemplate(CloneAsync, this, null);
         }
 
+        long dataPages = 0;
         MssqlGeneratedDdlBackupBaselineDatabase.CloneSource source = await OwnedResource.ReplaceAsync(
             this,
-            () =>
-                MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
-                    mssql.DatabaseName,
-                    CopyTimeoutSeconds
-                )
+            async () =>
+            {
+                (var backup, dataPages) =
+                    await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpReducedAsync(
+                        mssql.DatabaseName,
+                        CopyTimeoutSeconds,
+                        _freedPagesTimeout
+                    );
+                return backup;
+            }
         );
         return new PerfTrackedChangeIndexTemplate(
             async () =>
@@ -272,7 +284,8 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
                 MssqlGeneratedDdlTestDatabase copy = await source.RestoreAsync();
                 return new(copy, copy.ConnectionString, Provider, _compatibilityLevel, Schema, MappingSet);
             },
-            source
+            source,
+            dataPages
         );
     }
 
@@ -297,9 +310,15 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
 /// </summary>
 internal sealed class PerfTrackedChangeIndexTemplate(
     Func<Task<PerfTrackedChangeIndexDatabase>> cloneAsync,
-    IAsyncDisposable state
+    IAsyncDisposable state,
+    long? backupPages
 ) : IAsyncDisposable
 {
+    /// <summary>
+    /// The data pages in the backup that SQL Server copies are restored from. PostgreSQL has no backup.
+    /// </summary>
+    public long? BackupPages { get; } = backupPages;
+
     /// <summary>
     /// Makes a new database with the same pages, statistics and settings.
     /// </summary>

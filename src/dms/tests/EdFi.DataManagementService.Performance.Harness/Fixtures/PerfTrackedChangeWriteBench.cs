@@ -29,7 +29,8 @@ internal sealed record PerfTrackedChangeWriteSample(PerfTrackedChangeWriteEviden
 /// Version, memory and logging settings the times depend on, read once when the templates were made.
 /// </param>
 /// <param name="DatabaseFiles">
-/// The size of each file that a copy of a variant starts with, on SQL Server. PostgreSQL has none to report.
+/// The size of each file that a copy of a variant starts with, on SQL Server, and the data pages in the
+/// backup it is restored from. PostgreSQL has none to report.
 /// </param>
 /// <param name="PinnedState">What every copy of a variant is held to before its insert.</param>
 internal sealed record PerfTrackedChangeWriteSetup(
@@ -242,6 +243,7 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
     /// </summary>
     private async Task AddTemplateAsync(PerfVariant variant, PerfTrackedChangeIndexDatabase copy)
     {
+        IReadOnlyList<string> databaseFiles;
         try
         {
             await using DbConnection connection = await copy.OpenConnectionAsync();
@@ -252,7 +254,7 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
             PerfTrackedChangeIndexPhysicalState.RequireEquivalent(before, after, new HashSet<string>());
             await RequireCacheAsync(connection);
             _pinnedState.Add(variant, after);
-            _databaseFiles.Add(variant, IsPostgresql ? [] : await ReadLinesAsync(connection, MssqlFilesSql));
+            databaseFiles = IsPostgresql ? [] : await ReadLinesAsync(connection, MssqlFilesSql);
             if (_serverSettings.Count == 0)
             {
                 _serverSettings = await ReadLinesAsync(
@@ -267,7 +269,14 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
             throw;
         }
 
-        _templates.Add(variant, await copy.FreezeAsync());
+        PerfTrackedChangeIndexTemplate template = await copy.FreezeAsync();
+        _templates.Add(variant, template);
+        _databaseFiles.Add(
+            variant,
+            template.BackupPages is { } pages
+                ? [.. databaseFiles, $"backup data pages = {pages}"]
+                : databaseFiles
+        );
     }
 
     private static async Task<IReadOnlyList<string>> ReadLinesAsync(DbConnection connection, string sql) =>

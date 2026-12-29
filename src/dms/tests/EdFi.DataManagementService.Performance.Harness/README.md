@@ -205,6 +205,11 @@ Every insert, warm-ups and reruns included, starts from the same physical state 
 - **Files.** Before the SQL Server backup each template gets at least 512 MB of free data space and a log of
   at least 1,024 MB, which every restore keeps. A sample during which a file grew is refused. Emptying the
   other tables makes the backup small but not the data file, which every restore creates at its full size.
+- **Freed pages.** SQL Server frees the pages of an emptied table in the background, up to seconds later. A
+  backup taken before that holds them all, and every restore writes them again. The backup of a template
+  therefore waits until no dropped storage is left, for five minutes at most, and is refused when it holds
+  more pages than the remaining tables account for. Its page count is in `Setup`. Other copies are
+  made once each and do not wait.
 - **Cache.** A new database has nothing in the server's memory. Before the clock starts, the inputs and
   every index of the table that the insert changes at random places are read into it: `pg_prewarm` on
   PostgreSQL, index scans and a `CHECKPOINT` on SQL Server. A bench is refused when the server's cache is
@@ -215,8 +220,8 @@ Every insert, warm-ups and reruns included, starts from the same physical state 
   changes more. A running system pays it after each checkpoint too, but not for every insert. SQL Server
   compiles the insert each time. Neither share has been measured.
 - **Evidence.** Each measured sample is handed over with its raw plan, statistics text and reset time before
-  it is interpreted. `Setup` has the method, the server settings, and for each variant its file sizes and
-  its recorded state, for the artifact.
+  it is interpreted. `Setup` has the method, the server settings, and for each variant its file and
+  backup sizes and its recorded state, for the artifact.
 - **Gate.** Each of the ten inserts is decided by itself in each configuration, by `PerfPairedProtocol`: a
   median ratio of 1.85 on PostgreSQL and 2.00 on SQL Server still passes. An insert whose rerun is noisy
   too is `Blocked`. Data below the workload floors gives `NotEvidence` whatever the ratios are. Reads and
