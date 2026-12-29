@@ -46,6 +46,16 @@ public static class PerfEnvironmentVariables
     public const string TrackedIndexScale = "PERF_TRACKED_INDEX_SCALE";
 
     /// <summary>
+    /// The matrix shapes a tracked-index diagnosis looks at, separated by semicolons.
+    /// </summary>
+    public const string TrackedIndexShapes = "PERF_TRACKED_INDEX_SHAPES";
+
+    /// <summary>
+    /// "estimated" for a tracked-index diagnosis that executes no shape, or "actual" to execute them too.
+    /// </summary>
+    public const string TrackedIndexPlans = "PERF_TRACKED_INDEX_PLANS";
+
+    /// <summary>
     /// The directories of finished tracked-index runs to verify, separated by semicolons.
     /// </summary>
     public const string TrackedIndexPackages = "PERF_TRACKED_INDEX_PACKAGES";

@@ -186,6 +186,7 @@ The work then continues in this order.
 The [benchmark README](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md) describes the containers, settings and commands.
 
 - [Tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md#tracked-index-runs) collects the evidence of one configuration. `PERF_TRACKED_INDEX_SCALE=smoke` tries it on little data. **A `full` run has to wait for the decision above.**
+- [Diagnosing slow statements](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md#diagnosing-slow-statements) saves the plans of chosen statements on full data, without the inserts and without a gate result. It does not have to wait for the decision.
 - [Verifying tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md#verifying-tracked-index-runs) checks finished runs without a database and prints the PA disposition of three full ones.
 
 ```powershell

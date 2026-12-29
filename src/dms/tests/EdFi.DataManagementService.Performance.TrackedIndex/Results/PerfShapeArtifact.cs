@@ -202,9 +202,17 @@ internal static class PerfShapeArtifact
             configuration,
             shapeId,
             command.CommandText,
-            [.. command.Parameters.Select(parameter => Bind(configuration.Provider, parameter))]
+            ParametersOf(configuration.Provider, command)
         );
     }
+
+    /// <summary>
+    /// The parameters of a statement as production binds them.
+    /// </summary>
+    internal static IReadOnlyList<PerfShapeArtifactParameter> ParametersOf(
+        PerfProvider provider,
+        RelationalCommand command
+    ) => [.. command.Parameters.Select(parameter => Bind(provider, parameter))];
 
     /// <summary>
     /// What Npgsql says of a parameter's type before it is sent depends on what the process did before, so

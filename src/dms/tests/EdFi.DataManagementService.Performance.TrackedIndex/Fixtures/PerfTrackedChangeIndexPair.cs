@@ -321,8 +321,8 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         if (foreign > 0)
         {
             throw new InvalidOperationException(
-                $"The server holds {foreign} other databases. A pair needs a server of its own, because "
-                    + "copying affects all of it."
+                $"The server holds {foreign} other databases. The benchmark needs a server of its own, "
+                    + "because loading and copying affect all of it."
             );
         }
     }

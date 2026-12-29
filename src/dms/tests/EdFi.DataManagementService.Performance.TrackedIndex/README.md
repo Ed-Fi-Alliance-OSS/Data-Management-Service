@@ -14,12 +14,12 @@ helpers which that commit does not have.
 
 | Area | Contents |
 | --- | --- |
-| `Configuration/` | The read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`), the pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), the bound values the seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) and the settings of a run (`PerfTrackedIndexRunSettings.cs`) |
+| `Configuration/` | The read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`), the pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), the bound values the seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) and the settings of a run (`PerfTrackedIndexRunSettings.cs`) and of a diagnosis (`PerfTrackedIndexDiagnosisSettings.cs`) |
 | `Fixtures/` | The baseline and candidate databases (`PerfTrackedChangeIndexPair.cs`, `PerfTrackedChangeIndexPhysicalState.cs`), the synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) and the bulk inserts (`PerfTrackedChangeWriteBench.cs`, `PerfTrackedChangeWriteInput.cs`) |
 | `Measurement/` | The statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedChangePlanCoverage.cs`, `PerfTrackedIndexSeekUse.cs`); the paired sampling protocol (`PerfPairedProtocol.cs`); the read, write and storage gates (`PerfTrackedChangeReadDecision.cs`, `PerfTrackedChangeWriteDecision.cs`, `PerfTrackedIndexStorageDecision.cs`); the run itself (`PerfTrackedIndexRun.cs`) |
 | `Results/` | The raw evidence file of each shape (`PerfShapeArtifact.cs`), the setup of its run (`PerfTrackedIndexSetup.cs`), the package of both (`PerfTrackedIndexPackage.cs`) and its offline verification (`PerfTrackedIndexVerification.cs`) |
 | `Smoke/` | Explicit live proofs on little data |
-| `Runs/` | The entry points of an evidence run and of the verification, configured through `PERF_*` variables |
+| `Runs/` | The entry points of an evidence run, of the verification and of a diagnosis, configured through `PERF_*` variables |
 
 As in the harness, every fixture here is `[Explicit]`: CI compiles the project but never executes it. Its
 unit tests are in `EdFi.DataManagementService.Performance.Harness.Tests.Unit`.
@@ -365,6 +365,58 @@ the write gate` says. No full run has been made yet.
 **Do not start a full run before the design review of DMS-1357.** A pilot suggests that some PostgreSQL
 statements exceed the 600 seconds each is given, which would end the run. See
 [the pilot report](../../../../reference/design/backend-redesign/epics/10-update-tracking-change-queries/33-tracked-index-pilot-2026-12-28.md).
+To look at those statements on full data, use a [diagnosis](#diagnosing-slow-statements) instead.
+
+## Diagnosing slow statements
+
+`Runs/Given_TrackedIndexDiagnosis` saves the plans of chosen reads, on full data if asked. It is for finding
+out why a statement is slow, such as the district `/deletes` that DMS-1358 changes. It loads the baseline
+only: no candidate indexes, no copy and no inserts. It makes no package and decides nothing, and its files
+are not evidence.
+
+| Variable | Meaning |
+| --- | --- |
+| `PERF_TRACKED_INDEX_CONFIGURATION` | `postgresql`, `mssql-160` or `mssql-170` |
+| `PERF_TRACKED_INDEX_SCALE` | `full`, or `smoke` to try it on little data |
+| `PERF_TRACKED_INDEX_SHAPES` | Shape IDs separated by semicolons, such as `Deletes-Contact-BothFull-District-Count` |
+| `PERF_TRACKED_INDEX_PLANS` | `estimated` executes none of the shapes. `actual` also executes them, after every estimated plan was saved |
+| `PERF_RESULTS_DIR` | Fully qualified base directory |
+
+All five are required, and it refuses GitHub Actions. An ID is
+`<Deletes|KeyChanges>-<resource>-<window>-<SingleSubject|District>-<Page|Count>`, or
+`view-<view>-<SingleSubject|District>`, with the names in `PerfTrackedChangeIndexScenarios.cs`. The code may
+have uncommitted changes, so a changed query can be tried before it is committed.
+
+Each diagnosis writes a directory `tracked-index-diagnosis-<configuration>-<scale>-<time>-<id>`:
+
+- `diagnosis.json` has the commit and uncommitted paths, the server version, and the SQL and parameters of
+  each shape.
+- `<shape>.estimated.json` or `.estimated.sqlplan` is the plan for the shape's own parameter values. PostgreSQL
+  runs `EXPLAIN` without `ANALYZE`. SQL Server compiles the statement under `SET NOEXEC ON` and the plan is
+  read from its cache, because `SHOWPLAN_XML` returns nothing for a statement with parameters.
+- `<shape>.actual.json` or `.actual.sqlplan`, and `<shape>.execution.json` with the time, result and reads, only
+  with `actual`. The statement runs twice, as for a [sample](#tracked-change-read-evidence): once timed and once
+  for its plan. The time is one sample without warm-ups.
+
+Either execution is cancelled after 600 seconds. `execution.json` then says `TimedOut`, the shape has only its
+estimated plan, and the next shape runs. Any other error, also a wrong result, ends the diagnosis and leaves
+the files saved so far.
+
+It needs a server without other databases, but not the container checks of a run. Start a container as in
+[Run setup](#run-setup), with larger `shared_buffers` on PostgreSQL. The plans depend on the server's settings,
+and the pilot's are in its report. The database is loaded for each diagnosis and dropped afterwards, so name
+every shape of interest at once.
+
+```powershell
+$env:ConnectionStrings__DatabaseConnection = "Host=127.0.0.1;Port=54357;Username=postgres;Password=<password>;Database=postgres"
+$env:PERF_TRACKED_INDEX_CONFIGURATION = "postgresql"
+$env:PERF_TRACKED_INDEX_SCALE = "full"
+$env:PERF_TRACKED_INDEX_SHAPES = "Deletes-Contact-BothFull-District-Count;Deletes-StudentSchoolAssociation-BothFull-District-Count"
+$env:PERF_TRACKED_INDEX_PLANS = "estimated"
+$env:PERF_RESULTS_DIR = "<directory outside the worktree>"
+dotnet test -c Release src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex `
+  --filter "FullyQualifiedName~Given_TrackedIndexDiagnosis" --logger "console;verbosity=normal"
+```
 
 ## Verifying tracked-index runs
 

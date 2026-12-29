@@ -81,48 +81,83 @@ internal sealed record PerfTrackedIndexRunSettings(
     /// </summary>
     public static PerfTrackedIndexRunSettings Load(Func<string, string?> readVariable)
     {
-        List<string> errors = [];
-        if (!string.IsNullOrWhiteSpace(readVariable("GITHUB_ACTIONS")))
+        PerfTrackedIndexVariables variables = new(readVariable);
+        PerfReadConfiguration? configuration = variables.ReadConfiguration();
+        PerfTrackedIndexPlan? plan = variables.ReadPlan();
+        string resultsDirectory = variables.ReadResultsDirectory();
+
+        string containerName = variables.Read(PerfEnvironmentVariables.TrackedIndexContainer);
+        if (containerName.Length == 0)
         {
-            errors.Add("A tracked-index run needs a machine of its own and does not run on CI.");
+            variables.Errors.Add(
+                $"{PerfEnvironmentVariables.TrackedIndexContainer} must name the measured container."
+            );
         }
 
-        string configurationName = Read(PerfEnvironmentVariables.TrackedIndexConfiguration);
+        return variables.Errors.Count == 0
+            ? new PerfTrackedIndexRunSettings(configuration!, plan!, resultsDirectory, containerName)
+            : throw new PerfConfigurationException(variables.Errors);
+    }
+}
+
+/// <summary>
+/// Reads the variables that a run and a diagnosis share and collects what is wrong with them. Both refuse CI.
+/// </summary>
+internal sealed class PerfTrackedIndexVariables
+{
+    private readonly Func<string, string?> _readVariable;
+
+    public PerfTrackedIndexVariables(Func<string, string?> readVariable)
+    {
+        _readVariable = readVariable;
+        if (Read("GITHUB_ACTIONS").Length > 0)
+        {
+            Errors.Add("A tracked-index run needs a machine of its own and does not run on CI.");
+        }
+    }
+
+    public List<string> Errors { get; } = [];
+
+    public string Read(string name) => _readVariable(name)?.Trim() ?? "";
+
+    public PerfReadConfiguration? ReadConfiguration()
+    {
+        string name = Read(PerfEnvironmentVariables.TrackedIndexConfiguration);
         PerfReadConfiguration? configuration = PerfReadConfiguration.All.SingleOrDefault(known =>
-            known.ArtifactName() == configurationName
+            known.ArtifactName() == name
         );
         if (configuration is null)
         {
-            errors.Add(
+            Errors.Add(
                 $"{PerfEnvironmentVariables.TrackedIndexConfiguration} must be one of: "
                     + $"{string.Join(", ", PerfReadConfiguration.All.Select(known => known.ArtifactName()))}."
             );
         }
 
+        return configuration;
+    }
+
+    public PerfTrackedIndexPlan? ReadPlan()
+    {
         PerfTrackedIndexPlan? plan = PerfTrackedIndexPlan.Find(
             Read(PerfEnvironmentVariables.TrackedIndexScale)
         );
         if (plan is null)
         {
-            errors.Add($"{PerfEnvironmentVariables.TrackedIndexScale} must be 'full' or 'smoke'.");
+            Errors.Add($"{PerfEnvironmentVariables.TrackedIndexScale} must be 'full' or 'smoke'.");
         }
 
-        string resultsDirectory = Read(PerfEnvironmentVariables.ResultsDirectory);
-        if (!Path.IsPathFullyQualified(resultsDirectory))
+        return plan;
+    }
+
+    public string ReadResultsDirectory()
+    {
+        string directory = Read(PerfEnvironmentVariables.ResultsDirectory);
+        if (!Path.IsPathFullyQualified(directory))
         {
-            errors.Add($"{PerfEnvironmentVariables.ResultsDirectory} must be a fully qualified path.");
+            Errors.Add($"{PerfEnvironmentVariables.ResultsDirectory} must be a fully qualified path.");
         }
 
-        string containerName = Read(PerfEnvironmentVariables.TrackedIndexContainer);
-        if (containerName.Length == 0)
-        {
-            errors.Add($"{PerfEnvironmentVariables.TrackedIndexContainer} must name the measured container.");
-        }
-
-        return errors.Count == 0
-            ? new PerfTrackedIndexRunSettings(configuration!, plan!, resultsDirectory, containerName)
-            : throw new PerfConfigurationException(errors);
-
-        string Read(string name) => readVariable(name)?.Trim() ?? "";
+        return directory;
     }
 }
