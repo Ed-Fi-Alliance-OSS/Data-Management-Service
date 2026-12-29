@@ -57,11 +57,13 @@ includes the Session edge, periods, timestamps and other fields in the [Class ru
 }
 ```
 
-Implement a closed set of typed operations. Start with scalar source, constant, identity,
-reference, first nonblank, descriptor lookup and ordered distinct collection. Add union,
-grouping, ranked selection, boolean reduction and date aggregation only with the resource
-that needs them. New behavior requires code, tests and review. The compiler derives all
-dependencies, including predicates and ordering keys, before it can plan a read.
+Keep simple operations such as source, constant, identity, reference, first nonblank,
+descriptor lookup and ordered distinct collection in the bundle. For a rule specific to one
+resource, such as staff role selection or district year dates, name a typed C# operation
+and declare its inputs in JSON. Implement the rule once in the shared compiler over
+authorized inputs. It must produce a set-based plan for both engines. No expression
+language or per-record database calls are needed. Review and test new operations with
+their mappings, including all dependencies used for ranking and filtering.
 
 Keep model variation in named sources. For example, the ethnicity rule returns
 `(student, educationOrganization, nullable boolean, source stamp)`. Bind it to
@@ -92,8 +94,8 @@ nearest definition.
    relation. Follow the provider checks in the [education organization compiler](../../../src/dms/backend/EdFi.DataManagementService.Backend.Plans/EducationOrganizationProjectionSqlCompiler.cs).
    Store only declared inputs, including candidate alternatives, subject and organization
    keys and necessary policy evidence. Never collapse competing organizations during extraction.
-5. **Compile the read.** Resolve each relation against the selected publication or frozen
-   copy. Restrict it by the [source policy](security.md) before using its contents.
+5. **Compile the read.** Resolve each relation against the selected publication.
+   Restrict it by the [source policy](security.md) before using its contents.
    Use set-based joins, existence checks, partitioned ranking and aggregation. Both engines
    consume the same typed operations. Provider adapters handle quoting, parameters, date
    expressions, comparison keys and pagination. Build response envelopes from the page only.

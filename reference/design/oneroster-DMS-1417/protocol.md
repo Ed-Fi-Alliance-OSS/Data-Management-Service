@@ -88,9 +88,15 @@ milestone can validate references against internal facts before public endpoints
 | Parameter | Behavior |
 | --- | --- |
 | `limit`, `offset` | Positive limit, default 100, capped at 500 to match the Node.js default ceiling. Nonnegative offset, default 0. Use the effective limit in links. |
-| `sort`, `orderBy` | One declared field or nested path. Default `sourcedId` ascending. Accept `asc` or `desc`. Compare the first element of a deterministically ordered array. Missing values sort last in either direction. Append ascending `sourcedId` for ties. |
+| `sort`, `orderBy` | Accept one comma-separated list of declared fields or nested paths in priority order. Use one direction for all requested keys, `asc` by default or `desc`. Compare the first element of a deterministically ordered array. Missing values sort last in either direction. |
 | `filter` | Single-quoted values. Support `=`, `!=`, `>`, `>=`, `<`, `<=` and `~` (contains) for compatible types. Accept up to 20 clauses separated by spaced `AND` or `OR`, with `AND` binding first. Treat SQL wildcard characters as literal text. |
 | `fields` | Combine repeated comma-separated field lists, trim and deduplicate. Return exactly the selected public fields. The wrappers remain. A blank entry is invalid. Following [§3.4][rest], an unknown selection returns the full authorized public representation. Never expose an internal column. |
+
+For example, [ODS/API][sort] accepts `sort=familyName,givenName&orderBy=asc`. Trim each
+path and reject the request with 400 if any path is blank or unsupported. Keep the first
+occurrence of each path so the operation's field catalog bounds the number of sort keys.
+Append ascending `sourcedId` unless explicitly requested. With no sort, use `sourcedId`
+ascending. Preserve the full list in paging links.
 
 Declare scalar leaves for every supported core property, including nested paths such as
 `course.sourcedId`, `roles.role` and `roles.org.sourcedId`. Compare timestamps as UTC instants
@@ -171,3 +177,4 @@ of errors and logs.
 [rest]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html
 [cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert
 [query]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js
+[sort]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L196-L216

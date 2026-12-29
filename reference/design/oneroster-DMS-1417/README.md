@@ -4,7 +4,7 @@ jira: DMS-1417
 
 # OneRoster 1.2 Rostering in DMS
 
-**Draft for design review · 28 December 2026**
+**Draft for design review · 29 December 2026**
 
 [Design spike](https://edfi.atlassian.net/browse/DMS-1417) · [OneRoster epic](https://edfi.atlassian.net/browse/DMS-1416) · [Proposed ADR](../../adr-oneroster-support-DMS-1417.md) · [Investigation](https://edfi.atlassian.net/browse/DMS-1781)
 
@@ -57,7 +57,7 @@ flowchart LR
     Token --> IdP[CMS and identity provider]
     App -->|bearer token| API[DMS OneRoster module]
     API -->|assignment and publication| Catalog[CMS catalog]
-    API -->|authorized read| Target[(Published facts or frozen DMS copy)]
+    API -->|authorized read| Target[(Published OneRoster facts)]
     Jobs[CMS scheduled job] -->|prepare| Builder[DMS projection builder]
     Builder -->|read| Source[(Ed-Fi store)]
     Builder -->|stage facts| Target
@@ -109,11 +109,13 @@ limits](../../adr-oneroster-support-DMS-1417.md#evidence-and-limits) for measure
 
 | Decision proposed here | Trade-off and point to revisit |
 | --- | --- |
-| Use CMS jobs to schedule DMS-managed projections, with an operator-supplied frozen copy as an alternative. | Avoid a new scheduler. Verify worker permissions, refresh duration and snapshot operating cost in the first deployment tests. |
-| Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | A recently restricted address can remain visible until refresh. Agree on a maximum usable age before enabling a deployment. |
+| Schedule DMS-managed projections through CMS, locally or on a reporting database. | Both placements use one read path. Defer operator-managed snapshots until a deployment needs them. |
+| Allow up to ten minutes for readers to observe a new publication. | Include this delay in the [import window](data-access.md#consumer-synchronization-window). Expired metadata requires a successful reload before reads resume. |
+| Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | A recently restricted address can remain visible until the new publication reaches readers. Agree on a maximum usable age before enabling a deployment. |
 | Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
+| Retain Node.js primary-school selection, contact roles and end dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
 | Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |
-| Share the operation catalog, typed source binding and target selection internally. | Revisit public extensions or MetaEd generation only when another concrete use demonstrates the need. |
+| Keep sources and identities in versioned JSON. Implement specialized rules as typed C# operations shared across engines. | New rules require a DMS release. Revisit public extensions or MetaEd generation only when another concrete use demonstrates the need. |
 
 ## Outstanding reviews
 

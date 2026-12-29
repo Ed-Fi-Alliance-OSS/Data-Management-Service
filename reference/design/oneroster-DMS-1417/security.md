@@ -103,6 +103,8 @@ Then perform the following checks on every request, including an item by known I
    and route qualifiers. Empty store IDs grant no destination. Empty organization IDs grant
    no roster rows. Never replace either with broader application assignments. Reject ambiguous
    store matches. Apply the assigned [read target](data-access.md) only after this step.
+   Enforce the [OneRoster catalog lifetime](data-access.md#catalog-lifetime) even when
+   ordinary Ed-Fi routing can continue with cached settings.
 3. Resolve source Read actions, strategies and applicable profiles for this model. A roster
    `Accept` header does not select Ed-Fi profiles. Apply field exclusions to identity inputs,
    references, filters and metadata. Reject ambiguous policy resolution, unsupported
@@ -133,16 +135,17 @@ cannot be bypassed by a materialized value.
 | Course | Course and permission for its owning organization | Owner Org link, CourseOffering and district year |
 | Class | Section, CourseOffering, Course, School and Session with term translation | Location and period references where permitted |
 | Student | Student, StudentSchoolAssociation, School | Entry grade, identification and email sources |
-| Staff | Staff, StaffSchoolAssociation, School, StaffEducationOrganizationAssignmentAssociation and classification translation access | Identification and email sources |
+| Staff | Staff, StaffSchoolAssociation, School, StaffEducationOrganizationAssignmentAssociation and classification translation access | Identification and email sources. StaffSectionAssociation for the teacher fallback only. |
 | Contact | Contact, StudentContactAssociation and the linked student and school eligibility evidence | Publishable contact address |
 | Enrollment | StudentSectionAssociation or StaffSectionAssociation plus corresponding user, Class and School dependencies | Classroom position translation |
 | Demographics | Student branch and StudentEducationOrganizationAssociation (5.2) or StudentDemographic (6.1) | Birth fields and race and sex translations |
 
 The [model-specific table](resources.md#fields-and-precedence) defines the directory and
-identification inputs. A staff assignment hidden by policy cannot supply a role. Apply the
-teacher fallback only when explicitly permitted by the school eligibility rule and the
-classification source is readable. Otherwise suppress an unresolved role. Include profile
-and negative access cases in each operation's executable policy tests.
+identification inputs. A hidden assignment cannot supply a role. The [teacher fallback](resources.md#record-selection)
+requires Read on StaffSectionAssociation and a visible association matching both staff and
+school. A missing optional grant, hidden link or link at another school cannot supply this
+evidence. Apply the same rule when resolving a staff user for an Enrollment. Include
+profile and negative access cases in each operation's policy tests.
 
 ## When changes take effect
 
@@ -151,11 +154,18 @@ on every request, including during imports. Measure propagation through both pro
 multiple DMS instances. An expired assignment that cannot be refreshed fails closed.
 
 **Source membership and publication restrictions** follow the data refresh. For example,
-a newly suppressed email can still appear as both email and username until the next successful
-Users publication. Use the same age limit as other source facts. Block over-age reads.
+a newly suppressed email can still appear as both email and username until readers see
+the next successful Users publication. Apply the same age limit as other source facts.
 Document the window before deployment. There is no independent consent engine or live lookup
 per field. A site requiring faster changes can shorten the schedule or disable affected
 operations while it refreshes. Revisit live checks if a measured requirement warrants their
 load and availability cost.
+
+**Withdrawal and deletion have different effects.** The standard [DMS relationship checks](../../../src/dms/backend/EdFi.DataManagementService.Backend.External/AuthObjectDefinitions.cs#L361-L453)
+use the presence of a student school association, staff assignment or employment. Recording a
+withdrawal or end date while keeping the relationship can leave a person visible even after
+refresh. Deleting the last qualifying link removes that basis for access once the affected
+projection refreshes and readers see it. Other grants and source restrictions still apply.
+Keep this behavior initially. Filtering by current dates would also hide historical affiliations.
 
 [binding]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html#Main4p3

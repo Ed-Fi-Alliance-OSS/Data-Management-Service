@@ -11,14 +11,14 @@ No request parameter or `Use-Snapshot` header can change that assignment. Leave 
 [Ed-Fi selector](../../../src/dms/core/EdFi.DataManagementService.Core/Middleware/EffectiveTargetSelector.cs),
 snapshot routing, replicas, writes and Change Queries unchanged.
 
-| Mode | Read path | Responsibility and cost |
-| --- | --- | --- |
-| Managed projections, default | Read immutable, indexed source facts in a dedicated OneRoster schema. Start with the authorized store's database. Allow a separately provisioned compatible reporting target for isolation. | CMS schedules. DMS extracts and stages the facts. Requires refresh capacity and extra storage. |
-| Operator snapshot | Read a registered frozen DMS copy using the same bound source queries over the copied tables. | Operator creates, marks, schedules, replaces and retires the copy. Avoids projection writes but pays query cost and stores the full copy. |
+Use **managed projections** for both placements. CMS schedules refreshes and DMS writes
+immutable, indexed facts to a dedicated OneRoster schema. Start in the authorized store's
+database. A separate compatible reporting database can isolate reads using the same
+queries. Never serve roster requests from live Ed-Fi tables or a moving replica.
 
-A live primary, a moving replica and a free-form warehouse are ineligible as direct roster
-read sources. A managed projection can reside on the primary because only the published
-facts serve roster traffic. Defer live roster queries.
+Defer [operator-managed snapshots](backlog.md#deferred-stories) until a deployment needs
+them. A [frozen copy](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md) would avoid projection
+writes but require full-copy storage, a second read path and operator-managed replacement.
 
 ## CMS configuration
 
@@ -29,21 +29,32 @@ means disabled. Example names below describe new resources.
 | Contract | Contents and validation |
 | --- | --- |
 | `/v3/oneRosterServices/{id}` | Public route context, enabled operation IDs, enabled flag and revision. Reject duplicate contexts and unknown operation IDs. |
-| `/v3/dataStores/{id}/oneRoster` | One binding per tenant and store to a service, mode, named target, expected origin, capture schedule, maximum source age and revision. Verify the store belongs to the route context. |
-| Target record | Engine, encrypted read connection or approved local reader reference, immutable target version, trusted parent source identity and snapshot capture time where applicable. A dedicated builder identity resolves write access separately. |
+| `/v3/dataStores/{id}/oneRoster` | One binding per tenant and store to a service, named target, expected origin, capture schedule, maximum source age and revision. Verify the store belongs to the route context. |
+| Target record | Engine, encrypted read connection or approved local reader reference, immutable target version and trusted parent source identity. A dedicated builder identity resolves write access separately. |
 | Publication record | Binding revision, projection name, generation ID, model and bundle revisions, policy evidence version, source capture start, completion and activation times. One active reference per binding and projection. Store failures separately. |
 
 Use one service entry per public context and validate that its participating stores agree on
 the operation list. Service and binding changes use revision checks to prevent stale updates.
 Disable a binding on store deletion or replacement until revalidated. Never reuse an active
-reference after an origin, mode, model or target change. Apply settings through the CMS
-catalog with existing refresh and expiry semantics. DMS reads only the metadata appropriate
-to its role. The public API never returns a connection, store ID or publication token.
+reference after an origin, model or target change. DMS reads only the CMS catalog metadata
+appropriate to its role. The public API never returns a connection, store ID or publication token.
 
 For example, an operator could select a managed target for Classes, refresh every 60 minutes
 on a UTC hour boundary, and allow up to 150 minutes of source age. This is an example of a
-deployment choice. The maximum age must allow for the normal interval and measured job
-duration. Set and communicate both values before enabling a service.
+deployment choice. Allow for the normal interval, measured job duration and catalog
+propagation when setting the maximum age. Communicate these limits before enablement.
+
+### Catalog lifetime
+
+Use one **ten-minute upper bound** for cached OneRoster service, binding, target and
+publication metadata across all readers. This matches the [default store refresh interval](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L21-L30).
+Allow earlier reloads. Disabling automatic store refresh cannot extend this bound.
+Leave ordinary Ed-Fi cache behavior unchanged.
+
+Measure the lifetime from the start of the last successful CMS read. At expiry, reload
+the metadata before serving another request. If CMS cannot confirm it, return 503 for the
+affected roster read. A failed reload never renews the cache. A successful reload of the
+same publication never resets the age of its source facts.
 
 ## Extraction and storage
 
@@ -102,7 +113,7 @@ sequenceDiagram
     B->>T: Stage and validate new generation
     B-->>J: Ready with capture time and revisions
     J->>C: Check ownership and revision, activate
-    Note over T,C: Readers keep using the previous generation until activation
+    Note over T,C: Readers see the new generation on catalog reload after activation
 ```
 
 1. Claim one refresh per binding and projection. Allocate an attempt-specific generation.
@@ -125,13 +136,13 @@ sequenceDiagram
    Recheck target, configuration revision, active attempt and capture ordering in the
    transaction. External work stays outside the fence. A late worker cannot activate over a
    newer attempt. If the acknowledgment is lost, reconcile by generation before retrying.
-5. Retain superseded generations through the bounded catalog lifetime plus the maximum
-   request duration and a cleanup margin. Enforce those bounds. Remove abandoned staging
-   data and unreferenced generations without deleting active data. A partially loaded
-   generation is never a valid fallback.
+5. After activation, keep the previous generation and its target available for the
+   [catalog lifetime](#catalog-lifetime) plus the maximum request duration and a cleanup
+   margin. Enforce those bounds. Remove abandoned staging data and unreferenced generations
+   without deleting active data. A partially loaded generation is never a valid fallback.
 
-If a refresh fails, keep the last verified generation available within its age limit and
-report the failure. Retry transient errors through CMS. Configuration errors need correction.
+If a build fails, serve the last verified generation only while both catalog metadata and
+source facts remain valid. Report the failure and retry transient errors through CMS.
 A failed attempt never resets data age. Independent collections may continue to refresh.
 
 ## Verification on every read
@@ -144,19 +155,17 @@ markers, current model and evidence format, and bounded source age. Fail with 50
 expired, future-dated, unreachable or unverifiable publication. Never fall back to another
 store or live data.
 
-For operator snapshots register a new immutable version and capture instant using trusted
-operator metadata. Validate against the authorized parent before activation. Use read-only
-credentials and keep the old copy available to in-flight requests as described above.
-Follow the [snapshot guidance](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md) for creating
-a frozen copy. An advancing standby violates this contract.
-
 ## Consumer synchronization window
 
-Ordinary source changes wait until the next successful refresh. Publish the expected schedule,
-duration and maximum age to consumers. Recommend starting imports after completion with enough
-time to finish before the next refresh. Manual replacement and deployment can shorten a window.
-An application's access can change on any request. Publication age includes source membership
-and email restrictions, even during an otherwise stable window.
+Ordinary source changes wait for publication. For up to one catalog lifetime after
+activation, new requests can select different generations on different readers. Recommend
+waiting **one catalog lifetime after the last required collection activates** to start a
+full import. Allow enough time to finish before the next scheduled refresh of any of those
+collections. With activation by 02:05 UTC and a ten-minute lifetime, plan to start at 02:15 UTC.
+
+Manual replacement and deployment can shorten the window. An application's access can
+change on any request. Publication age includes source membership and email restrictions,
+even during an otherwise stable window.
 
 A request sees one publication for count and page. The next request may see another.
 For example, deleting a row on page one before fetching page two can hide an additional

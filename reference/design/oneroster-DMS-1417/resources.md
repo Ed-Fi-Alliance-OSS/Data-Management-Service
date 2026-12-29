@@ -66,10 +66,9 @@ There is no legacy crosswalk or second reference target for ID compatibility.
 - Where the Node.js mapping exposes `metadata.edfi`, allow only the corresponding resource
   name, readable natural key fields and visible organization ID. Omit metadata that would
   reveal a restricted key. Keep credentials, document keys and operational state private.
-- Use OneRoster inclusive start and exclusive end dates. Preserve supplied Session and
-  association dates initially, as ODS/API does. Validate the deployment's source convention
-  before release. Where a source date is the last included day, convert it to the following
-  day under a reviewed rule and document the difference. Avoid a blanket shift of all dates.
+- Pass through Session and section association dates unchanged, as ODS/API does. Keep an
+  absent Enrollment end date absent. Document the source's end-date convention for consumers.
+  See [known compatibility gaps](#known-compatibility-gaps).
 
 ## Organizations
 
@@ -84,16 +83,16 @@ school can remain visible without a parent link. Schools selects only school row
 
 Project one **AcademicSession** per school Session. Use the term descriptor's code as
 `title`, its translation as `type`, the Session dates, ending school year and Session stamp.
-Require a mapped type and valid date interval. Terms selects `term` and GradingPeriods
-selects `gradingPeriod`. A semester remains available in AcademicSessions.
+Require a mapped type and an end date on or after the start date. Terms selects `term` and
+GradingPeriods selects `gradingPeriod`. A semester remains available in AcademicSessions.
 
 Also derive one `schoolYear` per visible district and ending year. Within each school and
 year take the first and last instructional CalendarDate across calendars using the translated
 calendar events. Use the most frequent first and last days across visible schools, breaking
-ties toward the earlier date on both engines. Turn the last instructional day into an
-exclusive end. Title year 2027 as `2026-2027`. Use the maximum visible Session stamp for
-that district and year. Omit the synthetic row if dates, district or stamp are unavailable.
-Link a Session to that year only when the year is visible.
+ties toward the earlier date on both engines. Use the selected last instructional day
+as `endDate` without adding a day. Title year 2027 as `2026-2027`. Use the maximum visible
+Session stamp for that district and year. Omit the synthetic row if dates, district or stamp
+are unavailable. Link a Session to that year only when the year is visible.
 
 ## Courses
 
@@ -118,8 +117,9 @@ School and Session. Joining by section identifier alone can mix two schools or y
 | `location`, `periods` | Read the visible classroom identification code and distinct class period names from the Section references. Sort period names deterministically before sorting classes by the first period. |
 
 For example, a Section with a blank local title and Course title Algebra publishes Algebra.
-A Course rename appears at the next Class refresh. A Section with a visible local title
-keeps it. Both disappear for a caller that loses access to the required Course.
+A Course rename appears once the reader sees the next Class publication. A Section with
+a visible local title keeps it. Both disappear for a caller that loses access to the
+required Course.
 
 ## Users
 
@@ -128,17 +128,23 @@ keeps it. Both disappear for a caller that loses access to the required Course.
 | Branch | Row and role rule |
 | --- | --- |
 | Student | One row per distinct Student and School joined through StudentSchoolAssociation. Role `student`. Rank primary-school flag first, then latest entry date, then lowest school ID. |
-| Staff | One row per Staff and School through StaffSchoolAssociation. Prefer the school's authorized assignment classification, then that school's authorized LEA classification. Resolve equally ranked mapped roles in stable vocabulary order. Allow the ODS/API teacher fallback only when the classification source is readable and no visible classification maps. |
-| Contact | Join Contact through visible StudentContactAssociation and student school links. Emit one parent row using the latest visible student entry date and then lowest school ID. Collapse repeated links to a school. |
+| Staff | One row per Staff and School through StaffSchoolAssociation. Prefer a mapped assignment at the school, then at its LEA. Break ties in stable vocabulary order. Rank schools by most recently created visible school association, then lowest school ID. |
+| Contact | Join Contact through visible StudentContactAssociation and student school links, regardless of relationship type. Emit one user per contact. Select the school for its key by latest visible student entry date, then lowest school ID. |
 
-Build roles from visible schools only. Use one primary school, then secondary roles ordered
-by school ID and role. For staff, prefer the most recently created visible school association,
-then the lowest school ID. Keep role and organization together through deduplication.
-A contact's selected school can change when visible student relationships change, as described
-in the [Ed-Fi identifier guidance][behavior]. Re-evaluate the selection using only visible
-facts. A hidden enrollment cannot select the parent key. Suppress people with no eligible
-school or required role. This deliberately excludes unassigned people who can appear in an
-unrestricted Node.js roster.
+Use `teacher` as a fallback only when classification inputs are readable, no visible school
+or LEA classification maps and the caller can read a StaffSectionAssociation for **this
+staff member at this school**. Teaching at B cannot establish a role at A. Omit unresolved
+staff-school rows and their roles before ranking. A mapped role needs no section evidence.
+
+Each school-specific student or staff row carries the person's roles across all eligible
+visible schools in that branch. Mark the top-ranked school's role `primary` and the others
+`secondary`. Omit `primaryOrg`. For contacts, mark the `parent` role `primary` at every
+linked visible school. Omit `agents` on both students and contacts. Deduplicate roles by
+school and role, then order by school ID and role.
+
+Recompute the [contact key][behavior] using only visible links. It can change when those
+links change. Suppress people with no eligible school or required role. This excludes
+unassigned people who can appear in an unrestricted Node.js roster.
 
 ### Fields and precedence
 
@@ -206,6 +212,28 @@ for compatibility. For teachers translate ClassroomPositionDescriptor, defaultin
 Suppress an association missing a required identity input or visible target. Joining a
 student to a Section at B never grants access to B through a separate enrollment at A.
 
+## Known compatibility gaps
+
+Keep these ODS/API behaviors in the first release. Test them explicitly and report the
+gaps during certification review. [OR26](backlog.md#deferred-stories) covers changes that
+could affect existing imports.
+
+| ODS/API behavior | Effect on consumers | Possible correction |
+| --- | --- | --- |
+| [Students][students] and [staff][staff] have one primary role across schools. | [OneRoster requires one primary role per organization][role]. A consumer looking for the primary role at a second school finds none. | Mark one role primary at each school and use the optional [`primaryOrg`][primary-org] for the ranked school. |
+| [All linked contacts][contacts] appear as parents without student links. | A guardian or emergency contact can be mislabeled. A consumer cannot identify the child from the roster. The [User model][user] requires reciprocal `agents` links for parent and student. | Map supported relationships explicitly and emit both links only for visible users and authorized relationships. Review contacts that would disappear or change keys. |
+| [Sessions and district years][sessions] and [Enrollments][enrollments] keep the source end day. | OneRoster treats [AcademicSession][session-end] and [Enrollment][enrollment-end] ends as exclusive. A consumer can drop the last day when the source includes it, even losing a one-day interval. | Advance inclusive ends by one day, including the last instructional day. Preserve already exclusive and absent ends. Check consumers that use `endDate >= today`. |
+
 [model]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html
+[role]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Role_roleType
+[primary-org]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_User_primaryOrg
+[user]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#Data_User
+[session-end]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_AcademicSession_endDate
+[enrollment-end]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Enrollment_endDate
+[students]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L79-L119
+[staff]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L376-L416
+[contacts]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L568-L659
+[sessions]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/academic_sessions.sql#L60-L100
+[enrollments]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/enrollments.sql#L67-L142
 [ods]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/docs/design/oneroster-view-mappings.md
 [behavior]: https://docs.ed-fi.org/reference/oneroster/using-the-api/data-behaviors/#identifiers

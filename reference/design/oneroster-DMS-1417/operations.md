@@ -10,15 +10,13 @@
 2. Select the tenant, route context, supported model, operations and logical stores. Validate
    the compiled mappings against each installed model. Review coverage diagnostics for
    required descriptors, district-owned courses, contact relationships and source grants.
-3. For managed projections, provision the versioned schema and distinct builder, scheduler
-   and reader credentials. Restrict the prepare operation to the trusted worker. Enable
-   CMS scheduling and workers. For a frozen copy, register its read-only connection, origin,
-   capture time and replacement schedule. Test the assigned target with distinguishable
-   synthetic data before admitting real roster traffic.
-4. Set the refresh schedule and maximum source age. Include extraction time, expected retries,
-   cache propagation and the consumer's import duration in the operating plan. Share the
-   schedule, time zone, observed completion time, maximum exposure to stale restrictions
-   and recovery contact with consumers.
+3. Provision the projection schema and distinct builder, scheduler and reader credentials.
+   Restrict the prepare operation to the trusted worker. Enable CMS scheduling and workers.
+   Test the assigned target with distinguishable synthetic data before admitting real traffic.
+4. Set the refresh schedule and maximum source age. Allow for extraction, retries, the
+   [catalog lifetime](data-access.md#catalog-lifetime) and the consumer's import duration.
+   Share the schedule, time zone, observed activation time, recommended [import window](data-access.md#consumer-synchronization-window),
+   maximum exposure to stale restrictions and recovery contact with consumers.
 5. Prepare the first publication while the public operation set is disabled. Verify
    origin, capture time, mapped record counts, descriptor gaps and reference checks. Test
    a narrow client and one with deliberately missing grants in a staging context.
@@ -38,17 +36,18 @@ Stage a new mapping or schema revision alongside the active one. Validate it on 
 engines and prepare replacement data. Switch compatible readers and publication references
 together, or temporarily disable the affected operations during rollout. Do not let an old
 instance interpret a new generation with an old plan. Keep the previous compatible version
-until old requests drain. Roll back by restoring the matching release, assignment and
-still-valid data. If age or origin validation fails, rebuild before resuming reads.
+through catalog expiry and request drain as specified in [scheduled refresh](data-access.md#scheduled-refresh).
+Roll back by restoring the matching release, assignment and still-valid data. If age or
+origin validation fails, rebuild before resuming reads.
 
 | Signal | Operator action | Consumer behavior |
 | --- | --- | --- |
 | No initial publication, mismatched model or unverified origin | Check binding, model revision, credentials and provisioning. Rebuild or replace the target. | Affected reads unavailable. No fallback to the Ed-Fi primary. |
-| Missed or failed refresh | Inspect CMS job status and worker health. Correct the failure and enqueue a retry. | The last good data remains available within the agreed maximum age. |
-| Maximum age exceeded | Alert and restore a verified publication. A retry alone cannot extend its lifetime. | 503 until the new data is active. |
-| Access changed during import | Verify client assignment, provider grants and cache expiry. For urgent source suppression disable the affected operation and refresh before re-enabling. | Access can narrow immediately on a subsequent request. Previously downloaded data remains with the consumer. |
+| Missed or failed refresh | Inspect CMS job status and worker health. Correct the failure and enqueue a retry. | Serve the last good data while both catalog and source age checks pass. |
+| Maximum age exceeded | Alert and restore a verified publication. A retry alone cannot extend its lifetime. | 503 until the reader sees a valid publication. |
+| Access changed during import | Verify client assignment, provider grants and cache expiry. For urgent suppression disable the operation, allow for catalog propagation and verify the replacement data before re-enabling. | Access may change between requests. Previously downloaded data remains with the consumer. |
 | Missing translations or competing identities | Inspect rule and reason counts. Correct source data or release a reviewed mapping fix. | Incomplete rows are withheld. Conflicting identities block publication of the affected projection. |
-| CMS unreachable | Check connectivity and cache age. Do not extend expiry or overwrite a valid binding with a partial catalog. | Serve only while all required metadata and data remain valid. |
+| CMS unreachable | Check connectivity and cache age. Never extend expiry or overwrite a valid binding with a partial catalog. | Return 503 when required OneRoster catalog metadata expires, even if the data is young enough. |
 
 Expose job status through the existing CMS jobs API. Record scheduled time, capture time,
 last success, duration, next due time, observed publication lag, retries, pending cleanup,
@@ -66,10 +65,10 @@ research. Neither service is required to run in DMS CI.
 
 | Area | Behavior to keep | Intentional difference and reason |
 | --- | --- | --- |
-| REST | 24 GET operations, wrapper names, offset paging, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Validate typed paths and return structured failures. Follow the binding's selection guidance for unknown fields instead of the Node.js collection error. Field selection never widens data permissions. |
+| REST | 24 GET operations, wrapper names, offset paging, multi-field sorting, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Return 400 for invalid sort paths that Node.js skips. Follow the binding's selection guidance for unknown fields. Field selection never widens data permissions. |
 | Access | Three requested scopes and organization-limited reads | CMS owns grants and source policy. Keep separate API purposes and require permission before combining facts. This prevents hidden districts changing the output. |
-| Mapping | School-specific students and staff, Class title fallback, Session types and explicit enrollment end dates | Suppress invalid references, unassigned people and restricted fallback fields. Prefer local demographic evidence. The [port comparison][report] identified unaffiliated users as a discrepancy. |
-| Refresh | Scheduled publication, practical import windows and independent collection refresh | Use DMS-managed facts or a frozen copy. Stop serving over-age data. Defer the port's optional refresh skipping until dependency coverage is proven. |
+| Mapping | School-specific students and staff, Class title fallback, Session types and the [three documented Node.js behaviors](resources.md#known-compatibility-gaps) | Suppress invalid references and [unassigned people][report]. Prefer local demographic evidence. Stop at the [same-school teacher fallback][staff] because another school's role or section cannot establish this school's role. |
+| Refresh | Scheduled publication, practical import windows and independent collection refresh | Use managed projections. Stop serving expired data or metadata. Defer the port's optional refresh skipping until dependency coverage is proven. |
 | Interoperability | Public IDs and resolvable references where inputs agree | Standardize formatting across engines. Document exceptions in [identity rules](resources.md#identity-and-references). |
 
 ### Identifier compatibility
@@ -96,8 +95,9 @@ queries and simulated assignments. Its results alone cannot establish these outc
 | Protocol | Each collection and item, subset mismatch, required values, query and error schema, no-store, public links through a proxy, both discovery filenames and exact enabled operation IDs. Validate the OpenAPI 3.0 document. |
 | Identity providers | Real OpenIddict and Keycloak credentials, explicit, empty, mixed, partial and ungranted scopes, grant removal, token issued before a move, direct provider attempts and cross-API tokens including Change Queries. |
 | Source access | Two districts sharing people, clients authorized for A, B, both and neither. Change only B's email, code, demographics and membership. Assert identical A-only values, timestamps, filters, ordering, references, totals and pages. Include ownership, profiles, namespace limits and equal IDs in different tenants. |
-| Publication | Scheduled run without manual trigger, ordinary edit between runs, mid-import refresh, overlapping workers, abandoned attempt, replay, catalog outage, stale snapshot, replacement with compatible schema but wrong origin and expiry after repeated failures. Use controlled clocks and explicit synchronization. |
-| Data quality | A hidden Course removes its Class, a title-only change can miss a timestamp filter, an unmapped term never yields a dangling link, an ended Enrollment survives, a deleted one disappears after refresh. Suppressed email cannot surface through username. |
+| Publication | Scheduled run without manual trigger, ordinary edit between runs, mid-import refresh, overlapping workers, abandoned attempt, replay, compatible schema with wrong origin and expiry after repeated failures. Use controlled clocks and explicit synchronization. |
+| Catalog | Stagger two readers across activation. Cover disabled automatic store refresh, a CMS outage at expiry, successful reload and cleanup while a request is in flight. After the propagation bound a new read must use current metadata or fail. |
+| Data quality | A hidden Course removes its Class, a title-only change can miss a timestamp filter and an unmapped term never yields a dangling link. Compare [withdrawal and deletion](security.md#when-changes-take-effect) after refresh. Suppressed email cannot surface through username. |
 | Full import | With fixed inputs collect every page once, check the authorized count, subset membership and reference closure. During a refresh check per-request consistency and document possible skips and duplicates across requests. |
 | Isolation | Run Ed-Fi create, read, update, delete, replica and snapshot controls with the feature off, enabled, misconfigured and unavailable. Verify management and roster credentials cannot be interchanged. |
 
@@ -108,20 +108,26 @@ for deployed behavior. Add independent expected business outcomes for all disput
 
 ### Performance and release review
 
-Use observed school and district sizes, including shared staff, multiple districts per
-client and full imports concurrent with writes. Compare managed and snapshot reads on both
-engines, including SQL Server without snapshot isolation. Use live queries only as a lab
-control. Report median and p95 page and count times, end-to-end import time, preparation
-duration, peak storage, write latency and time until a revoked grant or suppressed address
-stops appearing. Agree on workload and acceptable thresholds with operators before rollout.
+At OR12, measure preparation, item lookup, count and ordered page times for a representative
+school and district on both engines. At OR14, repeat count and page measurements with shared
+people, narrow grants and multi-district access. Inspect plans for excessive scans or joins
+that multiply rows. Use the results to revise estimates before expanding resource coverage.
+
+At OR25, run deployment-scale imports concurrent with writes against local and separate
+managed targets on both engines, including SQL Server without snapshot isolation. Report
+median and p95 page and count times, import time, preparation duration, peak storage, write
+latency and time until a revoked grant or suppressed address stops appearing. Agree on
+workload and acceptable thresholds with operators before rollout.
 
 Exercise the [provider certification scenarios][cert], especially the required 22 operations,
 role filters on Users, type filters on AcademicSessions and Orgs, and singleton field
-selection. Record gaps and confirm the applicable suite with 1EdTech. Keep submission,
-release date and jurisdiction-specific timelines with product.
+selection. Record the [known gaps](resources.md#known-compatibility-gaps) even if the suite
+passes. Confirm the applicable suite with 1EdTech. Keep submission, release date and
+jurisdiction-specific timelines with product.
 
 [ods]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/tree/83c898001fd556214364af5168f06b7283291db6
 [port]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/tree/9339c9de29f5c86945b77703d89615d943e6ac55
 [query]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L500
+[staff]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L290-L324
 [report]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/docs/design/dms-parity-report.md
 [cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert
