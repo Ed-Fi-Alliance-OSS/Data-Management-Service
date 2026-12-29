@@ -373,8 +373,11 @@ dotnet test --no-build -c Release src/dms/tests/EdFi.DataManagementService.Perfo
 
 For a full run set the scale to `full`, start from a commit with nothing printed by `git status`, and use a new
 container for each provider. PostgreSQL needs larger `shared_buffers` than its default, as `Write resets and
-the write gate` says. No full run has been made yet, so neither its duration nor whether every statement
-stays within the 600 seconds it is given is known.
+the write gate` says. No full run has been made yet.
+
+**Do not start a full run before the design review of DMS-1357.** A pilot suggests that some PostgreSQL
+statements exceed the 600 seconds each is given, which would end the run. See
+[the pilot report](../../../../reference/design/backend-redesign/epics/10-update-tracking-change-queries/33-tracked-index-pilot-2026-12-28.md).
 
 ### Verifying tracked-index runs
 
