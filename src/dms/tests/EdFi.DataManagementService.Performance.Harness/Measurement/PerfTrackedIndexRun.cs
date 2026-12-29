@@ -142,7 +142,16 @@ internal static class PerfTrackedIndexRun
         Report("databases unchanged by the reads");
         package.Stage = "package";
         return await package.CompleteAsync(
-            plan.IsFull ? Decide(settings, session.Expectations, setup, writes, reads) : null
+            plan.IsFull
+                ? Decide(
+                    settings.Configuration,
+                    plan.Contract,
+                    session.Expectations,
+                    setup.State,
+                    writes,
+                    reads
+                )
+                : null
         );
 
         void Report(string what) =>
@@ -154,16 +163,18 @@ internal static class PerfTrackedIndexRun
             );
     }
 
-    private static PerfTrackedIndexRunDecision Decide(
-        PerfTrackedIndexRunSettings settings,
+    /// <summary>
+    /// Decides the gates of a whole run, right after it or when its package is read again.
+    /// </summary>
+    internal static PerfTrackedIndexRunDecision Decide(
+        PerfReadConfiguration configuration,
+        PerfTrackedChangeIndexSeedContract contract,
         PerfTrackedChangeIndexExpectations expectations,
-        PerfTrackedIndexSetup setup,
+        PerfTrackedIndexState state,
         IReadOnlyList<PerfWriteShapeDecision> writes,
         IReadOnlyList<PerfReadShapeDecision> reads
     )
     {
-        PerfReadConfiguration configuration = settings.Configuration;
-        PerfTrackedChangeIndexSeedContract contract = settings.Plan.Contract;
         PerfReadMatrixDecision readMatrix = PerfReadMatrixDecision.Decide(
             configuration,
             contract,
@@ -174,8 +185,8 @@ internal static class PerfTrackedIndexRun
         PerfTrackedIndexStorageDecision storage = PerfTrackedIndexStorageDecision.Decide(
             configuration.Provider,
             contract,
-            setup.State.TableSizes,
-            setup.State.IndexSizes
+            state.TableSizes,
+            state.IndexSizes
         );
         return new PerfTrackedIndexRunDecision(
             PerfWriteMatrixDecision.Decide(configuration, contract, expectations, writes).Status,

@@ -6,6 +6,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
+using EdFi.DataManagementService.Performance.Harness.Fixtures;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
 
 namespace EdFi.DataManagementService.Performance.Harness.Results;
@@ -200,6 +201,41 @@ internal sealed class PerfTrackedIndexPackage
             : throw Refused(directory, $"it is not named '{manifest.RunId}', as a finished one is");
     }
 
+    /// <summary>
+    /// Identifies a package, because its manifest has the hash of every other file.
+    /// </summary>
+    public static async Task<string> HashManifestAsync(string directory) =>
+        (await DescribeAsync(directory, ManifestFile)).Sha256;
+
+    /// <summary>
+    /// The setup of a package that <see cref="ReadAsync"/> accepted.
+    /// </summary>
+    public static async Task<PerfTrackedIndexSetup> ReadSetupAsync(string directory) =>
+        PerfTrackedIndexSetup.Parse(await File.ReadAllTextAsync(Path.Combine(directory, SetupFile)));
+
+    /// <summary>
+    /// How the inserts into one table were prepared, from a package that <see cref="ReadAsync"/> accepted.
+    /// </summary>
+    public static async Task<PerfTrackedChangeWriteSetup> ReadWriteSetupAsync(
+        string directory,
+        PerfReadConfiguration configuration,
+        string resourceName
+    )
+    {
+        string file = WriteSetupFile(configuration, resourceName);
+        try
+        {
+            return JsonSerializer.Deserialize<PerfTrackedChangeWriteSetup>(
+                await File.ReadAllTextAsync(Path.Combine(directory, file)),
+                PerfShapeArtifact.IndentedJson
+            ) ?? throw Refused(directory, $"'{file}' is empty");
+        }
+        catch (JsonException damage)
+        {
+            throw Refused(directory, $"'{file}' cannot be read: {damage.Message}");
+        }
+    }
+
     private static async Task<PerfTrackedIndexManifest> VerifyAsync(string directory)
     {
         PerfTrackedIndexManifest manifest = await ReadManifestAsync(directory);
@@ -244,12 +280,7 @@ internal sealed class PerfTrackedIndexPackage
             }
         }
 
-        RequireSetup(
-            PerfTrackedIndexSetup.Parse(await File.ReadAllTextAsync(Path.Combine(directory, SetupFile))),
-            manifest.RunId,
-            manifest.Configuration,
-            plan
-        );
+        RequireSetup(await ReadSetupAsync(directory), manifest.RunId, manifest.Configuration, plan);
         return manifest;
     }
 

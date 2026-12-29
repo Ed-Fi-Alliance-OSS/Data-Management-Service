@@ -5,6 +5,7 @@
 
 using System.Data.Common;
 using System.Text.Json;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Fixtures;
@@ -143,7 +144,7 @@ internal sealed record PerfTrackedIndexSetup(
     /// <summary>
     /// What the settings alone do not show. README.md of the harness has the reasons.
     /// </summary>
-    private static readonly IReadOnlyList<string> _policies =
+    internal static readonly IReadOnlyList<string> CurrentPolicies =
     [
         "Statistics: refreshed once after the load, from every row on SQL Server and by ANALYZE and a full "
             + "VACUUM on PostgreSQL. Nothing refreshes them later.",
@@ -181,10 +182,17 @@ internal sealed record PerfTrackedIndexSetup(
             DateTimeOffset.UtcNow,
             code,
             pair.Configuration,
-            VariantsOf(provider, pair.Baseline),
+            VariantsOf(
+                provider,
+                pair.Baseline.Schema,
+                pair.Baseline.DdlSha256
+                    ?? throw new PerfObservationException(
+                        "The baseline was not provisioned from the generated DDL."
+                    )
+            ),
             container,
             await CaptureEnvironmentAsync(provider, container, baseline),
-            _policies,
+            CurrentPolicies,
             DataOf(
                 pair.Fixture,
                 pair.Contract,
@@ -255,18 +263,16 @@ internal sealed record PerfTrackedIndexSetup(
             );
     }
 
-    private static PerfTrackedIndexVariants VariantsOf(
+    internal static PerfTrackedIndexVariants VariantsOf(
         PerfProvider provider,
-        PerfTrackedChangeIndexDatabase baseline
+        EffectiveSchemaSet schema,
+        string ddlSha256
     ) =>
         new(
             PerfTrackedChangeIndexInputs.BaselineFixtureDirectory,
-            baseline.Schema.EffectiveSchema.EffectiveSchemaHash,
-            baseline.Schema.EffectiveSchema.RelationalMappingVersion,
-            baseline.DdlSha256
-                ?? throw new PerfObservationException(
-                    "The baseline was not provisioned from the generated DDL."
-                ),
+            schema.EffectiveSchema.EffectiveSchemaHash,
+            schema.EffectiveSchema.RelationalMappingVersion,
+            ddlSha256,
             PerfTrackedChangeIndexInputs.BaselineObjectsSha256(provider),
             PerfTrackedIndexDefinition.SharedDescriptor,
             PerfTrackedChangeIndexInputs.ReadPrimaryAssociationOverlay(provider),

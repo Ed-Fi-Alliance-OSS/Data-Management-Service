@@ -45,6 +45,11 @@ public static class PerfEnvironmentVariables
     /// </summary>
     public const string TrackedIndexScale = "PERF_TRACKED_INDEX_SCALE";
 
+    /// <summary>
+    /// The directories of finished tracked-index runs to verify, separated by semicolons.
+    /// </summary>
+    public const string TrackedIndexPackages = "PERF_TRACKED_INDEX_PACKAGES";
+
     // Benchmark comparison (DMS-1019). The wrapper sets these for each side process.
     public const string BenchmarkRunId = "PERF_BENCHMARK_RUN_ID";
     public const string BenchmarkRole = "PERF_BENCHMARK_ROLE";

@@ -5,10 +5,7 @@
 
 using System.Data.Common;
 using System.Globalization;
-using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
-using EdFi.DataManagementService.Backend.Plans;
-using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using Microsoft.Data.SqlClient;
@@ -83,42 +80,29 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
             );
         }
 
-        EffectiveSchemaSet schema = EffectiveSchemaFixtureLoader.LoadFromFixtureDirectory(
-            FixturePathResolver.ResolveRepositoryRelativePath(
-                AppContext.BaseDirectory,
-                PerfTrackedChangeIndexInputs.BaselineFixtureDirectory
-            )
-        );
-        (DerivedRelationalModelSet modelSet, string ddl) = DdlPipelineHelpers.BuildDdlForDialect(
-            schema,
-            provider == PerfProvider.Postgresql ? SqlDialect.Pgsql : SqlDialect.Mssql,
-            strict: true
-        );
-        string baselineSha256 = PerfTrackedChangeIndexInputs.ComputeSha256(
-            PerfTrackedChangeIndexInputs.SelectBaselineObjects(ddl)
-        );
-        if (baselineSha256 != PerfTrackedChangeIndexInputs.BaselineObjectsSha256(provider))
-        {
-            throw new InvalidOperationException("The generated DDL is not the pinned baseline.");
-        }
-
-        string ddlSha256 = PerfTrackedChangeIndexInputs.ComputeSha256([ddl]);
-        MappingSet mappingSet = new MappingSetCompiler().Compile(modelSet);
+        PerfTrackedChangeIndexSchema source = PerfTrackedChangeIndexSchema.Derive(provider);
         if (provider == PerfProvider.Postgresql)
         {
             PostgresqlGeneratedDdlTestDatabase postgresql =
                 await PostgresqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
-                    ddl,
+                    source.Ddl,
                     ProvisioningTimeoutSeconds
                 );
-            return new(postgresql, postgresql.ConnectionString, provider, null, schema, mappingSet)
+            return new(
+                postgresql,
+                postgresql.ConnectionString,
+                provider,
+                null,
+                source.Schema,
+                source.MappingSet
+            )
             {
-                DdlSha256 = ddlSha256,
+                DdlSha256 = source.DdlSha256,
             };
         }
 
         MssqlGeneratedDdlTestDatabase mssql = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
-            ddl,
+            source.Ddl,
             ProvisioningTimeoutSeconds
         );
         try
@@ -132,9 +116,16 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
                 ALTER DATABASE {name} SET ALLOW_SNAPSHOT_ISOLATION ON;
                 """
             );
-            return new(mssql, mssql.ConnectionString, provider, compatibilityLevel, schema, mappingSet)
+            return new(
+                mssql,
+                mssql.ConnectionString,
+                provider,
+                compatibilityLevel,
+                source.Schema,
+                source.MappingSet
+            )
             {
-                DdlSha256 = ddlSha256,
+                DdlSha256 = source.DdlSha256,
             };
         }
         catch

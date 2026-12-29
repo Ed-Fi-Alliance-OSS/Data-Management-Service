@@ -376,6 +376,41 @@ container for each provider. PostgreSQL needs larger `shared_buffers` than its d
 the write gate` says. No full run has been made yet, so neither its duration nor whether every statement
 stays within the 600 seconds it is given is known.
 
+### Verifying tracked-index runs
+
+`Runs/Given_TrackedIndexVerification` verifies finished runs from their files, without a database, and
+prints a verdict. Name their directories in `PERF_TRACKED_INDEX_PACKAGES`, separated by semicolons:
+
+```powershell
+$env:PERF_TRACKED_INDEX_PACKAGES = "<postgresql run>;<mssql-160 run>;<mssql-170 run>"
+dotnet test -c Release src/dms/tests/EdFi.DataManagementService.Performance.Harness `
+  --filter "FullyQualifiedName~Given_TrackedIndexVerification" --logger "console;verbosity=normal"
+```
+
+For each run it checks the package, derives schema, DDL, overlay, data, statements and inserts from the
+sources it was built from, and refuses a run that recorded anything else. It then reads one shape at a time,
+decides it again from its raw samples, decides the gates again, and refuses a manifest that says otherwise.
+Table sizes, row distributions and physical states cannot be derived; it takes them from the setup.
+Verify runs with the sources at the commit they were measured at, which is in `setup.json`. Later sources
+work too while they still derive the same.
+
+One run, full or smoke, is verified by itself, and its `disposition` is null. A disposition needs exactly one
+full run of each configuration, all of one commit and the same data, and both of SQL Server from one image
+and version. Anything else is refused, which fails the test. A gate that failed does not: it is part of the
+verdict, listed with its shape, index or table and the file of its raw samples. The worst consequence of any
+failure in any configuration is the disposition of the five PrimaryAssociation indexes, the only category
+evaluated:
+
+| Disposition | When |
+| --- | --- |
+| `Selected` | Every gate passed in all three configurations |
+| `BlockedByKnownNarrowDeletesFlip` | Nothing failed but the narrow `/deletes` flip of PostgreSQL the design records. Blocked, not rejected, until DMS-1358 changes the query shape and a dedicated evaluation is made |
+| `BlockedByNoise` | A comparison was noisy twice, or no probe showed a benefit while one was noisy. Nothing can be concluded |
+| `ReviewRequired` | A gate failed for any other reason, which returns the design for review |
+
+The status of the reads in a run's `decision` does not tell noise from other failures. The disposition and
+the `consequence` of each failure do.
+
 ## Evidence runs
 
 The entry points are `Runs/Given_<Provider>_TraditionalBaselineRun`, normally invoked through
