@@ -38,6 +38,11 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
     private readonly string _connectionString;
     private readonly int? _compatibilityLevel;
 
+    /// <summary>
+    /// The SHA-256 of everything that was executed to provision a database that was not copied.
+    /// </summary>
+    public string? DdlSha256 { get; private init; }
+
     private PerfTrackedChangeIndexDatabase(
         IAsyncDisposable database,
         string connectionString,
@@ -97,6 +102,7 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
             throw new InvalidOperationException("The generated DDL is not the pinned baseline.");
         }
 
+        string ddlSha256 = PerfTrackedChangeIndexInputs.ComputeSha256([ddl]);
         MappingSet mappingSet = new MappingSetCompiler().Compile(modelSet);
         if (provider == PerfProvider.Postgresql)
         {
@@ -105,7 +111,10 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
                     ddl,
                     ProvisioningTimeoutSeconds
                 );
-            return new(postgresql, postgresql.ConnectionString, provider, null, schema, mappingSet);
+            return new(postgresql, postgresql.ConnectionString, provider, null, schema, mappingSet)
+            {
+                DdlSha256 = ddlSha256,
+            };
         }
 
         MssqlGeneratedDdlTestDatabase mssql = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
@@ -123,7 +132,10 @@ internal sealed class PerfTrackedChangeIndexDatabase : IAsyncDisposable
                 ALTER DATABASE {name} SET ALLOW_SNAPSHOT_ISOLATION ON;
                 """
             );
-            return new(mssql, mssql.ConnectionString, provider, compatibilityLevel, schema, mappingSet);
+            return new(mssql, mssql.ConnectionString, provider, compatibilityLevel, schema, mappingSet)
+            {
+                DdlSha256 = ddlSha256,
+            };
         }
         catch
         {

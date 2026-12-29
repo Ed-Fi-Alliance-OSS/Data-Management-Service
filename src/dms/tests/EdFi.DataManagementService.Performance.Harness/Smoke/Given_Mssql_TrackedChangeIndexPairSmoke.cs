@@ -25,6 +25,10 @@ public class Given_Mssql_TrackedChangeIndexPairSmoke(int compatibilityLevel)
         PerfTrackedChangeIndexPairSmokeScenario.InsertAsync(_configuration);
 
     [Test]
+    public Task It_records_the_setup_of_a_run() =>
+        PerfTrackedChangeIndexPairSmokeScenario.RecordSetupAsync(_configuration);
+
+    [Test]
     public Task It_refuses_a_copy_with_other_statistics_and_drops_both() =>
         PerfTrackedChangeIndexPairSmokeScenario.RefuseAsync(
             _configuration,

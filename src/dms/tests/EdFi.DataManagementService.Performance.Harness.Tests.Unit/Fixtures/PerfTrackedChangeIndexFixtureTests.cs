@@ -514,6 +514,24 @@ public partial class Given_The_Tracked_Change_Index_Smoke_Fixture
     }
 
     [Test]
+    public void It_counts_the_deletes_whose_identity_is_live_again()
+    {
+        // The totals above, before the recreated ones are left out.
+        _expectations.DeleteOverlap.Should().HaveCount(12);
+        _expectations
+            .DeleteOverlap.Should()
+            .Contain(new PerfDeleteOverlap("Contact", PerfSubjectCardinality.District, 567 + 24, 24))
+            .And.Contain(
+                new PerfDeleteOverlap(
+                    "StudentSchoolAssociation",
+                    PerfSubjectCardinality.District,
+                    339 + 12,
+                    12
+                )
+            );
+    }
+
+    [Test]
     public void It_leaves_exactly_the_explained_cells_empty()
     {
         string[] empty =

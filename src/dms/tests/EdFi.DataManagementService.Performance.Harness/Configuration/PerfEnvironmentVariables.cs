@@ -30,6 +30,11 @@ public static class PerfEnvironmentVariables
     public const string FinalDescriptorsDirectoryPostgresql = "PERF_FINAL_DESCRIPTORS_DIR_POSTGRESQL";
     public const string FinalDescriptorsDirectoryMssql = "PERF_FINAL_DESCRIPTORS_DIR_MSSQL";
 
+    /// <summary>
+    /// The name of the container a tracked-index run (DMS-1357) measures.
+    /// </summary>
+    public const string TrackedIndexContainer = "PERF_TRACKED_INDEX_CONTAINER";
+
     // Benchmark comparison (DMS-1019). The wrapper sets these for each side process.
     public const string BenchmarkRunId = "PERF_BENCHMARK_RUN_ID";
     public const string BenchmarkRole = "PERF_BENCHMARK_ROLE";

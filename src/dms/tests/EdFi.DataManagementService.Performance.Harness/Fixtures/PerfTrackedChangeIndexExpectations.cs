@@ -21,6 +21,17 @@ public sealed record PerfDescriptorHistoryGroup(
 );
 
 /// <summary>
+/// The deletes of one resource that a claim may see, and how many of them name an identity that is live
+/// again. <c>/deletes</c> must leave those out.
+/// </summary>
+public sealed record PerfDeleteOverlap(
+    string ResourceName,
+    PerfSubjectCardinality Cardinality,
+    long AuthorizedDeletes,
+    long LiveAgain
+);
+
+/// <summary>
 /// What the matrix must return over a fixture: the people each view cell resolves and the total count of
 /// each endpoint and descriptor control cell, keyed by cell id. They come from reading the fixture's rows and applying the
 /// view, authorization, window and recreated-resource rules, never from how the rows were generated, so
@@ -32,7 +43,8 @@ public sealed record PerfDescriptorHistoryGroup(
 public sealed record PerfTrackedChangeIndexExpectations(
     IReadOnlyDictionary<string, long> ResolvedSubjects,
     IReadOnlyDictionary<string, long> TotalCounts,
-    IReadOnlyDictionary<PerfDescriptorHistoryGroup, long> DescriptorHistory
+    IReadOnlyDictionary<PerfDescriptorHistoryGroup, long> DescriptorHistory,
+    IReadOnlyList<PerfDeleteOverlap> DeleteOverlap
 )
 {
     /// <summary>
@@ -145,6 +157,7 @@ public sealed record PerfTrackedChangeIndexExpectations(
         }
 
         Dictionary<string, long> totalCounts = [];
+        List<PerfDeleteOverlap> overlap = [];
         foreach (
             var cells in PerfTrackedChangeIndexScenarios.EndpointCells.GroupBy(cell =>
                 (cell.Resource.ResourceName, cell.Cardinality)
@@ -156,6 +169,9 @@ public sealed record PerfTrackedChangeIndexExpectations(
                 cells.Key.ResourceName,
                 claims[cells.Key.Cardinality]
             );
+            long authorizedDeletes = matches.LongCount(match => match.IsDelete);
+            long liveAgain = matches.RemoveAll(match => match.IsLiveAgain);
+            overlap.Add(new(cells.Key.ResourceName, cells.Key.Cardinality, authorizedDeletes, liveAgain));
             foreach (PerfTrackedChangeEndpointCell cell in cells)
             {
                 ChangeVersionRange window = contract.ChangeVersionRange(cell.Window);
@@ -172,7 +188,8 @@ public sealed record PerfTrackedChangeIndexExpectations(
         return new PerfTrackedChangeIndexExpectations(
             resolvedSubjects,
             totalCounts,
-            CountDescriptorHistory(fixture, contract, totalCounts)
+            CountDescriptorHistory(fixture, contract, totalCounts),
+            overlap
         );
     }
 
@@ -325,7 +342,13 @@ public sealed record PerfTrackedChangeIndexExpectations(
         IReadOnlyDictionary<ReadChangesAuthViewKind, HashSet<long>> Subjects
     );
 
-    private sealed record Match(long ChangeVersion, long DocumentId, bool IsDelete, string? Key);
+    private sealed record Match(
+        long ChangeVersion,
+        long DocumentId,
+        bool IsDelete,
+        string? Key,
+        bool IsLiveAgain = false
+    );
 
     private static Claim Resolve(PerfTrackedChangeIndexFixture fixture, long claimedId)
     {
@@ -405,7 +428,7 @@ public sealed record PerfTrackedChangeIndexExpectations(
     }
 
     /// <summary>
-    /// The resource's authorized tracked rows, without deletes whose identity is live again.
+    /// The resource's authorized tracked rows, with the deletes whose identity is live again marked.
     /// </summary>
     private static List<Match> AuthorizedMatches(
         PerfTrackedChangeIndexFixture fixture,
@@ -460,8 +483,12 @@ public sealed record PerfTrackedChangeIndexExpectations(
 
         HashSet<string> deletedKeys = [.. matches.Where(match => match.IsDelete).Select(match => match.Key!)];
         deletedKeys.IntersectWith(LiveKeys(fixture, resourceName, rules));
-        matches.RemoveAll(match => match.IsDelete && deletedKeys.Contains(match.Key!));
-        return matches;
+        return
+        [
+            .. matches.Select(match =>
+                match.IsDelete && deletedKeys.Contains(match.Key!) ? match with { IsLiveAgain = true } : match
+            ),
+        ];
     }
 
     private static IEnumerable<string> LiveKeys(

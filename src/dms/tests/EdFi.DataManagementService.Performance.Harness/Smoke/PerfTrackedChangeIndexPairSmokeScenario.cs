@@ -240,6 +240,61 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
         );
 
     /// <summary>
+    /// Records the setup of a live pair and reads it back. The container is the one named by
+    /// <c>PERF_TRACKED_INDEX_CONTAINER</c>.
+    /// </summary>
+    public static async Task RecordSetupAsync(PerfReadConfiguration configuration)
+    {
+        string container = Environment.GetEnvironmentVariable(PerfEnvironmentVariables.TrackedIndexContainer)
+            ?? "";
+        PerfTrackedChangeIndexSeedContract contract = PerfTrackedChangeIndexSeedContract.Smoke;
+        await using PerfTrackedChangeIndexPair pair = await PerfTrackedChangeIndexPair.CreateAsync(
+            configuration,
+            contract
+        );
+
+        PerfTrackedIndexSetup setup = await PerfTrackedIndexSetup.CaptureAsync(
+            "smoke",
+            PerfCodeIdentity.Read(),
+            pair,
+            container
+        );
+
+        string json = setup.Serialize();
+        PerfTrackedIndexSetup.Parse(json).Serialize().Should().Be(json);
+        json.Should().NotContain(PasswordOf(configuration.Provider));
+        setup.Data.Tables.Should().HaveCount(7);
+        PerfTrackedTableProfile enrollments = setup.Data.Tables.Single(table =>
+            table.Table == "StudentSchoolAssociation"
+        );
+        // Three of ten rows are key changes, and ten rows are on eight documents.
+        enrollments.KeyChanges.Should().Be(contract.RowsPerTrackedTable * 3 / 10);
+        enrollments.Distributions[0].DistinctValues.Should().Be(contract.RowsPerTrackedTable * 8 / 10);
+        enrollments.Distributions[^1].Columns.Should().HaveCount(2);
+        setup
+            .State.CandidateIndexes.Select(index => index.Name)
+            .Should()
+            .Contain(setup.Variants.OverlayIndexes.Select(index => index.Name));
+        setup.State.TableSizes.Should().NotBeEmpty();
+        // Recording it changes nothing it recorded.
+        PerfTrackedIndexState
+            .Sha256Of(await pair.ReadStateAsync(PerfVariant.Baseline))
+            .Should()
+            .Be(setup.State.BaselineSha256);
+        await pair.RequireEquivalentAsync();
+        await TestContext.Out.WriteLineAsync(json);
+    }
+
+    private static string PasswordOf(PerfProvider provider) =>
+        provider == PerfProvider.Postgresql
+            ? new NpgsqlConnectionStringBuilder(
+                BaselineDatabaseConfiguration.DatabaseConnectionString
+            ).Password!
+            : new SqlConnectionStringBuilder(
+                BaselineDatabaseConfiguration.MssqlAdminConnectionString
+            ).Password;
+
+    /// <summary>
     /// A copy that is not like its source is refused, and both databases are dropped all the same.
     /// </summary>
     public static async Task RefuseAsync(PerfReadConfiguration configuration, string disturbance)

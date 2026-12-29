@@ -32,6 +32,7 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
     )
     {
         _configuration = configuration;
+        Contract = contract;
         _candidateIndexes = PerfTrackedIndexDefinition
             .FromOverlay(configuration.Provider)
             .Select(index => index.Name)
@@ -51,6 +52,15 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
     /// What the loaded data must return.
     /// </summary>
     public PerfTrackedChangeIndexExpectations Expectations { get; }
+
+    public PerfReadConfiguration Configuration => _configuration;
+
+    public PerfTrackedChangeIndexSeedContract Contract { get; }
+
+    /// <summary>
+    /// The database as it was provisioned, for its schema and DDL.
+    /// </summary>
+    public PerfTrackedChangeIndexDatabase Baseline => _databases[PerfVariant.Baseline];
 
     public MappingSet MappingSet => _databases[PerfVariant.Baseline].MappingSet;
 
@@ -246,16 +256,16 @@ internal sealed class PerfTrackedChangeIndexPair : IAsyncDisposable
         );
     }
 
+    /// <summary>
+    /// Everything about a variant that the optimizer and the storage gate see.
+    /// </summary>
+    public Task<IReadOnlyList<PerfPhysicalObject>> ReadStateAsync(PerfVariant variant) =>
+        PerfTrackedChangeIndexPhysicalState.ReadAsync(Connection(variant), _configuration.Provider);
+
     private async Task RequireSameStateAsync(IReadOnlySet<string> addedIndexes) =>
         PerfTrackedChangeIndexPhysicalState.RequireEquivalent(
-            await PerfTrackedChangeIndexPhysicalState.ReadAsync(
-                Connection(PerfVariant.Baseline),
-                _configuration.Provider
-            ),
-            await PerfTrackedChangeIndexPhysicalState.ReadAsync(
-                Connection(PerfVariant.Candidate),
-                _configuration.Provider
-            ),
+            await ReadStateAsync(PerfVariant.Baseline),
+            await ReadStateAsync(PerfVariant.Candidate),
             addedIndexes
         );
 

@@ -45,7 +45,8 @@ internal static class ReadDecisions
                 )
             )
             .ToDictionary(),
-        new Dictionary<PerfDescriptorHistoryGroup, long>()
+        new Dictionary<PerfDescriptorHistoryGroup, long>(),
+        []
     );
 
     private static readonly IReadOnlyDictionary<string, long> _results = Expectations.StatementResults(500);

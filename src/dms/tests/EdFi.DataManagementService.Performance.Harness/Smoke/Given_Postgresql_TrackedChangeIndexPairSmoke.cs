@@ -24,6 +24,10 @@ public class Given_Postgresql_TrackedChangeIndexPairSmoke
         PerfTrackedChangeIndexPairSmokeScenario.InsertAsync(_configuration);
 
     [Test]
+    public Task It_records_the_setup_of_a_run() =>
+        PerfTrackedChangeIndexPairSmokeScenario.RecordSetupAsync(_configuration);
+
+    [Test]
     public Task It_refuses_a_copy_with_an_index_of_its_own_and_drops_both() =>
         PerfTrackedChangeIndexPairSmokeScenario.RefuseAsync(
             _configuration,

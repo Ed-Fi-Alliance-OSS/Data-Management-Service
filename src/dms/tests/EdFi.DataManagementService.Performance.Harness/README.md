@@ -16,7 +16,7 @@ approved reference build with a candidate and reports advisory timing warnings.
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 baseline and candidate databases (`PerfTrackedChangeIndexPair.cs`, `PerfTrackedChangeIndexPhysicalState.cs`), its synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
 | `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedChangePlanCoverage.cs`, `PerfTrackedIndexSeekUse.cs`); the paired sampling protocol (`PerfPairedProtocol.cs`) and the read gates decided from it (`PerfTrackedChangeReadDecision.cs`); the storage gate (`PerfTrackedIndexStorageDecision.cs`) |
-| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer; the DMS-1357 raw evidence file of each shape (`PerfShapeArtifact.cs`) |
+| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer; the DMS-1357 raw evidence file of each shape (`PerfShapeArtifact.cs`) and the setup of its run (`PerfTrackedIndexSetup.cs`) |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
 | `HarnessAssemblyTeardown.cs` | Drops the cached per-fixture baseline databases when the harness's tests finish, so repeated runs do not accumulate databases on the server |
@@ -272,6 +272,45 @@ its `.partial` file, normally with a last `failure` line. Reading refuses a file
 configuration or statement, and one with missing, repeated or reordered samples, a sample whose raw
 evidence does not show its reads, a damaged end, or a result its samples do not give. The environment and
 the setup belong to the run's manifest, not to these files.
+
+### Run setup
+
+`PerfTrackedIndexSetup` records, from a live pair and before the first measurement, everything the shape
+artifacts of a run depend on. Their run ID names it.
+
+- **Code.** The commit of the worktree, the commit the harness was built at, and uncommitted paths.
+  A full run needs a clean worktree and a harness built at its commit. The build records only the commit,
+  so rebuild from the clean worktree right before: changes that were built and then discarded do not show.
+- **Variants.** The schema hash, the hash of the whole DDL that was executed, the pinned hash of the
+  measured objects, and the exact overlay statements.
+- **Container.** `PerfMeasuredContainer` reads `docker container inspect` for the container named by
+  `PERF_TRACKED_INDEX_CONTAINER` and refuses it unless its image reference includes a digest,
+  its database port is published on 127.0.0.1 alone and is the one the connection uses, and the server
+  reports the container's host name. All data and log directories the server reports must be on one volume
+  of the `local` driver without driver options, and no other mount may be above, at or below them.
+  PostgreSQL does not report a WAL directory that `initdb` was told to put elsewhere, so do not use
+  `POSTGRES_INITDB_WALDIR`. The environment in Docker's description holds the password and is never copied.
+- **Environment.** Server version and settings, the connection string without its password, driver and
+  host. On macOS set `PROCESSOR_IDENTIFIER`, because the CPU model is not read there.
+- **Data.** Generator version and seed, the bounds, rows and selectivity of each window, both claims with
+  the people they reach, the strategy of each resource, the qualifying rows of each cell, and the
+  authorized deletes whose identity is live again. The distributions of the tracked tables are counted
+  in the baseline: distinct values, fewest and most rows for each identity column, and for each pair of
+  education organization and person, or of contact and student. Columns are grouped by each engine's own
+  collation, so the two engines can count a few text values differently.
+- **State.** A hash of every table, index and statistics object of both variants, those of the loaded tables
+  in full, and the table sizes from before the overlay.
+
+The setup needs a volume for the data, which the SQL Server image does not create by itself:
+
+```powershell
+docker run -d --name dms-perf-pair-postgresql -e "POSTGRES_PASSWORD=<password>" `
+  -p 127.0.0.1:54357:5432 postgres:18.6-alpine@sha256:<digest> postgres -c max_locks_per_transaction=256
+docker run -d --name dms-perf-pair-mssql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=<password>" `
+  -v /var/opt/mssql -p 127.0.0.1:14357:1433 mcr.microsoft.com/mssql/server:2025-latest@sha256:<digest>
+```
+
+`It_records_the_setup_of_a_run` in the two pair smokes proves it on the smoke fixture.
 
 ## Evidence runs
 
