@@ -229,8 +229,6 @@ Describe "DocumentCacheAdmin release workflow wiring" {
         $script:pullRequest = Get-Content -LiteralPath (Join-Path $workflows "on-dms-pullrequest.yml") -Raw
         $script:documentCacheAdminJobs = @(
             "pack-document-cache-admin",
-            "sbom-create-document-cache-admin",
-            "provenance-create-document-cache-admin",
             "publish-package-document-cache-admin",
             "attach-document-cache-admin-artifacts-to-release"
         )
@@ -331,35 +329,41 @@ Describe "DocumentCacheAdmin release workflow wiring" {
             $pack | Should -Match 'Get-VersionNumber -projectPrefix "dms"'
         }
 
-        It "outputs the hash and the DMS version from pack-document-cache-admin" {
+        It "outputs the DMS version and no hash from pack-document-cache-admin" {
             $pack = Get-WorkflowJobText -Workflow $script:prerelease -Id "pack-document-cache-admin"
 
-            $pack | Should -Match '(?m)^      hash-code: \S'
+            $pack | Should -Not -Match 'hash-code'
             $pack | Should -Match '(?m)^      dms-version: \S'
         }
 
-        It "builds, smokes, hashes and uploads in that order in pack-document-cache-admin" {
+        It "builds, smokes, makes the SBOM, attests, verifies and uploads in that order in pack-document-cache-admin" {
             $pack = Get-WorkflowJobText -Workflow $script:prerelease -Id "pack-document-cache-admin"
             $build = $pack.IndexOf("./build-dms.ps1 -Command BuildAndPublish")
             $smoke = $pack.IndexOf("eng/ci/Invoke-DocumentCacheAdminPackageSmoke.ps1")
-            $hash = $pack.IndexOf("id: hash-code")
+            $sbom = $pack.IndexOf("New-PackageSbom")
+            $provenance = $pack.IndexOf("id: provenance")
+            $sbomAttestation = $pack.IndexOf("id: sbom")
+            $verify = $pack.IndexOf("Assert-PackageAttestation")
             $upload = $pack.IndexOf('name: "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}-NuGet"')
 
             $build | Should -BeGreaterThan -1
             $smoke | Should -BeGreaterThan $build
-            $hash | Should -BeGreaterThan $smoke
-            $upload | Should -BeGreaterThan $hash
+            $sbom | Should -BeGreaterThan $smoke
+            $provenance | Should -BeGreaterThan $sbom
+            $sbomAttestation | Should -BeGreaterThan $provenance
+            $verify | Should -BeGreaterThan $sbomAttestation
+            $upload | Should -BeGreaterThan $verify
 
             $buildText = $pack.Substring($build, $smoke - $build)
             $buildText | Should -Match '-DMSVersion\b'
             $buildText | Should -Match '-LockedMode\b'
 
-            $smokeText = $pack.Substring($smoke, $hash - $smoke)
+            $smokeText = $pack.Substring($smoke, $sbom - $smoke)
             $smokeText | Should -Match '-DMSVersion\b'
             $smokeText | Should -Match '-Configuration Release\b'
 
             $pack.Substring($upload) | Should -Match 'if-no-files-found: error'
-            $pack.Substring($hash, $upload - $hash) | Should -Match 'uses: actions/upload-artifact@'
+            $pack.Substring($verify, $upload - $verify) | Should -Match 'uses: actions/upload-artifact@|Assert-PackageAttestation'
         }
 
         It "passes the package target and skips the rebuild in the smoke in pack-document-cache-admin" {
@@ -371,40 +375,40 @@ Describe "DocumentCacheAdmin release workflow wiring" {
             $smoke | Should -Match 'Invoke-DocumentCacheAdminPackageSmoke\.ps1(?:[^\r\n]|`\r?\n)*?-SkipPackageBuild(?![\w-])'
         }
 
-        It "creates the SBOM after pack-document-cache-admin and uploads it" {
-            $sbom = Get-WorkflowJobText -Workflow $script:prerelease -Id "sbom-create-document-cache-admin"
+        It "makes the SBOM in pack-document-cache-admin, next to the build output, and uploads it" {
+            $pack = Get-WorkflowJobText -Workflow $script:prerelease -Id "pack-document-cache-admin"
 
-            @(Get-WorkflowJobNeed -Job $sbom) | Should -Contain "pack-document-cache-admin"
-            $sbom | Should -Match '\$\{\{ env\.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME \}\}-SBOM'
-            $sbom | Should -Match 'uses: actions/upload-artifact@'
+            $pack | Should -Match '(?s)New-PackageSbom(?:[^\r\n]|`\r?\n)*-PackageFile "\$\{\{ env\.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME \}\}\.\$\{\{ steps\.versions\.outputs\.dms-v \}\}\.nupkg"'
+            $pack | Should -Match '\$\{\{ env\.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME \}\}-SBOM'
+            $pack | Should -Match 'uses: actions/upload-artifact@'
         }
 
-        It "gives the SBOM job read-only contents and checks each tool exit code" {
-            $sbom = Get-WorkflowJobText -Workflow $script:prerelease -Id "sbom-create-document-cache-admin"
+        It "gives pack-document-cache-admin only the signing permissions it needs, and no write access to contents" {
+            $pack = Get-WorkflowJobText -Workflow $script:prerelease -Id "pack-document-cache-admin"
 
-            $sbom | Should -Not -Match '(?m)^\s+contents:\s*write\b'
-            $sbom | Should -Match '(?m)^      contents: read\s*$'
-            $sbom | Should -Match '(?m)^      actions: read\s*$'
-            $sbom | Should -Match '(?s)dotnet tool install --global Microsoft\.Sbom\.DotNetTool\r?\n\s*if \(\$LASTEXITCODE -ne 0\) \{\s*throw '
-            $sbom | Should -Match '(?s)sbom-tool generate(?:[^\r\n]|`\r?\n)*\r?\n\s*if \(\$LASTEXITCODE -ne 0\) \{\s*throw '
+            $pack | Should -Not -Match '(?m)^\s+contents:\s*write\b'
+            $pack | Should -Match '(?m)^      contents: read\s*$'
+            $pack | Should -Match '(?m)^      id-token: write\b'
+            $pack | Should -Match '(?m)^      attestations: write\b'
+            $pack | Should -Match '(?ms)uses: actions/checkout@\S+[^\r\n]*\r?\n\s+with:\r?\n\s+fetch-depth: 0\r?\n\s+persist-credentials: false'
         }
 
-        It "creates provenance for the hash pack-document-cache-admin outputs" {
-            $provenance = Get-WorkflowJobText -Workflow $script:prerelease -Id "provenance-create-document-cache-admin"
+        It "attests the provenance and the SBOM of the package with a pinned actions/attest, and verifies both" {
+            $pack = Get-WorkflowJobText -Workflow $script:prerelease -Id "pack-document-cache-admin"
 
-            $provenance | Should -Match 'uses: Ed-Fi-Alliance-OSS/slsa-github-generator/\.github/workflows/generator_generic_slsa3\.yml@v2\.0\.0'
-            $provenance | Should -Match 'base64-subjects: \$\{\{ needs\.pack-document-cache-admin\.outputs\.hash-code \}\}'
-            $provenance | Should -Match 'provenance-name: edfiApiDocumentCacheAdmin\.intoto\.jsonl'
+            @([regex]::Matches($pack, 'uses: actions/attest@[0-9a-f]{40} # v')).Count | Should -Be 2
+            $pack | Should -Match 'sbom-path: \$\{\{ env\.MANIFEST_FILE \}\}'
+            $pack | Should -Match 'Assert-PackageAttestation'
+            $pack | Should -Not -Match 'slsa-github-generator'
         }
 
         It "orders and gates publish-package-document-cache-admin as publish-package-schema-tools is, plus the SBOM and provenance jobs" {
             $publish = Get-WorkflowJobText -Workflow $script:prerelease -Id "publish-package-document-cache-admin"
             $sibling = Get-WorkflowJobText -Workflow $script:prerelease -Id "publish-package-schema-tools"
-            # Stricter than the sibling: the package is never pushed when either attestation failed.
+            # The pack job it needs makes and verifies both attestations, so the package is never
+            # pushed when either failed.
             $expected = @(
                 @(Get-WorkflowJobNeed -Job $sibling) | ForEach-Object { $_ -replace '^pack-schema-tools$', 'pack-document-cache-admin' }
-                "sbom-create-document-cache-admin"
-                "provenance-create-document-cache-admin"
             )
 
             $expected | Should -Not -BeNullOrEmpty
@@ -428,14 +432,13 @@ Describe "DocumentCacheAdmin release workflow wiring" {
             @(Get-WorkflowJobNeed -Job $attach) | Sort-Object | Should -Be @(
                 "classify-release",
                 "pack-document-cache-admin",
-                "provenance-create-document-cache-admin",
-                "publish-package-document-cache-admin",
-                "sbom-create-document-cache-admin"
+                "publish-package-document-cache-admin"
             )
             Get-JobIf -Job $sibling | Should -Not -BeNullOrEmpty
             Get-JobIf -Job $attach | Should -BeExactly (Get-JobIf -Job $sibling)
             $attach | Should -Match 'EdFi\.Api\.DocumentCacheAdmin-SBOM\.zip'
-            $attach | Should -Match 'edfiApiDocumentCacheAdmin\.intoto\.jsonl'
+            $attach | Should -Match 'edfiApiDocumentCacheAdmin\.provenance\.sigstore\.json'
+            $attach | Should -Match 'edfiApiDocumentCacheAdmin\.sbom\.sigstore\.json'
         }
 
         It "lets no other prerelease job wait on a DocumentCacheAdmin job" {

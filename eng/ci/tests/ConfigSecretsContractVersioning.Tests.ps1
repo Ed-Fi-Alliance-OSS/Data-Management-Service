@@ -152,8 +152,6 @@ Describe "EdFi.Api.Secrets contract versioning (DMS-1552)" {
             $script:publishSecrets = Get-WorkflowJob -Workflow $prerelease -Name "publish-package-secrets"
             $script:packCs = Get-WorkflowJob -Workflow $prerelease -Name "pack-cs"
             $script:publishCs = Get-WorkflowJob -Workflow $prerelease -Name "publish-package-cs"
-            $script:sbomSecrets = Get-WorkflowJob -Workflow $prerelease -Name "sbom-create-secrets"
-            $script:provenanceSecrets = Get-WorkflowJob -Workflow $prerelease -Name "provenance-create-secrets"
             $script:prereleaseWorkflow = $prerelease
             # No -Force, for the reason package-helpers.psm1 gives.
             Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
@@ -212,11 +210,15 @@ Describe "EdFi.Api.Secrets contract versioning (DMS-1552)" {
             $script:packSecrets | Should -Match '-ExpectedPackageVersion "\$\{\{ steps\.contract-version\.outputs\.contract-version \}\}"'
         }
 
-        It "produces an SBOM and SLSA provenance for the packed artifact" {
-            $script:packSecrets | Should -Match '(?m)^      hash-code: \$\{\{ steps\.hash-code\.outputs\.hash-code \}\}$'
-            $script:sbomSecrets | Should -Match '(?m)^    needs: pack-secrets$'
-            $script:provenanceSecrets | Should -Match '(?m)^    needs: pack-secrets$'
-            $script:provenanceSecrets | Should -Match 'base64-subjects: \$\{\{ needs\.pack-secrets\.outputs\.hash-code \}\}'
+        It "makes, attests and verifies an SBOM and provenance for the packed artifact in the pack job" {
+            $script:packSecrets | Should -Not -Match 'hash-code'
+            $script:packSecrets | Should -Match '(?m)^      id-token: write\b'
+            $script:packSecrets | Should -Match '(?m)^      attestations: write\b'
+            $script:packSecrets | Should -Match '(?s)New-PackageSbom(?:[^\r\n]|`\r?\n)*-PackageFile "\$\{\{ env\.SECRETS_PACKAGE_NAME \}\}\.\$\{\{ steps\.contract-version\.outputs\.contract-version \}\}\.nupkg"'
+            @([regex]::Matches($script:packSecrets, 'uses: actions/attest@[0-9a-f]{40}')).Count | Should -Be 2
+            $script:packSecrets | Should -Match 'sbom-path: \$\{\{ env\.MANIFEST_FILE \}\}'
+            $script:packSecrets | Should -Match 'Assert-PackageAttestation'
+            $script:packSecrets | Should -Not -Match 'slsa-github-generator'
         }
 
         It "decides against the feed by package id before anything is pushed" {

@@ -43,6 +43,7 @@ function Get-PackageEntry {
         [Parameter(Mandatory)] [string] $Producer,
         [string] $Sbom,
         [string] $Provenance,
+        [string] $SbomAttestation,
         [string] $DataStandardVersion
     )
 
@@ -52,6 +53,7 @@ function Get-PackageEntry {
         Producer            = $Producer
         Sbom                = if ($Sbom) { $Sbom } else { $null }
         Provenance          = if ($Provenance) { $Provenance } else { $null }
+        SbomAttestation     = if ($SbomAttestation) { $SbomAttestation } else { $null }
         DataStandardVersion = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
     }
 }
@@ -65,8 +67,9 @@ function Get-ReleaseManifest {
 
         Packages: every NuGet package of the release. Each has Name; Kind (ReleaseVersion,
         SecurityMetadataTools, Contract, Template or Sdk); Producer, the workflow file that builds
-        and publishes it; Sbom and Provenance, the names of its release assets, or $null when it
-        has none; and DataStandardVersion.
+        and publishes it; Sbom, Provenance and SbomAttestation, the names of its release assets, or
+        $null when it has none; and DataStandardVersion. SbomAttestation is the Sigstore bundle of
+        the SBOM attestation, which only the packages built by on-prerelease.yml carry.
 
         Images: the container images. Each has Name, Repository and PrereleasePrefix, the tag
         prefix of the pre-release image that promotion retags.
@@ -96,20 +99,21 @@ function Get-ReleaseManifest {
     $packages = [System.Collections.Generic.List[object]]::new()
 
     # Built by on-prerelease.yml: the DMS packages for the dms-pre- release, the Configuration
-    # Service packages for the cs-pre- release. Each attaches its SBOM and provenance to the v
-    # release.
+    # Service packages for the cs-pre- release. Each attaches its SBOM, and the Sigstore bundles of
+    # its provenance and SBOM attestations, to the v release. The SDK and template packages below
+    # still attach SLSA provenance in the .intoto.jsonl format.
     $appPackages = @(
-        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.provenance.sigstore.json'; SbomAttestation = 'edfiApi.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.provenance.sigstore.json'; SbomAttestation = 'edfiApiConfig.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.provenance.sigstore.json'; SbomAttestation = 'edfiApiSchemaTools.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.provenance.sigstore.json'; SbomAttestation = 'edfiApiDocumentCacheAdmin.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
         # Packed by the on-prerelease.yml cs-pre- run. The stable-dispatch Pkg workflow for this
         # package is not part of a release.
-        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.intoto.jsonl'; Kind = 'SecurityMetadataTools' }
+        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.provenance.sigstore.json'; SbomAttestation = 'edfiApiSecurityMetadataTools.sbom.sigstore.json'; Kind = 'SecurityMetadataTools' }
     )
     foreach ($app in $appPackages) {
         $packages.Add((Get-PackageEntry -Name $app.Name -Kind $app.Kind -Producer 'on-prerelease.yml' `
-                -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance))
+                -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance -SbomAttestation $app.SbomAttestation))
     }
 
     # Contracts are versioned on their own surface and carry no release assets here.

@@ -9,9 +9,9 @@ on:
     types:
       - prereleased
   # A dispatch is a dry run of the four contract chains, and only ever that. It runs pack-plugins,
-  # pack-custom-validation, pack-identity and pack-secrets and, through their needs, the four SBOM
-  # jobs, the four SLSA provenance jobs and the four read-only check jobs, so a branch can prove it
-  # produces all four nupkgs, SPDX 2.2 manifests and provenance files with the real generator, and
+  # pack-custom-validation, pack-identity and pack-secrets, which make and attest their own SPDX 2.2
+  # manifest and SLSA provenance, and, through their needs, the four read-only check jobs, so a
+  # branch can prove it produces all four nupkgs, checked SBOMs and verified attestations, and
   # reaches a publish decision against the live feed, before a release ever fires this workflow.
   #
   # Nothing is published on a dispatch. The four contract publish jobs test event_name and skip,
@@ -94,18 +94,23 @@ jobs:
       - check-custom-validation-contract
       - check-identity-contract
     if: startsWith(github.event.release.tag_name, 'dms-')
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       dms-version: ${{ steps.versions.outputs.dms-v }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -136,15 +141,34 @@ jobs:
               -Configuration Release `
               -PackageTarget Api
 
-      - name: Generate DMS hash for NuGet package
-        id: hash-code
+      - name: Generate DMS SBOM
         run: |
-          $packageFile = "${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected DMS package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" `
+              -PackageName "${{ env.DMS_PACKAGE_NAME }}" `
+              -Version "${{ steps.versions.outputs.dms-v }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest DMS build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+
+      - name: Attest DMS SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify DMS attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload DMS Packages as Artifacts
         if: success()
@@ -152,6 +176,33 @@ jobs:
         with:
           name: "${{ env.DMS_PACKAGE_NAME }}-NuGet"
           path: ${{ github.workspace }}/${{ env.DMS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload DMS SBOM
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.DMS_PACKAGE_NAME }}-SBOM
+          path: ${{ env.MANIFEST_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Collect DMS attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApi.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApi.sbom.sigstore.json"
+
+      - name: Upload DMS attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApi-attestations
+          path: attestations/
           if-no-files-found: error
           retention-days: 30
 
@@ -164,18 +215,23 @@ jobs:
       - check-custom-validation-contract
       - check-identity-contract
     if: startsWith(github.event.release.tag_name, 'dms-')
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       dms-version: ${{ steps.versions.outputs.dms-v }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -206,15 +262,34 @@ jobs:
               -Configuration Release `
               -PackageTarget SchemaTools
 
-      - name: Generate SchemaTools hash for NuGet package
-        id: hash-code
+      - name: Generate SchemaTools SBOM
         run: |
-          $packageFile = "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected SchemaTools package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" `
+              -PackageName "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}" `
+              -Version "${{ steps.versions.outputs.dms-v }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest SchemaTools build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+
+      - name: Attest SchemaTools SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify SchemaTools attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload SchemaTools Package as Artifact
         if: success()
@@ -222,6 +297,33 @@ jobs:
         with:
           name: "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-NuGet"
           path: ${{ github.workspace }}/${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload SchemaTools SBOM
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-SBOM
+          path: ${{ env.MANIFEST_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Collect SchemaTools attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApiSchemaTools.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApiSchemaTools.sbom.sigstore.json"
+
+      - name: Upload SchemaTools attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApiSchemaTools-attestations
+          path: attestations/
           if-no-files-found: error
           retention-days: 30
 
@@ -234,18 +336,23 @@ jobs:
       - check-custom-validation-contract
       - check-identity-contract
     if: startsWith(github.event.release.tag_name, 'dms-')
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       dms-version: ${{ steps.versions.outputs.dms-v }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -286,15 +393,34 @@ jobs:
               -Configuration Release `
               -SkipPackageBuild
 
-      - name: Generate DocumentCacheAdmin hash for NuGet package
-        id: hash-code
+      - name: Generate DocumentCacheAdmin SBOM
         run: |
-          $packageFile = "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected DocumentCacheAdmin package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" `
+              -PackageName "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}" `
+              -Version "${{ steps.versions.outputs.dms-v }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest DocumentCacheAdmin build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+
+      - name: Attest DocumentCacheAdmin SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify DocumentCacheAdmin attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}.${{ steps.versions.outputs.dms-v }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload DocumentCacheAdmin Package as Artifact
         if: success()
@@ -305,177 +431,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  sbom-create-dms:
-    name: Create DMS SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-dms
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get DMS Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.DMS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate DMS Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.DMS_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-dms.outputs.dms-version }}"
-
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected DMS package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
-      - name: Upload DMS SBOM
-        if: success()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ env.DMS_PACKAGE_NAME }}-SBOM
-          path: ${{ env.MANIFEST_FILE }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Generate DMS hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          # sha256sum returns "<hashcode>  <name of file". Split that and return only the <hashcode>.
-          sbom_hash=$(sha256sum ./${{ env.MANIFEST_FILE }} | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  sbom-create-schema-tools:
-    name: Create SchemaTools SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-schema-tools
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get SchemaTools Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate SchemaTools Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-schema-tools.outputs.dms-version }}"
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected SchemaTools package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
-      - name: Upload SchemaTools SBOM
-        if: success()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-SBOM
-          path: ${{ env.MANIFEST_FILE }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Generate SchemaTools hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          sbom_hash=$(sha256sum ./${{ env.MANIFEST_FILE }} | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  sbom-create-document-cache-admin:
-    name: Create DocumentCacheAdmin SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-document-cache-admin
-    # Only downloads and uploads workflow artifacts, so it needs no write access to the repository.
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get DocumentCacheAdmin Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}-NuGet
-
-      - name: Generate DocumentCacheAdmin Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-document-cache-admin.outputs.dms-version }}"
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected DocumentCacheAdmin package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-          if ($LASTEXITCODE -ne 0) {
-            throw "Installing Microsoft.Sbom.DotNetTool failed with exit code $LASTEXITCODE."
-          }
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-          if ($LASTEXITCODE -ne 0) {
-            throw "sbom-tool generate failed with exit code $LASTEXITCODE."
-          }
-
       - name: Upload DocumentCacheAdmin SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -485,55 +440,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Generate DocumentCacheAdmin hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
+      - name: Collect DocumentCacheAdmin attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
         run: |
-          sbom_hash=$(sha256sum ./${{ env.MANIFEST_FILE }} | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApiDocumentCacheAdmin.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApiDocumentCacheAdmin.sbom.sigstore.json"
 
-  provenance-create-dms:
-    name: Create DMS Provenance
-    needs: pack-dms
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-dms.outputs.hash-code }}
-      provenance-name: edfiApi.intoto.jsonl
-      upload-assets: false
-      # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
-      compile-generator: true
-
-  provenance-create-schema-tools:
-    name: Create SchemaTools Provenance
-    needs: pack-schema-tools
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-schema-tools.outputs.hash-code }}
-      provenance-name: edfiApiSchemaTools.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
-
-  provenance-create-document-cache-admin:
-    name: Create DocumentCacheAdmin Provenance
-    needs: pack-document-cache-admin
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-document-cache-admin.outputs.hash-code }}
-      provenance-name: edfiApiDocumentCacheAdmin.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
+      - name: Upload DocumentCacheAdmin attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApiDocumentCacheAdmin-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
 
   publish-package-dms:
     name: Publish DMS NuGet Package
@@ -632,12 +555,10 @@ jobs:
   publish-package-document-cache-admin:
     name: Publish DocumentCacheAdmin NuGet Package
     # The tool package bundles the contract assemblies through its Core reference, so it waits on the
-    # contract pushes for the reason publish-package-dms records. It also waits on the SBOM and
-    # provenance jobs, so a package is never pushed when either attestation failed.
+    # contract pushes for the reason publish-package-dms records. The pack job it needs makes and
+    # verifies both attestations, so a package is never pushed when either one failed.
     needs:
       - pack-document-cache-admin
-      - sbom-create-document-cache-admin
-      - provenance-create-document-cache-admin
       - publish-package-plugins
       - publish-package-custom-validation
       - publish-package-identity
@@ -679,9 +600,22 @@ jobs:
           ./build-dms.ps1 Push @arguments
 
   # The three DMS contract chains. Each is the shape EdFi.Api and EdFi.Api.SchemaTools already have -
-  # pack exposing hash-code, an SPDX 2.2 SBOM exposing sbom-hash-code, SLSA provenance with a name
-  # of its own, and a publish job - with one difference that runs through all of it: a contract is
-  # packed and published at the version its own project declares, never at the release version.
+  # a pack job that also makes and attests the SBOM and the provenance, and a publish job - with one
+  # difference that runs through all of it: a contract is packed and published at the version its own
+  # project declares, never at the release version.
+  #
+  # The pack jobs of the six DMS contracts and the secrets contract below produce run artifacts that
+  # nothing attaches to a GitHub release. That is deliberate, and not a step left unfinished.
+  #
+  # The three release-stamped siblings can attach because their version moves with every release,
+  # so the tagged release build that populates the vX.Y.Z release is the run that pushed the
+  # package. A contract's version does not move. The run that first pushes a contract version is an
+  # ordinary main build, which attaches nothing and whose release is deleted at the next final release;
+  # every later run finds the version already on the feed and packs a different archive, because a
+  # nupkg is not byte-reproducible, so its evidence would describe bytes the feed does not serve.
+  # Retaining the first run's artifacts for a later backfill was considered and rejected: GitHub
+  # keeps run artifacts for thirty days and this repository's final releases are 36 to 214 days
+  # apart. See reference/design/plugins-DMS-1462/06-publish-plugin-contract-packages.md.
   #
   # That is also why the publish jobs consult Invoke-ContractPublishCheck rather than pushing.
   # This workflow fires on every prerelease while a contract's version deliberately does not move,
@@ -689,20 +623,25 @@ jobs:
   pack-plugins:
     name: Build and Pack Plugins Contract
     # A dispatch reaches this job as well as a dms- prerelease: the dispatch is the dry run the
-    # trigger comment describes, and this pack, its SBOM and its provenance are what it exercises.
+    # trigger comment describes, and this pack, its SBOM and its attestations are what it exercises.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'dms-') }}
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       contract-version: ${{ steps.contract-version.outputs.contract-version }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # This job does not need classify-release, so it checks the tag itself before anything is
       # versioned or published for it. A dispatch has no tag and skips the check.
@@ -765,15 +704,34 @@ jobs:
             -PackageId "${{ env.PLUGINS_PACKAGE_NAME }}" `
             -ExpectedPackageVersion "${{ steps.contract-version.outputs.contract-version }}"
 
-      - name: Generate Plugins hash for NuGet package
-        id: hash-code
+      - name: Generate Plugins SBOM
         run: |
-          $packageFile = "${{ env.PLUGINS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected plugin contract package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.PLUGINS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" `
+              -PackageName "${{ env.PLUGINS_PACKAGE_NAME }}" `
+              -Version "${{ steps.contract-version.outputs.contract-version }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest Plugins build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.PLUGINS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+
+      - name: Attest Plugins SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.PLUGINS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Plugins attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.PLUGINS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Plugins Package as Artifact
         if: success()
@@ -784,22 +742,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload Plugins SBOM
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.PLUGINS_PACKAGE_NAME }}-SBOM
+          path: ${{ env.MANIFEST_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+
   pack-custom-validation:
     name: Build and Pack Custom Validation Contract
     # Same as pack-plugins: a dispatch is the dry run, and this is one of the four chains it runs.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'dms-') }}
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       contract-version: ${{ steps.contract-version.outputs.contract-version }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # This job does not need classify-release, so it checks the tag itself before anything is
       # versioned or published for it. A dispatch has no tag and skips the check.
@@ -864,15 +836,34 @@ jobs:
             -PackageId "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}" `
             -ExpectedPackageVersion "${{ steps.contract-version.outputs.contract-version }}"
 
-      - name: Generate Custom Validation hash for NuGet package
-        id: hash-code
+      - name: Generate Custom Validation SBOM
         run: |
-          $packageFile = "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected custom-validation package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" `
+              -PackageName "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}" `
+              -Version "${{ steps.contract-version.outputs.contract-version }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest Custom Validation build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+
+      - name: Attest Custom Validation SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Custom Validation attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Custom Validation Package as Artifact
         if: success()
@@ -883,22 +874,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload Custom Validation SBOM
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}-SBOM
+          path: ${{ env.MANIFEST_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+
   pack-identity:
     name: Build and Pack Identity Contract
     # Same as pack-plugins: a dispatch is the dry run, and this is one of the four chains it runs.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'dms-') }}
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       contract-version: ${{ steps.contract-version.outputs.contract-version }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # This job does not need classify-release, so it checks the tag itself before anything is
       # versioned or published for it. A dispatch has no tag and skips the check.
@@ -963,15 +968,34 @@ jobs:
             -PackageId "${{ env.IDENTITY_PACKAGE_NAME }}" `
             -ExpectedPackageVersion "${{ steps.contract-version.outputs.contract-version }}"
 
-      - name: Generate Identity hash for NuGet package
-        id: hash-code
+      - name: Generate Identity SBOM
         run: |
-          $packageFile = "${{ env.IDENTITY_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected identity package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.IDENTITY_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" `
+              -PackageName "${{ env.IDENTITY_PACKAGE_NAME }}" `
+              -Version "${{ steps.contract-version.outputs.contract-version }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest Identity build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.IDENTITY_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+
+      - name: Attest Identity SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.IDENTITY_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Identity attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.IDENTITY_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Identity Package as Artifact
         if: success()
@@ -982,187 +1006,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The six DMS contract SBOM and provenance jobs below, and the two for the secrets contract further
-  # down, produce run artifacts that nothing attaches to a GitHub release, and the provenance jobs
-  # run the real SLSA generator with id-token: write to produce a file only the run holds.
-  # Deliberate, and not a step left unfinished.
-  #
-  # The three release-stamped siblings can attach because their version moves with every release,
-  # so the tagged release build that populates the vX.Y.Z release is the run that pushed the
-  # package. A contract's version does not move. The run that first pushes a contract version is an
-  # ordinary main build, which attaches nothing and whose release is deleted at the next final release;
-  # every later run finds the version already on the feed and packs a different archive, because a
-  # nupkg is not byte-reproducible, so its evidence would describe bytes the feed does not serve.
-  # Retaining the first run's artifacts for a later backfill was considered and rejected: GitHub
-  # keeps run artifacts for thirty days and this repository's final releases are 36 to 214 days
-  # apart. See reference/design/plugins-DMS-1462/06-publish-plugin-contract-packages.md.
-  sbom-create-plugins:
-    name: Create Plugins Contract SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-plugins
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get Plugins Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.PLUGINS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate Plugins Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.PLUGINS_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-plugins.outputs.contract-version }}"
-
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected plugin contract package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
-      - name: Upload Plugins SBOM
-        if: success()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ env.PLUGINS_PACKAGE_NAME }}-SBOM
-          path: ${{ env.MANIFEST_FILE }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Generate Plugins hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          sbom_hash=$(sha256sum "./${{ env.MANIFEST_FILE }}" | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  sbom-create-custom-validation:
-    name: Create Custom Validation Contract SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-custom-validation
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get Custom Validation Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}-NuGet
-
-      - name: Generate Custom Validation Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-custom-validation.outputs.contract-version }}"
-
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected custom-validation package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
-      - name: Upload Custom Validation SBOM
-        if: success()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ env.CUSTOM_VALIDATION_PACKAGE_NAME }}-SBOM
-          path: ${{ env.MANIFEST_FILE }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Generate Custom Validation hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          sbom_hash=$(sha256sum "./${{ env.MANIFEST_FILE }}" | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  sbom-create-identity:
-    name: Create Identity Contract SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-identity
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get Identity Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.IDENTITY_PACKAGE_NAME }}-NuGet
-
-      - name: Generate Identity Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.IDENTITY_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-identity.outputs.contract-version }}"
-
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected identity package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
       - name: Upload Identity SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1171,55 +1014,6 @@ jobs:
           path: ${{ env.MANIFEST_FILE }}
           if-no-files-found: error
           retention-days: 30
-
-      - name: Generate Identity hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          sbom_hash=$(sha256sum "./${{ env.MANIFEST_FILE }}" | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  provenance-create-plugins:
-    name: Create Plugins Contract Provenance
-    needs: pack-plugins
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-plugins.outputs.hash-code }}
-      provenance-name: edfiApiPlugins.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
-
-  provenance-create-custom-validation:
-    name: Create Custom Validation Contract Provenance
-    needs: pack-custom-validation
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-custom-validation.outputs.hash-code }}
-      provenance-name: edfiApiCustomValidation.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
-
-  provenance-create-identity:
-    name: Create Identity Contract Provenance
-    needs: pack-identity
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-identity.outputs.hash-code }}
-      provenance-name: edfiApiIdentity.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
 
   # The three read-only publish decisions, separate from the mutation so they can gate what ships
   # the contract DLLs. pack-dms and pack-schema-tools need all three: EdFi.Api and the SchemaTools
@@ -1685,14 +1479,16 @@ jobs:
     needs:
       - classify-release
       - pack-dms
-      - sbom-create-dms
-      - provenance-create-dms
-      - sbom-create-schema-tools
-      - provenance-create-schema-tools
     if: ${{ startsWith(github.event.release.tag_name, 'dms-') && needs.classify-release.outputs.tagged-release == 'true' }}
     permissions:
       contents: write
     steps:
+      # Supplies eng/ci/release-assets.psm1. It runs first, because a checkout cleans the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Prepare release version
         id: prepare-version
         env:
@@ -1705,97 +1501,46 @@ jobs:
           echo "Release version: $SEMVER"
 
       - name: Download DMS SBOM
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
-        with:
-          name: "${{ env.DMS_PACKAGE_NAME }}-SBOM"
-          path: ${{ env.MANIFEST_FILE }}
-          sha256: "${{ needs.sbom-create-dms.outputs.sbom-hash-code }}"
-
-      - name: Download DMS Provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: edfiApi.intoto.jsonl
+          name: ${{ env.DMS_PACKAGE_NAME }}-SBOM
+          path: sbom/edfiApi
 
-      - name: Prepare SchemaTools SBOM download directory
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force schematools/_manifest/spdx_2.2 | Out-Null
+      - name: Download DMS attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: edfiApi-attestations
+          path: attestations
 
       - name: Download SchemaTools SBOM
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
-        with:
-          name: "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-SBOM"
-          path: schematools/${{ env.MANIFEST_FILE }}
-          sha256: "${{ needs.sbom-create-schema-tools.outputs.sbom-hash-code }}"
-
-      - name: Download SchemaTools Provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: edfiApiSchemaTools.intoto.jsonl
+          name: ${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-SBOM
+          path: sbom/edfiApiSchemaTools
 
-      - name: Attach DMS SBOM and Provenance to release
+      - name: Download SchemaTools attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: edfiApiSchemaTools-attestations
+          path: attestations
+
+      # An asset the release already has is left as it is when its content matches and refused when
+      # it differs, so re-running this failed job after a partial upload completes the attach.
+      - name: Attach DMS and SchemaTools SBOM and attestations to release
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.prepare-version.outputs.semver }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $release = $env:RELEASE_VERSION
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-
-          $url = "https://api.github.com/repos/$repo/releases/tags/$release"
-          $gh_headers = @{
-              "Accept"        = "application/vnd.github+json"
-              "Authorization" = "Bearer $token"
-          }
-          $response = Invoke-RestMethod -Uri $url -Headers $gh_headers
-          $releaseId = $response.id
-
-          # Upload SBOM
-          $sbomFile = "${{ env.MANIFEST_FILE }}"
-          $sbomUploadName = "${{ env.DMS_PACKAGE_NAME }}-SBOM.zip"
-
-          Compress-Archive $sbomFile -DestinationPath $sbomUploadName
-
-          $uploadUrl = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
-          $gh_headers["Content-Type"] = "application/octet-stream"
-
-          Write-Host "Uploading SBOM as $sbomUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($sbomUploadName)" `
-              -Headers $gh_headers `
-              -InFile $sbomUploadName
-
-          # Upload Provenance
-          $provenanceFile = "edfiApi.intoto.jsonl"
-          $provenanceUploadName = "edfiApi.intoto.jsonl"
-
-          Write-Host "Uploading Provenance as $provenanceUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($provenanceUploadName)" `
-              -Headers $gh_headers `
-              -InFile $provenanceFile
-
-          # Upload SchemaTools SBOM
-          $schemaToolsSbomFile = "schematools/${{ env.MANIFEST_FILE }}"
-          $schemaToolsSbomUploadName = "${{ env.SCHEMA_TOOLS_PACKAGE_NAME }}-SBOM.zip"
-
-          Compress-Archive $schemaToolsSbomFile -DestinationPath $schemaToolsSbomUploadName
-
-          Write-Host "Uploading SchemaTools SBOM as $schemaToolsSbomUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($schemaToolsSbomUploadName)" `
-              -Headers $gh_headers `
-              -InFile $schemaToolsSbomUploadName
-
-          # Upload SchemaTools Provenance
-          $schemaToolsProvenanceFile = "edfiApiSchemaTools.intoto.jsonl"
-          $schemaToolsProvenanceUploadName = "edfiApiSchemaTools.intoto.jsonl"
-
-          Write-Host "Uploading SchemaTools Provenance as $schemaToolsProvenanceUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($schemaToolsProvenanceUploadName)" `
-              -Headers $gh_headers `
-              -InFile $schemaToolsProvenanceFile
+          Import-Module ./eng/ci/release-assets.psm1
+          Publish-ReleaseAsset -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_VERSION -Token $env:GITHUB_TOKEN -Asset @(
+              @{ Name = 'EdFi.Api-SBOM.zip'; Path = 'sbom/edfiApi/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = 'edfiApi.provenance.sigstore.json'; Path = 'attestations/edfiApi.provenance.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'edfiApi.sbom.sigstore.json'; Path = 'attestations/edfiApi.sbom.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'EdFi.Api.SchemaTools-SBOM.zip'; Path = 'sbom/edfiApiSchemaTools/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = 'edfiApiSchemaTools.provenance.sigstore.json'; Path = 'attestations/edfiApiSchemaTools.provenance.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'edfiApiSchemaTools.sbom.sigstore.json'; Path = 'attestations/edfiApiSchemaTools.sbom.sigstore.json'; Comparison = 'Bytes' }
+          ) -InformationAction Continue
 
   attach-document-cache-admin-artifacts-to-release:
     name: Attach DocumentCacheAdmin Artifacts to GitHub Release
@@ -1806,8 +1551,6 @@ jobs:
       - classify-release
       - pack-document-cache-admin
       - publish-package-document-cache-admin
-      - sbom-create-document-cache-admin
-      - provenance-create-document-cache-admin
     if: ${{ startsWith(github.event.release.tag_name, 'dms-') && needs.classify-release.outputs.tagged-release == 'true' }}
     permissions:
       contents: write
@@ -1816,6 +1559,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Prepare release version
         id: prepare-version
@@ -1829,20 +1573,20 @@ jobs:
           echo "Release version: $SEMVER"
 
       - name: Download DocumentCacheAdmin SBOM
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
-        with:
-          name: "${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}-SBOM"
-          path: ${{ env.MANIFEST_FILE }}
-          sha256: "${{ needs.sbom-create-document-cache-admin.outputs.sbom-hash-code }}"
-
-      - name: Download DocumentCacheAdmin Provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: edfiApiDocumentCacheAdmin.intoto.jsonl
+          name: ${{ env.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME }}-SBOM
+          path: sbom/edfiApiDocumentCacheAdmin
+
+      - name: Download DocumentCacheAdmin attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: edfiApiDocumentCacheAdmin-attestations
+          path: attestations
 
       # An asset the release already has is left as it is when its content matches and refused when
       # it differs, so re-running this failed job after a partial upload completes the attach.
-      - name: Attach DocumentCacheAdmin SBOM and Provenance to release
+      - name: Attach DocumentCacheAdmin SBOM and attestations to release
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.prepare-version.outputs.semver }}
@@ -1850,8 +1594,9 @@ jobs:
         run: |
           Import-Module ./eng/ci/release-assets.psm1
           Publish-ReleaseAsset -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_VERSION -Token $env:GITHUB_TOKEN -Asset @(
-              @{ Name = 'EdFi.Api.DocumentCacheAdmin-SBOM.zip'; Path = $env:MANIFEST_FILE; Comparison = 'ZipEntry' }
-              @{ Name = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Path = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Comparison = 'Bytes' }
+              @{ Name = 'EdFi.Api.DocumentCacheAdmin-SBOM.zip'; Path = 'sbom/edfiApiDocumentCacheAdmin/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = 'edfiApiDocumentCacheAdmin.provenance.sigstore.json'; Path = 'attestations/edfiApiDocumentCacheAdmin.provenance.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'edfiApiDocumentCacheAdmin.sbom.sigstore.json'; Path = 'attestations/edfiApiDocumentCacheAdmin.sbom.sigstore.json'; Comparison = 'Bytes' }
           ) -InformationAction Continue
 
   docker-publish-dms:
@@ -1924,7 +1669,7 @@ jobs:
     name: Attach DMS Host Assembly Manifest to GitHub Release
     runs-on: ubuntu-latest
     # This is the edge that makes the manifest a job of its own rather than one more upload inside
-    # attach-dms-artifacts-to-release. That job needs the pack, SBOM and provenance jobs and has no
+    # attach-dms-artifacts-to-release. That job needs the pack jobs and has no
     # dependency on docker-publish-dms at all, so the two run concurrently and a generator step added
     # there could inspect an image that has not been pushed yet.
     needs:
@@ -2019,7 +1764,8 @@ jobs:
 
   # jobs for Config
 
-  # The Configuration Service's contract chain: pack, an SBOM, provenance, a read-only publish
+  # The Configuration Service's contract chain: a pack job that also makes and attests the SBOM and
+  # the provenance, a read-only publish
   # decision, and a publish job, in the shape the three DMS contract chains above have and for the same
   # reason. EdFi.Api.Secrets is packed and published at the version its own csproj declares, never at
   # the release version, so this workflow offers the same version to the feed on every cs-
@@ -2028,18 +1774,23 @@ jobs:
     name: Build and Pack Secrets Contract
     # A dispatch reaches this job as well as a cs- prerelease, as the trigger comment describes.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'cs-') }}
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       contract-version: ${{ steps.contract-version.outputs.contract-version }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # This job does not need classify-release, so it checks the tag itself before anything is
       # versioned or published for it. A dispatch has no tag and skips the check.
@@ -2121,15 +1872,34 @@ jobs:
             -PackageId "${{ env.SECRETS_PACKAGE_NAME }}" `
             -ExpectedPackageVersion "${{ steps.contract-version.outputs.contract-version }}"
 
-      - name: Generate Secrets hash for NuGet package
-        id: hash-code
+      - name: Generate Secrets SBOM
         run: |
-          $packageFile = "${{ env.SECRETS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected secrets contract package was not found: $packageFile"
-          }
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.SECRETS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" `
+              -PackageName "${{ env.SECRETS_PACKAGE_NAME }}" `
+              -Version "${{ steps.contract-version.outputs.contract-version }}" | Out-Null
 
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Attest Secrets build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECRETS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+
+      - name: Attest Secrets SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECRETS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Secrets attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.SECRETS_PACKAGE_NAME }}.${{ steps.contract-version.outputs.contract-version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Secrets Package as Artifact
         if: success()
@@ -2140,54 +1910,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Run artifacts only, like the six DMS contract SBOM and provenance jobs, and for the reason
-  # recorded above them: a contract version is first pushed by an ordinary main build, whose release
-  # attaches nothing.
-  sbom-create-secrets:
-    name: Create Secrets Contract SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-secrets
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get Secrets Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.SECRETS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate Secrets Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.SECRETS_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-secrets.outputs.contract-version }}"
-
-          $packageFile = "$packageName.$version.nupkg"
-          if (-not (Test-Path $packageFile)) {
-            throw "Expected secrets contract package was not found: $packageFile"
-          }
-          (Resolve-Path $packageFile).Path > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
       - name: Upload Secrets SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2196,27 +1918,6 @@ jobs:
           path: ${{ env.MANIFEST_FILE }}
           if-no-files-found: error
           retention-days: 30
-
-      - name: Generate Secrets hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
-        run: |
-          sbom_hash=$(sha256sum "./${{ env.MANIFEST_FILE }}" | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
-
-  provenance-create-secrets:
-    name: Create Secrets Contract Provenance
-    needs: pack-secrets
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-secrets.outputs.hash-code }}
-      provenance-name: edfiApiSecrets.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
 
   # The read-only publish decision, separate from the mutation so it can gate what ships the
   # contract DLL: pack-cs needs it, because the Configuration Service package carries the contract
@@ -2341,12 +2042,16 @@ jobs:
     needs:
       - check-secrets-contract
     if: startsWith(github.event.release.tag_name, 'cs-')
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       dms-version: ${{ steps.versions.outputs.dms-v }}
       assembly-version: ${{ steps.versions.outputs.cs-assembly-version }}
 
@@ -2354,6 +2059,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -2463,10 +2169,44 @@ jobs:
               -DmsCSVersion $packageVersion `
               -Configuration Release
 
-      - name: Generate Config hash for NuGet package
-        id: hash-code
+      - name: Locate Config NuGet package
+        id: package
         run: |
-          "hash-code=$(sha256sum *.nupkg | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $packageFile = @(Get-ChildItem -Path . -Filter "${{ env.CS_PACKAGE_NAME }}.*.nupkg")
+          if ($packageFile.Count -ne 1) {
+            throw "Expected one ${{ env.CS_PACKAGE_NAME }} package, found $($packageFile.Count)."
+          }
+
+          "package-file=$($packageFile[0].Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Generate Config SBOM
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ steps.package.outputs.package-file }}" `
+              -PackageName "${{ env.CS_PACKAGE_NAME }}" `
+              -Version "${{ steps.versions.outputs.dms-v }}" | Out-Null
+
+      - name: Attest Config build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.package-file }}
+
+      - name: Attest Config SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.package-file }}
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Config attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ steps.package.outputs.package-file }}" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Config Packages as Artifacts
         if: success()
@@ -2477,47 +2217,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  sbom-create-cs:
-    name: Create Config SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-cs
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get Config Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.CS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate Config Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ env.CS_PACKAGE_NAME }}"
-          $version = "${{ needs.pack-cs.outputs.dms-version }}"
-
-          Get-ChildItem -Include "$packageName.*.nupkg" -Recurse | ForEach-Object { $_.FullName } > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
       - name: Upload Config SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2527,28 +2226,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Generate Config hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
+      - name: Collect Config attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
         run: |
-          # sha256sum returns "<hashcode>  <name of file". Split that and return only the <hashcode>.
-          sbom_hash=$(sha256sum ./${{ env.MANIFEST_FILE }} | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApiConfig.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApiConfig.sbom.sigstore.json"
 
-  provenance-create-cs:
-    name: Create Config Provenance
-    needs: pack-cs
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-cs.outputs.hash-code }}
-      provenance-name: edfiApiConfig.intoto.jsonl
-      upload-assets: false
-      # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
-      compile-generator: true
+      - name: Upload Config attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApiConfig-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
 
   publish-package-cs:
     name: Publish Config NuGet Package
@@ -2602,12 +2296,16 @@ jobs:
     needs:
       - classify-release
       - pack-cs
-      - sbom-create-cs
-      - provenance-create-cs
     if: ${{ startsWith(github.event.release.tag_name, 'cs-') && needs.classify-release.outputs.tagged-release == 'true' }}
     permissions:
       contents: write
     steps:
+      # Supplies eng/ci/release-assets.psm1. It runs first, because a checkout cleans the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Prepare release version
         id: prepare-version
         env:
@@ -2620,59 +2318,31 @@ jobs:
           echo "Release version: $SEMVER"
 
       - name: Download CS SBOM
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
-        with:
-          name: "${{ env.CS_PACKAGE_NAME }}-SBOM"
-          path: ${{ env.MANIFEST_FILE }}
-          sha256: "${{ needs.sbom-create-cs.outputs.sbom-hash-code }}"
-
-      - name: Download CS Provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: edfiApiConfig.intoto.jsonl
+          name: ${{ env.CS_PACKAGE_NAME }}-SBOM
+          path: sbom/edfiApiConfig
 
-      - name: Attach CS SBOM and Provenance to release
+      - name: Download CS attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: edfiApiConfig-attestations
+          path: attestations
+
+      # An asset the release already has is left as it is when its content matches and refused when
+      # it differs, so re-running this failed job after a partial upload completes the attach.
+      - name: Attach CS SBOM and attestations to release
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.prepare-version.outputs.semver }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $release = $env:RELEASE_VERSION
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-
-          $url = "https://api.github.com/repos/$repo/releases/tags/$release"
-          $gh_headers = @{
-              "Accept"        = "application/vnd.github+json"
-              "Authorization" = "Bearer $token"
-          }
-          $response = Invoke-RestMethod -Uri $url -Headers $gh_headers
-          $releaseId = $response.id
-
-          # Upload SBOM
-          $sbomFile = "${{ env.MANIFEST_FILE }}"
-          $sbomUploadName = "${{ env.CS_PACKAGE_NAME }}-SBOM.zip"
-
-          Compress-Archive $sbomFile -DestinationPath $sbomUploadName
-
-          $uploadUrl = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
-          $gh_headers["Content-Type"] = "application/octet-stream"
-
-          Write-Host "Uploading SBOM as $sbomUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($sbomUploadName)" `
-              -Headers $gh_headers `
-              -InFile $sbomUploadName
-
-          # Upload Provenance
-          $provenanceFile = "edfiApiConfig.intoto.jsonl"
-          $provenanceUploadName = "edfiApiConfig.intoto.jsonl"
-
-          Write-Host "Uploading Provenance as $provenanceUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($provenanceUploadName)" `
-              -Headers $gh_headers `
-              -InFile $provenanceFile
+          Import-Module ./eng/ci/release-assets.psm1
+          Publish-ReleaseAsset -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_VERSION -Token $env:GITHUB_TOKEN -Asset @(
+              @{ Name = 'EdFi.Api.ConfigurationService-SBOM.zip'; Path = 'sbom/edfiApiConfig/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = 'edfiApiConfig.provenance.sigstore.json'; Path = 'attestations/edfiApiConfig.provenance.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'edfiApiConfig.sbom.sigstore.json'; Path = 'attestations/edfiApiConfig.sbom.sigstore.json'; Comparison = 'Bytes' }
+          ) -InformationAction Continue
 
   docker-publish-cs:
     name: Publish Config to Docker Hub
@@ -2762,19 +2432,24 @@ jobs:
     needs:
       - check-secrets-contract
     if: startsWith(github.event.release.tag_name, 'cs-')
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       tool-version: ${{ steps.tool-version.outputs.version }}
-      sha256: ${{ steps.hash-code.outputs.sha256 }}
+      sha256: ${{ steps.package-hash.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -2799,7 +2474,7 @@ jobs:
         run: ./eng/verification/Test-SecurityMetadataToolsPackage.ps1 -AppVersion "${{ steps.versions.outputs.dms-v }}"
 
       - name: Generate SecurityMetadataTools hash for NuGet package
-        id: hash-code
+        id: package-hash
         run: |
           $packageFile = "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.tool-version.outputs.version }}.nupkg"
           if (-not (Test-Path $packageFile)) {
@@ -2807,7 +2482,35 @@ jobs:
           }
 
           "sha256=$((Get-FileHash -LiteralPath $packageFile -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          "hash-code=$(sha256sum $packageFile | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Generate SecurityMetadataTools SBOM
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.tool-version.outputs.version }}.nupkg" `
+              -PackageName "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}" `
+              -Version "${{ steps.tool-version.outputs.version }}" | Out-Null
+
+      - name: Attest SecurityMetadataTools build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.tool-version.outputs.version }}.nupkg
+
+      - name: Attest SecurityMetadataTools SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.tool-version.outputs.version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify SecurityMetadataTools attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.tool-version.outputs.version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload SecurityMetadataTools Package as Artifact
         if: success()
@@ -2818,33 +2521,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  sbom-create-security-metadata-tools:
-    name: Create SecurityMetadataTools SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: pack-security-metadata-tools
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get SecurityMetadataTools Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate SecurityMetadataTools Software Bill of Materials (SBOM)
-        run: |
-          ./eng/ci/New-SecurityMetadataToolsSbom.ps1 `
-            -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ needs.pack-security-metadata-tools.outputs.tool-version }}.nupkg" `
-            -Version "${{ needs.pack-security-metadata-tools.outputs.tool-version }}" `
-            -Sha256 "${{ needs.pack-security-metadata-tools.outputs.sha256 }}"
-
       - name: Upload SecurityMetadataTools SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2854,26 +2530,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Generate SecurityMetadataTools hash code for SBOM
-        id: sbom-hash-code
-        shell: bash
+      - name: Collect SecurityMetadataTools attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
         run: |
-          sbom_hash=$(sha256sum ./${{ env.MANIFEST_FILE }} | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApiSecurityMetadataTools.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApiSecurityMetadataTools.sbom.sigstore.json"
 
-  provenance-create-security-metadata-tools:
-    name: Create SecurityMetadataTools Provenance
-    needs: pack-security-metadata-tools
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.pack-security-metadata-tools.outputs.hash-code }}
-      provenance-name: edfiApiSecurityMetadataTools.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
+      - name: Upload SecurityMetadataTools attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApiSecurityMetadataTools-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
 
   publish-package-security-metadata-tools:
     name: Publish SecurityMetadataTools NuGet Package
@@ -2930,12 +2603,16 @@ jobs:
       - classify-release
       - pack-security-metadata-tools
       - publish-package-security-metadata-tools
-      - sbom-create-security-metadata-tools
-      - provenance-create-security-metadata-tools
     if: ${{ startsWith(github.event.release.tag_name, 'cs-') && needs.classify-release.outputs.tagged-release == 'true' }}
     permissions:
       contents: write
     steps:
+      # Supplies eng/ci/release-assets.psm1. It runs first, because a checkout cleans the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Prepare release version
         id: prepare-version
         env:
@@ -2948,56 +2625,28 @@ jobs:
           echo "Release version: $SEMVER"
 
       - name: Download SecurityMetadataTools SBOM
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
-        with:
-          name: "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-SBOM"
-          path: ${{ env.MANIFEST_FILE }}
-          sha256: "${{ needs.sbom-create-security-metadata-tools.outputs.sbom-hash-code }}"
-
-      - name: Download SecurityMetadataTools Provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: edfiApiSecurityMetadataTools.intoto.jsonl
+          name: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-SBOM
+          path: sbom/edfiApiSecurityMetadataTools
 
-      - name: Attach SecurityMetadataTools SBOM and Provenance to release
+      - name: Download SecurityMetadataTools attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: edfiApiSecurityMetadataTools-attestations
+          path: attestations
+
+      # An asset the release already has is left as it is when its content matches and refused when
+      # it differs, so re-running this failed job after a partial upload completes the attach.
+      - name: Attach SecurityMetadataTools SBOM and attestations to release
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.prepare-version.outputs.semver }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $release = $env:RELEASE_VERSION
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-
-          $url = "https://api.github.com/repos/$repo/releases/tags/$release"
-          $gh_headers = @{
-              "Accept"        = "application/vnd.github+json"
-              "Authorization" = "Bearer $token"
-          }
-          $response = Invoke-RestMethod -Uri $url -Headers $gh_headers
-          $releaseId = $response.id
-
-          # Upload SBOM
-          $sbomFile = "${{ env.MANIFEST_FILE }}"
-          $sbomUploadName = "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-SBOM.zip"
-
-          Compress-Archive $sbomFile -DestinationPath $sbomUploadName
-
-          $uploadUrl = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
-          $gh_headers["Content-Type"] = "application/octet-stream"
-
-          Write-Host "Uploading SBOM as $sbomUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($sbomUploadName)" `
-              -Headers $gh_headers `
-              -InFile $sbomUploadName
-
-          # Upload Provenance
-          $provenanceFile = "edfiApiSecurityMetadataTools.intoto.jsonl"
-          $provenanceUploadName = "edfiApiSecurityMetadataTools.intoto.jsonl"
-
-          Write-Host "Uploading Provenance as $provenanceUploadName"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($uploadUrl)?name=$($provenanceUploadName)" `
-              -Headers $gh_headers `
-              -InFile $provenanceFile
+          Import-Module ./eng/ci/release-assets.psm1
+          Publish-ReleaseAsset -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_VERSION -Token $env:GITHUB_TOKEN -Asset @(
+              @{ Name = 'EdFi.Api.SecurityMetadataTools-SBOM.zip'; Path = 'sbom/edfiApiSecurityMetadataTools/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = 'edfiApiSecurityMetadataTools.provenance.sigstore.json'; Path = 'attestations/edfiApiSecurityMetadataTools.provenance.sigstore.json'; Comparison = 'Bytes' }
+              @{ Name = 'edfiApiSecurityMetadataTools.sbom.sigstore.json'; Path = 'attestations/edfiApiSecurityMetadataTools.sbom.sigstore.json'; Comparison = 'Bytes' }
+          ) -InformationAction Continue
