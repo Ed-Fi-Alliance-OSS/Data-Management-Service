@@ -103,21 +103,26 @@ internal sealed class SyntheticTrackedIndexSession(
                 Tables =
                 [
                     new("database", "options", ""),
-                    .. settings.Plan.Writes.Select(shape => new PerfPhysicalObject(
-                        shape.Id,
-                        "rows 1",
-                        $"tracked_changes_edfi.{shape.ResourceName}"
-                    )),
+                    .. settings
+                        .Plan.Writes.Select(shape => shape.ResourceName)
+                        .Distinct()
+                        .SelectMany(TablesOfInserts)
+                        .Select(table => PhysicalState(table, table.Split('.')[1], isIndex: false)),
                 ],
                 CandidateIndexes =
                 [
                     .. PerfTrackedIndexDefinition
                         .FromOverlay(Configuration.Provider)
-                        .Select(index => new PerfPhysicalObject(
-                            index.Name,
-                            "rows 1",
-                            $"tracked_changes_edfi.{index.Table}"
-                        )),
+                        .SelectMany(index =>
+                        {
+                            string table = $"tracked_changes_edfi.{index.Table}";
+                            return new[]
+                            {
+                                PhysicalState(table, index.Name, isIndex: true),
+                                // SQL Server keeps statistics under the name of their index.
+                                new(index.Name, $"statistics {table} rows 1000", table),
+                            };
+                        }),
                 ],
                 IndexSizes =
                 [
@@ -128,6 +133,31 @@ internal sealed class SyntheticTrackedIndexSession(
         return _setup;
     }
 
+    /// <summary>
+    /// The measured table and its inputs, which are all a copy of a template holds.
+    /// </summary>
+    private IEnumerable<string> TablesOfInserts(string resourceName) =>
+        reference
+            .Fixture.WriteInputs.Where(input => input.Shape.ResourceName == resourceName)
+            .Select(input => input.Table.Table.ToString())
+            .Prepend($"tracked_changes_edfi.{resourceName}");
+
+    /// <summary>
+    /// What the engine says of a table or an index, in the words of the query that reads it.
+    /// </summary>
+    private PerfPhysicalObject PhysicalState(string table, string name, bool isIndex)
+    {
+        char kind = isIndex ? 'i' : 'r';
+        int indexId = isIndex ? 2 : 1;
+        return new(
+            name,
+            IsPostgresql
+                ? $"{kind} {table.Split('.')[0]} pages 10 rows 1e+07 visible 0 bytes 81920"
+                : $"index {table} {indexId} 1 rows 1000 pages 10",
+            table
+        );
+    }
+
     public async Task MeasureWritesAsync(
         PerfTrackedIndexPackage package,
         IReadOnlyList<PerfTrackedWriteShape> shapes,
@@ -135,16 +165,19 @@ internal sealed class SyntheticTrackedIndexSession(
     )
     {
         string resourceName = shapes[0].ResourceName;
-        HashSet<string> tables = ["", $"tracked_changes_edfi.{resourceName}"];
+        HashSet<string> tables = ["", .. TablesOfInserts(resourceName)];
+        IReadOnlyList<string> files = IsPostgresql
+            ? []
+            : ["ROWS 1 MB = 700", "LOG 2 MB = 1024", "backup data pages = 5000"];
         PerfTrackedIndexState state = _setup!.State;
         await package.WriteWriteSetupAsync(
             resourceName,
             new PerfTrackedChangeWriteSetup(
                 resourceName,
-                "reset",
-                "cache",
+                PerfTrackedChangeWriteSetup.ResetOf(Configuration.Provider),
+                PerfTrackedChangeWriteSetup.CachePreparationOf(Configuration.Provider),
                 [],
-                new Dictionary<PerfVariant, IReadOnlyList<string>>(),
+                Enum.GetValues<PerfVariant>().ToDictionary(variant => variant, _ => files),
                 new Dictionary<PerfVariant, IReadOnlyList<PerfPhysicalObject>>
                 {
                     [PerfVariant.Baseline] = [.. state.Tables.Where(found => tables.Contains(found.Table))],
@@ -180,9 +213,12 @@ internal sealed class SyntheticTrackedIndexSession(
                                             Elapsed(shape.Id, variant, number++),
                                             input.Rows,
                                             BaselineReads,
-                                            IsPostgresql
-                                                ? PostgresqlPlan("""{"Node Type": "ModifyTable" """, 100)
-                                                : Showplan("""<RelOp PhysicalOp="Insert" />"""),
+                                            WriteEvidenceSamples.Plan(
+                                                Configuration.Provider,
+                                                input,
+                                                variant,
+                                                BaselineReads
+                                            ),
                                             IsPostgresql ? null : Statistics(BaselineReads)
                                         ),
                                         1
@@ -210,7 +246,7 @@ internal sealed class SyntheticTrackedIndexSession(
                     () => Task.CompletedTask,
                     variant =>
                         Task.FromResult(
-                            ReadEvidence(shapeId, variant) with
+                            ReadEvidence(statement, variant) with
                             {
                                 ElapsedMs = Elapsed(shapeId, variant, number++),
                             }
@@ -231,8 +267,12 @@ internal sealed class SyntheticTrackedIndexSession(
             * (variant == PerfVariant.Candidate ? Ratios.GetValueOrDefault(shapeId, 1) : 1);
     }
 
-    private PerfTrackedChangeReadEvidence ReadEvidence(string shapeId, PerfVariant variant)
+    private PerfTrackedChangeReadEvidence ReadEvidence(
+        PerfTrackedChangeStatementInput statement,
+        PerfVariant variant
+    )
     {
+        string shapeId = statement.ShapeId;
         if (_reads.TryGetValue((shapeId, variant), out PerfTrackedChangeReadEvidence? found))
         {
             return found;
@@ -240,6 +280,7 @@ internal sealed class SyntheticTrackedIndexSession(
 
         bool isCandidate = variant == PerfVariant.Candidate;
         int reads = isCandidate && shapeId.StartsWith("view-") ? ViewReads : BaselineReads;
+        long rows = statement.ReturnsPage ? _expected[shapeId] : 1;
         PerfTrackedChangePlan plan = ReadDecisions.Plan(Configuration.Provider, shapeId, variant);
         found = new PerfTrackedChangeReadEvidence(
             shapeId,
@@ -247,15 +288,19 @@ internal sealed class SyntheticTrackedIndexSession(
             new PerfTrackedChangeStatementResult(_expected[shapeId], "hash"),
             reads,
             IsPostgresql
-                ? RawPostgresql(plan, reads, isCandidate && Flipped.Contains(shapeId))
-                : Showplan(string.Concat(plan.Accesses.Select(RawMssql))),
+                ? PlanSamples.Explain(
+                    RawPostgresql(plan, isCandidate && Flipped.Contains(shapeId)),
+                    rows,
+                    reads
+                )
+                : PlanSamples.Showplan(string.Concat(plan.Accesses.Select(RawMssql))),
             IsPostgresql ? null : Statistics(reads)
         );
         _reads.Add((shapeId, variant), found);
         return found;
     }
 
-    private static string RawPostgresql(PerfTrackedChangePlan plan, int reads, bool isFlipped)
+    private static string RawPostgresql(PerfTrackedChangePlan plan, bool isFlipped)
     {
         string[] scans =
         [
@@ -273,10 +318,7 @@ internal sealed class SyntheticTrackedIndexSession(
         ];
         if (plan.AntiJoins is not [{ } join])
         {
-            return PostgresqlPlan(
-                $$"""{"Node Type": "Append", "Plans": [{{string.Join(",", scans)}}]""",
-                reads
-            );
+            return PlanSamples.Node("\"Node Type\": \"Append\"", scans);
         }
 
         string[] live = join.ProbedTables[0].Split('.');
@@ -288,13 +330,8 @@ internal sealed class SyntheticTrackedIndexSession(
             : "\"Node Type\": \"Hash Join\", \"Join Type\": \"Anti\"";
         string outer = PlanSamples.Side("Outer", scans[0]);
         string inner = PlanSamples.Side("Inner", PlanSamples.Scan("Seq Scan", live[0], live[1], "live"));
-        return PostgresqlPlan(PlanSamples.Node(kind, outer, inner).TrimEnd()[..^1], reads);
+        return PlanSamples.Node(kind, outer, inner);
     }
-
-    /// <param name="node">The top node without its last brace.</param>
-    /// <param name="reads">The buffers it reports.</param>
-    private static string PostgresqlPlan(string node, int reads) =>
-        $$$"""[{"Execution Time": 1, "Plan": {{{node}}}, "Shared Hit Blocks": {{{reads}}}, "Shared Read Blocks": 0}}]""";
 
     private static string RawMssql(PerfTrackedTableAccess access) =>
         PlanSamples.RelOp(
@@ -304,9 +341,6 @@ internal sealed class SyntheticTrackedIndexSession(
             access.Reference,
             access.SeekColumns.Count == 0 ? "" : access.SeekColumns[0]
         );
-
-    private static string Showplan(string relOps) =>
-        $"""<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">{relOps}</ShowPlanXML>""";
 
     private static string Statistics(int reads) => $"""
         Table 'T'. Scan count 1, logical reads {reads}, physical reads 0.
@@ -707,6 +741,285 @@ public class Given_Finished_Tracked_Index_Runs
         await RefusesAsync(reason, directory);
     }
 
+    /// <summary>
+    /// The numbers, the times and the result line stay what they were.
+    /// </summary>
+    [TestCase(0, Write, "stripped", "its plan is a")]
+    [TestCase(0, Write, "other target", "its plan is a")]
+    [TestCase(0, Write, "other input", "its plan reads")]
+    [TestCase(0, Write, "fewer rows", "its plan is a")]
+    [TestCase(2, Write, "stripped", "its plan writes 0 objects")]
+    [TestCase(2, Write, "other target", "its plan writes")]
+    [TestCase(2, Write, "other input", "its plan reads")]
+    [TestCase(2, Write, "other variant", "and maintains")]
+    [TestCase(2, Write, "two statements", "2 statements")]
+    [TestCase(0, Probe, "stripped", "the replayed plan produced")]
+    [TestCase(0, Probe, "fewer rows", "the replayed plan produced 0 rows")]
+    [TestCase(0, Probe, "more loops", "in 2 loops")]
+    [TestCase(0, Probe, "other variant", "read a candidate index")]
+    [TestCase(2, Probe, "stripped", "exactly one statement")]
+    [TestCase(2, Probe, "two statements", "exactly one statement")]
+    [TestCase(2, Probe, "no parameters", "its own parameter values")]
+    [TestCase(2, Probe, "other compiled value", "its own parameter values")]
+    [TestCase(2, Probe, "other variant", "read a candidate index")]
+    public async Task It_refuses_plans_that_do_not_belong_to_their_samples_even_if_every_hash_is_right(
+        int configurationIndex,
+        string shapeId,
+        string difference,
+        string reason
+    )
+    {
+        PerfReadConfiguration configuration = PerfReadConfiguration.All[configurationIndex];
+        bool isPostgresql = configuration.Provider == PerfProvider.Postgresql;
+        string directory = Copy(await SmokeAsync(configuration));
+        string file = PerfShapeArtifact.FileOf(configuration, shapeId);
+        string path = Path.Combine(directory, file);
+        JsonNode[] lines = [.. ShapeArtifactTests.Lines(path).Select(line => JsonNode.Parse(line)!)];
+        JsonNode[] baselines = [.. Samples(PerfVariant.Baseline)];
+        string plan = (string)baselines[0]["actualPlan"]!;
+        string changed = difference switch
+        {
+            "stripped" when isPostgresql => StrippedPostgresql(plan),
+            "stripped" => """
+                <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch>
+                <Statements><StmtSimple StatementType="INSERT"><QueryPlan><RelOp /></QueryPlan></StmtSimple></Statements>
+                </Batch></BatchSequence></ShowPlanXML>
+                """,
+            "other target" when isPostgresql => Replaced(
+                "\"Relation Name\": \"StudentSchoolAssociation\"",
+                "\"Relation Name\": \"Contact\""
+            ),
+            "other target" => Replaced("Table=\"[StudentSchoolAssociation]\"", "Table=\"[Contact]\""),
+            "other input" => Replaced(Write, "KeyChange-StudentSchoolAssociation"),
+            "fewer rows" when shapeId == Probe => Replaced("\"Actual Rows\": 1,", "\"Actual Rows\": 0,"),
+            "fewer rows" => Replaced(
+                $"\"Actual Rows\": {PerfTrackedIndexPlan.Smoke.Contract.WriteBatchRows},",
+                "\"Actual Rows\": 1,"
+            ),
+            "more loops" => Replaced("\"Actual Loops\": 1,", "\"Actual Loops\": 2,"),
+            "other variant" => (string)Samples(PerfVariant.Candidate).First()["actualPlan"]!,
+            "two statements" => Replaced("</Statements>", "<StmtSimple /></Statements>"),
+            "no parameters" => Replaced("ParameterList", "Other"),
+            "other compiled value" => Replaced(
+                "ParameterCompiledValue=\"(255901)\"",
+                "ParameterCompiledValue=\"(255901001)\""
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(difference), difference, null),
+        };
+        foreach (JsonNode sample in baselines)
+        {
+            // The counters go with the plan on PostgreSQL, and must still be those of the sample.
+            sample["actualPlan"] = isPostgresql
+                ? changed.Replace("\"Shared Hit Blocks\": 39", "\"Shared Hit Blocks\": 99")
+                : changed;
+        }
+
+        ShapeArtifactTests.Write(path, lines.Select(line => line.ToJsonString(PerfShapeArtifact.Json)));
+        await RehashAsync(directory, file);
+
+        await RefusesAsync(reason, directory);
+
+        IEnumerable<JsonNode> Samples(PerfVariant variant) =>
+            lines
+                .Where(line => (string?)line["execution"]?["variant"] == variant.ToString())
+                .Select(line => line["sample"]!["evidence"] ?? line["sample"]!);
+
+        string Replaced(string present, string replacement)
+        {
+            plan.Should().Contain(present);
+            return plan.Replace(present, replacement, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Leaves only the counters that the reads are counted from.
+    /// </summary>
+    private static string StrippedPostgresql(string plan)
+    {
+        JsonNode root = JsonNode.Parse(plan)![0]!["Plan"]!;
+        return new JsonArray(
+            new JsonObject
+            {
+                ["Execution Time"] = 1,
+                ["Plan"] = new JsonObject
+                {
+                    ["Shared Hit Blocks"] = root["Shared Hit Blocks"]!.DeepClone(),
+                    ["Shared Read Blocks"] = root["Shared Read Blocks"]!.DeepClone(),
+                },
+            }
+        ).ToJsonString();
+    }
+
+    /// <summary>
+    /// The state is left out of the setup of the run and of its inserts alike, so the two still agree.
+    /// </summary>
+    [TestCase("everything", "no state of its database")]
+    [TestCase("database", "no state of its database")]
+    [TestCase("target", "no state of tracked_changes_edfi.StudentSchoolAssociation")]
+    [TestCase("first input", "no state of perf_input.Tombstone-StudentSchoolAssociation")]
+    [TestCase("second input", "no state of perf_input.KeyChange-StudentSchoolAssociation")]
+    [TestCase("candidate index", "the Candidate has no state of " + PlanSamples.SchoolIndex)]
+    [TestCase("size of the target", "no state of tracked_changes_edfi.StudentSchoolAssociation")]
+    public async Task It_refuses_inserts_without_a_physical_state_even_if_both_setups_lack_it(
+        string omission,
+        string reason
+    )
+    {
+        const string target = "tracked_changes_edfi.StudentSchoolAssociation";
+        foreach (PerfReadConfiguration configuration in PerfReadConfiguration.All)
+        {
+            string directory = Copy(await SmokeAsync(configuration));
+            int changes = 0;
+            await ChangeAsync(directory, "setup.json", setup =>
+            {
+                Omit(setup["state"]!["tables"]!);
+                Omit(setup["state"]!["candidateIndexes"]!);
+            });
+            await ChangeAsync(directory, WriteSetupOf(configuration), setup =>
+            {
+                Omit(setup["pinnedState"]!["Baseline"]!);
+                Omit(setup["pinnedState"]!["Candidate"]!);
+            });
+
+            changes.Should().BeGreaterThan(1);
+            await RefusesAsync($"lack evidence of their reset: *{reason}", directory);
+
+            void Omit(JsonNode objects)
+            {
+                foreach (JsonNode found in objects.AsArray().Select(found => found!).ToArray())
+                {
+                    string table = (string)found["table"]!;
+                    bool isIndex = (string)found["name"]! == PlanSamples.SchoolIndex;
+                    bool isStatistics = ((string)found["state"]!).StartsWith("statistics");
+                    if (omission == "size of the target" && table == target && !isIndex)
+                    {
+                        found["state"] = $"statistics {target} rows 1000";
+                        changes++;
+                    }
+                    else if (
+                        omission switch
+                        {
+                            "everything" => true,
+                            "database" => table == "",
+                            "target" => table == target && !isIndex,
+                            "first input" => table == "perf_input.Tombstone-StudentSchoolAssociation",
+                            "second input" => table == "perf_input.KeyChange-StudentSchoolAssociation",
+                            // Its statistics stay.
+                            "candidate index" => isIndex && !isStatistics,
+                            _ => false,
+                        }
+                    )
+                    {
+                        objects.AsArray().Remove(found);
+                        changes++;
+                    }
+                }
+            }
+        }
+    }
+
+    [Test]
+    public async Task It_refuses_a_baseline_that_has_the_candidate_index_in_both_setups()
+    {
+        foreach (PerfReadConfiguration configuration in PerfReadConfiguration.All)
+        {
+            string directory = Copy(await SmokeAsync(configuration));
+            JsonNode? index = null;
+            await ChangeAsync(directory, "setup.json", setup =>
+            {
+                index = setup["state"]!["candidateIndexes"]!
+                    .AsArray()
+                    .First(found => (string)found!["name"]! == PlanSamples.SchoolIndex);
+                setup["state"]!["tables"]!.AsArray().Add(index!.DeepClone());
+            });
+            await ChangeAsync(directory, WriteSetupOf(configuration), setup =>
+                setup["pinnedState"]!["Baseline"]!.AsArray().Add(index!.DeepClone())
+            );
+
+            await RefusesAsync($"the Baseline has a state of {PlanSamples.SchoolIndex}", directory);
+        }
+    }
+
+    [TestCase(0, "reset", "they were reset by")]
+    [TestCase(0, "cache", "their cache was prepared by")]
+    [TestCase(0, "files of another provider", "the Candidate has the files")]
+    [TestCase(0, "no files of a variant", "the Candidate has the files")]
+    [TestCase(1, "reset", "they were reset by")]
+    [TestCase(1, "cache", "their cache was prepared by")]
+    [TestCase(1, "reset of another provider", "they were reset by")]
+    [TestCase(2, "no files of a variant", "the Candidate has the files")]
+    [TestCase(2, "no files", "the Candidate has the files")]
+    [TestCase(2, "no data file", "the Candidate has the files")]
+    [TestCase(2, "no log", "the Candidate has the files")]
+    [TestCase(2, "no backup", "the Candidate has the files")]
+    [TestCase(2, "empty backup", "the Candidate has the files")]
+    [TestCase(2, "small data file", "the Candidate has the files")]
+    [TestCase(2, "small log", "the Candidate has the files")]
+    [TestCase(2, "unknown line", "the Candidate has the files")]
+    public async Task It_refuses_inserts_that_were_not_reset_as_their_provider_requires(
+        int configurationIndex,
+        string difference,
+        string reason
+    )
+    {
+        PerfReadConfiguration configuration = PerfReadConfiguration.All[configurationIndex];
+        string other = await ChangedAsync(
+            await SmokeAsync(configuration),
+            WriteSetupOf(configuration),
+            setup =>
+            {
+                JsonArray files = setup["databaseFiles"]!["Candidate"]!.AsArray();
+                switch (difference)
+                {
+                    case "reset":
+                        setup["reset"] = "";
+                        break;
+                    case "reset of another provider":
+                        setup["reset"] = PerfTrackedChangeWriteSetup.ResetOf(PerfProvider.Postgresql);
+                        break;
+                    case "cache":
+                        setup["cachePreparation"] = "";
+                        break;
+                    case "no files of a variant":
+                        setup["databaseFiles"]!.AsObject().Remove("Candidate");
+                        break;
+                    case "files of another provider":
+                        files.Add("backup data pages = 5000");
+                        break;
+                    case "no files":
+                        files.Clear();
+                        break;
+                    case "no data file":
+                        files.RemoveAt(0);
+                        break;
+                    case "no log":
+                        files.RemoveAt(1);
+                        break;
+                    case "no backup":
+                        files.RemoveAt(2);
+                        break;
+                    case "empty backup":
+                        files[2] = "backup data pages = 0";
+                        break;
+                    case "small data file":
+                        files[0] = "ROWS 1 MB = 511";
+                        break;
+                    case "small log":
+                        files[1] = "LOG 2 MB = 1023";
+                        break;
+                    case "unknown line":
+                        files.Add("another");
+                        break;
+                }
+            }
+        );
+
+        await RefusesAsync($"lack evidence of their reset: *{reason}", other);
+    }
+
+    private static string WriteSetupOf(PerfReadConfiguration configuration) =>
+        $"{configuration.ArtifactName()}/write-setup-StudentSchoolAssociation.json";
+
     [TestCase("writes")]
     [TestCase("reads")]
     [TestCase("storage")]
@@ -743,6 +1056,12 @@ public class Given_Finished_Tracked_Index_Runs
     private static async Task<string> ChangedAsync(string source, string file, Action<JsonNode> change)
     {
         string directory = Copy(source);
+        await ChangeAsync(directory, file, change);
+        return directory;
+    }
+
+    private static async Task ChangeAsync(string directory, string file, Action<JsonNode> change)
+    {
         string path = Path.Combine(directory, file);
         JsonNode root = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
         change(root);
@@ -751,8 +1070,6 @@ public class Given_Finished_Tracked_Index_Runs
         {
             await RehashAsync(directory, file);
         }
-
-        return directory;
     }
 
     private static async Task RehashAsync(string directory, string file)

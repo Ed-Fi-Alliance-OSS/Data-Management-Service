@@ -254,8 +254,12 @@ and its samples gave the same result again, and it never replaces another. An at
 its `.partial` file, normally with a last `failure` line. That has the type and error code of each exception,
 but not its message, which could quote a connection string. Reading refuses a file of another run,
 configuration or statement, and one with missing, repeated or reordered samples, a sample whose raw
-evidence does not show its reads, a damaged end, or a result its samples do not give. The environment and
-the setup are in the other files of the run.
+evidence does not show its reads, a damaged end, or a result its samples do not give. It also holds every
+stored plan to the checks it passed when it was captured: the operation, target, input and, on SQL Server,
+the maintained indexes of an insert; the root's rows and loops of a PostgreSQL read; and the one statement
+and equal compiled and runtime parameter values of a SQL Server read. What only the live session showed
+cannot be checked again: which indexes a PostgreSQL insert maintained, and whether a plan was reused. The
+environment and the setup are in the other files of the run.
 
 ## Run setup
 
@@ -377,6 +381,10 @@ For each run it checks the package, derives schema, DDL, overlay, data, statemen
 sources it was built from, and refuses a run that recorded anything else. It then reads one shape at a time,
 decides it again from its raw samples, decides the gates again, and refuses a manifest that says otherwise.
 Table sizes, row distributions and physical states cannot be derived; it takes them from the setup.
+It does refuse inserts without evidence of their reset, even when both setup files lack the same: the reset
+and cache preparation must be those of the provider, and each variant needs the state of its database, the
+measured table and both inputs, with the candidate index in the candidate only. On SQL Server each variant
+also needs its data and log files at their least sizes and the pages of its backup.
 Verify runs with the sources at the commit they were measured at, which is in `setup.json`. Later sources
 work too while they still derive the same.
 

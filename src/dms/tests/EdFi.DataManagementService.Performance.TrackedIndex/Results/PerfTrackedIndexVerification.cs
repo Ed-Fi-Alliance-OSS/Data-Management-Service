@@ -368,7 +368,7 @@ internal static class PerfTrackedIndexVerification
     }
 
     /// <summary>
-    /// The inserts started from what the setup of the run describes.
+    /// The inserts started from what the setup of the run describes, and were reset to it as these sources do.
     /// </summary>
     private static async Task RequireWriteSetupAsync(
         Package package,
@@ -382,13 +382,15 @@ internal static class PerfTrackedIndexVerification
             setup.Configuration,
             resourceName
         );
+        PerfTrackedChangeWriteInput[] inputs =
+        [
+            .. fixture.WriteInputs.Where(input => input.Shape.ResourceName == resourceName),
+        ];
         HashSet<string> tables =
         [
             "",
             $"tracked_changes_edfi.{resourceName}",
-            .. fixture
-                .WriteInputs.Where(input => input.Shape.ResourceName == resourceName)
-                .Select(input => input.Table.Table.ToString()),
+            .. inputs.Select(input => input.Table.Table.ToString()),
         ];
         foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
         {
@@ -406,6 +408,12 @@ internal static class PerfTrackedIndexVerification
                     $"the inserts into {resourceName} did not start from the {variant} of its setup"
                 );
             }
+        }
+
+        // Both files could lack the same.
+        if (write.FindGap(setup.Configuration.Provider, inputs) is { } gap)
+        {
+            throw Refused(package, $"the inserts into {resourceName} lack evidence of their reset: {gap}");
         }
     }
 

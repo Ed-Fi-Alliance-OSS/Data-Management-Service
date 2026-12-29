@@ -108,25 +108,28 @@ public abstract class ShapeArtifactTests
         string plan;
         if (isPostgresql)
         {
-            string buffers = $""", "Shared Hit Blocks": {reads - 1}, "Shared Read Blocks": 1""";
             string scan = isCandidate
                 ? PlanSamples.Scan(
                     "Index Only Scan",
                     "tracked_changes_edfi",
                     table,
                     "c",
-                    $$""", "Index Name": "{{PlanSamples.SchoolIndex}}", "Index Cond": "(c.\"OldSchoolId_Unified\" = x.y)"{{buffers}}"""
+                    $$""", "Index Name": "{{PlanSamples.SchoolIndex}}", "Index Cond": "(c.\"OldSchoolId_Unified\" = x.y)" """
                 )
-                : PlanSamples.Scan("Seq Scan", "tracked_changes_edfi", table, "c", buffers);
-            plan =
-                $$"""[{"Execution Time": {{number}}, "Text": {{JsonSerializer.Serialize(Awkward)}}, "Plan": {{scan}}}]""";
+                : PlanSamples.Scan("Seq Scan", "tracked_changes_edfi", table, "c");
+            plan = PlanSamples.Explain(
+                scan,
+                rows: 1,
+                reads,
+                $""", "Number": {number}, "Text": {JsonSerializer.Serialize(Awkward)}"""
+            );
         }
         else
         {
             string scan = isCandidate
                 ? PlanSamples.RelOp("Index Seek", table, PlanSamples.SchoolIndex, "c", "OldSchoolId_Unified")
                 : PlanSamples.RelOp("Clustered Index Scan", table, "PK", "c");
-            plan = Showplan(number, scan);
+            plan = PlanSamples.Showplan(scan, comment: $"{number}{Awkward}");
         }
 
         return new PerfTrackedChangeReadEvidence(
@@ -138,11 +141,6 @@ public abstract class ShapeArtifactTests
             isPostgresql ? null : Statistics(reads, number)
         );
     }
-
-    private static string Showplan(int number, string relOp) => $"""
-        <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
-        <!-- {number}{Awkward} -->{relOp}</ShowPlanXML>
-        """;
 
     private static string Statistics(int reads, int number) => $"""
         Table 'StudentSchoolAssociation'. Scan count 1, logical reads {reads}, physical reads 0.{Awkward}
@@ -179,9 +177,13 @@ public abstract class ShapeArtifactTests
                                 * (variant == PerfVariant.Candidate ? 1.9 : 1),
                             3,
                             reads,
-                            isPostgresql
-                                ? $$$"""[{"Execution Time": 1, "Plan": {"Shared Hit Blocks": {{{reads}}}, "Shared Read Blocks": 0}}]"""
-                                : Showplan(number, """<RelOp PhysicalOp="Clustered Index Insert" />"""),
+                            WriteEvidenceSamples.Plan(
+                                configuration.Provider,
+                                input,
+                                variant,
+                                reads,
+                                $"{number}{Awkward}"
+                            ),
                             isPostgresql ? null : Statistics(reads, number)
                         ),
                         1_000.25 + number

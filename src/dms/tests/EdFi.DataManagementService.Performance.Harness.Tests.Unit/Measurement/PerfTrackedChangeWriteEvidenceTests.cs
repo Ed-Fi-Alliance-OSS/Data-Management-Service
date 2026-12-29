@@ -32,6 +32,51 @@ internal static class WriteEvidenceSamples
         Rows: 3
     );
 
+    /// <summary>
+    /// The plan of a variant's insert of any input.
+    /// </summary>
+    public static string Plan(
+        PerfProvider provider,
+        PerfTrackedChangeWriteInput input,
+        PerfVariant variant,
+        int reads,
+        string comment = ""
+    )
+    {
+        string target = input.Shape.ResourceName;
+        string source = input.Table.Table.Name;
+        if (provider == PerfProvider.Postgresql)
+        {
+            return $$"""
+                [{"Plan": {"Node Type": "ModifyTable", "Operation": "Insert", "Relation Name": "{{target}}",
+                    "Schema": "tracked_changes_edfi", "Actual Rows": 0, "Actual Loops": 1,
+                    "Shared Hit Blocks": {{reads}}, "Shared Read Blocks": 0,
+                    "Plans": [{"Node Type": "Index Scan", "Relation Name": "{{source}}", "Schema": "perf_input",
+                        "Actual Rows": {{input.Rows}}, "Actual Loops": 1}]}, "Execution Time": 1}]
+                """;
+        }
+
+        string maintained = string.Concat(
+            PerfTrackedIndexDefinition
+                .FromOverlay(provider)
+                .Where(index => index.Table == target && variant == PerfVariant.Candidate)
+                .Select(index =>
+                    $"""<Object Schema="[tracked_changes_edfi]" Table="[{target}]" Index="[{index.Name}]" IndexKind="NonClustered" />"""
+                )
+        );
+        return PlanSamples.Showplan(
+            $"""
+            <RelOp PhysicalOp="Clustered Index Insert"><Update>
+            <Object Schema="[tracked_changes_edfi]" Table="[{target}]" Index="[PK]" IndexKind="Clustered" />{maintained}
+            <RelOp PhysicalOp="Clustered Index Scan"><IndexScan>
+            <Object Schema="[perf_input]" Table="[{source}]" Index="[PK2]" IndexKind="Clustered" />
+            </IndexScan></RelOp></Update></RelOp>
+            """,
+            "INSERT",
+            comment
+        );
+    }
+
     public static void Refuses(Action assemble, string reason) =>
         assemble
             .Should()

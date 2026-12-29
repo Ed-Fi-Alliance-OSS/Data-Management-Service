@@ -110,6 +110,7 @@ internal static class PerfShapeArtifact
                     evidence.ActualPlan,
                     evidence.StatisticsText
                 );
+                evidence.RequirePlan(configuration.Provider, input);
                 return PerfReadShapeDecision.Observe(configuration, input.ShapeId, evidence);
             },
             comparison => PerfReadShapeDecision.Decide(configuration, input.ShapeId, comparison),
@@ -163,6 +164,7 @@ internal static class PerfShapeArtifact
                     evidence.ActualPlan,
                     evidence.StatisticsText
                 );
+                evidence.RequirePlan(configuration.Provider, input);
                 return PerfWriteShapeDecision.Observe(input.Shape, evidence);
             },
             comparison => PerfWriteShapeDecision.Decide(configuration, input.Shape, comparison),

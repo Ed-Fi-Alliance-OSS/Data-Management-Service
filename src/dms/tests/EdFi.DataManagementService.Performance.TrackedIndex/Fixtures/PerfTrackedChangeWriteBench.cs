@@ -6,6 +6,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Fixtures;
@@ -36,14 +37,142 @@ internal sealed record PerfTrackedChangeWriteSample(PerfTrackedChangeWriteEviden
 /// backup it is restored from. PostgreSQL has none to report.
 /// </param>
 /// <param name="PinnedState">What every copy of a variant is held to before its insert.</param>
-internal sealed record PerfTrackedChangeWriteSetup(
+internal sealed partial record PerfTrackedChangeWriteSetup(
     string Table,
     string Reset,
     string CachePreparation,
     IReadOnlyList<string> ServerSettings,
     IReadOnlyDictionary<PerfVariant, IReadOnlyList<string>> DatabaseFiles,
     IReadOnlyDictionary<PerfVariant, IReadOnlyList<PerfPhysicalObject>> PinnedState
-);
+)
+{
+    /// <summary>
+    /// The least free data space and the least log size of a SQL Server template, so that no insert waits for
+    /// a file to grow. The other tables are still full when the data file is sized, so it has more free space
+    /// than this once they are empty. A sample during which a file grew is refused.
+    /// </summary>
+    public const int MssqlFreeDataMegabytes = 512;
+    public const int MssqlLogMegabytes = 1_024;
+
+    private const string BackupPagesLabel = "backup data pages = ";
+
+    public static string ResetOf(PerfProvider provider) =>
+        provider == PerfProvider.Postgresql
+            ? "new database per execution: CREATE DATABASE TEMPLATE STRATEGY FILE_COPY"
+            : "new database per execution: RESTORE DATABASE from one backup, "
+                + $"at least {MssqlFreeDataMegabytes} MB data free and at least {MssqlLogMegabytes} MB log";
+
+    public static string CachePreparationOf(PerfProvider provider) =>
+        provider == PerfProvider.Postgresql
+            ? "pg_prewarm of the inputs and of every index of the table; EXPLAIN of the insert"
+            : "scan of the inputs and of every secondary index of the table; CHECKPOINT";
+
+    /// <summary>
+    /// How <see cref="DatabaseFiles"/> says how large the backup of a template is.
+    /// </summary>
+    public static string DescribeBackup(long dataPages) => $"{BackupPagesLabel}{dataPages}";
+
+    /// <summary>
+    /// What this lacks to show that every insert started from a restored physical state, or null when
+    /// nothing does. It holds the setup to the method of its provider and not to another record of the
+    /// same state, which could lack the same.
+    /// </summary>
+    /// <param name="provider">The provider the inserts ran on.</param>
+    /// <param name="inputs">Every input of <see cref="Table"/>, which each copy holds.</param>
+    public string? FindGap(PerfProvider provider, IReadOnlyList<PerfTrackedChangeWriteInput> inputs)
+    {
+        if (Reset != ResetOf(provider))
+        {
+            return $"they were reset by '{Reset}'";
+        }
+
+        if (CachePreparation != CachePreparationOf(provider))
+        {
+            return $"their cache was prepared by '{CachePreparation}'";
+        }
+
+        string target = $"tracked_changes_edfi.{Table}";
+        string[] candidateIndexes =
+        [
+            .. PerfTrackedIndexDefinition
+                .FromOverlay(provider)
+                .Where(index => index.Table == Table)
+                .Select(index => index.Name),
+        ];
+        foreach (PerfVariant variant in Enum.GetValues<PerfVariant>())
+        {
+            IReadOnlyList<PerfPhysicalObject> state = PinnedState.GetValueOrDefault(variant, []);
+            if (!PerfTrackedChangeIndexPhysicalState.HasDatabase(state))
+            {
+                return $"the {variant} has no state of its database";
+            }
+
+            if (
+                inputs
+                    .Select(input => input.Table.Table.ToString())
+                    .Prepend(target)
+                    .FirstOrDefault(table =>
+                        !PerfTrackedChangeIndexPhysicalState.HasTable(provider, state, table)
+                    ) is
+                { } missing
+            )
+            {
+                return $"the {variant} has no state of {missing}";
+            }
+
+            if (
+                Array.Find(candidateIndexes, index =>
+                    PerfTrackedChangeIndexPhysicalState.HasIndex(provider, state, target, index)
+                    != (variant == PerfVariant.Candidate)
+                ) is
+                { } unexpected
+            )
+            {
+                return $"the {variant} has {(variant == PerfVariant.Candidate ? "no" : "a")} state of {unexpected}";
+            }
+
+            if (
+                !DatabaseFiles.TryGetValue(variant, out IReadOnlyList<string>? files)
+                || !(provider == PerfProvider.Postgresql ? files.Count == 0 : DescribesBackup(files))
+            )
+            {
+                return $"the {variant} has the files [{string.Join(", ", files ?? [])}]";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether these are data and log files of at least the size a template is given, and one backup.
+    /// </summary>
+    private static bool DescribesBackup(IReadOnlyList<string> files)
+    {
+        Match[] sizes = [.. files.Select(file => DatabaseFile().Match(file)).Where(match => match.Success)];
+        string[] backups =
+        [
+            .. files.Where(file => file.StartsWith(BackupPagesLabel, StringComparison.Ordinal)),
+        ];
+        return sizes.Length + backups.Length == files.Count
+            && HasFiles("ROWS", MssqlFreeDataMegabytes)
+            && HasFiles("LOG", MssqlLogMegabytes)
+            && backups is [{ } backup]
+            && ParseCount(backup[BackupPagesLabel.Length..]) > 0;
+
+        bool HasFiles(string type, int leastMegabytes)
+        {
+            Match[] ofType = [.. sizes.Where(size => size.Groups["type"].Value == type)];
+            return ofType.Length > 0
+                && Array.TrueForAll(ofType, size => ParseCount(size.Groups["size"].Value) >= leastMegabytes);
+        }
+    }
+
+    private static long ParseCount(string text) =>
+        long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long count) ? count : 0;
+
+    [GeneratedRegex(@"^(?<type>ROWS|LOG) [0-9]+ MB = (?<size>[0-9]+)\z", RegexOptions.ExplicitCapture)]
+    private static partial Regex DatabaseFile();
+}
 
 /// <summary>
 /// Runs the bulk inserts of one tracked table, each in a database of its own that is copied from the same
@@ -57,13 +186,8 @@ internal sealed record PerfTrackedChangeWriteSetup(
 /// </summary>
 internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
 {
-    /// <summary>
-    /// The least free data space and the least log size of a SQL Server template, so that no insert waits for
-    /// a file to grow. The other tables are still full when the data file is sized, so it has more free space
-    /// than this once they are empty. A sample during which a file grew is refused.
-    /// </summary>
-    private const int MssqlFreeDataMegabytes = 512;
-    private const int MssqlLogMegabytes = 1_024;
+    private const int MssqlFreeDataMegabytes = PerfTrackedChangeWriteSetup.MssqlFreeDataMegabytes;
+    private const int MssqlLogMegabytes = PerfTrackedChangeWriteSetup.MssqlLogMegabytes;
 
     private const string PostgresqlSettingsSql = """
         SELECT name || ' = ' || current_setting(name)
@@ -123,13 +247,8 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
     public PerfTrackedChangeWriteSetup Setup =>
         new(
             Table,
-            IsPostgresql
-                ? "new database per execution: CREATE DATABASE TEMPLATE STRATEGY FILE_COPY"
-                : "new database per execution: RESTORE DATABASE from one backup, "
-                    + $"at least {MssqlFreeDataMegabytes} MB data free and at least {MssqlLogMegabytes} MB log",
-            IsPostgresql
-                ? "pg_prewarm of the inputs and of every index of the table; EXPLAIN of the insert"
-                : "scan of the inputs and of every secondary index of the table; CHECKPOINT",
+            PerfTrackedChangeWriteSetup.ResetOf(_configuration.Provider),
+            PerfTrackedChangeWriteSetup.CachePreparationOf(_configuration.Provider),
             _serverSettings,
             _databaseFiles,
             _pinnedState
@@ -164,7 +283,10 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
                     .Select(index => index.Name)
                     .ToHashSet()
             );
-            return bench;
+            // Found only when the run is verified, it would cost the whole run.
+            return bench.Setup.FindGap(configuration.Provider, bench._inputs) is { } gap
+                ? throw new PerfObservationException($"The inserts into {resourceName} lack evidence: {gap}.")
+                : bench;
         }
         catch (Exception failure)
         {
@@ -277,7 +399,7 @@ internal sealed class PerfTrackedChangeWriteBench : IAsyncDisposable
         _databaseFiles.Add(
             variant,
             template.BackupPages is { } pages
-                ? [.. databaseFiles, $"backup data pages = {pages}"]
+                ? [.. databaseFiles, PerfTrackedChangeWriteSetup.DescribeBackup(pages)]
                 : databaseFiles
         );
     }

@@ -52,6 +52,26 @@ internal static class PlanSamples
     public static string Side(string relationship, string node) =>
         $$"""{"Parent Relationship": "{{relationship}}", {{node.TrimStart()[1..]}}""";
 
+    /// <summary>
+    /// A whole EXPLAIN document whose root produced its rows in one loop.
+    /// </summary>
+    public static string Explain(string node, long rows, int reads, string properties = "") => $$"""
+        [{"Execution Time": 1{{properties}}, "Plan": {"Node Type": "Limit", "Actual Rows": {{rows}}, "Actual Loops": 1,
+          "Shared Hit Blocks": {{reads - 1}}, "Shared Read Blocks": 1, "Plans": [{{node}}]} }]
+        """;
+
+    /// <summary>
+    /// A whole actual plan of one statement, compiled for the values it ran with.
+    /// </summary>
+    public static string Showplan(string relOps, string statementType = "SELECT", string comment = "") => $"""
+        <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+        <!-- {comment} --><BatchSequence><Batch><Statements>
+        <StmtSimple StatementId="1" StatementType="{statementType}"><QueryPlan>{relOps}<ParameterList>
+        <ColumnReference Column="@Claim" ParameterCompiledValue="(255901)" ParameterRuntimeValue="(255901)" />
+        </ParameterList></QueryPlan></StmtSimple>
+        </Statements></Batch></BatchSequence></ShowPlanXML>
+        """;
+
     public static PerfTrackedChangePlan Mssql(string relOps) =>
         PerfTrackedChangePlan.Read(
             PerfProvider.Mssql,

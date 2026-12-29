@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using EdFi.DataManagementService.Backend;
+using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
 using EdFi.DataManagementService.Performance.Harness.Results;
 using EdFi.DataManagementService.Tests.Integration;
@@ -92,7 +93,7 @@ internal sealed record PerfTrackedChangeReadEvidence(
             IReadOnlyList<long> planExecutions = await ReadPlanExecutionsAsync(
                 connection,
                 transaction,
-                OneActualStatement(input, replay)
+                OneActualStatement(input, replay.ShowplanXmlDocuments)
             );
             return FromMssql(input, expectedValue, elapsed, result, replayedRows, replay, planExecutions);
         }
@@ -122,10 +123,21 @@ internal sealed record PerfTrackedChangeReadEvidence(
     }
 
     /// <summary>
-    /// EXPLAIN discards the statement's rows, so the replay is tied to the timed execution by how many
-    /// rows its root produced. A count or view probe produces one whatever its value is, and that value
-    /// is checked on the timed execution alone.
+    /// Holds the stored plan to what it was held to when it was captured, for a sample that is read back.
+    /// What the session said about reused plans is not stored, so only the capture can check it.
     /// </summary>
+    public void RequirePlan(PerfProvider provider, PerfTrackedChangeStatementInput input)
+    {
+        if (provider == PerfProvider.Postgresql)
+        {
+            RequirePostgresqlPlan(input, Result, ActualPlan);
+        }
+        else
+        {
+            RequireMssqlPlan(input, [ActualPlan]);
+        }
+    }
+
     /// <param name="planning">
     /// What the session reports about reusing plans. Only without any reuse were the timed execution and
     /// the replay both planned for the same values.
@@ -144,25 +156,9 @@ internal sealed record PerfTrackedChangeReadEvidence(
             throw Refused(input, $"it may have run a reused plan: the session had {planning}");
         }
 
-        if (JsonNode.Parse(explainJson) is not JsonArray { Count: 1 } plans)
-        {
-            throw Refused(input, "EXPLAIN did not describe exactly one statement");
-        }
-
+        RequirePostgresqlPlan(input, result, explainJson);
         // ParseMetrics refuses a root without buffer counters.
         PerfDatabaseMetrics metrics = PgsqlPlanCapture.ParseMetrics(explainJson);
-        JsonNode root = plans[0]!["Plan"]!;
-        decimal? rows = root["Actual Rows"]?.GetValue<decimal>();
-        decimal? loops = root["Actual Loops"]?.GetValue<decimal>();
-        long expectedRows = input.ReturnsPage ? result.Value : 1;
-        if (loops != 1 || rows != expectedRows)
-        {
-            throw Refused(
-                input,
-                $"the replayed plan produced {rows} rows in {loops} loops, not {expectedRows} in one"
-            );
-        }
-
         return Create(
             input,
             expectedValue,
@@ -172,6 +168,35 @@ internal sealed record PerfTrackedChangeReadEvidence(
             explainJson,
             statisticsText: null
         );
+    }
+
+    /// <summary>
+    /// EXPLAIN discards the statement's rows, so the replay is tied to the timed execution by how many
+    /// rows its root produced. A count or view probe produces one whatever its value is, and that value
+    /// is checked on the timed execution alone.
+    /// </summary>
+    private static void RequirePostgresqlPlan(
+        PerfTrackedChangeStatementInput input,
+        PerfTrackedChangeStatementResult result,
+        string explainJson
+    )
+    {
+        if (JsonNode.Parse(explainJson) is not JsonArray { Count: 1 } plans)
+        {
+            throw Refused(input, "EXPLAIN did not describe exactly one statement");
+        }
+
+        JsonNode? root = plans[0]?["Plan"];
+        decimal? rows = root?["Actual Rows"]?.GetValue<decimal>();
+        decimal? loops = root?["Actual Loops"]?.GetValue<decimal>();
+        long expectedRows = input.ReturnsPage ? result.Value : 1;
+        if (loops != 1 || rows != expectedRows)
+        {
+            throw Refused(
+                input,
+                $"the replayed plan produced {rows} rows in {loops} loops, not {expectedRows} in one"
+            );
+        }
     }
 
     /// <summary>
@@ -199,23 +224,7 @@ internal sealed record PerfTrackedChangeReadEvidence(
             throw Refused(input, "the replay returned other rows than the timed execution");
         }
 
-        XElement[] parameters =
-        [
-            .. OneActualStatement(input, replay)
-                .Descendants(_showplan + "ParameterList")
-                .SelectMany(list => list.Elements()),
-        ];
-        if (
-            parameters.Length == 0
-            || Array.Exists(parameters, parameter =>
-                parameter.Attribute("ParameterRuntimeValue") is not { } runtimeValue
-                || runtimeValue.Value != (string?)parameter.Attribute("ParameterCompiledValue")
-            )
-        )
-        {
-            throw Refused(input, "its plan was not compiled for its own parameter values");
-        }
-
+        RequireMssqlPlan(input, replay.ShowplanXmlDocuments);
         if (planExecutions is not [>= 2])
         {
             throw Refused(
@@ -236,17 +245,38 @@ internal sealed record PerfTrackedChangeReadEvidence(
         );
     }
 
+    private static void RequireMssqlPlan(
+        PerfTrackedChangeStatementInput input,
+        IReadOnlyList<string> showplans
+    )
+    {
+        XElement[] parameters =
+        [
+            .. OneActualStatement(input, showplans)
+                .Descendants(_showplan + "ParameterList")
+                .SelectMany(list => list.Elements()),
+        ];
+        if (
+            parameters.Length == 0
+            || Array.Exists(parameters, parameter =>
+                parameter.Attribute("ParameterRuntimeValue") is not { } runtimeValue
+                || runtimeValue.Value != (string?)parameter.Attribute("ParameterCompiledValue")
+            )
+        )
+        {
+            throw Refused(input, "its plan was not compiled for its own parameter values");
+        }
+    }
+
     private static XElement OneActualStatement(
         PerfTrackedChangeStatementInput input,
-        MssqlPlanCaptureResult replay
+        IReadOnlyList<string> showplans
     )
     {
         XElement[] statements =
         [
-            .. replay
-                .ShowplanXmlDocuments.SelectMany(showplan =>
-                    XDocument.Parse(showplan).Descendants(_showplan + "Statements")
-                )
+            .. showplans
+                .SelectMany(showplan => XDocument.Parse(showplan).Descendants(_showplan + "Statements"))
                 .SelectMany(list => list.Elements()),
         ];
         return

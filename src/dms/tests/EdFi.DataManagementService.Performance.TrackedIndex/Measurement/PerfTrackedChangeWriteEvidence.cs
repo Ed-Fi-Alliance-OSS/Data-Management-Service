@@ -109,10 +109,20 @@ internal sealed record PerfTrackedChangeWriteEvidence(
     }
 
     /// <summary>
-    /// PostgreSQL's plan does not show which indexes an insert maintains. The catalog does, and
-    /// <see cref="CaptureAsync"/> reads it first. Only the input the plan scans tells the two kinds of
-    /// insert into one table apart.
+    /// Holds the stored plan to what it was held to when it was captured, for a sample that is read back.
     /// </summary>
+    public void RequirePlan(PerfProvider provider, PerfTrackedChangeWriteInput input)
+    {
+        if (provider == PerfProvider.Postgresql)
+        {
+            RequirePostgresqlPlan(input, ActualPlan);
+        }
+        else
+        {
+            RequireMssqlPlan(input, Variant, [ActualPlan]);
+        }
+    }
+
     internal static PerfTrackedChangeWriteEvidence FromPostgresql(
         PerfTrackedChangeWriteInput input,
         PerfVariant variant,
@@ -123,6 +133,25 @@ internal sealed record PerfTrackedChangeWriteEvidence(
     {
         // ParseMetrics refuses a root without buffer counters.
         PerfDatabaseMetrics metrics = PgsqlPlanCapture.ParseMetrics(explainJson);
+        RequirePostgresqlPlan(input, explainJson);
+        return Create(
+            input,
+            variant,
+            elapsed,
+            insertedRows,
+            metrics.BuffersHit!.Value + metrics.BuffersRead!.Value,
+            explainJson,
+            statisticsText: null
+        );
+    }
+
+    /// <summary>
+    /// PostgreSQL's plan does not show which indexes an insert maintains. The catalog does, and
+    /// <see cref="CaptureAsync"/> reads it first. Only the input the plan scans tells the two kinds of
+    /// insert into one table apart.
+    /// </summary>
+    private static void RequirePostgresqlPlan(PerfTrackedChangeWriteInput input, string explainJson)
+    {
         JsonArray plans = JsonNode.Parse(explainJson)!.AsArray();
         JsonNode root = plans[0]!["Plan"]!;
         decimal? sourceRows = root["Plans"]?[0]?["Actual Rows"]?.GetValue<decimal>();
@@ -148,21 +177,8 @@ internal sealed record PerfTrackedChangeWriteEvidence(
                     .Select(node => $"{node["Schema"]}.{node["Relation Name"]}"),
             ]
         );
-        return Create(
-            input,
-            variant,
-            elapsed,
-            insertedRows,
-            metrics.BuffersHit!.Value + metrics.BuffersRead!.Value,
-            explainJson,
-            statisticsText: null
-        );
     }
 
-    /// <summary>
-    /// SQL Server's plan names every index the insert maintains, which must be those of the variant, and
-    /// the input it scans, which must be that of the shape.
-    /// </summary>
     internal static PerfTrackedChangeWriteEvidence FromMssql(
         PerfTrackedChangeWriteInput input,
         PerfVariant variant,
@@ -170,12 +186,32 @@ internal sealed record PerfTrackedChangeWriteEvidence(
         long insertedRows
     )
     {
+        RequireMssqlPlan(input, variant, captured.ShowplanXmlDocuments);
+        return Create(
+            input,
+            variant,
+            captured.Elapsed,
+            insertedRows,
+            captured.Metrics.LogicalReads!.Value,
+            captured.ShowplanXmlDocuments[0],
+            captured.StatisticsText
+        );
+    }
+
+    /// <summary>
+    /// SQL Server's plan names every index the insert maintains, which must be those of the variant, and
+    /// the input it scans, which must be that of the shape.
+    /// </summary>
+    private static void RequireMssqlPlan(
+        PerfTrackedChangeWriteInput input,
+        PerfVariant variant,
+        IReadOnlyList<string> showplans
+    )
+    {
         XElement[] statements =
         [
-            .. captured
-                .ShowplanXmlDocuments.SelectMany(showplan =>
-                    XDocument.Parse(showplan).Descendants(_showplan + "Statements")
-                )
+            .. showplans
+                .SelectMany(showplan => XDocument.Parse(showplan).Descendants(_showplan + "Statements"))
                 .SelectMany(list => list.Elements()),
         ];
         if (statements is not [{ } statement] || (string?)statement.Attribute("StatementType") != "INSERT")
@@ -225,15 +261,6 @@ internal sealed record PerfTrackedChangeWriteEvidence(
                             .Replace("]", "", StringComparison.Ordinal)
                     ),
             ]
-        );
-        return Create(
-            input,
-            variant,
-            captured.Elapsed,
-            insertedRows,
-            captured.Metrics.LogicalReads!.Value,
-            captured.ShowplanXmlDocuments[0],
-            captured.StatisticsText
         );
     }
 

@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Fixtures;
 
@@ -220,6 +221,62 @@ internal static class PerfTrackedChangeIndexPhysicalState
         );
         return [.. rows.Select(row => new PerfPhysicalObject(row[0], row[1], row[2]))];
     }
+
+    public static bool HasDatabase(IReadOnlyList<PerfPhysicalObject> objects) =>
+        objects.Any(found => found is { Name: "database", Table: "" } && found.State.Length > 0);
+
+    /// <summary>
+    /// Whether the rows of a table are among the objects. Its indexes and statistics do not count.
+    /// </summary>
+    /// <param name="provider">The provider the objects were read from.</param>
+    /// <param name="objects">What <see cref="ReadAsync"/> returned, or a part of it.</param>
+    /// <param name="table">The table with its schema.</param>
+    public static bool HasTable(
+        PerfProvider provider,
+        IReadOnlyList<PerfPhysicalObject> objects,
+        string table
+    ) =>
+        objects.Any(found =>
+            found.Table == table
+            // SQL Server numbers a heap 0 and a clustered index 1.
+            && (
+                provider == PerfProvider.Postgresql
+                    ? IsPostgresqlRelation(found, 'r')
+                    : IsMssqlIndex(found, "[01]")
+            )
+        );
+
+    /// <summary>
+    /// Whether an index is among the objects. SQL Server's statistics of the same name do not count.
+    /// </summary>
+    public static bool HasIndex(
+        PerfProvider provider,
+        IReadOnlyList<PerfPhysicalObject> objects,
+        string table,
+        string index
+    ) =>
+        objects.Any(found =>
+            found.Table == table
+            && found.Name == index
+            && (
+                provider == PerfProvider.Postgresql
+                    ? IsPostgresqlRelation(found, 'i')
+                    : IsMssqlIndex(found, "[0-9]+")
+            )
+        );
+
+    // The states that PostgresqlReadSql and MssqlReadSql write.
+    private static bool IsPostgresqlRelation(PerfPhysicalObject found, char kind) =>
+        Regex.IsMatch(
+            found.State,
+            $"^{kind} {Regex.Escape(found.Table.Split('.')[0])} pages [0-9]+ rows [^ ]+ visible [0-9]+ bytes [0-9]+"
+        );
+
+    private static bool IsMssqlIndex(PerfPhysicalObject found, string indexId) =>
+        Regex.IsMatch(
+            found.State,
+            $"^index {Regex.Escape(found.Table)} {indexId} [0-9]+ rows [0-9]+ pages [0-9]+\\z"
+        );
 
     /// <summary>
     /// Refuses a candidate that differs from the baseline in anything but the added indexes.
