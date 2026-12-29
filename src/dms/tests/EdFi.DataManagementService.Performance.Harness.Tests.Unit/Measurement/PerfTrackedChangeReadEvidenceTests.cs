@@ -4,9 +4,10 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using EdFi.DataManagementService.Backend;
-using EdFi.DataManagementService.Performance.Harness.Fixtures;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
 using EdFi.DataManagementService.Performance.Harness.Results;
+using EdFi.DataManagementService.Performance.TrackedIndex.Fixtures;
+using EdFi.DataManagementService.Performance.TrackedIndex.Measurement;
 using FluentAssertions;
 using Npgsql;
 

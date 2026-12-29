@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Backend.RelationalModel.Build;
 using EdFi.DataManagementService.Backend.RelationalModel.SetPasses;
 using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
+using EdFi.DataManagementService.Performance.TrackedIndex.Configuration;
 using FluentAssertions;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Configuration;

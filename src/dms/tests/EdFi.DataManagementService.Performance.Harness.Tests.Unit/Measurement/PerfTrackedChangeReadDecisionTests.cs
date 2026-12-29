@@ -5,8 +5,10 @@
 
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
-using EdFi.DataManagementService.Performance.Harness.Fixtures;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
+using EdFi.DataManagementService.Performance.TrackedIndex.Configuration;
+using EdFi.DataManagementService.Performance.TrackedIndex.Fixtures;
+using EdFi.DataManagementService.Performance.TrackedIndex.Measurement;
 using FluentAssertions;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Measurement;

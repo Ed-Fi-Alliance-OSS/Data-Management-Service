@@ -9,7 +9,7 @@ using EdFi.DataManagementService.Backend;
 namespace EdFi.DataManagementService.Tests.Integration;
 
 /// <summary>
-/// Gives the performance harness production's own binding of a <see cref="RelationalCommand"/>, so a
+/// Gives the tracked-index benchmark production's own binding of a <see cref="RelationalCommand"/>, so a
 /// statement it measures has the parameter types a request would send.
 /// </summary>
 internal static class ProductionCommandBinding

@@ -11,8 +11,8 @@ using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Tests.Common;
-using EdFi.DataManagementService.Performance.Harness.Configuration;
-using EdFi.DataManagementService.Performance.Harness.Fixtures;
+using EdFi.DataManagementService.Performance.TrackedIndex.Configuration;
+using EdFi.DataManagementService.Performance.TrackedIndex.Fixtures;
 using FluentAssertions;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Fixtures;

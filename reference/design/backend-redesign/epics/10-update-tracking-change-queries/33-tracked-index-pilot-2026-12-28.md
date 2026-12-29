@@ -183,14 +183,14 @@ The work then continues in this order.
 
 ## Running the Harness
 
-The [harness README](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.Harness/README.md) describes the containers, settings and commands.
+The [benchmark README](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md) describes the containers, settings and commands.
 
-- [Tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.Harness/README.md#tracked-index-runs) collects the evidence of one configuration. `PERF_TRACKED_INDEX_SCALE=smoke` tries it on little data. **A `full` run has to wait for the decision above.**
-- [Verifying tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.Harness/README.md#verifying-tracked-index-runs) checks finished runs without a database and prints the PA disposition of three full ones.
+- [Tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md#tracked-index-runs) collects the evidence of one configuration. `PERF_TRACKED_INDEX_SCALE=smoke` tries it on little data. **A `full` run has to wait for the decision above.**
+- [Verifying tracked-index runs](../../../../../src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex/README.md#verifying-tracked-index-runs) checks finished runs without a database and prints the PA disposition of three full ones.
 
 ```powershell
 # After setting the variables the README lists
-dotnet test -c Release src/dms/tests/EdFi.DataManagementService.Performance.Harness `
+dotnet test -c Release src/dms/tests/EdFi.DataManagementService.Performance.TrackedIndex `
   --filter "FullyQualifiedName~Given_TrackedIndexRun" --logger "console;verbosity=normal"
 ```
 

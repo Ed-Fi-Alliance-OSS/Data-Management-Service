@@ -6,10 +6,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
-using EdFi.DataManagementService.Performance.Harness.Fixtures;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
-using EdFi.DataManagementService.Performance.Harness.Results;
 using EdFi.DataManagementService.Performance.Harness.Tests.Unit.Results;
+using EdFi.DataManagementService.Performance.TrackedIndex.Configuration;
+using EdFi.DataManagementService.Performance.TrackedIndex.Fixtures;
+using EdFi.DataManagementService.Performance.TrackedIndex.Measurement;
+using EdFi.DataManagementService.Performance.TrackedIndex.Results;
 using FluentAssertions;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Measurement;
