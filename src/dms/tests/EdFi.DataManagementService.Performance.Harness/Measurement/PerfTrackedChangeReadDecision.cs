@@ -152,27 +152,32 @@ internal sealed record PerfReadShapeDecision
         Decide(configuration, shapeId, await PerfPairedProtocol.RunAsync(beginAttemptAsync, async execution =>
             {
                 PerfTrackedChangeReadEvidence evidence = await captureAsync(execution.Variant);
-                if (evidence.ShapeId != shapeId)
-                {
-                    throw new PerfObservationException(
-                        $"'{shapeId}' was given a sample of '{evidence.ShapeId}'."
-                    );
-                }
-
                 if (!execution.IsWarmUp)
                 {
                     await recordAsync(execution, evidence);
                 }
 
-                return (
-                    evidence.ElapsedMs,
-                    new PerfReadObservation(
-                        evidence.Result,
-                        evidence.Reads,
-                        PerfTrackedChangePlan.Read(configuration.Provider, evidence.ActualPlan)
-                    )
-                );
+                return Observe(configuration, shapeId, evidence);
             }));
+
+    /// <summary>
+    /// Interprets one raw sample, right after it was captured or when it is read back later.
+    /// </summary>
+    public static (double ElapsedMs, PerfReadObservation Value) Observe(
+        PerfReadConfiguration configuration,
+        string shapeId,
+        PerfTrackedChangeReadEvidence evidence
+    ) =>
+        evidence.ShapeId == shapeId
+            ? (
+                evidence.ElapsedMs,
+                new PerfReadObservation(
+                    evidence.Result,
+                    evidence.Reads,
+                    PerfTrackedChangePlan.Read(configuration.Provider, evidence.ActualPlan)
+                )
+            )
+            : throw new PerfObservationException($"'{shapeId}' was given a sample of '{evidence.ShapeId}'.");
 
     /// <summary>
     /// Times come from the deciding attempt. Results and plans do not depend on noise, so those of every

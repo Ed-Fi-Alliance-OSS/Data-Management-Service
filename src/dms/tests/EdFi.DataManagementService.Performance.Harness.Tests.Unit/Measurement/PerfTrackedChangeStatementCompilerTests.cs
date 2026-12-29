@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.Ddl;
@@ -12,6 +13,7 @@ using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
+using EdFi.DataManagementService.Performance.Harness.Results;
 using FluentAssertions;
 
 namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Measurement;
@@ -87,6 +89,49 @@ public partial class Given_The_Compiled_Tracked_Change_Index_Statements(SqlDiale
                 ? ["@Limit", "@Offset"]
                 : [];
             bound.Should().BeEquivalentTo(referenced.Concat(unreferenced), input.ShapeId);
+        }
+    }
+
+    [Test]
+    public void It_stores_every_statement_with_the_types_and_values_it_sends()
+    {
+        PerfReadConfiguration configuration =
+            dialect is SqlDialect.Pgsql ? ReadDecisions.Postgresql : ReadDecisions.Mssql160;
+        foreach (PerfTrackedChangeStatementInput input in _inputs)
+        {
+            PerfShapeArtifactHeader header = PerfShapeArtifact.Header(
+                "run",
+                configuration,
+                input.ShapeId,
+                input.Command
+            );
+
+            header.Sql.Should().Be(input.Command.CommandText, input.ShapeId);
+            JsonElement stored = JsonSerializer
+                .SerializeToElement(header, PerfShapeArtifact.Json)
+                .GetProperty("parameters");
+            stored
+                .EnumerateArray()
+                .Select(parameter => parameter.GetProperty("name").GetString())
+                .Should()
+                .Equal(input.Command.Parameters.Select(parameter => parameter.Name), input.ShapeId);
+            foreach (
+                (JsonElement parameter, RelationalParameter given) in stored
+                    .EnumerateArray()
+                    .Zip(input.Command.Parameters)
+            )
+            {
+                object? value = parameter
+                    .GetProperty("value")
+                    .Deserialize(given.Value!.GetType(), PerfShapeArtifact.Json);
+                value.Should().BeEquivalentTo(given.Value, input.ShapeId);
+                parameter.GetProperty("valueType").GetString().Should().Be(given.Value.GetType().Name);
+                // A PostgreSQL parameter that declared a type would have been refused.
+                parameter
+                    .GetProperty("sqlDbType")
+                    .ValueKind.Should()
+                    .Be(dialect is SqlDialect.Pgsql ? JsonValueKind.Null : JsonValueKind.String);
+            }
         }
     }
 

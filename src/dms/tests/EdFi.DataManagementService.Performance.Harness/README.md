@@ -16,7 +16,7 @@ approved reference build with a candidate and reports advisory timing warnings.
 | `Configuration/` | `PERF_*` environment binding and validation, provider/fixture/scenario catalogs, evidence-run settings and guardrail configuration; `benchmark-profile.json` and its strict loader (`PerfBenchmarkProfile.cs`); the DMS-1357 tracked PrimaryAssociation index read matrix with its descriptor regression controls (`PerfTrackedChangeIndexScenarios.cs`) and its pinned baseline and overlay SQL (`PerfTrackedChangeIndexInputs.cs`, `TrackedChangeIndexes/`), and the bound values its seed must honor (`PerfTrackedChangeIndexSeedContract.cs`) |
 | `Fixtures/` | The deterministic 500,000-row fixture definition (with its 10,000-row smoke variant): every student carries one row in each of the four child collection tables plus descriptor-backed values from a fixed descriptor catalog; per-dialect set-based loader SQL, the loader executor, and verification queries; the DMS-1357 baseline and candidate databases (`PerfTrackedChangeIndexPair.cs`, `PerfTrackedChangeIndexPhysicalState.cs`), its synthetic tracked-change rows (`PerfTrackedChangeIndexFixture.cs`), the results they must give (`PerfTrackedChangeIndexExpectations.cs`), and their disposable database and loader (`PerfTrackedChangeIndexDatabase.cs`, `PerfTrackedChangeIndexLoader.cs`) |
 | `Measurement/` | Latency measurement, driver command observer, page-selection capture, plan replay per provider, environment capture, the scenario executor, and the full run pipeline; for the benchmark, the serial write executor, the page-identity read observer, the test-only slowdown injection, and the side pipeline; the DMS-1357 statement compiler (`PerfTrackedChangeStatementCompiler.cs`), its timed execution (`PerfTrackedChangeStatementExecutor.cs`), the reads and actual plan captured with it (`PerfTrackedChangeReadEvidence.cs`), and what that plan shows about candidate index seeks and anti joins (`PerfTrackedChangePlan.cs`, `PerfTrackedChangePlanCoverage.cs`, `PerfTrackedIndexSeekUse.cs`); the paired sampling protocol (`PerfPairedProtocol.cs`) and the read gates decided from it (`PerfTrackedChangeReadDecision.cs`); the storage gate (`PerfTrackedIndexStorageDecision.cs`) |
-| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer |
+| `Results/` | Versioned artifact records, JSON/CSV writers, the artifact validator, and the run-directory writer; for the benchmark, the side result, the comparison engine and its JSON/CSV/Markdown writer; the DMS-1357 raw evidence file of each shape (`PerfShapeArtifact.cs`) |
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
 | `HarnessAssemblyTeardown.cs` | Drops the cached per-fixture baseline databases when the harness's tests finish, so repeated runs do not accumulate databases on the server |
@@ -249,6 +249,29 @@ The rules are those of `22-spike-findings.md` § "Tracked-index evidence protoco
   Everything else returns the design for review.
 - Data below the workload floors, such as the smoke fixture, gives `NotEvidence` whatever its
   numbers are. `Passed` covers the read gates only and authorizes no index.
+
+### Shape artifacts
+
+`PerfShapeArtifact` stores the evidence of one shape in one configuration as
+`<run>/<postgresql|mssql-160|mssql-170>/<shape>.ndjson.gz`, which `gzip -dc` and any JSON tool can read.
+Its lines are:
+
+1. `header`: the format and its version, the run ID, the configuration, the shape, the exact SQL and the
+   parameters. `sqlDbType` and `size` are null for PostgreSQL, where Npgsql infers the type from
+   `valueType` while sending.
+2. `execution` and `sample`, once for each measured sample in the order it ran, including both attempts of
+   a shape that was noisy. The sample is the captured evidence with nothing left out: the time, the reads,
+   the row proof, the actual plan and the provider's statistics, and for an insert its statement and reset
+   time. Warm-ups are not stored.
+3. `result`: the ratios, noise and medians of each attempt, the ceilings, and what the shape decided.
+
+Each attempt to measure a shape writes a file of its own, whose name ends in `.partial`, and every sample
+is written out before the next execution starts. The file gets its final name only after it was read back
+and its samples gave the same result again, and it never replaces another. An attempt that fails leaves
+its `.partial` file, normally with a last `failure` line. Reading refuses a file of another run,
+configuration or statement, and one with missing, repeated or reordered samples, a sample whose raw
+evidence does not show its reads, a damaged end, or a result its samples do not give. The environment and
+the setup belong to the run's manifest, not to these files.
 
 ## Evidence runs
 

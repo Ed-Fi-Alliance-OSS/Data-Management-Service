@@ -8,6 +8,7 @@ using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using EdFi.DataManagementService.Performance.Harness.Configuration;
 using EdFi.DataManagementService.Performance.Harness.Fixtures;
 using EdFi.DataManagementService.Performance.Harness.Measurement;
+using EdFi.DataManagementService.Performance.Harness.Results;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Npgsql;
@@ -60,11 +61,14 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
                 await new PerfTrackedChangeStatementCompiler(pair.MappingSet, contract).CompileAsync()
             ).Single(statement => statement.ShapeId == MeasuredShape);
             List<PerfScheduledExecution> recorded = [];
-            PerfReadShapeDecision decision = await pair.MeasureReadAsync(input, (execution, _) =>
-            {
-                recorded.Add(execution);
-                return Task.CompletedTask;
-            });
+            PerfReadShapeDecision decision = await WriteAndReadBackAsync(
+                () => PerfShapeArtifact.ForRead("smoke", configuration, input),
+                recordAsync => pair.MeasureReadAsync(input, (execution, evidence) =>
+                    {
+                        recorded.Add(execution);
+                        return recordAsync(execution, evidence);
+                    })
+            );
             recorded
                 .Should()
                 .Equal(
@@ -150,13 +154,19 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
 
         List<PerfScheduledExecution> recorded = [];
         List<double> resets = [];
-        PerfWriteShapeDecision decision = await bench.MeasureAsync(shape, (execution, sample) =>
-        {
-            recorded.Add(execution);
-            resets.Add(sample.ResetMs);
-            sample.Evidence.Variant.Should().Be(execution.Variant);
-            return Task.CompletedTask;
-        });
+        PerfTrackedChangeWriteInput input = pair.Fixture.WriteInputs.Single(candidate =>
+            candidate.Shape == shape
+        );
+        PerfWriteShapeDecision decision = await WriteAndReadBackAsync(
+            () => PerfShapeArtifact.ForWrite("smoke", configuration, input),
+            recordAsync => bench.MeasureAsync(shape, (execution, sample) =>
+                {
+                    recorded.Add(execution);
+                    resets.Add(sample.ResetMs);
+                    sample.Evidence.Variant.Should().Be(execution.Variant);
+                    return recordAsync(execution, sample);
+                })
+        );
         recorded
             .Should()
             .Equal(
@@ -190,6 +200,33 @@ internal static class PerfTrackedChangeIndexPairSmokeScenario
             )
             .Should()
             .ThrowAsync<ArgumentException>();
+    }
+
+    /// <summary>
+    /// Passes a measurement through its artifact, whose reader is created only after everything was sent.
+    /// Writing it already decides the shape again from the file.
+    /// </summary>
+    private static async Task<TDecision> WriteAndReadBackAsync<TSample, TObservation, TDecision>(
+        Func<PerfShapeArtifact<TSample, TObservation, TDecision>> createArtifact,
+        Func<Func<PerfScheduledExecution, TSample, Task>, Task<TDecision>> measureAsync
+    )
+        where TSample : class
+    {
+        string directory = Directory.CreateTempSubdirectory("perf-smoke-").FullName;
+        try
+        {
+            PerfShapeArtifact<TSample, TObservation, TDecision> artifact = createArtifact();
+            TDecision decision = await artifact.WriteAsync(directory, measureAsync);
+            await createArtifact().ReadAsync(directory);
+            await TestContext.Out.WriteLineAsync(
+                $"artifact: {new FileInfo(artifact.PathIn(directory)).Length} bytes"
+            );
+            return decision;
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static Task WriteAsync(

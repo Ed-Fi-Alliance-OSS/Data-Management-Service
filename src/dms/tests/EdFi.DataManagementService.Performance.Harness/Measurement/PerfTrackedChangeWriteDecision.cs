@@ -110,18 +110,24 @@ internal sealed record PerfWriteShapeDecision
                         await recordAsync(execution, sample);
                     }
 
-                    PerfTrackedChangeWriteEvidence evidence = sample.Evidence;
-                    return evidence.ShapeId == shape.Id
-                        ? (
-                            evidence.ElapsedMs,
-                            new PerfWriteObservation(evidence.Variant, evidence.InsertedRows, evidence.Reads)
-                        )
-                        : throw new PerfObservationException(
-                            $"'{shape.Id}' was given a sample of '{evidence.ShapeId}'."
-                        );
+                    return Observe(shape, sample.Evidence);
                 }
             )
         );
+
+    /// <summary>
+    /// Interprets one raw sample, right after it was captured or when it is read back later.
+    /// </summary>
+    public static (double ElapsedMs, PerfWriteObservation Value) Observe(
+        PerfTrackedWriteShape shape,
+        PerfTrackedChangeWriteEvidence evidence
+    ) =>
+        evidence.ShapeId == shape.Id
+            ? (
+                evidence.ElapsedMs,
+                new PerfWriteObservation(evidence.Variant, evidence.InsertedRows, evidence.Reads)
+            )
+            : throw new PerfObservationException($"'{shape.Id}' was given a sample of '{evidence.ShapeId}'.");
 
     public static PerfWriteShapeDecision Decide(
         PerfReadConfiguration configuration,
