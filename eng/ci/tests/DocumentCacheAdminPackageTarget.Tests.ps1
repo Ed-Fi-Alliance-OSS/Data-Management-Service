@@ -441,6 +441,25 @@ Describe "DocumentCacheAdmin release workflow wiring" {
             $attach | Should -Match 'edfiApiDocumentCacheAdmin\.sbom\.sigstore\.json'
         }
 
+        It "makes every attach job wait for the pack job of each package whose artifacts it downloads" {
+            $packFor = @{
+                'EdFi.Api' = 'pack-dms'; 'EdFi.Api.SchemaTools' = 'pack-schema-tools'
+                'EdFi.Api.DocumentCacheAdmin' = 'pack-document-cache-admin'; 'EdFi.Api.ConfigurationService' = 'pack-cs'
+                'EdFi.Api.SecurityMetadataTools' = 'pack-security-metadata-tools'
+            }
+            $attachJobs = @(Get-JobName -Workflow $script:prerelease | Where-Object { $_ -like 'attach-*-to-release' })
+            $attachJobs | Should -Not -BeNullOrEmpty
+            foreach ($name in $attachJobs) {
+                $job = Get-WorkflowJobText -Workflow $script:prerelease -Id $name
+                $needs = @(Get-WorkflowJobNeed -Job $job)
+                foreach ($package in $packFor.Keys) {
+                    if ($job -match "Name = '$([regex]::Escape($package))-SBOM\.zip'") {
+                        $needs | Should -Contain $packFor[$package] -Because "$name attaches the assets of $package"
+                    }
+                }
+            }
+        }
+
         It "lets no other prerelease job wait on a DocumentCacheAdmin job" {
             $jobNames = @(Get-JobName -Workflow $script:prerelease)
 

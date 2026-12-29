@@ -1479,6 +1479,7 @@ jobs:
     needs:
       - classify-release
       - pack-dms
+      - pack-schema-tools
     if: ${{ startsWith(github.event.release.tag_name, 'dms-') && needs.classify-release.outputs.tagged-release == 'true' }}
     permissions:
       contents: write
