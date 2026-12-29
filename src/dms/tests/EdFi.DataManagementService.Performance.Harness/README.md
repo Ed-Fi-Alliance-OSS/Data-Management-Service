@@ -20,11 +20,17 @@ approved reference build with a candidate and reports advisory timing warnings.
 | `Smoke/` | Explicit live proofs: loader-vs-POST proof gate, instrumentation probes, six-cell executor smoke, the full-pipeline smoke at 10k scale, and the benchmark side smokes |
 | `Runs/` | The evidence-run entry points, configured entirely through `PERF_*` variables, including the benchmark side runs and the comparison report step |
 | `HarnessAssemblyTeardown.cs` | Drops the cached per-fixture baseline databases when the harness's tests finish, so repeated runs do not accumulate databases on the server |
-| `eng/performance/BenchmarkComparison.psm1`, `invoke-benchmark-comparison.ps1`, `tests/BenchmarkComparison.Tests.ps1` | The benchmark comparison wrapper module, its thin entry script, and the CI Pester test of its orchestration |
+| `eng/performance/BenchmarkComparison.psm1`, `invoke-benchmark-comparison.ps1`, `tests/BenchmarkComparison.Tests.ps1`, `tests/BenchmarkOverlayBuild.Tests.ps1` | The benchmark comparison wrapper module, its thin entry script, and the CI Pester tests of its orchestration and of the overlay build on the approved reference |
 
 The project name deliberately does not match the CI test-discovery globs: CI compiles it via
 the solution but never executes it. All executable fixtures here are `[Explicit]`. The
 CI-run smoke tests live in `EdFi.DataManagementService.Performance.Harness.Tests.Unit`.
+
+Only code that also compiles against the approved reference commit of the
+[benchmark comparison](#benchmark-comparison) belongs in this directory, because the comparison builds
+it there. `eng/performance/tests/BenchmarkOverlayBuild.Tests.ps1` makes that build in CI. Benchmarks
+that need newer code get a project of their own that references this one, as the
+[DMS-1357 tracked-index benchmark](../EdFi.DataManagementService.Performance.TrackedIndex/README.md) does.
 
 ## Prerequisites
 

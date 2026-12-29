@@ -27,6 +27,7 @@
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="EdFi.DataManagementService.Performance.Harness.Tests.Unit" />
+        <InternalsVisibleTo Include="EdFi.DataManagementService.Performance.TrackedIndex" />
     </ItemGroup>
     <ItemGroup>
         <None Update="Configuration\benchmark-profile.json" CopyToOutputDirectory="PreserveNewest" />

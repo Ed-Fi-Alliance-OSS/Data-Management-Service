@@ -92,7 +92,7 @@ public sealed class PostgresqlGeneratedDdlTestDatabase : IAsyncDisposable
         _dataSource = dataSource;
     }
 
-    private readonly NpgsqlDataSource _dataSource;
+    private NpgsqlDataSource _dataSource;
     private bool _disposed;
     private bool _dropDatabaseOnDispose = true;
 
@@ -135,6 +135,23 @@ public sealed class PostgresqlGeneratedDdlTestDatabase : IAsyncDisposable
 
         await CreateDatabaseAsync(databaseName, templateDatabaseName, commandTimeoutSeconds);
 
+        return new(databaseName, connectionString, NpgsqlDataSource.Create(connectionString));
+    }
+
+    /// <summary>
+    /// Copies this database file by file, so the copy has the same pages, visibility map and statistics.
+    /// PostgreSQL refuses the copy while another connection to this database is open, so this object's own
+    /// pool is closed first. The copy makes the whole server write checkpoints.
+    /// </summary>
+    public async Task<PostgresqlGeneratedDdlTestDatabase> CloneAsync(int commandTimeoutSeconds)
+    {
+        await _dataSource.DisposeAsync();
+        _dataSource = NpgsqlDataSource.Create(ConnectionString);
+
+        var databaseName = GenerateUniqueDatabaseName();
+        await CreateDatabaseAsync(databaseName, DatabaseName, commandTimeoutSeconds, "STRATEGY FILE_COPY");
+
+        var connectionString = BuildConnectionString(databaseName);
         return new(databaseName, connectionString, NpgsqlDataSource.Create(connectionString));
     }
 

@@ -214,6 +214,54 @@ public class Given_MssqlGeneratedDdlBackupBaselineDatabase
         }
     }
 
+    [Test]
+    public async Task It_keeps_two_backups_of_one_database_apart()
+    {
+        await using MssqlGeneratedDdlTestDatabase source =
+            await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(_fixture.GeneratedDdl);
+        await using var first = await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+            source.DatabaseName,
+            300
+        );
+        await InsertSchoolDocumentAsync(source, Guid.Parse("11111111-1111-1111-1111-111111111111"), 100);
+        await using var second = await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+            source.DatabaseName,
+            300
+        );
+        await using (MssqlGeneratedDdlTestDatabase later = await second.RestoreAsync())
+        {
+            (await ReadMutableCountsAsync(later)).SchoolCount.Should().Be(1);
+        }
+
+        Func<Task> disposeSecond = () => second.DisposeAsync().AsTask();
+        await disposeSecond();
+        await disposeSecond();
+
+        Func<Task> restoreSecond = async () =>
+        {
+            await using MssqlGeneratedDdlTestDatabase unexpected = await second.RestoreAsync();
+        };
+        await restoreSecond.Should().ThrowAsync<SqlException>();
+        await using MssqlGeneratedDdlTestDatabase earlier = await first.RestoreAsync();
+        (await ReadMutableCountsAsync(earlier)).SchoolCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task It_backs_up_no_database_of_another_run()
+    {
+        string foreignName = $"foreign{Guid.NewGuid():N}";
+        Func<Task> backUp = async () =>
+        {
+            await using var unexpected =
+                await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(foreignName, 300);
+        };
+
+        await backUp
+            .Should()
+            .ThrowAsync<ArgumentException>()
+            .WithMessage($"'{foreignName}' is not a database of this run.*");
+    }
+
     private static async Task<MssqlGeneratedDdlBackupMutableCounts> ReadMutableCountsAsync(
         MssqlGeneratedDdlTestDatabase database
     )
@@ -339,4 +387,161 @@ public class Given_MssqlGeneratedDdlBackupBaselineDatabase
 
         return (bool)(await command.ExecuteScalarAsync() ?? false);
     }
+}
+
+/// <summary>
+/// An open transaction keeps the pages of the table it truncated allocated for as long as the test needs.
+/// </summary>
+[TestFixture(160)]
+[TestFixture(170)]
+[Category("DatabaseIntegration")]
+[Category("MssqlIntegration")]
+[Category(MssqlCiShards.Shard4)]
+public class Given_MssqlBackupOfAReducedDatabase(int compatibilityLevel)
+{
+    private const int EmptiedPages = 10_000;
+
+    private const string RetainedLayoutSql = """
+        SELECT CAST(CHECKSUM_AGG(CHECKSUM(BINARY_CHECKSUM(*), BINARY_CHECKSUM(%%physloc%%))) AS bigint)
+        FROM [dbo].[Retained];
+        """;
+
+    private MssqlGeneratedDdlTestDatabase _database = null!;
+
+    [SetUp]
+    public async Task Setup()
+    {
+        if (!MssqlTestDatabaseHelper.IsConfigured())
+        {
+            Assert.Ignore(
+                "SQL Server integration tests require a MssqlAdmin connection string in appsettings.Test.json"
+            );
+        }
+
+        _database = await MssqlGeneratedDdlTestDatabase.CreateEmptyAsync();
+        await _database.ExecuteNonQueryAsync(
+            $"""
+            ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = {compatibilityLevel};
+            CREATE TABLE [dbo].[Emptied] ([Id] int PRIMARY KEY, [Filler] char(8000) NOT NULL);
+            CREATE TABLE [dbo].[Retained] ([Id] int PRIMARY KEY, [Filler] char(400) NOT NULL);
+            INSERT INTO [dbo].[Emptied]
+            SELECT TOP ({EmptiedPages}) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), 'x'
+            FROM sys.all_columns a CROSS JOIN sys.all_columns b;
+            INSERT INTO [dbo].[Retained]
+            SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), 'y'
+            FROM sys.all_columns a CROSS JOIN sys.all_columns b;
+            """
+        );
+    }
+
+    [TearDown]
+    public async Task TearDown()
+    {
+        if (_database is not null)
+        {
+            await _database.DisposeAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_waits_until_the_emptied_pages_are_free()
+    {
+        long layout = await _database.ExecuteScalarAsync<long>(RetainedLayoutSql);
+        await using SqlConnection connection = new(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync())
+        {
+            await using SqlCommand truncate = new("TRUNCATE TABLE [dbo].[Emptied];", connection, transaction);
+            await truncate.ExecuteNonQueryAsync();
+            await using SqlCommand dropped = new(
+                "SELECT COUNT(*) FROM sys.allocation_units WHERE type = 0;",
+                connection,
+                transaction
+            );
+            ((int)(await dropped.ExecuteScalarAsync())!).Should().BePositive();
+
+            await using (
+                var tooEarly = await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpAsync(
+                    _database.DatabaseName,
+                    300
+                )
+            )
+            {
+                (await tooEarly.ReadDataPagesAsync()).Should().BeGreaterThan(EmptiedPages);
+            }
+
+            int backups = await CountBackupsAsync();
+            Func<Task> backUp = async () =>
+            {
+                (var unexpected, _) = await BackUpReducedAsync(TimeSpan.FromSeconds(2));
+                await unexpected.DisposeAsync();
+            };
+            await backUp.Should().ThrowAsync<TimeoutException>().WithMessage("*were not free within*");
+            (await CountBackupsAsync())
+                .Should()
+                .Be(backups, "nothing is backed up before the pages are free");
+            await transaction.CommitAsync();
+        }
+
+        (var source, long dataPages) = await BackUpReducedAsync(TimeSpan.FromMinutes(2));
+        await using (source)
+        {
+            dataPages.Should().BeLessThan(EmptiedPages / 4).And.Be(await source.ReadDataPagesAsync());
+            await using MssqlGeneratedDdlTestDatabase copy = await source.RestoreAsync();
+            (await copy.ExecuteScalarAsync<long>(RetainedLayoutSql)).Should().Be(layout);
+            (await copy.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [dbo].[Emptied];")).Should().Be(0);
+        }
+    }
+
+    [TestCase(0)]
+    [TestCase(-1)] // Infinite for a cancellation.
+    public async Task It_backs_up_nothing_without_time_to_wait(int milliseconds)
+    {
+        // Nothing was emptied, so the pages are as free as they will ever be.
+        Func<Task> backUp = async () =>
+        {
+            (var unexpected, _) = await BackUpReducedAsync(TimeSpan.FromMilliseconds(milliseconds));
+            await unexpected.DisposeAsync();
+        };
+
+        await backUp.Should().ThrowAsync<TimeoutException>();
+        (await CountBackupsAsync()).Should().Be(0);
+    }
+
+    [Test]
+    public async Task It_refuses_a_database_of_another_run_before_asking_the_server()
+    {
+        // The server would answer with a SqlException, because there is no such database.
+        string foreignName = $"foreign{Guid.NewGuid():N}";
+        Func<Task> backUp = async () =>
+        {
+            (var unexpected, _) =
+                await MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpReducedAsync(
+                    foreignName,
+                    300,
+                    TimeSpan.FromMinutes(2)
+                );
+            await unexpected.DisposeAsync();
+        };
+
+        await backUp
+            .Should()
+            .ThrowAsync<ArgumentException>()
+            .WithMessage($"'{foreignName}' is not a database of this run.*");
+    }
+
+    private Task<(
+        MssqlGeneratedDdlBackupBaselineDatabase.CloneSource Source,
+        long DataPages
+    )> BackUpReducedAsync(TimeSpan settleTimeout) =>
+        MssqlGeneratedDdlBackupBaselineDatabase.CloneSource.BackUpReducedAsync(
+            _database.DatabaseName,
+            300,
+            settleTimeout
+        );
+
+    private Task<int> CountBackupsAsync() =>
+        _database.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM msdb.dbo.backupset WHERE database_name = DB_NAME();"
+        );
 }

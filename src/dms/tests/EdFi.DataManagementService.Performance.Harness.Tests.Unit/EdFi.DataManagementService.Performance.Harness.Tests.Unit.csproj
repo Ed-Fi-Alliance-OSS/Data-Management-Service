@@ -26,6 +26,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\EdFi.DataManagementService.Performance.Harness\EdFi.DataManagementService.Performance.Harness.csproj" />
+        <ProjectReference Include="..\EdFi.DataManagementService.Performance.TrackedIndex\EdFi.DataManagementService.Performance.TrackedIndex.csproj" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="NUnit.Framework" />

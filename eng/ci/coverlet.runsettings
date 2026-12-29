@@ -16,7 +16,7 @@
       <DataCollector friendlyName="XPlat code coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Exclude>[EdFi.DataManagementService.Tests.E2E]*,[EdFi.DataManagementService.Tests.Integration]*,[EdFi.DataManagementService.Backend.Tests.Integration.Common]*,[EdFi.DataManagementService.Performance.Harness]*</Exclude>
+          <Exclude>[EdFi.DataManagementService.Tests.E2E]*,[EdFi.DataManagementService.Tests.Integration]*,[EdFi.DataManagementService.Backend.Tests.Integration.Common]*,[EdFi.DataManagementService.Performance.Harness]*,[EdFi.DataManagementService.Performance.TrackedIndex]*</Exclude>
         </Configuration>
       </DataCollector>
     </DataCollectors>

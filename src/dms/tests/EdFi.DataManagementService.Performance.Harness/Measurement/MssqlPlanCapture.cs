@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Performance.Harness.Results;
 using Microsoft.Data.SqlClient;
@@ -20,7 +21,14 @@ public sealed record MssqlPlanCaptureResult(
     IReadOnlyList<string> ShowplanXmlDocuments,
     string StatisticsText,
     PerfDatabaseMetrics Metrics
-);
+)
+{
+    /// <summary>
+    /// Client-side time from sending the instrumented batch to its last result. It includes producing and
+    /// returning the plan.
+    /// </summary>
+    public TimeSpan Elapsed { get; init; }
+}
 
 /// <summary>
 /// Replays the full recorded hydration batch — the one DbCommand the measured request
@@ -53,6 +61,30 @@ public static class MssqlPlanCapture
             );
         }
 
+        await using DbCommand command = connection.CreateCommand();
+        command.CommandText = hydrationBatchSql;
+        foreach ((string name, object? value) in parameterValues)
+        {
+            DbParameter parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        return await CaptureAsync(sqlConnection, command, onRow: null);
+    }
+
+    /// <summary>
+    /// Replays an already bound command, in its own transaction when it has one, and hands every row
+    /// that is not a plan to <paramref name="onRow"/>.
+    /// </summary>
+    internal static async Task<MssqlPlanCaptureResult> CaptureAsync(
+        SqlConnection connection,
+        DbCommand command,
+        Action<object[]>? onRow
+    )
+    {
+        command.CommandTimeout = CommandTimeoutSeconds;
         List<string> messages = [];
         SqlInfoMessageEventHandler handler = (_, args) =>
         {
@@ -62,23 +94,14 @@ public static class MssqlPlanCapture
             }
         };
 
-        await ExecuteNonQueryAsync(connection, StatisticsOnSql);
+        await ExecuteNonQueryAsync(connection, command.Transaction, StatisticsOnSql);
         List<string> showplanXmlDocuments = [];
+        TimeSpan elapsed;
         try
         {
-            sqlConnection.InfoMessage += handler;
+            connection.InfoMessage += handler;
 
-            await using DbCommand command = connection.CreateCommand();
-            command.CommandText = hydrationBatchSql;
-            command.CommandTimeout = CommandTimeoutSeconds;
-            foreach ((string name, object? value) in parameterValues)
-            {
-                DbParameter parameter = command.CreateParameter();
-                parameter.ParameterName = name;
-                parameter.Value = value ?? DBNull.Value;
-                command.Parameters.Add(parameter);
-            }
-
+            long started = Stopwatch.GetTimestamp();
             await using DbDataReader reader = await command.ExecuteReaderAsync();
             do
             {
@@ -90,15 +113,25 @@ public static class MssqlPlanCapture
                         if (value.Contains("<ShowPlanXML", StringComparison.Ordinal))
                         {
                             showplanXmlDocuments.Add(value);
+                            continue;
                         }
+                    }
+
+                    if (onRow is not null)
+                    {
+                        object[] values = new object[reader.FieldCount];
+                        reader.GetValues(values);
+                        onRow(values);
                     }
                 }
             } while (await reader.NextResultAsync());
+
+            elapsed = Stopwatch.GetElapsedTime(started);
         }
         finally
         {
-            sqlConnection.InfoMessage -= handler;
-            await ExecuteNonQueryAsync(connection, StatisticsOffSql);
+            connection.InfoMessage -= handler;
+            await ExecuteNonQueryAsync(connection, command.Transaction, StatisticsOffSql);
         }
 
         if (showplanXmlDocuments.Count == 0)
@@ -116,7 +149,10 @@ public static class MssqlPlanCapture
             showplanXmlDocuments,
             statisticsText,
             MssqlStatisticsParser.Parse(statisticsText)
-        );
+        )
+        {
+            Elapsed = elapsed,
+        };
     }
 
     /// <summary>
@@ -145,9 +181,14 @@ public static class MssqlPlanCapture
         );
     }
 
-    private static async Task ExecuteNonQueryAsync(DbConnection connection, string sql)
+    private static async Task ExecuteNonQueryAsync(
+        DbConnection connection,
+        DbTransaction? transaction,
+        string sql
+    )
     {
         await using DbCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         command.CommandTimeout = CommandTimeoutSeconds;
         await command.ExecuteNonQueryAsync();
