@@ -320,6 +320,7 @@ Describe 'Get-ReleaseManifest' {
             foreach ($entry in $script:manifest.Packages | Where-Object Kind -eq 'Contract') {
                 $entry.Sbom | Should -BeNullOrEmpty
                 $entry.Provenance | Should -BeNullOrEmpty
+                $entry.SbomAttestation | Should -BeNullOrEmpty
             }
         }
 
@@ -340,15 +341,25 @@ Describe 'Get-ReleaseManifest' {
             @($script:manifest.ExtraAssets) | Should -Be @('host-assembly-manifest.md')
         }
 
-        It 'gives every non-contract package one SBOM and one provenance file, each unique' {
+        It 'gives every non-contract package one SBOM and the Sigstore bundles of its provenance and SBOM attestations, each unique' {
             $withAssets = @($script:manifest.Packages | Where-Object Kind -ne 'Contract')
             $withAssets | Should -Not -BeNullOrEmpty
             foreach ($entry in $withAssets) {
                 $entry.Sbom | Should -Match '-SBOM\.zip$'
-                $entry.Provenance | Should -Match '\.intoto\.jsonl$'
+                $entry.Provenance | Should -Match '\.provenance\.sigstore\.json$'
+                $entry.SbomAttestation | Should -Match '\.sbom\.sigstore\.json$'
             }
             @($withAssets.Provenance | Select-Object -Unique) | Should -HaveCount $withAssets.Count
+            @($withAssets.SbomAttestation | Select-Object -Unique) | Should -HaveCount $withAssets.Count
             @($withAssets.Sbom | Select-Object -Unique) | Should -HaveCount $withAssets.Count
+        }
+
+        It 'gives a contract package no release assets' {
+            foreach ($entry in $script:manifest.Packages | Where-Object Kind -eq 'Contract') {
+                $entry.Sbom | Should -BeNullOrEmpty
+                $entry.Provenance | Should -BeNullOrEmpty
+                $entry.SbomAttestation | Should -BeNullOrEmpty
+            }
         }
     }
 
@@ -356,7 +367,7 @@ Describe 'Get-ReleaseManifest' {
         It 'gives every package entry exactly the documented properties' {
             foreach ($entry in $script:manifest.Packages) {
                 ($entry.PSObject.Properties.Name -join ',') |
-                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion'
+                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,SbomAttestation,DataStandardVersion'
             }
         }
 
@@ -804,18 +815,14 @@ jobs: {}
             }
         }
 
-        It 'names the SBOM and provenance assets in <Reusable> after the package and provenance_file inputs' -ForEach $script:reusableWorkflows {
-            $names = foreach ($ast in Get-WorkflowPowerShellAst -Workflow (Read-Workflow $Reusable) -Job 'attach-sbom-and-provenance-to-release') {
-                $ast.FindAll({
-                        param($node)
-                        $node -is [Management.Automation.Language.AssignmentStatementAst] -and
-                        $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and
-                        $node.Left.VariablePath.UserPath -ceq 'uploadName'
-                    }, $true) | ForEach-Object { ConvertFrom-ParsableScript $_.Right.Extent.Text }
-            }
+        It 'names the SBOM and attestation assets in <Reusable> after the package, provenance_file and sbom_attestation_file inputs' -ForEach $script:reusableWorkflows {
+            $workflow = Read-Workflow $Reusable
+            $attach = $workflow.Substring($workflow.IndexOf("`n  attach-sbom-and-provenance-to-release:"))
+            $names = [regex]::Matches($attach, "@\{ Name = '([^']+)'") | ForEach-Object { $_.Groups[1].Value }
             $expected = @(
-                '"${{ inputs.provenance_file }}"'
-                "`"`${{ inputs.$NameKey }}-SBOM.zip`""
+                '${{ inputs.provenance_file }}'
+                '${{ inputs.sbom_attestation_file }}'
+                "`${{ inputs.$NameKey }}-SBOM.zip"
             )
             @($names | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
@@ -1000,7 +1007,7 @@ jobs: {}
             }
             $expected = @(
                 $script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' |
-                    ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }
+                    ForEach-Object { $_.Sbom; $_.Provenance; $_.SbomAttestation } | Where-Object { $_ }
                 $script:manifest.ExtraAssets
             )
             $expected | Should -Not -BeNullOrEmpty

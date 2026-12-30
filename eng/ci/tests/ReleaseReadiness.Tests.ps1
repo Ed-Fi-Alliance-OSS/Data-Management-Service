@@ -112,7 +112,7 @@ function New-FakeSeams {
         foreach ($package in $manifest.Packages) {
             $expected = if ($script:contractVersions.ContainsKey($package.Name)) { $script:contractVersions[$package.Name] } else { $script:version }
             $state.Feed.Add("$($package.Name)|$expected")
-            foreach ($asset in $package.Sbom, $package.Provenance) { if ($asset) { $state.Assets.Add($asset) } }
+            foreach ($asset in $package.Sbom, $package.Provenance, $package.SbomAttestation) { if ($asset) { $state.Assets.Add($asset) } }
         }
         foreach ($asset in $manifest.ExtraAssets) { $state.Assets.Add($asset) }
 
@@ -178,7 +178,7 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
         # Two rows per image: the X.Y.Z tag and the X.Y floating tag.
         @($script:rows | Where-Object Category -eq 'Image').Count | Should -Be (2 * $manifest.Images.Count)
         @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be $manifest.Packages.Count
-        $assetCount = @($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }).Count + $manifest.ExtraAssets.Count
+        $assetCount = @($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance; $_.SbomAttestation } | Where-Object { $_ }).Count + $manifest.ExtraAssets.Count
         @($script:rows | Where-Object Category -eq 'Asset').Count | Should -Be $assetCount
         @($script:rows.Category | Select-Object -Unique | Sort-Object) | Should -Be @('Asset', 'Builder', 'Feed', 'Image', 'Release')
     }
@@ -311,29 +311,38 @@ Describe 'Image rows' {
 Describe 'Asset rows' {
     It 'fails only the row of a missing asset' {
         $state = Get-FakeReleaseState
-        $state.Assets.Remove('edfiApi.intoto.jsonl') | Out-Null
+        $state.Assets.Remove('edfiApi.provenance.sigstore.json') | Out-Null
         $failed = Get-Failed (Invoke-Readiness -State $state)
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Asset'
-        $failed[0].Item | Should -Be 'edfiApi.intoto.jsonl'
+        $failed[0].Item | Should -Be 'edfiApi.provenance.sigstore.json'
+    }
+
+    It 'fails only the row of a missing SBOM attestation bundle' {
+        $state = Get-FakeReleaseState
+        $state.Assets.Remove('edfiApi.sbom.sigstore.json') | Out-Null
+        $failed = Get-Failed (Invoke-Readiness -State $state)
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Asset'
+        $failed[0].Item | Should -Be 'edfiApi.sbom.sigstore.json'
     }
 
     It 'fails an attached asset whose upload never completed, and only that row' {
         $state = Get-FakeReleaseState
-        $state.IncompleteAssets = @('edfiApiConfig.intoto.jsonl')
+        $state.IncompleteAssets = @('edfiApiConfig.provenance.sigstore.json')
         $failed = Get-Failed (Invoke-Readiness -State $state)
         $failed.Count | Should -Be 1
-        $failed[0].Item | Should -Be 'edfiApiConfig.intoto.jsonl'
+        $failed[0].Item | Should -Be 'edfiApiConfig.provenance.sigstore.json'
         $failed[0].Actual | Should -Match 'starter'
     }
 
     It 'fails only the row of a missing SQL Server template asset, like any other' {
         $state = Get-FakeReleaseState
-        $state.Assets.Remove('minimal.template.mssql.intoto.jsonl') | Out-Null
+        $state.Assets.Remove('minimal.template.mssql.provenance.sigstore.json') | Out-Null
         $failed = Get-Failed (Invoke-Readiness -State $state)
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Asset'
-        $failed[0].Item | Should -Be 'minimal.template.mssql.intoto.jsonl'
+        $failed[0].Item | Should -Be 'minimal.template.mssql.provenance.sigstore.json'
     }
 
     It 'fails the extra asset host-assembly-manifest.md when it is missing' {

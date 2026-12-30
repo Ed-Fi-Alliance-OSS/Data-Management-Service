@@ -60,6 +60,8 @@ permissions:
   contents: write
   actions: read
   id-token: write
+  attestations: write
+  artifact-metadata: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -158,6 +160,7 @@ jobs:
       package_name: ${{ matrix.package_name }}
       manifest_file: "_manifest/spdx_2.2/manifest.spdx.json"
       provenance_file: ${{ matrix.provenance_file }}
+      sbom_attestation_file: ${{ matrix.sbom_attestation_file }}
       # The smoke test consumes the template artifact built in this run; nothing is
       # published to the package feed from the smoke path. Feed publishing stays with
       # the template package workflows (tag/release and explicit dispatch opt-in).

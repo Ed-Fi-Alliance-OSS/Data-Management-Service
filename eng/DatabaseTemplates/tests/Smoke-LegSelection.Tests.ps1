@@ -15,7 +15,8 @@ Describe "Select-SmokeTestLegs" {
                 standard_version  = "5.2.0"
                 database_engine   = "postgresql"
                 package_name      = "EdFi.Api.Smoke.Template.PostgreSql.5.2.0"
-                provenance_file   = "populated.template.intoto.jsonl"
+                provenance_file   = "populated.template.provenance.sigstore.json"
+                sbom_attestation_file = "populated.template.sbom.sigstore.json"
                 environment_file  = "./.env.smoke"
                 run_ods_sdk_tests = $true
             }
@@ -23,7 +24,8 @@ Describe "Select-SmokeTestLegs" {
                 standard_version  = "6.1.0"
                 database_engine   = "postgresql"
                 package_name      = "EdFi.Api.Smoke.Template.PostgreSql.6.1.0"
-                provenance_file   = "populated.template.6.1.0.intoto.jsonl"
+                provenance_file   = "populated.template.6.1.0.provenance.sigstore.json"
+                sbom_attestation_file = "populated.template.6.1.0.sbom.sigstore.json"
                 environment_file  = "./.env.smoke.ds61"
                 run_ods_sdk_tests = $false
             }
@@ -31,7 +33,8 @@ Describe "Select-SmokeTestLegs" {
                 standard_version  = "5.2.0"
                 database_engine   = "mssql"
                 package_name      = "EdFi.Api.Smoke.Template.MsSql.5.2.0"
-                provenance_file   = "populated.template.mssql.intoto.jsonl"
+                provenance_file   = "populated.template.mssql.provenance.sigstore.json"
+                sbom_attestation_file = "populated.template.mssql.sbom.sigstore.json"
                 environment_file  = "./.env.smoke"
                 run_ods_sdk_tests = $true
             }
@@ -39,7 +42,8 @@ Describe "Select-SmokeTestLegs" {
                 standard_version  = "6.1.0"
                 database_engine   = "mssql"
                 package_name      = "EdFi.Api.Smoke.Template.MsSql.6.1.0"
-                provenance_file   = "populated.template.mssql.6.1.0.intoto.jsonl"
+                provenance_file   = "populated.template.mssql.6.1.0.provenance.sigstore.json"
+                sbom_attestation_file = "populated.template.mssql.6.1.0.sbom.sigstore.json"
                 environment_file  = "./.env.smoke.ds61"
                 run_ods_sdk_tests = $false
             }
@@ -120,7 +124,7 @@ Describe "Select-SmokeTestLegs" {
         Assert-LegSet -Actual $legs -ExpectedIndices @(0, 2, 3)
     }
 
-    It "emits every leg object with all six keys and correct values" {
+    It "emits every leg object with all seven keys and correct values" {
         $legs = Invoke-Selector -EventName "schedule"
         $legs.Count | Should -Be 4
 
@@ -131,6 +135,7 @@ Describe "Select-SmokeTestLegs" {
                 "package_name",
                 "provenance_file",
                 "run_ods_sdk_tests",
+                "sbom_attestation_file",
                 "standard_version"
             )
         }
@@ -141,22 +146,22 @@ Describe "Select-SmokeTestLegs" {
         $mssql61 = $legs | Where-Object { $_.database_engine -eq "mssql" -and $_.standard_version -eq "6.1.0" }
 
         $postgres52.package_name | Should -Be "EdFi.Api.Smoke.Template.PostgreSql.5.2.0"
-        $postgres52.provenance_file | Should -Be "populated.template.intoto.jsonl"
+        $postgres52.provenance_file | Should -Be "populated.template.provenance.sigstore.json"
         $postgres52.environment_file | Should -Be "./.env.smoke"
         $postgres52.run_ods_sdk_tests | Should -BeTrue
 
         $postgres61.package_name | Should -Be "EdFi.Api.Smoke.Template.PostgreSql.6.1.0"
-        $postgres61.provenance_file | Should -Be "populated.template.6.1.0.intoto.jsonl"
+        $postgres61.provenance_file | Should -Be "populated.template.6.1.0.provenance.sigstore.json"
         $postgres61.environment_file | Should -Be "./.env.smoke.ds61"
         $postgres61.run_ods_sdk_tests | Should -BeFalse
 
         $mssql52.package_name | Should -Be "EdFi.Api.Smoke.Template.MsSql.5.2.0"
-        $mssql52.provenance_file | Should -Be "populated.template.mssql.intoto.jsonl"
+        $mssql52.provenance_file | Should -Be "populated.template.mssql.provenance.sigstore.json"
         $mssql52.environment_file | Should -Be "./.env.smoke"
         $mssql52.run_ods_sdk_tests | Should -BeTrue
 
         $mssql61.package_name | Should -Be "EdFi.Api.Smoke.Template.MsSql.6.1.0"
-        $mssql61.provenance_file | Should -Be "populated.template.mssql.6.1.0.intoto.jsonl"
+        $mssql61.provenance_file | Should -Be "populated.template.mssql.6.1.0.provenance.sigstore.json"
         $mssql61.environment_file | Should -Be "./.env.smoke.ds61"
         $mssql61.run_ods_sdk_tests | Should -BeFalse
     }

@@ -43,6 +43,7 @@ function Get-PackageEntry {
         [Parameter(Mandatory)] [string] $Producer,
         [string] $Sbom,
         [string] $Provenance,
+        [string] $SbomAttestation,
         [string] $DataStandardVersion
     )
 
@@ -52,6 +53,7 @@ function Get-PackageEntry {
         Producer            = $Producer
         Sbom                = if ($Sbom) { $Sbom } else { $null }
         Provenance          = if ($Provenance) { $Provenance } else { $null }
+        SbomAttestation     = if ($SbomAttestation) { $SbomAttestation } else { $null }
         DataStandardVersion = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
     }
 }
@@ -65,8 +67,9 @@ function Get-ReleaseManifest {
 
         Packages: every NuGet package of the release. Each has Name; Kind (ReleaseVersion,
         SecurityMetadataTools, Contract, Template or Sdk); Producer, the workflow file that builds
-        and publishes it; Sbom and Provenance, the names of its release assets, or $null when it
-        has none; and DataStandardVersion.
+        and publishes it; Sbom, Provenance and SbomAttestation, the names of its release assets, or
+        $null when it has none; and DataStandardVersion. Provenance and SbomAttestation are the
+        Sigstore bundles of the two attestations.
 
         Images: the container images. Each has Name, Repository and PrereleasePrefix, the tag
         prefix of the pre-release image that promotion retags.
@@ -96,20 +99,21 @@ function Get-ReleaseManifest {
     $packages = [System.Collections.Generic.List[object]]::new()
 
     # Built by on-prerelease.yml: the DMS packages for the dms-pre- release, the Configuration
-    # Service packages for the cs-pre- release. Each attaches its SBOM and provenance to the v
-    # release.
+    # Service packages for the cs-pre- release. Each attaches its SBOM, and the Sigstore bundles of
+    # its provenance and SBOM attestations, to the v release. The SDK and template packages below
+    # attach the same three assets, built by their own workflows.
     $appPackages = @(
-        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.intoto.jsonl'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.provenance.sigstore.json'; SbomAttestation = 'edfiApi.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.provenance.sigstore.json'; SbomAttestation = 'edfiApiConfig.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.provenance.sigstore.json'; SbomAttestation = 'edfiApiSchemaTools.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.provenance.sigstore.json'; SbomAttestation = 'edfiApiDocumentCacheAdmin.sbom.sigstore.json'; Kind = 'ReleaseVersion' }
         # Packed by the on-prerelease.yml cs-pre- run. The stable-dispatch Pkg workflow for this
         # package is not part of a release.
-        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.intoto.jsonl'; Kind = 'SecurityMetadataTools' }
+        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.provenance.sigstore.json'; SbomAttestation = 'edfiApiSecurityMetadataTools.sbom.sigstore.json'; Kind = 'SecurityMetadataTools' }
     )
     foreach ($app in $appPackages) {
         $packages.Add((Get-PackageEntry -Name $app.Name -Kind $app.Kind -Producer 'on-prerelease.yml' `
-                -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance))
+                -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance -SbomAttestation $app.SbomAttestation))
     }
 
     # Contracts are versioned on their own surface and carry no release assets here.
@@ -119,29 +123,29 @@ function Get-ReleaseManifest {
 
     # Built by the Pkg workflows on the push of the v tag, one package per Data Standard version.
     $sdks = @(
-        @{ Workflow = 'Pkg EdFi.Api.Sdk.yml'; Base = 'EdFi.Api.Sdk'; Provenance = @{ '5.2.0' = 'core.sdk.intoto.jsonl'; '6.1.0' = 'core.sdk.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'Pkg EdFi.Api.TestSdk.yml'; Base = 'EdFi.Api.TestSdk'; Provenance = @{ '5.2.0' = 'test.sdk.intoto.jsonl'; '6.1.0' = 'test.sdk.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'Pkg EdFi.Api.Sdk.yml'; Base = 'EdFi.Api.Sdk'; Provenance = @{ '5.2.0' = 'core.sdk.provenance.sigstore.json'; '6.1.0' = 'core.sdk.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'core.sdk.sbom.sigstore.json'; '6.1.0' = 'core.sdk.6.1.0.sbom.sigstore.json' } }
+        @{ Workflow = 'Pkg EdFi.Api.TestSdk.yml'; Base = 'EdFi.Api.TestSdk'; Provenance = @{ '5.2.0' = 'test.sdk.provenance.sigstore.json'; '6.1.0' = 'test.sdk.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'test.sdk.sbom.sigstore.json'; '6.1.0' = 'test.sdk.6.1.0.sbom.sigstore.json' } }
     )
     foreach ($sdk in $sdks) {
         foreach ($standard in '5.2.0', '6.1.0') {
             $name = "$($sdk.Base).Standard.$standard"
             $packages.Add((Get-PackageEntry -Name $name -Kind Sdk -Producer $sdk.Workflow `
-                    -Sbom "$name-SBOM.zip" -Provenance $sdk.Provenance[$standard] -DataStandardVersion $standard))
+                    -Sbom "$name-SBOM.zip" -Provenance $sdk.Provenance[$standard] -SbomAttestation $sdk.SbomAttestation[$standard] -DataStandardVersion $standard))
         }
     }
 
     # Built by the template workflows on the push of the v tag, one package per Data Standard version.
     $templates = @(
-        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'populated.template.intoto.jsonl'; '6.1.0' = 'populated.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Provenance = @{ '5.2.0' = 'populated.template.mssql.intoto.jsonl'; '6.1.0' = 'populated.template.mssql.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'minimal.template.provenance.sigstore.json'; '6.1.0' = 'minimal.template.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'minimal.template.sbom.sigstore.json'; '6.1.0' = 'minimal.template.6.1.0.sbom.sigstore.json' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Provenance = @{ '5.2.0' = 'minimal.template.mssql.provenance.sigstore.json'; '6.1.0' = 'minimal.template.mssql.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'minimal.template.mssql.sbom.sigstore.json'; '6.1.0' = 'minimal.template.mssql.6.1.0.sbom.sigstore.json' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Provenance = @{ '5.2.0' = 'populated.template.provenance.sigstore.json'; '6.1.0' = 'populated.template.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'populated.template.sbom.sigstore.json'; '6.1.0' = 'populated.template.6.1.0.sbom.sigstore.json' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Provenance = @{ '5.2.0' = 'populated.template.mssql.provenance.sigstore.json'; '6.1.0' = 'populated.template.mssql.6.1.0.provenance.sigstore.json' }; SbomAttestation = @{ '5.2.0' = 'populated.template.mssql.sbom.sigstore.json'; '6.1.0' = 'populated.template.mssql.6.1.0.sbom.sigstore.json' } }
     )
     foreach ($template in $templates) {
         foreach ($standard in '5.2.0', '6.1.0') {
             $name = "$($template.Base).$standard"
             $packages.Add((Get-PackageEntry -Name $name -Kind Template -Producer $template.Workflow `
-                    -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -DataStandardVersion $standard))
+                    -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -SbomAttestation $template.SbomAttestation[$standard] -DataStandardVersion $standard))
         }
     }
 

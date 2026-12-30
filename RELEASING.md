@@ -209,15 +209,9 @@ Either one builds the package again, and the push fails on the different bytes.
 A dispatched run is not a tag push, so the readiness check never reads it.
 It keeps reporting the original run, so a failure there still needs **Re-run failed jobs** in that run.
 
-On the tag's run, the attach job of a template workflow attaches two assets to the GitHub Release: the SBOM, `<package>-SBOM.zip`, then the provenance file, `<name>.intoto.jsonl`.
-It uploads each one as a new asset, and GitHub refuses an asset whose name the release already has.
-So if that job failed after one of its uploads, delete what it attached before you rerun it, or the rerun fails on the same upload.
-List the release's assets, then delete the ones named for that template:
-
-```shell
-gh release view vX.Y.Z --json assets --jq '.assets[].name'
-gh release delete-asset vX.Y.Z <asset-name> --yes
-```
+On the tag's run, the attach job of a template workflow attaches three assets to the GitHub Release: the SBOM, `<package>-SBOM.zip`, and the Sigstore bundles of its two attestations, `<name>.provenance.sigstore.json` and `<name>.sbom.sigstore.json`.
+An asset the release already has is left as it is when its content matches and refused when it differs.
+So if that job failed after one of its uploads, run **Re-run failed jobs** and the attach completes without deleting anything.
 
 ### What a rerun of On Release does to what already succeeded
 

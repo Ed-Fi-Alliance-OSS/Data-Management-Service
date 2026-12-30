@@ -17,7 +17,7 @@ permissions:
 
 env:
   SECURITY_METADATA_TOOLS_PACKAGE_NAME: EdFi.Api.SecurityMetadataTools
-  MANIFEST_FILE: manifest.spdx.json
+  MANIFEST_FILE: _manifest/spdx_2.2/manifest.spdx.json
 
 defaults:
   run:
@@ -27,16 +27,21 @@ jobs:
   build:
     name: Build and validate stable SecurityMetadataTools
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     outputs:
       tool-version: ${{ steps.package.outputs.version }}
       sha256: ${{ steps.package.outputs.sha256 }}
-      hash-code: ${{ steps.package.outputs.hash-code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The dispatch branch's original commit, including all MinVer source history.
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: '10.0.x'
@@ -54,64 +59,59 @@ jobs:
           $package = Invoke-SecurityMetadataToolsReleaseBuild -AppVersion $env:APP_VERSION
           "version=$($package.Version)" >> $env:GITHUB_OUTPUT
           "sha256=$($package.Sha256)" >> $env:GITHUB_OUTPUT
-          $subject = "$($package.Sha256)  $([IO.Path]::GetFileName($package.PackageFile))"
-          "hash-code=$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($subject)))" >> $env:GITHUB_OUTPUT
+      - name: Generate SecurityMetadataTools SBOM
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          New-PackageSbom `
+              -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.package.outputs.version }}.nupkg" `
+              -PackageName "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}" `
+              -Version "${{ steps.package.outputs.version }}" | Out-Null
+      - name: Attest SecurityMetadataTools build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.package.outputs.version }}.nupkg
+      - name: Attest SecurityMetadataTools SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.package.outputs.version }}.nupkg
+          sbom-path: ${{ env.MANIFEST_FILE }}
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify SecurityMetadataTools attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ steps.package.outputs.version }}.nupkg" -Repository $env:GITHUB_REPOSITORY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: EdFi.Api.SecurityMetadataTools-NuGet
           path: EdFi.Api.SecurityMetadataTools.${{ steps.package.outputs.version }}.nupkg
           if-no-files-found: error
           retention-days: 30
-
-  sbom-create-security-metadata-tools:
-    name: Create SecurityMetadataTools SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: build
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Get SecurityMetadataTools Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-NuGet
-
-      - name: Generate SecurityMetadataTools Software Bill of Materials (SBOM)
-        run: |
-          ./eng/ci/New-SecurityMetadataToolsSbom.ps1 `
-            -PackageFile "${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}.${{ needs.build.outputs.tool-version }}.nupkg" `
-            -Version "${{ needs.build.outputs.tool-version }}" `
-            -Sha256 "${{ needs.build.outputs.sha256 }}"
-
       - name: Upload SecurityMetadataTools SBOM
-        if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ env.SECURITY_METADATA_TOOLS_PACKAGE_NAME }}-SBOM
           path: ${{ env.MANIFEST_FILE }}
           if-no-files-found: error
           retention-days: 30
-
-  provenance-create-security-metadata-tools:
-    name: Create SecurityMetadataTools Provenance
-    needs: build
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.build.outputs.hash-code }}
-      provenance-name: edfiApiSecurityMetadataTools.intoto.jsonl
-      upload-assets: false
-      compile-generator: true
+      - name: Collect SecurityMetadataTools attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/edfiApiSecurityMetadataTools.provenance.sigstore.json"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/edfiApiSecurityMetadataTools.sbom.sigstore.json"
+      - name: Upload SecurityMetadataTools attestation bundles
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: edfiApiSecurityMetadataTools-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
 
   check-secrets-contract:
     name: Verify already-published Secrets dependency
@@ -134,11 +134,11 @@ jobs:
 
   publish:
     name: Publish exact SecurityMetadataTools artifact
-    needs: [build, check-secrets-contract, sbom-create-security-metadata-tools, provenance-create-security-metadata-tools]
+    needs: [build, check-secrets-contract]
     # Both mutations run only from main or a v* tag, never a dispatch on another branch, and only
     # in the 'publishing' environment, whose protection rules GitHub checks before it releases the
     # token; the token reaches only the step that pushes or promotes.
-    if: ${{ inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}
     concurrency:
       group: publish-package-security-metadata-tools
       cancel-in-progress: false
@@ -173,7 +173,7 @@ jobs:
     name: Promote retained SecurityMetadataTools version to Release
     # Retry only this failed job in the same run after a successful push.
     needs: [build, publish]
-    if: ${{ inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}
+    if: ${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}
     environment: publishing
     runs-on: ubuntu-latest
     env:

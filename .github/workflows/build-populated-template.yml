@@ -21,11 +21,15 @@ on:
         required: true
         type: string
       provenance_file:
-        description: "Provenance file name"
+        description: "Provenance attestation bundle file name"
+        required: true
+        type: string
+      sbom_attestation_file:
+        description: "SBOM attestation bundle file name"
         required: true
         type: string
       attest_and_attach_release_assets:
-        description: "Attach SBOM and provenance to a tagged GitHub release"
+        description: "Attach SBOM and attestation bundles to a tagged GitHub release"
         required: false
         type: boolean
         default: true
@@ -71,23 +75,15 @@ on:
       SLACK_WEBHOOK_URL:
         required: false
     outputs:
-      hash-code:
-        description: "Hash code of the built package"
-        value: ${{ jobs.build-template.outputs.hash-code }}
       dms-version:
         description: "DMS version"
         value: ${{ jobs.build-template.outputs.dms-version }}
-      sbom-hash-code:
-        description: "SBOM hash code"
-        value: ${{ jobs.generate-package-sbom.outputs.sbom-hash-code }}
 
 env:
   ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
 
 permissions:
-  contents: write
-  actions: read
-  id-token: write
+  contents: read
 
 jobs:
   build-template:
@@ -96,14 +92,19 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing (actions/attest)
+      attestations: write      # store the attestation in GitHub
+      artifact-metadata: write # artifact storage record (actions/attest)
     outputs:
-      hash-code: ${{ steps.hash-code.outputs.hash-code }}
       dms-version: ${{ steps.versions.outputs.dms-v }}
     steps:
       - name: Checkout the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # A tag push builds, publishes and attaches release assets from this job's outputs, and every
       # job that reads the tag name follows it by needs. A tag that is not a v version stops here.
@@ -442,11 +443,60 @@ jobs:
           path: ${{ github.workspace }}/logs
           retention-days: 10
 
-      - name: Generate hash for NuGet package
-        id: hash-code
+      # The SBOM is made in a folder that holds only the package: a database template has no .NET
+      # build output to scan, and sbom-tool would otherwise list the repository around it.
+      - name: Locate Populated Template package
+        id: package
         run: |
-          "hash-code=$(sha256sum *.nupkg | base64 -w0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $packages = @(Get-ChildItem -Path . -Filter "${{ inputs.package_name }}.*.nupkg" -File)
+          if ($packages.Count -ne 1) {
+            throw "Expected exactly one ${{ inputs.package_name }} package, found $($packages.Count)."
+          }
+          "file=$($packages[0].FullName)" >> $env:GITHUB_OUTPUT
         working-directory: eng/DatabaseTemplates/
+
+      - name: Generate Populated Template SBOM
+        env:
+          PACKAGE_FILE: ${{ steps.package.outputs.file }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          $sbomDirectory = Join-Path $env:RUNNER_TEMP 'sbom'
+          New-Item -ItemType Directory -Force $sbomDirectory | Out-Null
+          Copy-Item -LiteralPath $env:PACKAGE_FILE -Destination $sbomDirectory
+          Push-Location $sbomDirectory
+          try {
+            New-PackageSbom `
+                -PackageFile (Join-Path $sbomDirectory (Split-Path -Leaf $env:PACKAGE_FILE)) `
+                -PackageName "${{ inputs.package_name }}" `
+                -Version "${{ steps.versions.outputs.dms-v }}" `
+                -MinimumDependencies 0 | Out-Null
+          }
+          finally {
+            Pop-Location
+          }
+          "SBOM_DIRECTORY=$sbomDirectory" >> $env:GITHUB_ENV
+
+      - name: Attest Populated Template build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.file }}
+
+      - name: Attest Populated Template SBOM
+        id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.file }}
+          sbom-path: ${{ env.SBOM_DIRECTORY }}/${{ inputs.manifest_file }}
+
+      # Before the package is uploaded, and so before any job can publish it.
+      - name: Verify Populated Template attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_FILE: ${{ steps.package.outputs.file }}
+        run: |
+          Import-Module ./eng/ci/package-attestation.psm1
+          Assert-PackageAttestation -PackageFile $env:PACKAGE_FILE -Repository $env:GITHUB_REPOSITORY
 
       - name: Upload Populated Template Package as Artifact
         if: success()
@@ -458,76 +508,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  generate-package-sbom:
-    name: Create Populated Template SBOM
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    needs: build-template
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      sbom-hash-code: ${{ steps.sbom-hash-code.outputs.sbom-hash-code }}
-    steps:
-      - name: Get Populated Template Package Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ${{ inputs.package_name }}-NuGet
-
-      - name: Generate Populated Template Software Bill of Materials (SBOM)
-        run: |
-          $packageName = "${{ inputs.package_name }}"
-          $version = "${{ needs.build-template.outputs.dms-version }}"
-
-          Get-ChildItem -Include "$packageName.*.nupkg" -Recurse | ForEach-Object { $_.FullName } > buildfilelist.txt
-
-          dotnet tool install --global Microsoft.Sbom.DotNetTool
-
-          sbom-tool generate `
-              -b ./ `
-              -bl ./buildfilelist.txt `
-              -bc "./" `
-              -pn "$packageName" `
-              -pv $version `
-              -nsb https://ed-fi.org `
-              -m ./ `
-              -ps "Ed-Fi Alliance"
-
-          cp _manifest/spdx_2.2/manifest.spdx.* .
-
       - name: Upload Populated Template SBOM
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.package_name }}-SBOM
-          path: ${{ inputs.manifest_file }}
+          path: ${{ env.SBOM_DIRECTORY }}/${{ inputs.manifest_file }}
           if-no-files-found: error
           retention-days: 30
 
-      - name: Generate Populated Template SBOM Hash Code
-        id: sbom-hash-code
-        shell: bash
+      - name: Collect Populated Template attestation bundles
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
         run: |
-          # sha256sum returns "<hashcode>  <name of file". Split that and return only the <hashcode>.
-          sbom_hash=$(sha256sum "./${{ inputs.manifest_file }}" | awk '{split($0,a); print a[1]}')
-          echo "sbom-hash-code=$sbom_hash" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force attestations | Out-Null
+          Copy-Item -LiteralPath $env:PROVENANCE_BUNDLE -Destination "attestations/${{ inputs.provenance_file }}"
+          Copy-Item -LiteralPath $env:SBOM_BUNDLE -Destination "attestations/${{ inputs.sbom_attestation_file }}"
 
-  generate-package-provenance:
-    name: Create DMS Provenance
-    needs: build-template
-    permissions:
-      actions: read
-      id-token: write
-      contents: write
-    uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
-    with:
-      base64-subjects: ${{ needs.build-template.outputs.hash-code }}
-      provenance-name: ${{ inputs.provenance_file }}
-      upload-assets: false
-      # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
-      compile-generator: true
+      - name: Upload Populated Template attestation bundles
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ inputs.package_name }}-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
 
   publish-template-package:
     name: Publish Populated Template Package
@@ -535,11 +541,9 @@ jobs:
     # 'publishing' environment, whose protection rules (required reviewers without
     # self-review, deployment refs limited to main and the release tags) GitHub checks before it
     # releases the publishing token.
-    if: ${{ !cancelled() && inputs.publish_package && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && needs.build-template.result == 'success' && needs.generate-package-sbom.result == 'success' && needs.generate-package-provenance.result == 'success' }}
+    if: ${{ !cancelled() && github.repository_owner == 'Ed-Fi-Alliance-OSS' && inputs.publish_package && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && needs.build-template.result == 'success' }}
     needs:
       - build-template
-      - generate-package-sbom
-      - generate-package-provenance
     environment: publishing
     runs-on: ubuntu-latest
     defaults:
@@ -548,6 +552,8 @@ jobs:
     steps:
       - name: Checkout the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Get Populated Template Package Artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -606,13 +612,12 @@ jobs:
            }
 
   attach-sbom-and-provenance-to-release:
-    name: Attach Populated Template SBOM and Provenance to GitHub Release
+    name: Attach Populated Template SBOM and Attestations to GitHub Release
     runs-on: ubuntu-latest
-    # The SBOM and provenance describe this run's package, so they attach only once that package
+    # The SBOM and attestations describe this run's package, so they attach only once that package
     # is on the feed.
     needs:
-      - generate-package-sbom
-      - generate-package-provenance
+      - build-template
       - publish-template-package
     if: ${{ inputs.attest_and_attach_release_assets && startsWith(github.ref, 'refs/tags/') }}
     # The tag was validated by the build job this one follows through its needs.
@@ -621,74 +626,43 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download SBOM Artifact
-        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/.github/actions/secure-download-artifact@v2.0.0
+      # Supplies eng/ci/release-assets.psm1. It runs first, because a checkout cleans the workspace.
+      - name: Checkout the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: "${{ inputs.package_name }}-SBOM"
-          path: ${{ inputs.manifest_file }}
-          sha256: "${{ needs.generate-package-sbom.outputs.sbom-hash-code }}"
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - name: Download Provenance Artifact
+      - name: Download SBOM Artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: ${{ inputs.provenance_file }}
+          name: ${{ inputs.package_name }}-SBOM
+          path: sbom
 
-      - name: Attach SBOM to Release
+      - name: Download attestation bundles
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ inputs.package_name }}-attestations
+          path: attestations
+
+      # An asset the release already has is left as it is when its content matches and refused when
+      # it differs, so re-running this failed job after a partial upload completes the attach.
+      - name: Attach SBOM and attestations to release
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $release = $env:RELEASE_REF
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-          $file = "${{ inputs.manifest_file }}"
-          $uploadName = "${{ inputs.package_name }}-SBOM.zip"
-
-          $url = "https://api.github.com/repos/$repo/releases/tags/$release"
-          $gh_headers = @{
-              "Accept"        = "application/vnd.github+json"
-              "Authorization" = "Bearer $token"
-          }
-          $response = Invoke-RestMethod -Uri $url -Headers $gh_headers
-          $releaseId = $response.id
-
-          Compress-Archive $file -DestinationPath $uploadName
-          $url = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
-          $gh_headers["Content-Type"] = "application/octet"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($url)?name=$($uploadName)" `
-              -Headers $gh_headers `
-              -InFile $uploadName
-
-      - name: Attach Provenance to Release
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $release = $env:RELEASE_REF
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-          $file = "${{ inputs.provenance_file }}"
-          $uploadName = "${{ inputs.provenance_file }}"
-
-          $url = "https://api.github.com/repos/$repo/releases/tags/$release"
-          $gh_headers = @{
-              "Accept"        = "application/vnd.github+json"
-              "Authorization" = "Bearer $token"
-          }
-          $response = Invoke-RestMethod -Uri $url -Headers $gh_headers
-          $releaseId = $response.id
-          $url = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
-          $gh_headers["Content-Type"] = "application/octet"
-          Invoke-RestMethod -Method POST `
-              -Uri "$($url)?name=$($uploadName)" `
-              -Headers $gh_headers `
-              -InFile $file
+          Import-Module ./eng/ci/release-assets.psm1
+          Publish-ReleaseAsset -Repository $env:GITHUB_REPOSITORY -ReleaseTag $env:RELEASE_REF -Token $env:GITHUB_TOKEN -Asset @(
+              @{ Name = '${{ inputs.package_name }}-SBOM.zip'; Path = 'sbom/manifest.spdx.json'; Comparison = 'ZipEntry' }
+              @{ Name = '${{ inputs.provenance_file }}'; Path = 'attestations/${{ inputs.provenance_file }}'; Comparison = 'Bytes' }
+              @{ Name = '${{ inputs.sbom_attestation_file }}'; Path = 'attestations/${{ inputs.sbom_attestation_file }}'; Comparison = 'Bytes' }
+          ) -InformationAction Continue
 
   notify-results:
     name: Notify Build Results
     runs-on: ubuntu-latest
-    needs: [build-template, generate-package-sbom, generate-package-provenance, publish-template-package]
+    needs: [build-template, publish-template-package]
     if: always() && github.event_name == 'schedule'
     steps:
       - name: Notify Slack on failure

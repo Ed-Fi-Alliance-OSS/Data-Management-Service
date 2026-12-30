@@ -80,9 +80,9 @@ Describe "EdFi.Api.Identity publication wiring" {
 
         $script:jobs = @{}
         foreach ($name in @(
-            "pack-identity", "sbom-create-identity", "provenance-create-identity",
+            "pack-identity",
             "check-identity-contract", "publish-package-identity",
-            "pack-custom-validation", "sbom-create-custom-validation", "provenance-create-custom-validation",
+            "pack-custom-validation",
             "check-custom-validation-contract", "publish-package-custom-validation",
             "pack-dms", "pack-schema-tools", "publish-package-dms", "publish-package-schema-tools"
         )) {
@@ -123,8 +123,6 @@ Describe "EdFi.Api.Identity publication wiring" {
         }
 
         It "needs the same upstream jobs as <sibling> does, by name" -ForEach @(
-            @{ Identity = "sbom-create-identity"; Sibling = "sbom-create-custom-validation" }
-            @{ Identity = "provenance-create-identity"; Sibling = "provenance-create-custom-validation" }
             @{ Identity = "check-identity-contract"; Sibling = "check-custom-validation-contract" }
             @{ Identity = "publish-package-identity"; Sibling = "publish-package-custom-validation" }
         ) {
@@ -137,7 +135,7 @@ Describe "EdFi.Api.Identity publication wiring" {
 
         It "skips the publish job on a dispatch, publishing only from a dms- prerelease's own tag" {
             (& $script:If -Job $script:jobs["publish-package-identity"]) |
-                Should -BeExactly "`${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}"
+                Should -BeExactly "`${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}"
         }
 
         It "keeps the publish job in its own queued concurrency group" {
@@ -155,9 +153,14 @@ Describe "EdFi.Api.Identity publication wiring" {
             $script:jobs["pack-identity"] | Should -Match '-PackageTarget Identity'
         }
 
-        It "provenance subjects come from pack-identity's hash" {
-            $script:jobs["provenance-create-identity"] |
-                Should -Match 'base64-subjects: \$\{\{ needs\.pack-identity\.outputs\.hash-code \}\}'
+        It "attests the provenance and the SBOM of the package in pack-identity, as pack-custom-validation does" {
+            foreach ($name in "pack-identity", "pack-custom-validation") {
+                $job = $script:jobs[$name]
+                @([regex]::Matches($job, 'uses: actions/attest@[0-9a-f]{40}')).Count | Should -Be 2
+                $job | Should -Match 'sbom-path: \$\{\{ env\.MANIFEST_FILE \}\}'
+                $job | Should -Match 'Assert-PackageAttestation'
+                $job | Should -Not -Match 'hash-code'
+            }
         }
 
         It "runs the feed decision, the filtered wire baseline tests and the wire gate in check-identity-contract" {

@@ -69,7 +69,8 @@ $allLegs = @(
         standard_version  = "5.2.0"
         database_engine   = "postgresql"
         package_name      = "EdFi.Api.Smoke.Template.PostgreSql.5.2.0"
-        provenance_file   = "populated.template.intoto.jsonl"
+        provenance_file   = "populated.template.provenance.sigstore.json"
+        sbom_attestation_file = "populated.template.sbom.sigstore.json"
         environment_file  = "./.env.smoke"
         run_ods_sdk_tests = $true
     }
@@ -77,7 +78,8 @@ $allLegs = @(
         standard_version  = "6.1.0"
         database_engine   = "postgresql"
         package_name      = "EdFi.Api.Smoke.Template.PostgreSql.6.1.0"
-        provenance_file   = "populated.template.6.1.0.intoto.jsonl"
+        provenance_file   = "populated.template.6.1.0.provenance.sigstore.json"
+        sbom_attestation_file = "populated.template.6.1.0.sbom.sigstore.json"
         environment_file  = "./.env.smoke.ds61"
         run_ods_sdk_tests = $false
     }
@@ -85,7 +87,8 @@ $allLegs = @(
         standard_version  = "5.2.0"
         database_engine   = "mssql"
         package_name      = "EdFi.Api.Smoke.Template.MsSql.5.2.0"
-        provenance_file   = "populated.template.mssql.intoto.jsonl"
+        provenance_file   = "populated.template.mssql.provenance.sigstore.json"
+        sbom_attestation_file = "populated.template.mssql.sbom.sigstore.json"
         environment_file  = "./.env.smoke"
         run_ods_sdk_tests = $true
     }
@@ -93,7 +96,8 @@ $allLegs = @(
         standard_version  = "6.1.0"
         database_engine   = "mssql"
         package_name      = "EdFi.Api.Smoke.Template.MsSql.6.1.0"
-        provenance_file   = "populated.template.mssql.6.1.0.intoto.jsonl"
+        provenance_file   = "populated.template.mssql.6.1.0.provenance.sigstore.json"
+        sbom_attestation_file = "populated.template.mssql.6.1.0.sbom.sigstore.json"
         environment_file  = "./.env.smoke.ds61"
         run_ods_sdk_tests = $false
     }

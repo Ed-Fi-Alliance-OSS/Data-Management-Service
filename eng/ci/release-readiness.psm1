@@ -711,7 +711,7 @@ function Invoke-ReleaseReadiness {
     Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Commit $Commit -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi
     Test-ReleaseImage -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
 
-    $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
+    $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance; $_.SbomAttestation } | Where-Object { $_ }) + @($manifest.ExtraAssets))
 
     # Rows leave this function as each check produces them, so a caller that prints them as they
     # come keeps the checked rows visible when a later check stalls.

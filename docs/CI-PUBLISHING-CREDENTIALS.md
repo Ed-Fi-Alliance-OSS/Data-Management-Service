@@ -298,7 +298,8 @@ Each check starts a workflow, so run it only once you are authorized to.
 4. **Prerelease dry run.** `gh workflow run on-prerelease.yml --ref main` must succeed without
    the `publishing` environment. Then `gh run download <run-id>` must contain the
    `EdFi.Api.Plugins`, `EdFi.Api.CustomValidation`, `EdFi.Api.Identity` and `EdFi.Api.Secrets`
-   `-NuGet` and `-SBOM` artifacts, and their `edfiApi*.intoto.jsonl` provenance files.
+   `-NuGet` and `-SBOM` artifacts. Each pack job must also have passed its `Verify ... attestations`
+   step, which checks the package's provenance and SBOM attestations with `gh attestation verify`.
 5. **A real publish waits for approval.** The next `dms-pre-*` or `cs-pre-*` prerelease, `main`
    template build and `v*` release must each stop at the `publishing` approval and publish only
    after a reviewer other than the person who started it approves.
@@ -323,7 +324,7 @@ and while the organization secrets were still shared with this repository:
   and [Scheduled Smoke Test](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/41476474646).
 - **Prerelease dry run:** [a manual run on the pull request branch](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/41485910918)
   passed. It produced the `-NuGet` and `-SBOM` artifacts and the `edfiApi*.intoto.jsonl`
-  provenance for `EdFi.Api.Plugins`, `EdFi.Api.CustomValidation`, `EdFi.Api.Identity` and
+  provenance (before the move to GitHub Artifact Attestations) for `EdFi.Api.Plugins`, `EdFi.Api.CustomValidation`, `EdFi.Api.Identity` and
   `EdFi.Api.Secrets`, and checked all four contracts against the feed without a token. Every
   publish, Docker Hub and release-attachment job was skipped.
 
