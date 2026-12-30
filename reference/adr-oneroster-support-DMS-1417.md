@@ -220,10 +220,10 @@ between pages. With live reads, source edits can affect any page.
 synchronization window. A full read across collections can span multiple points in time.
 Defer guaranteed incremental synchronization and deletion notifications.
 
-- **Identity and paging.** Keep each object's `sourcedId` stable within its logical data store,
-  regardless of the read target. Never reassign it to another object. Use it as the final sort
-  key. For the same query, data, mappings and permissions, both engines must return the same
-  pages and authorized total.
+- **Identity and paging.** Keep each object's `sourcedId` stable within its logical data store
+  while its mapped identity remains unchanged, regardless of the read target. Never reassign
+  it to another object. Use it as the final sort key. For the same query, data, mappings and
+  permissions, both engines must return the same pages and authorized total.
 - **Range paging.** Default to ascending `sourcedId` order. To [page by ID][range], keep
   `offset=0` and request `filter=sourcedId>'<last sourcedId>'` without a custom sort.
   Deleting an earlier record cannot shift the next page. An import can still miss records
