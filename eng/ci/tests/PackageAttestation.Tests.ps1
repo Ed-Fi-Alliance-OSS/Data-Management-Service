@@ -17,7 +17,11 @@ BeforeAll {
     # module's own scope: a global dotnet would shadow the real one for every test file that follows.
     & (Get-Module package-attestation) {
         function script:dotnet { $global:LASTEXITCODE = 0 }
-        function script:sbom-tool { $global:LASTEXITCODE = 0 }
+        function script:sbom-tool {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'Matches the external executable name for mocking.')]
+            param()
+            $global:LASTEXITCODE = 0
+        }
         function script:gh { $global:LASTEXITCODE = 0 }
     }
 
