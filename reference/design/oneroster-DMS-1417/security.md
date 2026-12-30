@@ -8,10 +8,8 @@ still deny a particular Course. A client with only a roster grant cannot read Ed
 
 ## Application contract
 
-Extend CMS application management with an explicit Ed-Fi API access flag and an optional
-OneRoster grant. Existing applications retain Ed-Fi access and receive no roster grant on
-upgrade. Review any migration of existing clients separately. An illustrative application
-fragment for a roster-only vendor is shown below. The claim-set name is illustrative.
+Extend CMS application management with an Ed-Fi API access flag and an optional OneRoster
+grant. For example, a roster-only vendor could have the following settings.
 
 ```json
 {
@@ -20,25 +18,34 @@ fragment for a roster-only vendor is shown below. The claim-set name is illustra
     "scopes": [
       "https://purl.imsglobal.org/spec/or/v1p2/scope/roster-core.readonly"
     ],
-    "sourceClaimSet": "District Roster Reader"
+    "sourceClaimSet": "DistrictRosterReader"
   }
 }
 ```
 
-Store the grant and its source claim-set reference with the application. Resolve exactly one
-claim set in the applicable security metadata. Retain the existing Ed-Fi claim-set setting for
-ordinary requests. Never copy roster scopes into the Ed-Fi claim-set list. Do not infer grants
-from a claim-set name. The [6.1 claims](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds61/Claims.json)
+On upgrade, existing applications retain Ed-Fi access and receive no roster grant. Use
+the same defaults on creation. On application `PUT`, preserve each omitted setting so
+an older client cannot restore Ed-Fi access or remove a roster grant. Set `edFiApiAccess`
+to `false` to revoke Ed-Fi access. A `oneRoster` object replaces the roster grant and
+an explicit `null` removes it.
+
+Resolve `sourceClaimSet` by name to exactly one claim set in the tenant's applicable security
+metadata. Store its ID with the grant and return its current name. A rename preserves the
+assignment even if another claim set takes the old name. Block deletion while referenced.
+Retain the existing claim-set setting for ordinary Ed-Fi requests.
+
+Never copy roster scopes into the Ed-Fi claim-set list or infer grants from a claim-set
+name. The [6.1 claims](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds61/Claims.json)
 include OneRoster operation claims without the OAuth suffix. The [5.2 claims](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds52/Claims.json)
 lack that branch. Neither proves source access. Check, for example, StudentDemographic
 Read explicitly even for a 6.1 RosterVendor application.
 
 Use the existing [client restrictions](../../../docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md#api-client-education-organization-scope).
 Extend the CMS read used by [DMS application resolution](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/ConfigurationServiceApplicationProvider.cs)
-to return a coherent assignment with tenant context, client UUID, application ID, enabled
-state, API grants, effective client organization and store IDs, namespace restrictions,
-ownership tokens, profile assignments, policy identity and assignment revision. Read the
-related rows consistently. Advance the revision on a move or material assignment change.
+to return one assignment with tenant context, client UUID, application ID, the client's
+approval, API grants, effective organization and store IDs, namespace restrictions, ownership
+tokens, profile assignments, policy identity and assignment revision. Read the related rows
+consistently. Advance the revision on a move or material assignment change.
 Key the [application cache](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CachedApplicationContextProvider.cs)
 by tenant and client, preserving expiry and reload behavior. A move must invalidate the
 previous application's use of the token once observed. Do not merge data from two assignments.
@@ -69,11 +76,12 @@ complete `https://purl.imsglobal.org/spec/or/v1p2/scope/`. Match exact full scop
    preserves Ed-Fi behavior for an Ed-Fi client. Deny it for a roster-only client. Reject
    requests mixing roster and other grants, including management scopes. Keep registration
    and management-client defaults separate.
-3. For a request consisting of recognized roster scopes, grant the requested, authorized
-   intersection. Return `invalid_scope` if empty or if an unrecognized roster scope is
-   requested. For example, a Core-only application requesting Core plus Demographics
-   receives just Core. Report exactly the granted URIs in the token response as a
-   space-separated string. The signed scopes must represent the same set.
+3. For recognized roster scopes, prefer granting the requested, authorized intersection.
+   For example, a Core-only application requesting Core plus Demographics would receive
+   just Core. [Validate this choice on both providers](#provider-validation).
+   Return `invalid_scope` for an empty intersection or an unrecognized roster scope.
+   Report exactly the granted URIs in the token response as a space-separated string.
+   The signed scopes must represent the same set.
    Do not silently substitute Full for Core. A global roster disablement prevents roster use.
 4. Mark roster tokens with a distinct signed audience and bind issuer, client, tenant,
    application and assignment revision. In single-tenant mode use the configured single
@@ -81,14 +89,21 @@ complete `https://purl.imsglobal.org/spec/or/v1p2/scope/`. Match exact full scop
    audience behavior for Ed-Fi clients. Reject ambiguous purposes and cross-API tokens
    before store resolution, including on Change Queries and other protected service routes.
 
-Extend the [OpenIddict token manager](../../../src/config/backend/EdFi.DmsConfigurationService.Backend.OpenIddict/Services/OpenIddictTokenManager.cs)
-to separate explicit roster grants from default permissions. For [Keycloak](../../../src/config/backend/EdFi.DmsConfigurationService.Backend.Keycloak/KeycloakTokenManager.cs),
-provision optional client scopes and purpose and assignment claims. Verify the resulting
-audience and exact grant set. Provider defaults must never add a second API's authority.
-Include direct provider issuance in validation. A proxy check alone leaves alternate paths.
-If standard Keycloak configuration cannot express this contract, resolve the required
-provider extension in the first integration story before enabling that mode. An unavailable
-roster capability must leave ordinary Ed-Fi clients working.
+### Provider validation
+
+Keep roster scopes out of provider defaults. Test a client granted both APIs first.
+CMS [assigns the Ed-Fi claim set as a default
+scope](../../../src/config/backend/EdFi.DmsConfigurationService.Backend.Keycloak/KeycloakClientRepository.cs#L95-L115).
+[Keycloak](https://www.keycloak.org/docs/latest/server_admin/) applies default scope mappers
+even when the client requests optional scopes. With standard configuration, verify that
+omitting scope still yields an Ed-Fi token and requesting roster scopes yields only roster
+authority. Check signed audience, assignment and scopes through DMS and directly at the
+provider. Apply the same checks to [OpenIddict](../../../src/config/backend/EdFi.DmsConfigurationService.Backend.OpenIddict/Services/OpenIddictTokenManager.cs).
+
+If partial grants alone would require a custom extension, prefer returning `invalid_scope`
+for partially authorized requests on both providers. Agree on one behavior before implementing
+it. Token isolation is required either way. Leave roster issuance disabled for any provider
+that cannot enforce it and preserve ordinary Ed-Fi access.
 
 ### Introspection and revocation
 
@@ -137,8 +152,9 @@ Then perform the following checks on every request, including an item by known I
    ordinary Ed-Fi routing can continue with cached settings.
 3. Resolve source Read actions, strategies and applicable profiles for this model. A roster
    `Accept` header does not select Ed-Fi profiles. Apply field exclusions to identity inputs,
-   references, filters and metadata. Reject ambiguous policy resolution, unsupported
-   strategies and any restriction the compiler cannot enforce.
+   references, filters and metadata. Apply the [record timestamp rule](resources.md#shared-record-rules).
+   Reject ambiguous policy resolution, unsupported strategies and any restriction the
+   compiler cannot enforce.
 4. Translate the DMS restrictions into predicates over the captured fact relations. Check
    ownership, namespace, relationships and organization scope at each contributing source.
    Restrict roster rows to the client's authorized hierarchy. An ancestor can supply
@@ -166,30 +182,29 @@ restrictions on the Course still apply.
   associated Enrollments.
 
 Permission to read a Course conveys no permission to read its owner Org, other schools,
-offerings or people. Resolve those separately. Omit an inaccessible [optional owner
-link][course-org] without dropping the Course.
+offerings or people. Resolve those separately. Keep an authorized Course when its owner
+is hidden and omit the link. This is a [known conformance gap](resources.md#known-compatibility-gaps).
 
 ## Source access matrix
 
 Required resources need Read. An absent required grant returns 403. A required record or
 property that is invisible removes that result. An optional source with no Read contributes
 nothing, including to fallback, ordering and timestamps. For unions, check each branch
-independently and return 403 when no branch is authorized. Include the relevant descriptor,
-translation and relationship evidence wherever used. A missing required descriptor grant
-cannot be bypassed by a materialized value.
+independently and return 403 when no branch is authorized. Check descriptor Read and
+namespace access before applying a [bundled translation](mappings.md#descriptor-handling).
 
 | Result or branch | Required sources | Optional inputs with separate access |
 | --- | --- | --- |
 | Org | Corresponding School, LocalEducationAgency or StateEducationAgency | Parent and child sources |
-| Session | Session, School and term translation | District year |
-| District year | LocalEducationAgency, School, CalendarDate with instructional events, calendar event translation and Session | Additional visible schools |
+| Session | Session, School and TermDescriptor | District year |
+| District year | LocalEducationAgency, School, CalendarDate with instructional events, CalendarEventDescriptor and Session | Additional visible schools |
 | Course | Course under its effective Read policy, including any [ancestor access](#ancestor-owned-courses) | Owner Org link, CourseOffering and district year |
-| Class | Section, CourseOffering, Course, School and Session with term translation | Location and period references where permitted |
+| Class | Section, CourseOffering, Course, School, Session and TermDescriptor | Location and period references where permitted |
 | Student | Student, StudentSchoolAssociation, School | Entry grade, identification and email sources |
-| Staff | Staff, StaffSchoolAssociation, School, StaffEducationOrganizationAssignmentAssociation and classification translation access | Identification and email sources. StaffSectionAssociation for the teacher fallback only. |
+| Staff | Staff, StaffSchoolAssociation, School, StaffEducationOrganizationAssignmentAssociation and StaffClassificationDescriptor | Identification and email sources. StaffSectionAssociation for the teacher fallback only. |
 | Contact | Contact, StudentContactAssociation and the linked student and school eligibility evidence | Publishable contact address |
-| Enrollment | StudentSectionAssociation or StaffSectionAssociation plus corresponding user, Class and School dependencies | Classroom position translation |
-| Demographics | Student branch and StudentEducationOrganizationAssociation (5.2) or StudentDemographic (6.1) | Birth fields and race and sex translations |
+| Enrollment | StudentSectionAssociation or StaffSectionAssociation plus corresponding user, Class and School dependencies | ClassroomPositionDescriptor |
+| Demographics | Student branch and StudentEducationOrganizationAssociation (5.2) or StudentDemographic (6.1) | Birth fields, RaceDescriptor and SexDescriptor |
 
 The [model-specific table](resources.md#fields-and-precedence) defines the directory and
 identification inputs. A hidden assignment cannot supply a role. The [teacher fallback](resources.md#record-selection)
@@ -231,7 +246,6 @@ projection refreshes and readers see it. Other grants and source restrictions st
 Keep this behavior initially. Filtering by current dates would also hide historical affiliations.
 
 [binding]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html#Main4p3
-[course-org]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Course_org
 [ods-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L291-L323
 [port-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L326-L353
 [ods-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L221-L400

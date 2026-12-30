@@ -71,7 +71,7 @@ research. Neither service is required to run in DMS CI.
 | --- | --- | --- |
 | REST | 24 GET operations, wrapper names, offset and ID range paging, multi-field sorting, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Return 400 for invalid sort paths that Node.js skips. Follow the binding's selection guidance for unknown fields. Field selection never widens data permissions. |
 | Access | Three requested scopes and organization-limited reads | CMS owns grants and source policy. Keep separate API purposes and require permission before combining facts. This prevents hidden districts changing the output. |
-| Mapping | School-specific students and staff, Class title fallback and the [documented Node.js behaviors](resources.md#known-compatibility-gaps) | Suppress invalid references and [unassigned people][report]. Prefer local demographic evidence. Stop at the [same-school teacher fallback][staff] because another school's role or section cannot establish this school's role. |
+| Mapping | School-specific students and staff, Class title fallback and the [six baseline translation sets](mappings.md#descriptor-handling) | Use bundled translations only. Withhold records missing required links and [unassigned people][report]. Keep Courses with [hidden owners](resources.md#known-compatibility-gaps). Prefer local demographic evidence. Limit the [teacher fallback][staff] to evidence at the same school. |
 | Refresh | Scheduled publication, practical import windows and independent collection refresh | [Captured relationships](security.md#when-changes-take-effect) can delay revocation compared with Node.js checks on current views. Stop serving expired data or metadata. Defer the port's optional refresh skipping until dependency coverage is proven. |
 | Interoperability | Public IDs and resolvable references where inputs agree | Standardize formatting across engines. Document exceptions in [identity rules](resources.md#identity-and-references). |
 
@@ -98,7 +98,7 @@ queries and simulated assignments. Its results alone cannot establish these outc
 | Model binding | PostgreSQL and SQL Server × 5.2, 6.1 and validated 6.2 × core and Sample extension where available. Obsolete path, changed cardinality, missing guard, ambiguous reference, unsupported model and revision mismatch tests. Ed-Fi stays usable on failure. |
 | Protocol | Each collection and item, subset mismatch, required values, query and error schema, no-store, public links through a proxy, both discovery filenames and exact enabled operation IDs. Validate the OpenAPI 3.0 document. |
 | Identity providers | With real OpenIddict and Keycloak credentials, test explicit, empty, mixed, partial and ungranted scopes, tokens issued before a move and cross-API use including Change Queries. Test direct issuance during [grant removal and recovery](security.md#changing-to-roster-only-access). Verify [OpenIddict introspection and revocation](security.md#introspection-and-revocation). |
-| Source access | Two districts sharing people, clients authorized for A, B, both and neither. Change only B's email, code, demographics and membership. Assert identical A-only values, timestamps, filters, ordering, references, totals and pages. Include ownership, profiles, namespace limits and equal IDs in different tenants. |
+| Source access | Two districts sharing people, clients authorized for A, B, both and neither. Edit email, codes, demographics and membership in B-only records. Assert identical A-only values, timestamps, filters, ordering, references, totals and pages. Verify the [5.2 Staff stamp](resources.md#fields-and-precedence) can advance without exposing an omitted address. Include ownership, profiles, namespace limits and equal IDs in different tenants. |
 | Course access | With a school grant on 5.2 and 6.1, verify an allowed district Course, hidden owner link, visible Class and Enrollment, and no sibling access. Deny the ancestor relationship and verify all dependent rows disappear. Missing Course Read returns 403. |
 | Publication | Scheduled run without manual trigger, mid-import refresh, overlapping workers, abandoned attempt, replay and compatible schema with wrong origin. With controlled clocks, miss a refresh, fail a retry, serve the previous generation until expiry, return 503 at expiry and recover on activation. |
 | Access changes | Narrow a CMS grant without republishing. Let the assignment expire during a CMS outage with a fresh publication. Separately delete the last qualifying link and suppress an address in the source. Check each affected projection before and after refresh, including a failed refresh at the age limit. Test both placements. |
@@ -124,6 +124,11 @@ managed targets on both engines, including SQL Server without snapshot isolation
 median and p95 page and count times, import time, preparation duration, peak storage, write
 latency and time until a revoked grant or suppressed address stops appearing. Agree on
 workload and acceptable thresholds with operators before rollout.
+
+The [ADR's broader comparison](../../adr-oneroster-support-DMS-1417.md#validation-priorities)
+also covers live reads and snapshots. [DMS-1781](../../spikes/DMS-1781/README.md) measured
+synthetic live and projected queries and checked copy freshness. Defer deployment-scale
+tests of live reads and operator snapshots until a deployment needs either read path.
 
 Exercise the [provider certification scenarios][cert], especially the required 22 operations,
 role filters on Users, type filters on AcademicSessions and Orgs, and singleton field

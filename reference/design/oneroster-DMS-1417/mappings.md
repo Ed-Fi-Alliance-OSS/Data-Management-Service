@@ -57,13 +57,12 @@ includes the Session edge, periods, timestamps and other fields in the [Class ru
 }
 ```
 
-Keep simple operations such as source, constant, identity, reference, first nonblank,
-descriptor lookup and ordered distinct collection in the bundle. For a rule specific to one
-resource, such as staff role selection or district year dates, name a typed C# operation
-and declare its inputs in JSON. Implement the rule once in the shared compiler over
-authorized inputs. It must produce a set-based plan for both engines. No expression
-language or per-record database calls are needed. Review and test new operations with
-their mappings, including all dependencies used for ranking and filtering.
+Use JSON for sources, identities, translations and simple mappings such as the title
+fallback above. For staff role selection or district year dates, declare the inputs in
+JSON and use a resource-specific C# query builder. Implement the rule once over authorized
+inputs and produce set-based queries for both engines. Share an operation when another
+mapping needs it. Avoid a general query language and per-record database calls. Test
+each rule with its mapping, including dependencies used for ranking and filtering.
 
 Keep model variation in named sources. For example, the ethnicity rule returns
 `(student, educationOrganization, nullable boolean, source stamp)`. Bind it to
@@ -107,18 +106,17 @@ fallback. A hidden Course invalidates the required reference even when the local
 
 ### Descriptor handling
 
-Use reviewed translation sets for terms, instructional calendar events, staff classification,
-classroom position, sex and race. Key by source descriptor type, namespace, code and destination
-vocabulary. Capture the visible descriptor and any permitted Ed-Fi `DescriptorMapping` inputs
-with the publication. The bundle declares which source namespaces and destination values
-are admissible. Store rows can supply data for those declared lookups only. Treat duplicate
-identical results as one. Reject conflicting translations at the same declared priority.
-Never seed or edit Ed-Fi descriptors in a roster read or refresh.
+Ship the [six Ed-Fi translation sets](https://docs.ed-fi.org/reference/oneroster/data-model/descriptor-mappings/)
+in the DMS bundle for terms, instructional calendar events, staff classification, classroom
+position, sex and race. Use the bundle as the only translation source initially. No Node.js
+seed scripts are required. Defer store-specific `DescriptorMapping` overrides until needed.
 
-Resolve translation applicability after authorization. A missing required translation suppresses
-the affected output and dependent references. Omit an optional value when it cannot be mapped.
-Count gaps by mapping and reason for operators. A globally invalid bundle blocks activation.
-An isolated bad input must not invalidate unrelated records for a different caller.
+Key each translation by source descriptor type, namespace, code and destination vocabulary.
+Reject conflicting definitions for the same key before activation. Capture actual source
+descriptors with each publication. After checking Read and namespace access, match the
+captured type, namespace and code exactly. A missing required translation suppresses the
+affected record and dependent references. Omit unmapped optional values unless the resource
+defines a fallback. Count gaps by mapping and reason for operators.
 
 ### Reuse and failure isolation
 

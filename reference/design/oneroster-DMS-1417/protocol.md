@@ -106,6 +106,11 @@ Missing values do not match comparisons except that `endDate>` and `endDate>=` i
 open-ended Enrollments, as in the [ODS/API query service][query]. A nonexistent filter
 field returns 400 with no data.
 
+For `dateLastModified`, convert the authorized timestamp to UTC and truncate to milliseconds.
+Use that same value for filters, sorting and [serialization][current-binding]
+(`yyyy-MM-ddTHH:mm:ss.fffZ`). Edits within a millisecond can tie. On unchanged data,
+an equality filter using the returned timestamp must match the record.
+
 The [binding's query guidance][rest] recommends a single logical connector. Retain the
 [ODS/API limit][query] for longer client filters. Cap each literal at 250 characters and
 test the boundary with quoted spaces, mixed connectors and a caller restricted to one school.
@@ -185,6 +190,7 @@ flat minor code. Keep raw predicates, bearer tokens, connection strings and sour
 of errors and logs.
 
 [rest]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html
+[current-binding]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/services/rostering/rest
 [cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert
 [query]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js
 [sort]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L196-L216

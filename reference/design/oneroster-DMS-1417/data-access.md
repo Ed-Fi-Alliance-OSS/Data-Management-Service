@@ -67,7 +67,7 @@ authorized parent and stream bounded batches to that target under separate crede
 Keep the same query contract for colocated and separate storage.
 
 Store a generation header and typed relations keyed by generation and source identity. For
-Classes these include Section, offering, Course, school, Session, term translation and a
+Classes these include Section, offering, Course, school, Session, term descriptor and a
 child relation for periods. Each source retains its owner organization, reference keys,
 required policy evidence and permitted stamp candidates. Include any hierarchy, relationship,
 namespace, profile inputs and ownership evidence required to authorize the captured facts.

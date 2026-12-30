@@ -112,19 +112,19 @@ OneRoster endpoint, real token issuance or scheduled publication. See the
 | --- | --- |
 | Schedule DMS-managed projections through CMS, locally or on a reporting database. | Both placements use one read path. Defer operator-managed snapshots until a deployment needs them. |
 | Allow up to ten minutes for readers to observe a new publication. | Include this delay in the [import window](data-access.md#consumer-synchronization-window). Expired metadata requires a successful reload before reads resume. |
-| Allow [ancestor-owned Courses](security.md#ancestor-owned-courses) through the Course Read policy. | Preserves school rosters without a district-wide grant. The 5.2 roster source claim set needs an override for parity with 6.1. |
+| Allow [ancestor-owned Courses](security.md#ancestor-owned-courses) through the Course Read policy. | Preserves school rosters without a district-wide grant. The 5.2 roster source claim set needs an override for parity with 6.1. Omitting a hidden owner link is a [conformance gap](resources.md#known-compatibility-gaps). |
 | Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | [Revocation can lag Node.js](security.md#when-changes-take-effect) when its relationship views are current. Enable only where the maximum source age meets the access requirement. |
 | Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
 | Retain Node.js primary-school selection, contact roles, Class term types and source dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
 | Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |
-| Keep sources and identities in versioned JSON. Implement specialized rules as typed C# operations shared across engines. | New rules require a DMS release. Revisit public extensions or MetaEd generation only when another concrete use demonstrates the need. |
+| Bundle sources, identities, [descriptor translations](mappings.md#descriptor-handling) and simple mappings in JSON. Use C# query builders for specialized rules. | New rules require a DMS release. Defer store overrides, public extensions and MetaEd generation until needed. |
 
 ## Outstanding reviews
 
 | When | Reviewers | Evidence to record |
 | --- | --- | --- |
 | Before filing stories | Product and engineering | Confirm the operation and model matrix, certification expectations, school-year deadlines and revised estimates on DMS-1416. |
-| Before enabling either provider | CMS and security | Demonstrate separate token purposes, partial grants and effective client limits with real credentials. Resolve any Keycloak extension needs. |
+| Before enabling either provider | CMS and security | Demonstrate token isolation and effective client limits with real credentials. Agree on [partial scope handling](security.md#provider-validation) for both providers. |
 | Before publishing each resource | Data owners and implementers | Check source grants, identity continuity, dates, conflicting demographic values, role fallbacks and publication restrictions against representative examples. |
 | Before rollout | Operators and consumers | Agree on expected refresh time, maximum data age and acceptable access propagation delay using measured results. Validate complete imports and failure recovery. |
 

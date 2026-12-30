@@ -55,14 +55,14 @@ There is no legacy crosswalk or second reference target for ID compatibility.
 
 - Emit `status = active` for published rows. Source deletion or lost visibility can remove
   a record. Never infer a deletion solely from a missing page or an ended enrollment.
-- Use UTC `dateLastModified` from the designated visible source's authoritative
+- Derive [`dateLastModified`](protocol.md#query-pipeline) from the designated record's
   [root stamp](../../../docs/RELATIONAL-BACKEND.md#stored-stamps-and-tracked-change-tables).
-  Do not substitute refresh time. A reference or descriptor change can alter the result
-  without advancing that stamp. Use only authorized contributors for any maximum.
-- A whole-resource stamp can reveal edits to hidden properties. Use it only when the
-  policy permits that source's modification metadata at that scope. For a restricted
-  source with no safe timestamp, omit its contribution to an optional maximum. Withhold
-  a row lacking a safe required stamp. Review partial-profile cases with the security team.
+  Never substitute refresh time. A reference or descriptor change can alter the result
+  without advancing that stamp.
+- As with [Ed-Fi profiles](../../../src/dms/core/EdFi.DataManagementService.Core/Profile/ReadableProfileProjector.cs#L94-L102),
+  reading a record includes its stamp unless explicitly restricted. Editing an omitted
+  property can advance the stamp. Only authorized stamps contribute to a maximum.
+  Withhold a row with no authorized timestamp.
 - Check required values, IDs and references before field selection. Omit missing optional
   values, empty optional collections and references to hidden targets. Validate visibility
   against the source facts captured for this request. A later read of another collection
@@ -103,7 +103,8 @@ are unavailable. Link a Session to that year only when the year is visible.
 Project one **Course** per owning organization and course code. Require `courseTitle` and
 `courseCode`. Use the Course stamp. Apply the [Course Read policy](security.md#ancestor-owned-courses)
 even when the owner is outside the caller's roster. Include `org` only if the owner is
-independently visible. Find the latest year among visible offerings of that exact Course.
+independently visible. See the [compatibility gap](#known-compatibility-gaps).
+Find the latest year among visible offerings of that exact Course.
 For an LEA owner or a school with a visible LEA, link to the corresponding visible synthetic
 year if available. Omit the year for a state-owned Course. Repeated codes in two districts
 must never share offerings.
@@ -182,9 +183,10 @@ in an unrestricted Node.js roster.
 | Staff identification codes | Exclude unscoped Staff codes by default | StaffIdentificationCode with its organization |
 | Contact email | Contact, only through a permitted contact relationship and person-level property grant | Same rule |
 
-As an example, an A-only caller sees a staff member with no eligible email at A. Changing
-the same staff member's B-only directory email leaves A's email, username, timestamps,
-relative order, filters and total unchanged. Test this even if B has the only Work address.
+In 5.2, editing an omitted `Staff.electronicMails` entry can advance a readable Staff
+record's timestamp and affect timestamp queries. The address stays hidden. In 6.1,
+changing a separate StaffDirectory record at B leaves an A-only caller's values, timestamps,
+order, filters and totals unchanged, even if B has the only Work address.
 
 ## Demographics
 
@@ -224,12 +226,12 @@ student to a Section at B never grants access to B through a separate enrollment
 
 ## Known compatibility gaps
 
-Keep these ODS/API behaviors in the first release. Test them explicitly and report the
-gaps during certification review. [OR26](backlog.md#deferred-stories) covers changes that
-could affect existing imports.
+Test these initial choices explicitly and report the gaps during certification review.
+[OR26](backlog.md#deferred-stories) covers changes that could affect existing imports.
 
-| ODS/API behavior | Effect on consumers | Possible correction |
+| Initial behavior | Effect on consumers | Possible correction |
 | --- | --- | --- |
+| Omit `Course.org` when the owner is hidden. [ODS/API][courses] and the [DMS port][port-courses] supply the link. | The [original model][original-owner] allowed omission. The [current model][current-model] and [REST binding][current-binding] require it. Some consumers may reject the Course. | If needed, consider narrowly authorizing the owner Org. Withholding the Course would also remove dependent Classes and Enrollments. |
 | [Students][students] and [staff][staff] have one primary role across schools. | [OneRoster requires one primary role per organization][role]. A consumer looking for the primary role at a second school finds none. | Mark one role primary at each school and use the optional [`primaryOrg`][primary-org] for the ranked school. |
 | [All linked contacts][contacts] appear as parents without student links. | A guardian or emergency contact can be mislabeled. A consumer cannot identify the child from the roster. The [User model][user] requires reciprocal `agents` links for parent and student. | Map supported relationships explicitly and emit both links only for visible users and authorized relationships. Review contacts that would disappear or change keys. |
 | [Classes][classes] retain Trimester and Year Round sessions. | [OneRoster describes terms or semesters][class-terms]. Stricter consumers may reject these links. | Review the translations before tightening eligibility. Dropping these Classes would also remove their Enrollments. |
@@ -237,6 +239,11 @@ could affect existing imports.
 | Pass through Enrollment dates even outside the Class session. | OneRoster requires supplied [begin][enrollment-begin] and [end][enrollment-end] dates to fall within the session. | Defer any correction to OR26. |
 
 [model]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html
+[original-owner]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Course_org
+[current-model]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/services/rostering/im
+[current-binding]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/services/rostering/rest
+[courses]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/courses.sql#L49-L53
+[port-courses]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/standard/6.1.0/artifacts/dms-pgsql/core/courses.sql#L61-L65
 [role]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Role_roleType
 [primary-org]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_User_primaryOrg
 [user]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#Data_User
