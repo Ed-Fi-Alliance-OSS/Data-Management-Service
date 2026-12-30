@@ -1,0 +1,17 @@
+engine,standard,B edit,A query,staff1 email,staff1 code,true count,first page,second page
+SQL Server,5.2,before,restrict first,,,0,a1 a2,shared staff1
+SQL Server,5.2,before,group first,,,1,a1 a2,shared staff1
+SQL Server,5.2,after,restrict first,,,0,a1 a2,shared staff1
+SQL Server,5.2,after,group first,,,0,a1 a2,shared staff1
+SQL Server,6.1,before,restrict first,,,0,a1 a2,shared staff1
+SQL Server,6.1,before,group first,z@example.org,Z9,1,a1 a2,shared staff1
+SQL Server,6.1,after,restrict first,,,0,a1 a2,shared staff1
+SQL Server,6.1,after,group first,0@example.org,A1,0,staff1 a1,a2 shared
+PostgreSQL,5.2,before,restrict first,,,0,a1 a2,shared staff1
+PostgreSQL,5.2,before,group first,,,1,a1 a2,shared staff1
+PostgreSQL,5.2,after,restrict first,,,0,a1 a2,shared staff1
+PostgreSQL,5.2,after,group first,,,0,a1 a2,shared staff1
+PostgreSQL,6.1,before,restrict first,,,0,a1 a2,shared staff1
+PostgreSQL,6.1,before,group first,z@example.org,Z9,1,a1 a2,shared staff1
+PostgreSQL,6.1,after,restrict first,,,0,a1 a2,shared staff1
+PostgreSQL,6.1,after,group first,0@example.org,A1,0,staff1 a1,a2 shared

@@ -1,0 +1,29 @@
+engine,standard,stage,grant,HTTP students,HTTP demographic sources,b1 in live query,b1 in stored query
+SQL Server,5.2,primaryWide,910 920,4,5,True,True
+SQL Server,5.2,copyWide,910 920,4,5,True,True
+SQL Server,5.2,copyCurrentGrant,910,3,3,False,False
+SQL Server,5.2,primaryCurrentGrant,910,3,3,False,False
+SQL Server,5.2,primaryCurrentLink,910 920,3,4,False,True
+SQL Server,5.2,copyOldLink,910 920,4,5,True,True
+SQL Server,5.2,copyOldLinkCurrentGrant,910,3,3,False,False
+SQL Server,6.1,primaryWide,910 920,4,5,True,True
+SQL Server,6.1,copyWide,910 920,4,5,True,True
+SQL Server,6.1,copyCurrentGrant,910,3,3,False,False
+SQL Server,6.1,primaryCurrentGrant,910,3,3,False,False
+SQL Server,6.1,primaryCurrentLink,910 920,3,4,False,True
+SQL Server,6.1,copyOldLink,910 920,4,5,True,True
+SQL Server,6.1,copyOldLinkCurrentGrant,910,3,3,False,False
+PostgreSQL,5.2,primaryWide,910 920,4,5,True,True
+PostgreSQL,5.2,copyWide,910 920,4,5,True,True
+PostgreSQL,5.2,copyCurrentGrant,910,3,3,False,False
+PostgreSQL,5.2,primaryCurrentGrant,910,3,3,False,False
+PostgreSQL,5.2,primaryCurrentLink,910 920,3,4,False,True
+PostgreSQL,5.2,copyOldLink,910 920,4,5,True,True
+PostgreSQL,5.2,copyOldLinkCurrentGrant,910,3,3,False,False
+PostgreSQL,6.1,primaryWide,910 920,4,5,True,True
+PostgreSQL,6.1,copyWide,910 920,4,5,True,True
+PostgreSQL,6.1,copyCurrentGrant,910,3,3,False,False
+PostgreSQL,6.1,primaryCurrentGrant,910,3,3,False,False
+PostgreSQL,6.1,primaryCurrentLink,910 920,3,4,False,True
+PostgreSQL,6.1,copyOldLink,910 920,4,5,True,True
+PostgreSQL,6.1,copyOldLinkCurrentGrant,910,3,3,False,False

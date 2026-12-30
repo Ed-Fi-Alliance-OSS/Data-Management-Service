@@ -1,0 +1,19 @@
+group,engine,standard,extension,200,201,204,400,403,404,405,500,exchanges
+grant,SQL Server,5.2,core,14,76,1,0,0,0,0,0,91
+grant,SQL Server,6.1,core,21,84,1,0,0,0,0,0,106
+grant,PostgreSQL,5.2,core,14,76,1,0,0,0,0,0,91
+grant,PostgreSQL,6.1,core,21,84,1,0,0,0,0,0,106
+map,SQL Server,5.2,core,29,22,4,1,0,1,0,0,57
+map,SQL Server,5.2,Sample,29,22,4,1,0,1,0,0,57
+map,SQL Server,6.1,core,29,22,4,1,0,1,0,0,57
+map,SQL Server,6.1,Sample,29,22,4,1,0,1,0,0,57
+map,PostgreSQL,5.2,core,29,22,4,1,0,1,0,0,57
+map,PostgreSQL,5.2,Sample,29,22,4,1,0,1,0,0,57
+map,PostgreSQL,6.1,core,29,22,4,1,0,1,0,0,57
+map,PostgreSQL,6.1,Sample,29,22,4,1,0,1,0,0,57
+people,SQL Server,5.2,core,92,76,2,0,46,11,0,10,237
+people,SQL Server,6.1,core,124,84,4,0,66,15,0,14,307
+people,PostgreSQL,5.2,core,92,76,2,0,46,11,0,10,237
+people,PostgreSQL,6.1,core,124,84,4,0,66,15,0,14,307
+route,SQL Server,6.1,core,27,5,0,0,0,3,1,0,36
+route,PostgreSQL,6.1,core,27,5,0,0,0,3,1,0,36
