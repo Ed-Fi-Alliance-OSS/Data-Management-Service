@@ -46,10 +46,10 @@ BeforeAll {
     function script:Get-JobCondition([string] $Job) { Get-WorkflowJobCondition $Job }
 
     function script:Test-RefCondition {
-        # Evaluates a job condition built from event_name, ref_type, and ref.
-        param([string] $Expression, [string] $EventName, [string] $Ref, [string] $RefType)
+        # Evaluates a job condition built from event_name, ref_type, ref and repository_owner.
+        param([string] $Expression, [string] $EventName, [string] $Ref, [string] $RefType, [string] $Owner = 'Ed-Fi-Alliance-OSS')
 
-        return Test-WorkflowExpression -Expression $Expression -Run @{ 'github.event_name' = $EventName; 'github.ref' = $Ref; 'github.ref_type' = $RefType }
+        return Test-WorkflowExpression -Expression $Expression -Run @{ 'github.event_name' = $EventName; 'github.ref' = $Ref; 'github.ref_type' = $RefType; 'github.repository_owner' = $Owner }
     }
 
     function script:Assert-SecretReferenceInStep {
@@ -173,11 +173,13 @@ Describe 'on-prerelease.yml publishing credentials' {
 
     It 'publishes <Product> only from <Case>: <Publishes>' -ForEach @(
         @{ Product = 'DMS'; Case = 'a dms- prerelease'; EventName = 'release'; Ref = 'refs/tags/dms-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Publishes = $true }
+        @{ Product = 'DMS'; Case = 'a dms- prerelease in a fork, never'; EventName = 'release'; Ref = 'refs/tags/dms-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Owner = 'someone-else'; Publishes = $false }
         @{ Product = 'DMS'; Case = 'a cs- prerelease, never'; EventName = 'release'; Ref = 'refs/tags/cs-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Publishes = $false }
         @{ Product = 'DMS'; Case = 'a manual dry run from a branch, never'; EventName = 'workflow_dispatch'; Ref = 'refs/heads/DMS-1647-1649'; RefType = 'branch'; Publishes = $false }
         @{ Product = 'DMS'; Case = 'a manual run from a dms- prerelease tag, never'; EventName = 'workflow_dispatch'; Ref = 'refs/tags/dms-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Publishes = $false }
         @{ Product = 'DMS'; Case = 'a release whose ref is a branch named like the tag, never'; EventName = 'release'; Ref = 'refs/tags/dms-pre-8.1.0'; RefType = 'branch'; Publishes = $false }
         @{ Product = 'Configuration Service'; Case = 'a cs- prerelease'; EventName = 'release'; Ref = 'refs/tags/cs-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Publishes = $true }
+        @{ Product = 'Configuration Service'; Case = 'a cs- prerelease in a fork, never'; EventName = 'release'; Ref = 'refs/tags/cs-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Owner = 'someone-else'; Publishes = $false }
         @{ Product = 'Configuration Service'; Case = 'a dms- prerelease, never'; EventName = 'release'; Ref = 'refs/tags/dms-pre-8.1.0-alpha.0.12'; RefType = 'tag'; Publishes = $false }
         @{ Product = 'Configuration Service'; Case = 'a manual dry run from main, never'; EventName = 'workflow_dispatch'; Ref = 'refs/heads/main'; RefType = 'branch'; Publishes = $false }
     ) {
@@ -185,7 +187,8 @@ Describe 'on-prerelease.yml publishing credentials' {
         foreach ($id in $publishers) {
             $condition = Get-JobCondition $script:jobs[$id]
             $condition | Should -Not -BeNullOrEmpty -Because "$id must state its own trusted-ref gate"
-            Test-RefCondition -Expression $condition -EventName $EventName -Ref $Ref -RefType $RefType |
+            $owner = if ($Owner) { $Owner } else { 'Ed-Fi-Alliance-OSS' }
+            Test-RefCondition -Expression $condition -EventName $EventName -Ref $Ref -RefType $RefType -Owner $owner |
                 Should -Be $Publishes -Because $id
         }
     }

@@ -567,25 +567,25 @@ Describe 'Security Metadata Tools normal release workflow wiring and source hand
     It 'uses distinct artifacts and the same version and subject for SBOM, provenance and release attachments' {
         $pack = Get-ReleaseJob 'pack-security-metadata-tools'
         $pack | Should -Match 'tool-version: \$\{\{ steps.tool-version.outputs.version \}\}'
-        $pack | Should -Match 'hash-code: \$\{\{ steps.hash-code.outputs.hash-code \}\}'
+        $pack | Should -Not -Match 'hash-code'
+        $pack | Should -Match 'sha256: \$\{\{ steps.package-hash.outputs.sha256 \}\}'
         $pack | Should -Match 'SECURITY_METADATA_TOOLS_PACKAGE_NAME.*steps.tool-version.outputs.version.*nupkg'
-        $sbom = Get-ReleaseJob 'sbom-create-security-metadata-tools'
-        $sbom | Should -Match 'needs.pack-security-metadata-tools.outputs.tool-version'
-        $sbom | Should -Match './eng/ci/New-SecurityMetadataToolsSbom.ps1'
-        $sbom | Should -Match '-Sha256 "\$\{\{ needs.pack-security-metadata-tools.outputs.sha256 \}\}"'
-        $sbom | Should -Match 'SECURITY_METADATA_TOOLS_PACKAGE_NAME.*-NuGet'
-        $sbom | Should -Match 'SECURITY_METADATA_TOOLS_PACKAGE_NAME.*-SBOM'
-        $provenance = Get-ReleaseJob 'provenance-create-security-metadata-tools'
-        $provenance | Should -Match 'base64-subjects: \$\{\{ needs.pack-security-metadata-tools.outputs.hash-code \}\}'
-        $provenance | Should -Match 'provenance-name: edfiApiSecurityMetadataTools.intoto.jsonl'
+        # The SBOM and both attestations are made in the pack job, from the package it just packed.
+        $pack | Should -Match '(?s)New-PackageSbom(?:[^\r\n]|`\r?\n)*-Version "\$\{\{ steps.tool-version.outputs.version \}\}"'
+        @([regex]::Matches($pack, 'uses: actions/attest@[0-9a-f]{40}')).Count | Should -Be 2
+        $pack | Should -Match 'sbom-path: \$\{\{ env.MANIFEST_FILE \}\}'
+        $pack | Should -Match 'Assert-PackageAttestation'
+        $pack | Should -Match 'SECURITY_METADATA_TOOLS_PACKAGE_NAME.*-SBOM'
+        $pack | Should -Match 'name: edfiApiSecurityMetadataTools-attestations'
         $attach = Get-ReleaseJob 'attach-security-metadata-tools-artifacts-to-release'
-        foreach ($dependency in @('classify-release', 'pack-security-metadata-tools', 'publish-package-security-metadata-tools',
-            'sbom-create-security-metadata-tools', 'provenance-create-security-metadata-tools')) {
+        foreach ($dependency in @('classify-release', 'pack-security-metadata-tools', 'publish-package-security-metadata-tools')) {
             $attach | Should -Match "(?m)^      - $dependency`$"
         }
+        $attach | Should -Not -Match 'sbom-create|provenance-create'
         $attach | Should -Match 'tagged-release == ''true'''
-        $attach | Should -Match 'SECURITY_METADATA_TOOLS_PACKAGE_NAME.*-SBOM.zip'
-        $attach | Should -Match 'edfiApiSecurityMetadataTools.intoto.jsonl'
+        $attach | Should -Match 'EdFi.Api.SecurityMetadataTools-SBOM.zip'
+        $attach | Should -Match 'edfiApiSecurityMetadataTools.provenance.sigstore.json'
+        $attach | Should -Match 'edfiApiSecurityMetadataTools.sbom.sigstore.json'
     }
 
     It 'promotes from the release source checkout' {

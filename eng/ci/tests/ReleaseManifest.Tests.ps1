@@ -320,6 +320,7 @@ Describe 'Get-ReleaseManifest' {
             foreach ($entry in $script:manifest.Packages | Where-Object Kind -eq 'Contract') {
                 $entry.Sbom | Should -BeNullOrEmpty
                 $entry.Provenance | Should -BeNullOrEmpty
+                $entry.SbomAttestation | Should -BeNullOrEmpty
             }
         }
 
@@ -345,10 +346,23 @@ Describe 'Get-ReleaseManifest' {
             $withAssets | Should -Not -BeNullOrEmpty
             foreach ($entry in $withAssets) {
                 $entry.Sbom | Should -Match '-SBOM\.zip$'
-                $entry.Provenance | Should -Match '\.intoto\.jsonl$'
+                $entry.Provenance | Should -Match '\.(intoto\.jsonl|provenance\.sigstore\.json)$'
             }
             @($withAssets.Provenance | Select-Object -Unique) | Should -HaveCount $withAssets.Count
             @($withAssets.Sbom | Select-Object -Unique) | Should -HaveCount $withAssets.Count
+        }
+
+        It 'gives every package that on-prerelease.yml builds the Sigstore bundles of its attestations, and no other package' {
+            $built = @($script:manifest.Packages | Where-Object { $_.Producer -ceq 'on-prerelease.yml' -and $_.Kind -ne 'Contract' })
+            $built | Should -Not -BeNullOrEmpty
+            foreach ($entry in $built) {
+                $entry.Provenance | Should -Match '\.provenance\.sigstore\.json$'
+                $entry.SbomAttestation | Should -Match '\.sbom\.sigstore\.json$'
+            }
+            @($built.SbomAttestation | Select-Object -Unique) | Should -HaveCount $built.Count
+            foreach ($entry in $script:manifest.Packages | Where-Object { $_.Producer -cne 'on-prerelease.yml' }) {
+                $entry.SbomAttestation | Should -BeNullOrEmpty
+            }
         }
     }
 
@@ -356,7 +370,7 @@ Describe 'Get-ReleaseManifest' {
         It 'gives every package entry exactly the documented properties' {
             foreach ($entry in $script:manifest.Packages) {
                 ($entry.PSObject.Properties.Name -join ',') |
-                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion'
+                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,SbomAttestation,DataStandardVersion'
             }
         }
 
@@ -1000,7 +1014,7 @@ jobs: {}
             }
             $expected = @(
                 $script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' |
-                    ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }
+                    ForEach-Object { $_.Sbom; $_.Provenance; $_.SbomAttestation } | Where-Object { $_ }
                 $script:manifest.ExtraAssets
             )
             $expected | Should -Not -BeNullOrEmpty

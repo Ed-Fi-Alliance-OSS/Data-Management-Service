@@ -301,6 +301,7 @@ jobs:
             "eng/ci/tests/PullCiImages.Tests.ps1",
             "eng/ci/tests/DocumentCacheAdminPackageTarget.Tests.ps1",
             "eng/ci/tests/ReleaseAssets.Tests.ps1",
+            "eng/ci/tests/PackageAttestation.Tests.ps1",
             "eng/ci/tests/ReleaseManifest.Tests.ps1",
             "eng/ci/tests/ReleaseReadiness.Tests.ps1",
             "eng/ci/tests/ScheduledMergeQueueEnqueue.Tests.ps1",

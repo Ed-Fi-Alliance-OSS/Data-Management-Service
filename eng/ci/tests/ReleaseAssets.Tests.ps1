@@ -297,11 +297,11 @@ Describe 'on-prerelease.yml attaches the DocumentCacheAdmin release assets with 
         $script:steps[0] | Should -Match '(?m)^          ref: \$\{\{ github\.sha \}\}$'
     }
 
-    It 'downloads the SBOM and the provenance after the checkout and attaches them last' {
+    It 'downloads the SBOM and the attestation bundles after the checkout and attaches them last' {
         $order = @(
             Find-StepIndex '(?m)^      - uses: actions/checkout@'
-            Find-StepIndex '(?m)^        uses: Ed-Fi-Alliance-OSS/slsa-github-generator/\.github/actions/secure-download-artifact@\S+$'
-            Find-StepIndex '(?m)^          name: edfiApiDocumentCacheAdmin\.intoto\.jsonl$'
+            Find-StepIndex '(?m)^          name: \$\{\{ env\.DOCUMENT_CACHE_ADMIN_PACKAGE_NAME \}\}-SBOM$'
+            Find-StepIndex '(?m)^          name: edfiApiDocumentCacheAdmin-attestations$'
             Find-StepIndex '(?m)^\s*Publish-ReleaseAsset\b'
         )
         $order | ForEach-Object { $_ | Should -BeGreaterThan -1 }
@@ -311,7 +311,7 @@ Describe 'on-prerelease.yml attaches the DocumentCacheAdmin release assets with 
         $order[-1] | Should -Be ($script:steps.Count - 1)
     }
 
-    It 'imports eng/ci/release-assets.psm1 and attaches both assets with one Publish-ReleaseAsset call' {
+    It 'imports eng/ci/release-assets.psm1 and attaches the SBOM and both bundles with one Publish-ReleaseAsset call' {
         $script:attachSteps.Count | Should -Be 1
         $ast = Get-PowerShellScriptAst (Get-WorkflowStepRun $script:attachSteps[0])
         $import = @(Get-PowerShellCommand $ast 'Import-Module')
@@ -325,8 +325,9 @@ Describe 'on-prerelease.yml attaches the DocumentCacheAdmin release assets with 
         $arguments['ReleaseTag'].Extent.Text | Should -BeExactly '$env:RELEASE_VERSION'
         $arguments['Token'].Extent.Text | Should -BeExactly '$env:GITHUB_TOKEN'
         @(ConvertTo-ReleaseAssetText $arguments['Asset']) | Should -Be @(
-            'EdFi.Api.DocumentCacheAdmin-SBOM.zip|$env:MANIFEST_FILE|ZipEntry'
-            'edfiApiDocumentCacheAdmin.intoto.jsonl|edfiApiDocumentCacheAdmin.intoto.jsonl|Bytes'
+            'EdFi.Api.DocumentCacheAdmin-SBOM.zip|sbom/edfiApiDocumentCacheAdmin/manifest.spdx.json|ZipEntry'
+            'edfiApiDocumentCacheAdmin.provenance.sigstore.json|attestations/edfiApiDocumentCacheAdmin.provenance.sigstore.json|Bytes'
+            'edfiApiDocumentCacheAdmin.sbom.sigstore.json|attestations/edfiApiDocumentCacheAdmin.sbom.sigstore.json|Bytes'
         )
     }
 
