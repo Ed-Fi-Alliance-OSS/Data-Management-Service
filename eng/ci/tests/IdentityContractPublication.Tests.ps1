@@ -135,7 +135,7 @@ Describe "EdFi.Api.Identity publication wiring" {
 
         It "skips the publish job on a dispatch, publishing only from a dms- prerelease's own tag" {
             (& $script:If -Job $script:jobs["publish-package-identity"]) |
-                Should -BeExactly "`${{ github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}"
+                Should -BeExactly "`${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/dms-pre-') }}"
         }
 
         It "keeps the publish job in its own queued concurrency group" {
