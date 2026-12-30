@@ -44,7 +44,9 @@ only for the same logical object. Detect competing objects that produce one publ
 the ambiguous publication and report the affected rule. Never choose by insertion order.
 Require stable, unrecycled source identifiers. If a deployment reuses source keys for different
 objects, escalation and remediation are necessary before migration. A pure formula cannot
-detect historical reuse after deletion. Do not introduce an ID registry in the initial design.
+detect historical reuse after deletion. This includes distinct keys that format identically,
+such as Section and Session pairs `(A-B, C)` and `(A, B-C)` with all other inputs equal.
+Do not introduce an ID registry in the initial design.
 
 Use deterministic formatting on both engines. Historical ODS/API SQL Server truncation of
 long 5.2 course codes, differing encodings and session-dependent date formatting may produce

@@ -121,10 +121,11 @@ defines a fallback. Count gaps by mapping and reason for operators.
 ### Reuse and failure isolation
 
 Cache immutable plans by effective schema hash, SQL dialect, relational mapping version,
-mapping revision, operation, query shape and applicable policy and profile identities and
-revisions. Bind client values at execution. Bound the cache, and keep target data, descriptor
-values and credentials out of plans. Scope any data cache to tenant, logical store, target,
-publication and revision. Avoid caller result caching initially.
+mapping revision, operation, query shape and the effective Read rules and profile restrictions
+from the [client assignment](security.md#application-contract). Bind client values at execution.
+Bound the cache and keep target data, descriptor values and credentials out of plans.
+Scope any data cache to tenant, logical store, target, publication and revision.
+Avoid caller result caching initially.
 
 Compile at startup for known models and before first activation on a newly assigned target.
 Reject an incompatible mapping and its dependent operations with diagnostics naming the

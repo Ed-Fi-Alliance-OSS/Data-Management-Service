@@ -44,11 +44,13 @@ Use the existing [client restrictions](../../../docs/API-CLIENT-AND-INSTANCE-CON
 Extend the CMS read used by [DMS application resolution](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/ConfigurationServiceApplicationProvider.cs)
 to return one assignment with tenant context, client UUID, application ID, the client's
 approval, API grants, effective organization and store IDs, namespace restrictions, ownership
-tokens, profile assignments, policy identity and assignment revision. Read the related rows
-consistently. Advance the revision on a move or material assignment change.
-Key the [application cache](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CachedApplicationContextProvider.cs)
-by tenant and client, preserving expiry and reload behavior. A move must invalidate the
-previous application's use of the token once observed. Do not merge data from two assignments.
+tokens and assignment revision. For clients with a roster grant, include the source claim
+set ID, its effective Read rules and the assigned profile definitions in the same consistent
+CMS read. Advance the revision on a move or material assignment change.
+
+Use one [application cache](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CachedApplicationContextProvider.cs)
+entry per tenant and client. Reload the assignment as a unit. Once DMS observes a move,
+reject tokens from the previous application.
 
 Protect CMS writes using the existing secured endpoint helpers. Use limited-access mappings
 only for the reads DMS performs. CMS tenant selection partitions management data. Its
@@ -143,14 +145,16 @@ Then perform the following checks on every request, including an item by known I
 1. Match signed purpose, tenant, audience and client. Confirm application, revision, active
    client and grants against the effective assignment. Reload once on a revision mismatch.
    Reject a stale or moved assignment. A valid token cannot widen a newly narrowed grant.
-2. Require the route operation and matching scope. Use effective client store IDs with
-   [ResolveDataStoreMiddleware](../../../src/dms/core/EdFi.DataManagementService.Core/Middleware/ResolveDataStoreMiddleware.cs)
-   and route qualifiers. Empty store IDs grant no destination. Empty organization IDs grant
-   no roster rows. Never replace either with broader application assignments. Reject ambiguous
-   store matches. Apply the assigned [read target](data-access.md) only after this step.
-   Enforce the [OneRoster catalog lifetime](data-access.md#catalog-lifetime) even when
-   ordinary Ed-Fi routing can continue with cached settings.
-3. Resolve source Read actions, strategies and applicable profiles for this model. A roster
+2. Require the route operation and matching scope. Use
+   [RouteContextMatcher](../../../src/dms/core/EdFi.DataManagementService.Core/Utilities/RouteContextMatcher.cs)
+   to match route qualifiers against all of the client's authorized stores using the
+   [OneRoster catalog](data-access.md#catalog-lifetime). Reject ambiguous matches before
+   selecting the [read target](data-access.md). Empty store IDs grant no destination.
+   Empty organization IDs grant no roster rows. Never replace either with broader
+   application assignments.
+3. Resolve source Read actions, strategies and applicable profiles for this model from
+   the same assignment. If the source policy or any assigned profile cannot be resolved,
+   return 503. Only an explicitly empty profile list means no profiles are assigned. A roster
    `Accept` header does not select Ed-Fi profiles. Apply field exclusions to identity inputs,
    references, filters and metadata. Apply the [record timestamp rule](resources.md#shared-record-rules).
    Reject ambiguous policy resolution, unsupported strategies and any restriction the
@@ -218,7 +222,8 @@ profile and negative access cases in each operation's policy tests.
 **Client access.** Both APIs check the effective CMS assignment on every request. Use the
 existing application cache (`ApplicationContextCacheExpirationSeconds`, default 600 seconds).
 This adds a CMS dependency on cache misses for Ed-Fi routes that previously relied on the
-token alone. Recheck roster claim sets and profiles using their own [cache lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19).
+token alone. Roster rules and profiles expire with the assignment. Ordinary Ed-Fi claim set
+and profile caches keep their existing [lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19).
 Roster publication cannot renew permissions. Return 403 for a known missing grant and 503
 if expired access data cannot be reloaded. Measure propagation across providers and DMS instances.
 

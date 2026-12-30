@@ -47,8 +47,9 @@ Shorten the interval if necessary. Each projection ages from the start of its ow
 
 ### Catalog lifetime
 
-Use one **ten-minute upper bound** for cached OneRoster service, binding, target and
-publication metadata across all readers. This matches the [default store refresh interval](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L21-L30).
+Use one **ten-minute upper bound** across all readers for OneRoster service settings,
+logical store route contexts, bindings, targets and publication metadata.
+This matches the [default store refresh interval](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L21-L30).
 Allow earlier reloads. Disabling automatic store refresh cannot extend this bound.
 Leave ordinary Ed-Fi cache behavior unchanged.
 
