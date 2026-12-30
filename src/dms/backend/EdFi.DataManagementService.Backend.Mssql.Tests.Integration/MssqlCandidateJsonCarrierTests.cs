@@ -89,18 +89,20 @@ public class Given_A_Mssql_Candidate_Metadata_Batch_On_A_Json_Carrier
 
             -- Read only by the hydration batch the collision case also runs; left empty.
             CREATE TABLE candjson.SchoolAddress (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL REFERENCES candjson.School(DocumentId),
                 Ordinal int NOT NULL,
-                City varchar(100) NOT NULL
+                City varchar(100) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, Ordinal)
             );
 
             CREATE TABLE candjson.SchoolAddressPeriod (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL,
                 ParentCollectionItemId bigint NOT NULL REFERENCES candjson.SchoolAddress(CollectionItemId),
                 Ordinal int NOT NULL,
-                BeginDate varchar(10) NOT NULL
+                BeginDate varchar(10) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, ParentCollectionItemId, Ordinal)
             );
             """
         );

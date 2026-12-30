@@ -108,20 +108,6 @@ public class Given_RelationalDocumentRowCommandBuilder
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
-    /// <summary>
-    /// The subquery a later statement uses to re-derive the created DocumentId is unaffected by the added
-    /// column, so a create's downstream statements still resolve their root id.
-    /// </summary>
-    [TestCase(SqlDialect.Pgsql)]
-    [TestCase(SqlDialect.Mssql)]
-    public void It_leaves_the_document_id_subquery_free_of_the_ownership_column(SqlDialect dialect)
-    {
-        RelationalDocumentRowCommandBuilder
-            .BuildDocumentIdSubquery(dialect, "@documentUuid")
-            .Should()
-            .NotContain("CreatedByOwnershipTokenId");
-    }
-
     private static RelationalParameter Parameter(RelationalCommand command) =>
         command.Parameters.Single(parameter => parameter.Name == OwnershipTokenParameterName);
 

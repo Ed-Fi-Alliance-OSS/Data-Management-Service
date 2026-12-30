@@ -365,7 +365,8 @@ public class Given_TrackedChangeTriggerBodyEmitter_Rendering_Mssql
             keyChangeWriter,
             dialect,
             plan,
-            new DbColumnName("DocumentId")
+            new DbColumnName("DocumentId"),
+            "i.[BeginDate] <> del.[BeginDate]"
         );
         _keyChange = keyChangeWriter.ToString();
     }
@@ -408,17 +409,19 @@ public class Given_TrackedChangeTriggerBodyEmitter_Rendering_Mssql
     public void It_should_bind_the_document_id_system_column_to_the_inserted_row_in_the_key_change()
     {
         _keyChange.Should().Contain("[Id],\n    [ChangeVersion],\n    [DocumentId]\n)");
-        _keyChange.Should().Contain("doc.[ContentVersion],\n    i.[DocumentId]\nFROM @changedDocs cd");
+        _keyChange.Should().Contain("doc.[ContentVersion],\n    i.[DocumentId]\nFROM inserted i");
     }
 
     [Test]
-    public void It_should_render_the_key_change_from_the_value_diff_workset()
+    public void It_should_render_the_key_change_from_the_rows_whose_identity_differs()
     {
         _keyChange.Should().Contain("[OldBeginDate]");
         _keyChange.Should().Contain("[NewBeginDate]");
-        _keyChange.Should().Contain("FROM @changedDocs cd");
-        _keyChange.Should().Contain("INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]");
-        _keyChange.Should().Contain("INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]");
+        _keyChange
+            .Should()
+            .Contain(
+                "FROM inserted i\nINNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND (i.[BeginDate] <> del.[BeginDate])\n"
+            );
         _keyChange.Should().Contain("INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId]");
         _keyChange.Should().Contain("del.[BeginDate]");
         _keyChange.Should().Contain("i.[BeginDate]");
@@ -569,7 +572,8 @@ public class Given_TrackedChangeTriggerBodyEmitter_Rendering_Nullable_Joins
             writer,
             dialect,
             plan,
-            new DbColumnName("DocumentId")
+            new DbColumnName("DocumentId"),
+            "i.[BeginDate] <> del.[BeginDate]"
         );
         return writer.ToString();
     }
@@ -689,7 +693,8 @@ public class Given_TrackedChangeTriggerBodyEmitter_With_Self_Person_DocumentId
             mssqlKeyChangeWriter,
             mssqlDialect,
             _plan,
-            new DbColumnName("DocumentId")
+            new DbColumnName("DocumentId"),
+            "i.[StudentUniqueId] <> del.[StudentUniqueId]"
         );
         _mssqlKeyChange = mssqlKeyChangeWriter.ToString();
     }
@@ -732,7 +737,7 @@ public class Given_TrackedChangeTriggerBodyEmitter_With_Self_Person_DocumentId
 
         _mssqlKeyChange.Should().NotContain("OldStudent_DocumentId");
         _mssqlKeyChange.Should().NotContain("NewStudent_DocumentId");
-        _mssqlKeyChange.Should().Contain("doc.[ContentVersion],\n    i.[DocumentId]\nFROM @changedDocs cd");
+        _mssqlKeyChange.Should().Contain("doc.[ContentVersion],\n    i.[DocumentId]\nFROM inserted i");
         _mssqlKeyChange.Should().NotContain("newPj");
     }
 }

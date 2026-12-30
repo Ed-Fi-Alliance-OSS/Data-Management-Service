@@ -296,6 +296,58 @@ public class Given_A_Relational_Composite_Command_Execution
         outcomes.Should().ContainSingle().Which.Value.Should().BeNull();
     }
 
+    /// <summary>
+    /// The server skips a guarded statement when the capture found no target, so there is no result set for
+    /// it. The next statement then owns the result set that directly follows the capture's. The fake reader
+    /// returns the index of the result set it is on, which shows which one a statement was given.
+    /// </summary>
+    [TestCase(false, null, 1)]
+    [TestCase(true, 1, 2)]
+    public async Task It_reads_a_statement_for_the_captured_target_only_when_the_capture_found_one(
+        bool targetExists,
+        int? expectedGuardedValue,
+        int expectedNextValue
+    )
+    {
+        var target = targetExists ? new RelationalCompositeCapturedTarget(42L, 7L, Guid.NewGuid()) : null;
+        var command = new RelationalCompositeCommand(
+            new RelationalCommand("SELECT 1;"),
+            [
+                new RelationalCompositeStatement(
+                    0,
+                    "capture-target",
+                    "SELECT 1;",
+                    [],
+                    RelationalCompositeResultShape.Rows,
+                    (_, _) => Task.FromResult<object?>(target)
+                ),
+                new RelationalCompositeStatement(
+                    1,
+                    "hydrate",
+                    "SELECT 2;",
+                    [],
+                    RelationalCompositeResultShape.Scalar,
+                    OnlyWithCapturedTarget: true
+                ),
+                new RelationalCompositeStatement(
+                    2,
+                    "resolve",
+                    "SELECT 3;",
+                    [],
+                    RelationalCompositeResultShape.Scalar
+                ),
+            ]
+        );
+        var session = new FakeWriteSession(new FakeReaderScript(resultSetCount: expectedNextValue + 1));
+
+        var outcomes = await new RelationalCompositeCommandExecution().ExecuteAsync(session, command);
+
+        outcomes.Select(outcome => outcome.Ordinal).Should().Equal(0, 1, 2);
+        outcomes.Select(outcome => outcome.Label).Should().Equal("capture-target", "hydrate", "resolve");
+        outcomes[1].Value.Should().Be(expectedGuardedValue);
+        outcomes[2].Value.Should().Be(expectedNextValue);
+    }
+
     [Test]
     public async Task It_counts_rows_for_a_rows_statement_without_a_reader()
     {

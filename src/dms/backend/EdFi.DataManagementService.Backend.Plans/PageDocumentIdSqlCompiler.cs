@@ -31,6 +31,9 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
     private static readonly string _collectionFilterAlias = PlanNamingConventions.GetFixedAlias(
         PlanSqlAliasRole.CollectionFilter
     );
+    private static readonly string _referencedFilterAlias = PlanNamingConventions.GetFixedAlias(
+        PlanSqlAliasRole.ReferencedFilter
+    );
     private static readonly DbTableName _documentTable = new(new DbSchemaName("dms"), "Document");
     private static readonly DbColumnName _ownershipTokenColumn = new("CreatedByOwnershipTokenId");
 
@@ -132,7 +135,11 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             totalCountSql,
             pageParametersInOrder,
             totalCountParametersInOrder
-        );
+        )
+        {
+            PageStatementOptionSql =
+                _dialect is SqlDialect.Mssql ? MssqlPagePlanning.PageOptionSql(mode) : null,
+        };
     }
 
     /// <summary>
@@ -336,7 +343,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                 null,
                 predicate.Operator,
                 predicate.ParameterName,
-                predicate.StringContract
+                predicate.StringContract,
+                predicate.IndexedReference
             );
         }
 
@@ -347,7 +355,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             mapping.PresenceColumn,
             predicate.Operator,
             predicate.ParameterName,
-            predicate.StringContract
+            predicate.StringContract,
+            predicate.IndexedReference
         );
     }
 
@@ -728,7 +737,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             collectionExistsPredicates,
             authorization,
             authorizationClaimParameterization,
-            cursor
+            cursor,
+            MssqlPagePlanning.ReadsAllCandidates(mode)
         );
 
         // The unpaged candidate relation is deliberately unordered. Its consumer wraps it in a common
@@ -892,7 +902,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             collectionExistsPredicates,
             authorization,
             authorizationClaimParameterization,
-            cursor: null
+            cursor: null,
+            readsAllCandidates: true
         );
         writer.AppendLine(";");
 
@@ -931,7 +942,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         IReadOnlyList<QueryCollectionExistsPredicate> collectionExistsPredicates,
         PageDocumentIdAuthorizationSpec? authorization,
         AuthorizationClaimEducationOrganizationIdParameterization? authorizationClaimParameterization,
-        PageCandidateMode.Cursor? cursor
+        PageCandidateMode.Cursor? cursor,
+        bool readsAllCandidates
     )
     {
         var orderedAndFilters = BuildOrderedAuthorizationAndFilters(authorization);
@@ -1010,7 +1022,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                         ?? throw new InvalidOperationException(
                             "Authorization SQL emission requires a claim EdOrg parameterization when authorization strategies are present."
                         ),
-                    cursor
+                    cursor,
+                    readsAllCandidates
                 );
                 return;
             }
@@ -1312,7 +1325,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         DbTableName rootTable,
         PageDocumentIdAuthorizationSpec authorization,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization,
-        PageCandidateMode.Cursor? cursor
+        PageCandidateMode.Cursor? cursor,
+        bool readsAllCandidates
     )
     {
         var aliasAllocator = PlanNamingConventions.CreateTableAliasAllocator();
@@ -1331,7 +1345,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                 authorization.Strategies[strategyIndex],
                 authorizationClaimParameterization,
                 aliasAllocator,
-                cursor
+                cursor,
+                readsAllCandidates
             );
             writer.Append(")");
         }
@@ -1343,7 +1358,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         PageDocumentIdAuthorizationStrategy strategy,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization,
         PlanSqlTableAliasAllocator aliasAllocator,
-        PageCandidateMode.Cursor? cursor
+        PageCandidateMode.Cursor? cursor,
+        bool readsAllCandidates
     )
     {
         for (var subjectIndex = 0; subjectIndex < strategy.Subjects.Count; subjectIndex++)
@@ -1359,7 +1375,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                 strategy.Subjects[subjectIndex],
                 authorizationClaimParameterization,
                 aliasAllocator,
-                cursor
+                cursor,
+                readsAllCandidates
             );
         }
     }
@@ -1370,7 +1387,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         PageDocumentIdAuthorizationSubject subject,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization,
         PlanSqlTableAliasAllocator aliasAllocator,
-        PageCandidateMode.Cursor? cursor
+        PageCandidateMode.Cursor? cursor,
+        bool readsAllCandidates
     )
     {
         switch (subject)
@@ -1381,7 +1399,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                     rootTable,
                     edOrgSubject,
                     authorizationClaimParameterization,
-                    aliasAllocator.AllocateNext()
+                    aliasAllocator.AllocateNext(),
+                    readsAllCandidates
                 );
                 return;
             case PageDocumentIdAuthorizationPersonSubject personSubject:
@@ -1656,7 +1675,8 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         DbTableName rootTable,
         PageDocumentIdAuthorizationEdOrgSubject subject,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization,
-        string authAlias
+        string authAlias,
+        bool readsAllCandidates
     )
     {
         if (!subject.Table.Equals(rootTable))
@@ -1665,6 +1685,20 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
                 $"Authorization subject table '{subject.Table}' does not match query root table '{rootTable}'. "
                     + "DMS-1055 query authorization currently supports only concrete root-table subjects in the page query compiler."
             );
+        }
+
+        if (subject.AuthObject.AllowsDirectClaimMatch && readsAllCandidates)
+        {
+            // One set instead of two predicates joined by OR, which SQL Server can only test row by row.
+            AppendRootSubjectHierarchyMatchSql(
+                writer,
+                subject,
+                subject.AuthObject,
+                authorizationClaimParameterization,
+                authAlias,
+                includeClaims: true
+            );
+            return;
         }
 
         if (subject.AuthObject.AllowsDirectClaimMatch)
@@ -1711,12 +1745,24 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         PageDocumentIdAuthorizationEdOrgSubject subject,
         RelationshipAuthorizationAuthObject authObject,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization,
-        string authAlias
+        string authAlias,
+        bool includeClaims = false
     )
     {
         writer.Append($"{_rootAlias}.");
         writer.AppendQuoted(subject.Column.Value);
-        writer.Append(" IN (SELECT ");
+        writer.Append(" IN (");
+
+        if (includeClaims)
+        {
+            AuthorizationClaimEducationOrganizationIdSqlHelper.AppendClaimRowsSql(
+                writer,
+                authorizationClaimParameterization
+            );
+            writer.Append(" UNION ALL ");
+        }
+
+        writer.Append("SELECT ");
         writer.Append($"{authAlias}.");
         writer.AppendQuoted(authObject.SubjectValueColumn.Value);
         writer.Append(" FROM ");
@@ -1735,6 +1781,12 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
     /// </summary>
     private void AppendPredicateSql(SqlWriter writer, RewrittenPredicate predicate)
     {
+        if (predicate.IndexedReference is { } reference)
+        {
+            AppendIndexedReferencePredicateSql(writer, reference, predicate);
+            return;
+        }
+
         if (predicate.PresenceColumn is not null)
         {
             AppendIsNotNullSql(writer, _rootAlias, predicate.PresenceColumn.Value);
@@ -1748,6 +1800,35 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             predicate.Operator,
             predicate.ParameterName
         );
+    }
+
+    /// <summary>
+    /// Emits a predicate on part of a referenced resource's identity as a lookup in that resource, joined
+    /// back through the reference. The root row repeats the referenced identity, so it selects the same rows
+    /// as comparing the root row's own copy, which here would mean scanning the root table.
+    /// </summary>
+    private void AppendIndexedReferencePredicateSql(
+        SqlWriter writer,
+        IndexedReferenceColumn reference,
+        RewrittenPredicate predicate
+    )
+    {
+        writer
+            .Append($"{_rootAlias}.")
+            .AppendQuoted(reference.ReferenceColumn.Value)
+            .Append($" IN (SELECT {_referencedFilterAlias}.")
+            .AppendQuoted(DocumentIdColumnName)
+            .Append(" FROM ")
+            .AppendRelation(new SqlRelationRef.PhysicalTable(reference.Table))
+            .Append($" {_referencedFilterAlias} WHERE ");
+        AppendComparisonSql(
+            writer,
+            _referencedFilterAlias,
+            reference.Column,
+            predicate.Operator,
+            predicate.ParameterName
+        );
+        writer.Append(")");
     }
 
     /// <summary>
@@ -2064,6 +2145,7 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
     /// <param name="Operator">The comparison operator.</param>
     /// <param name="ParameterName">The bare SQL parameter name that supplies the value.</param>
     /// <param name="StringContract">The declared string contract carried from the predicate.</param>
+    /// <param name="IndexedReference">Where to look the value up instead, carried from the predicate.</param>
     private readonly record struct RewrittenPredicate(
         QueryPredicateTarget Target,
         DbColumnName OriginalColumn,
@@ -2071,6 +2153,7 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         DbColumnName? PresenceColumn,
         QueryComparisonOperator Operator,
         string ParameterName,
-        QuerySqlStringContract? StringContract
+        QuerySqlStringContract? StringContract,
+        IndexedReferenceColumn? IndexedReference = null
     );
 }

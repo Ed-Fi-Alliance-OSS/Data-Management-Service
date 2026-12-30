@@ -251,14 +251,14 @@ IF NOT EXISTS (
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'ChangeVersionSequence'
 )
-CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1;
+CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1 CACHE 1000;
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.sequences s
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'CollectionItemIdSequence'
 )
-CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1;
+CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1 CACHE 1000;
 
 -- ==========================================================
 -- Phase 4: Functions and Types
@@ -699,7 +699,8 @@ BEGIN
     IF EXISTS (SELECT 1 FROM @stamped)
     BEGIN
         DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        DECLARE @stampedAt datetime2(7);
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -876,10 +877,10 @@ CREATE TABLE [sample].[SchoolExtensionIntervention]
     [Ordinal] int NOT NULL,
     [School_DocumentId] bigint NOT NULL,
     [InterventionCode] nvarchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-    CONSTRAINT [PK_SchoolExtensionIntervention] PRIMARY KEY ([CollectionItemId]),
+    CONSTRAINT [PK_SchoolExtensionIntervention] PRIMARY KEY NONCLUSTERED ([CollectionItemId]),
     CONSTRAINT [UX_SchoolExtensionIntervention_CollectionItemId_School_DocumentId] UNIQUE ([CollectionItemId], [School_DocumentId]),
     CONSTRAINT [UX_SchoolExtensionIntervention_InterventionCode_School_DocumentId] UNIQUE ([School_DocumentId], [InterventionCode]),
-    CONSTRAINT [UX_SchoolExtensionIntervention_Ordinal_School_DocumentId] UNIQUE ([School_DocumentId], [Ordinal])
+    CONSTRAINT [UX_SchoolExtensionIntervention_Ordinal_School_DocumentId] UNIQUE CLUSTERED ([School_DocumentId], [Ordinal])
 );
 
 IF OBJECT_ID(N'edfi.SchoolAddress', N'U') IS NULL
@@ -889,10 +890,10 @@ CREATE TABLE [edfi].[SchoolAddress]
     [Ordinal] int NOT NULL,
     [School_DocumentId] bigint NOT NULL,
     [City] nvarchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-    CONSTRAINT [PK_SchoolAddress] PRIMARY KEY ([CollectionItemId]),
+    CONSTRAINT [PK_SchoolAddress] PRIMARY KEY NONCLUSTERED ([CollectionItemId]),
     CONSTRAINT [UX_SchoolAddress_City_School_DocumentId] UNIQUE ([School_DocumentId], [City]),
     CONSTRAINT [UX_SchoolAddress_CollectionItemId_School_DocumentId] UNIQUE ([CollectionItemId], [School_DocumentId]),
-    CONSTRAINT [UX_SchoolAddress_Ordinal_School_DocumentId] UNIQUE ([School_DocumentId], [Ordinal])
+    CONSTRAINT [UX_SchoolAddress_Ordinal_School_DocumentId] UNIQUE CLUSTERED ([School_DocumentId], [Ordinal])
 );
 
 IF OBJECT_ID(N'sample.SchoolExtensionAddressSponsorReference', N'U') IS NULL
@@ -904,8 +905,8 @@ CREATE TABLE [sample].[SchoolExtensionAddressSponsorReference]
     [School_DocumentId] bigint NOT NULL,
     [Program_DocumentId] bigint NULL,
     [Program_ProgramName] nvarchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-    CONSTRAINT [PK_SchoolExtensionAddressSponsorReference] PRIMARY KEY ([CollectionItemId]),
-    CONSTRAINT [UX_SchoolExtensionAddressSponsorReference_BaseCollectionItemId_Ordinal] UNIQUE ([BaseCollectionItemId], [Ordinal]),
+    CONSTRAINT [PK_SchoolExtensionAddressSponsorReference] PRIMARY KEY NONCLUSTERED ([CollectionItemId]),
+    CONSTRAINT [UX_SchoolExtensionAddressSponsorReference_BaseCollectionItemId_Ordinal] UNIQUE CLUSTERED ([School_DocumentId], [BaseCollectionItemId], [Ordinal]),
     CONSTRAINT [UX_SchoolExtensionAddressSponsorReference_BaseCollectionItemId_Program_DocumentId] UNIQUE ([BaseCollectionItemId], [Program_DocumentId]),
     CONSTRAINT [CK_SchoolExtensionAddressSponsorReference_Program_AllNone] CHECK (([Program_DocumentId] IS NULL AND [Program_ProgramName] IS NULL) OR ([Program_DocumentId] IS NOT NULL AND [Program_ProgramName] IS NOT NULL))
 );
@@ -918,8 +919,8 @@ CREATE TABLE [sample].[SchoolExtensionInterventionVisit]
     [ParentCollectionItemId] bigint NOT NULL,
     [School_DocumentId] bigint NOT NULL,
     [VisitCode] nvarchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-    CONSTRAINT [PK_SchoolExtensionInterventionVisit] PRIMARY KEY ([CollectionItemId]),
-    CONSTRAINT [UX_SchoolExtensionInterventionVisit_Ordinal_ParentCollectionItemId] UNIQUE ([ParentCollectionItemId], [Ordinal]),
+    CONSTRAINT [PK_SchoolExtensionInterventionVisit] PRIMARY KEY NONCLUSTERED ([CollectionItemId]),
+    CONSTRAINT [UX_SchoolExtensionInterventionVisit_Ordinal_ParentCollectionItemId] UNIQUE CLUSTERED ([School_DocumentId], [ParentCollectionItemId], [Ordinal]),
     CONSTRAINT [UX_SchoolExtensionInterventionVisit_ParentCollectionItemId_VisitCode] UNIQUE ([ParentCollectionItemId], [VisitCode])
 );
 
@@ -931,8 +932,8 @@ CREATE TABLE [edfi].[SchoolAddressPeriod]
     [ParentCollectionItemId] bigint NOT NULL,
     [School_DocumentId] bigint NOT NULL,
     [PeriodName] nvarchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-    CONSTRAINT [PK_SchoolAddressPeriod] PRIMARY KEY ([CollectionItemId]),
-    CONSTRAINT [UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId] UNIQUE ([ParentCollectionItemId], [Ordinal]),
+    CONSTRAINT [PK_SchoolAddressPeriod] PRIMARY KEY NONCLUSTERED ([CollectionItemId]),
+    CONSTRAINT [UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId] UNIQUE CLUSTERED ([School_DocumentId], [ParentCollectionItemId], [Ordinal]),
     CONSTRAINT [UX_SchoolAddressPeriod_ParentCollectionItemId_PeriodName] UNIQUE ([ParentCollectionItemId], [PeriodName])
 );
 
@@ -1090,14 +1091,6 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'SchoolAddressPeriod' AND i.name = N'IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId'
-)
-CREATE INDEX [IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId] ON [edfi].[SchoolAddressPeriod] ([School_DocumentId], [ParentCollectionItemId]);
-
-IF NOT EXISTS (
-    SELECT 1 FROM sys.indexes i
-    JOIN sys.tables t ON i.object_id = t.object_id
-    JOIN sys.schemas s ON t.schema_id = s.schema_id
     WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddress' AND i.name = N'IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId'
 )
 CREATE INDEX [IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId] ON [sample].[SchoolExtensionAddress] ([School_DocumentId], [BaseCollectionItemId]);
@@ -1110,22 +1103,6 @@ IF NOT EXISTS (
 )
 CREATE INDEX [IX_SchoolExtensionAddressSponsorReference_Program_ProgramName_Program_DocumentId] ON [sample].[SchoolExtensionAddressSponsorReference] ([Program_ProgramName], [Program_DocumentId]);
 
-IF NOT EXISTS (
-    SELECT 1 FROM sys.indexes i
-    JOIN sys.tables t ON i.object_id = t.object_id
-    JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddressSponsorReference' AND i.name = N'IX_SchoolExtensionAddressSponsorReference_School_DocumentId_BaseCollectionItemId'
-)
-CREATE INDEX [IX_SchoolExtensionAddressSponsorReference_School_DocumentId_BaseCollectionItemId] ON [sample].[SchoolExtensionAddressSponsorReference] ([School_DocumentId], [BaseCollectionItemId]);
-
-IF NOT EXISTS (
-    SELECT 1 FROM sys.indexes i
-    JOIN sys.tables t ON i.object_id = t.object_id
-    JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionInterventionVisit' AND i.name = N'IX_SchoolExtensionInterventionVisit_School_DocumentId_ParentCollectionItemId'
-)
-CREATE INDEX [IX_SchoolExtensionInterventionVisit_School_DocumentId_ParentCollectionItemId] ON [sample].[SchoolExtensionInterventionVisit] ([School_DocumentId], [ParentCollectionItemId]);
-
 GO
 CREATE OR ALTER TRIGGER [edfi].[TR_Program_Stamp]
 ON [edfi].[Program]
@@ -1133,63 +1110,27 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @writerDocumentId OR [DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
-    IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
-    BEGIN
-        DECLARE @markerDocumentId bigint;
-        DECLARE @markerContentVersion bigint;
-        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
-            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
-        BEGIN
-            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
-            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
-        END
-        IF @markerDocumentId IS NOT NULL
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] WHERE (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL)))
-                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
-                RETURN;
-        END
-    END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
     DECLARE @dmsCanonicalStampRows bigint = 0;
     DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    INSERT INTO @stamped ([DocumentId], [ContentVersion])
-    SELECT d.[DocumentId], d.[ContentVersion]
-    FROM [dms].[Document] d
-    INNER JOIN inserted i ON d.[DocumentId] = i.[DocumentId]
-    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-    WHERE del.[DocumentId] IS NULL;
-    IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE([DocumentId]) OR UPDATE([ProgramName]))
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
+    IF NOT EXISTS (SELECT 1 FROM deleted)
     BEGIN
-        ;WITH affectedDocs AS (
-            SELECT i.[DocumentId]
-            FROM inserted i
-            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-            WHERE del.[DocumentId] IS NOT NULL AND ((i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL)))
-            UNION ALL
-            SELECT del.[DocumentId]
-            FROM deleted del
-            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
-            WHERE i.[DocumentId] IS NULL
-        )
-        UPDATE d
-        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-        OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-        FROM [dms].[Document] d
-        INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
-        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    END
-    IF EXISTS (SELECT 1 FROM @stamped)
-    BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1199,38 +1140,31 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted)
+        IF (SELECT COUNT(*) FROM inserted) = 1
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
+            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM [dms].[Document] WHERE [DocumentId] = (SELECT [DocumentId] FROM inserted);
             EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
         END
-        IF EXISTS (SELECT 1 FROM deleted)
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt
-            FROM [edfi].[Program] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
-        ELSE
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt,
-                r.[ContentCreatedAt] = @stampedAt
-            FROM [edfi].[Program] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
+        UPDATE r
+        SET r.[ContentVersion] = d.[ContentVersion],
+            r.[ContentCreatedAt] = @stampedAt,
+            r.[ContentLastModifiedAt] = @stampedAt
+        FROM inserted a
+        INNER LOOP JOIN [edfi].[Program] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+        OPTION (FORCE ORDER);
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)
+    ELSE IF NOT EXISTS (SELECT 1 FROM inserted)
     BEGIN
+        UPDATE d
+        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+        FROM deleted del
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = del.[DocumentId]
+        OPTION (FORCE ORDER);
+        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
         INSERT INTO [tracked_changes_edfi].[Program] (
             [OldProgramName],
             [Id],
@@ -1246,14 +1180,116 @@ BEGIN
         INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = del.[DocumentId];
         SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)
+    ELSE
     BEGIN
-        DECLARE @changedDocs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
-        INSERT INTO @changedDocs ([DocumentId])
-        SELECT i.[DocumentId]
-        FROM inserted i INNER JOIN deleted d ON d.[DocumentId] = i.[DocumentId]
-        WHERE (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(d.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND d.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND d.[ProgramName] IS NULL));
-        IF EXISTS (SELECT 1 FROM @changedDocs)
+        IF NOT (UPDATE([DocumentId]) OR UPDATE([ProgramName]))
+            RETURN;
+        DECLARE @keyChanges int;
+        SELECT @keyChanges = COUNT(*) FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL)));
+        DECLARE @markerDocumentId bigint;
+        DECLARE @markerContentVersion bigint;
+        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
+        BEGIN
+            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
+            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
+        END
+        IF @markerDocumentId IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND @keyChanges = 0
+                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
+                RETURN;
+        END
+        DECLARE @firstDocumentId bigint;
+        DECLARE @lastDocumentId bigint;
+        SELECT @firstDocumentId = MIN(a.[DocumentId]), @lastDocumentId = MAX(a.[DocumentId])
+        FROM (
+            SELECT i.[DocumentId]
+            FROM inserted i
+            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL))
+            UNION ALL
+            SELECT del.[DocumentId]
+            FROM deleted del
+            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+            WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+        ) a;
+        IF @firstDocumentId IS NOT NULL
+        BEGIN
+            SET @stampedAt = CASE
+                WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
+                THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
+            END;
+            IF @stampedAt IS NULL
+            BEGIN
+                SET @stampedAt = sysutcdatetime();
+                EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
+                EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
+            END
+            IF @firstDocumentId = @lastDocumentId
+            BEGIN
+                DECLARE @newContentVersion bigint;
+                UPDATE d
+                SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM [dms].[Document] d
+                WHERE d.[DocumentId] = @firstDocumentId
+                AND EXISTS (SELECT 1 FROM [edfi].[Program] r WHERE r.[DocumentId] = @firstDocumentId);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                IF @newContentVersion IS NOT NULL
+                BEGIN
+                    SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                    UPDATE r
+                    SET r.[ContentVersion] = @newContentVersion,
+                        r.[ContentLastModifiedAt] = @stampedAt
+                    FROM [edfi].[Program] r WITH (FORCESEEK)
+                    WHERE r.[DocumentId] = @firstDocumentId;
+                END
+            END
+            ELSE
+            BEGIN
+                UPDATE d
+                SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[Program] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                UPDATE r
+                SET r.[ContentVersion] = d.[ContentVersion],
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[Program] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+            END
+        END
+        IF @keyChanges > 0
         BEGIN
             INSERT INTO [tracked_changes_edfi].[Program] (
                 [OldProgramName],
@@ -1268,9 +1304,8 @@ BEGIN
                 doc.[DocumentUuid],
                 doc.[ContentVersion],
                 i.[DocumentId]
-            FROM @changedDocs cd
-            INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]
-            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            FROM inserted i
+            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((CAST(i.[ProgramName] AS varbinary(max)) <> CAST(del.[ProgramName] AS varbinary(max)) OR (i.[ProgramName] IS NULL AND del.[ProgramName] IS NOT NULL) OR (i.[ProgramName] IS NOT NULL AND del.[ProgramName] IS NULL)))
             INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId];
             SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
         END
@@ -1289,63 +1324,27 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @writerDocumentId OR [DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
-    IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
-    BEGIN
-        DECLARE @markerDocumentId bigint;
-        DECLARE @markerContentVersion bigint;
-        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
-            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
-        BEGIN
-            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
-            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
-        END
-        IF @markerDocumentId IS NOT NULL
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] WHERE (i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL)))
-                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
-                RETURN;
-        END
-    END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
     DECLARE @dmsCanonicalStampRows bigint = 0;
     DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    INSERT INTO @stamped ([DocumentId], [ContentVersion])
-    SELECT d.[DocumentId], d.[ContentVersion]
-    FROM [dms].[Document] d
-    INNER JOIN inserted i ON d.[DocumentId] = i.[DocumentId]
-    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-    WHERE del.[DocumentId] IS NULL;
-    IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE([DocumentId]) OR UPDATE([SchoolId]))
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
+    IF NOT EXISTS (SELECT 1 FROM deleted)
     BEGIN
-        ;WITH affectedDocs AS (
-            SELECT i.[DocumentId]
-            FROM inserted i
-            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-            WHERE del.[DocumentId] IS NOT NULL AND ((i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL)))
-            UNION ALL
-            SELECT del.[DocumentId]
-            FROM deleted del
-            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
-            WHERE i.[DocumentId] IS NULL
-        )
-        UPDATE d
-        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-        OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-        FROM [dms].[Document] d
-        INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
-        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    END
-    IF EXISTS (SELECT 1 FROM @stamped)
-    BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1355,38 +1354,31 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted)
+        IF (SELECT COUNT(*) FROM inserted) = 1
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
+            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM [dms].[Document] WHERE [DocumentId] = (SELECT [DocumentId] FROM inserted);
             EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
         END
-        IF EXISTS (SELECT 1 FROM deleted)
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt
-            FROM [edfi].[School] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
-        ELSE
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt,
-                r.[ContentCreatedAt] = @stampedAt
-            FROM [edfi].[School] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
+        UPDATE r
+        SET r.[ContentVersion] = d.[ContentVersion],
+            r.[ContentCreatedAt] = @stampedAt,
+            r.[ContentLastModifiedAt] = @stampedAt
+        FROM inserted a
+        INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+        OPTION (FORCE ORDER);
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)
+    ELSE IF NOT EXISTS (SELECT 1 FROM inserted)
     BEGIN
+        UPDATE d
+        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+        FROM deleted del
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = del.[DocumentId]
+        OPTION (FORCE ORDER);
+        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
         INSERT INTO [tracked_changes_edfi].[School] (
             [OldSchoolId],
             [Id],
@@ -1402,14 +1394,116 @@ BEGIN
         INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = del.[DocumentId];
         SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)
+    ELSE
     BEGIN
-        DECLARE @changedDocs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
-        INSERT INTO @changedDocs ([DocumentId])
-        SELECT i.[DocumentId]
-        FROM inserted i INNER JOIN deleted d ON d.[DocumentId] = i.[DocumentId]
-        WHERE (i.[SchoolId] <> d.[SchoolId] OR (i.[SchoolId] IS NULL AND d.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND d.[SchoolId] IS NULL));
-        IF EXISTS (SELECT 1 FROM @changedDocs)
+        IF NOT (UPDATE([DocumentId]) OR UPDATE([SchoolId]))
+            RETURN;
+        DECLARE @keyChanges int;
+        SELECT @keyChanges = COUNT(*) FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL)));
+        DECLARE @markerDocumentId bigint;
+        DECLARE @markerContentVersion bigint;
+        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
+        BEGIN
+            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
+            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
+        END
+        IF @markerDocumentId IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND @keyChanges = 0
+                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
+                RETURN;
+        END
+        DECLARE @firstDocumentId bigint;
+        DECLARE @lastDocumentId bigint;
+        SELECT @firstDocumentId = MIN(a.[DocumentId]), @lastDocumentId = MAX(a.[DocumentId])
+        FROM (
+            SELECT i.[DocumentId]
+            FROM inserted i
+            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL))
+            UNION ALL
+            SELECT del.[DocumentId]
+            FROM deleted del
+            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+            WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+        ) a;
+        IF @firstDocumentId IS NOT NULL
+        BEGIN
+            SET @stampedAt = CASE
+                WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
+                THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
+            END;
+            IF @stampedAt IS NULL
+            BEGIN
+                SET @stampedAt = sysutcdatetime();
+                EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
+                EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
+            END
+            IF @firstDocumentId = @lastDocumentId
+            BEGIN
+                DECLARE @newContentVersion bigint;
+                UPDATE d
+                SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM [dms].[Document] d
+                WHERE d.[DocumentId] = @firstDocumentId
+                AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                IF @newContentVersion IS NOT NULL
+                BEGIN
+                    SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                    UPDATE r
+                    SET r.[ContentVersion] = @newContentVersion,
+                        r.[ContentLastModifiedAt] = @stampedAt
+                    FROM [edfi].[School] r WITH (FORCESEEK)
+                    WHERE r.[DocumentId] = @firstDocumentId;
+                END
+            END
+            ELSE
+            BEGIN
+                UPDATE d
+                SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                UPDATE r
+                SET r.[ContentVersion] = d.[ContentVersion],
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+            END
+        END
+        IF @keyChanges > 0
         BEGIN
             INSERT INTO [tracked_changes_edfi].[School] (
                 [OldSchoolId],
@@ -1424,9 +1518,8 @@ BEGIN
                 doc.[DocumentUuid],
                 doc.[ContentVersion],
                 i.[DocumentId]
-            FROM @changedDocs cd
-            INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]
-            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            FROM inserted i
+            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((i.[SchoolId] <> del.[SchoolId] OR (i.[SchoolId] IS NULL AND del.[SchoolId] IS NOT NULL) OR (i.[SchoolId] IS NOT NULL AND del.[SchoolId] IS NULL)))
             INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId];
             SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
         END
@@ -1445,8 +1538,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1462,34 +1571,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
         WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[City] AS varbinary(max)) <> CAST(del.[City] AS varbinary(max)) OR (i.[City] IS NULL AND del.[City] IS NOT NULL) OR (i.[City] IS NOT NULL AND del.[City] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
-        WHERE i.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[City] AS varbinary(max)) <> CAST(del.[City] AS varbinary(max)) OR (i.[City] IS NULL AND del.[City] IS NOT NULL) OR (i.[City] IS NOT NULL AND del.[City] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1499,23 +1597,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[City] AS varbinary(max)) <> CAST(del.[City] AS varbinary(max)) OR (i.[City] IS NULL AND del.[City] IS NOT NULL) OR (i.[City] IS NOT NULL AND del.[City] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[City] AS varbinary(max)) <> CAST(del.[City] AS varbinary(max)) OR (i.[City] IS NULL AND del.[City] IS NOT NULL) OR (i.[City] IS NOT NULL AND del.[City] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1531,8 +1672,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1548,34 +1705,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
         WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[PeriodName] AS varbinary(max)) <> CAST(del.[PeriodName] AS varbinary(max)) OR (i.[PeriodName] IS NULL AND del.[PeriodName] IS NOT NULL) OR (i.[PeriodName] IS NOT NULL AND del.[PeriodName] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
-        WHERE i.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[PeriodName] AS varbinary(max)) <> CAST(del.[PeriodName] AS varbinary(max)) OR (i.[PeriodName] IS NULL AND del.[PeriodName] IS NOT NULL) OR (i.[PeriodName] IS NOT NULL AND del.[PeriodName] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1585,23 +1731,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[PeriodName] AS varbinary(max)) <> CAST(del.[PeriodName] AS varbinary(max)) OR (i.[PeriodName] IS NULL AND del.[PeriodName] IS NOT NULL) OR (i.[PeriodName] IS NOT NULL AND del.[PeriodName] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[PeriodName] AS varbinary(max)) <> CAST(del.[PeriodName] AS varbinary(max)) OR (i.[PeriodName] IS NULL AND del.[PeriodName] IS NOT NULL) OR (i.[PeriodName] IS NOT NULL AND del.[PeriodName] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1617,8 +1806,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @writerDocumentId OR [DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1634,34 +1839,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[DocumentId]), @lastDocumentId = MAX(a.[DocumentId])
+    FROM (
         SELECT i.[DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
         WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[CampusCode] AS varbinary(max)) <> CAST(del.[CampusCode] AS varbinary(max)) OR (i.[CampusCode] IS NULL AND del.[CampusCode] IS NOT NULL) OR (i.[CampusCode] IS NOT NULL AND del.[CampusCode] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
-        WHERE i.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[CampusCode] AS varbinary(max)) <> CAST(del.[CampusCode] AS varbinary(max)) OR (i.[CampusCode] IS NULL AND del.[CampusCode] IS NOT NULL) OR (i.[CampusCode] IS NOT NULL AND del.[CampusCode] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1671,23 +1865,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[CampusCode] AS varbinary(max)) <> CAST(del.[CampusCode] AS varbinary(max)) OR (i.[CampusCode] IS NULL AND del.[CampusCode] IS NOT NULL) OR (i.[CampusCode] IS NOT NULL AND del.[CampusCode] IS NULL))
+                UNION
+                SELECT del.[DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (CAST(i.[CampusCode] AS varbinary(max)) <> CAST(del.[CampusCode] AS varbinary(max)) OR (i.[CampusCode] IS NULL AND del.[CampusCode] IS NOT NULL) OR (i.[CampusCode] IS NOT NULL AND del.[CampusCode] IS NULL))
+                UNION
+                SELECT del.[DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1703,8 +1940,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1720,34 +1973,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[BaseCollectionItemId] = i.[BaseCollectionItemId]
         WHERE del.[BaseCollectionItemId] IS NULL OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[Zone] AS varbinary(max)) <> CAST(del.[Zone] AS varbinary(max)) OR (i.[Zone] IS NULL AND del.[Zone] IS NOT NULL) OR (i.[Zone] IS NOT NULL AND del.[Zone] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[BaseCollectionItemId] = del.[BaseCollectionItemId]
-        WHERE i.[BaseCollectionItemId] IS NULL OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[Zone] AS varbinary(max)) <> CAST(del.[Zone] AS varbinary(max)) OR (i.[Zone] IS NULL AND del.[Zone] IS NOT NULL) OR (i.[Zone] IS NOT NULL AND del.[Zone] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[BaseCollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1757,23 +1999,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[BaseCollectionItemId] = i.[BaseCollectionItemId]
+                WHERE del.[BaseCollectionItemId] IS NULL OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[Zone] AS varbinary(max)) <> CAST(del.[Zone] AS varbinary(max)) OR (i.[Zone] IS NULL AND del.[Zone] IS NOT NULL) OR (i.[Zone] IS NOT NULL AND del.[Zone] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[BaseCollectionItemId] = del.[BaseCollectionItemId]
+                WHERE i.[BaseCollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[BaseCollectionItemId] = i.[BaseCollectionItemId]
+                WHERE del.[BaseCollectionItemId] IS NULL OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[Zone] AS varbinary(max)) <> CAST(del.[Zone] AS varbinary(max)) OR (i.[Zone] IS NULL AND del.[Zone] IS NOT NULL) OR (i.[Zone] IS NOT NULL AND del.[Zone] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[BaseCollectionItemId] = del.[BaseCollectionItemId]
+                WHERE i.[BaseCollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1789,8 +2074,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1806,34 +2107,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
         WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (i.[Program_DocumentId] <> del.[Program_DocumentId] OR (i.[Program_DocumentId] IS NULL AND del.[Program_DocumentId] IS NOT NULL) OR (i.[Program_DocumentId] IS NOT NULL AND del.[Program_DocumentId] IS NULL)) OR (CAST(i.[Program_ProgramName] AS varbinary(max)) <> CAST(del.[Program_ProgramName] AS varbinary(max)) OR (i.[Program_ProgramName] IS NULL AND del.[Program_ProgramName] IS NOT NULL) OR (i.[Program_ProgramName] IS NOT NULL AND del.[Program_ProgramName] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
-        WHERE i.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (i.[Program_DocumentId] <> del.[Program_DocumentId] OR (i.[Program_DocumentId] IS NULL AND del.[Program_DocumentId] IS NOT NULL) OR (i.[Program_DocumentId] IS NOT NULL AND del.[Program_DocumentId] IS NULL)) OR (CAST(i.[Program_ProgramName] AS varbinary(max)) <> CAST(del.[Program_ProgramName] AS varbinary(max)) OR (i.[Program_ProgramName] IS NULL AND del.[Program_ProgramName] IS NOT NULL) OR (i.[Program_ProgramName] IS NOT NULL AND del.[Program_ProgramName] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1843,23 +2133,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (i.[Program_DocumentId] <> del.[Program_DocumentId] OR (i.[Program_DocumentId] IS NULL AND del.[Program_DocumentId] IS NOT NULL) OR (i.[Program_DocumentId] IS NOT NULL AND del.[Program_DocumentId] IS NULL)) OR (CAST(i.[Program_ProgramName] AS varbinary(max)) <> CAST(del.[Program_ProgramName] AS varbinary(max)) OR (i.[Program_ProgramName] IS NULL AND del.[Program_ProgramName] IS NOT NULL) OR (i.[Program_ProgramName] IS NOT NULL AND del.[Program_ProgramName] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[BaseCollectionItemId] <> del.[BaseCollectionItemId] OR (i.[BaseCollectionItemId] IS NULL AND del.[BaseCollectionItemId] IS NOT NULL) OR (i.[BaseCollectionItemId] IS NOT NULL AND del.[BaseCollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (i.[Program_DocumentId] <> del.[Program_DocumentId] OR (i.[Program_DocumentId] IS NULL AND del.[Program_DocumentId] IS NOT NULL) OR (i.[Program_DocumentId] IS NOT NULL AND del.[Program_DocumentId] IS NULL)) OR (CAST(i.[Program_ProgramName] AS varbinary(max)) <> CAST(del.[Program_ProgramName] AS varbinary(max)) OR (i.[Program_ProgramName] IS NULL AND del.[Program_ProgramName] IS NOT NULL) OR (i.[Program_ProgramName] IS NOT NULL AND del.[Program_ProgramName] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1875,8 +2208,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1892,34 +2241,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
         WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[InterventionCode] AS varbinary(max)) <> CAST(del.[InterventionCode] AS varbinary(max)) OR (i.[InterventionCode] IS NULL AND del.[InterventionCode] IS NOT NULL) OR (i.[InterventionCode] IS NOT NULL AND del.[InterventionCode] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
-        WHERE i.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[InterventionCode] AS varbinary(max)) <> CAST(del.[InterventionCode] AS varbinary(max)) OR (i.[InterventionCode] IS NULL AND del.[InterventionCode] IS NOT NULL) OR (i.[InterventionCode] IS NOT NULL AND del.[InterventionCode] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -1929,23 +2267,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[InterventionCode] AS varbinary(max)) <> CAST(del.[InterventionCode] AS varbinary(max)) OR (i.[InterventionCode] IS NULL AND del.[InterventionCode] IS NOT NULL) OR (i.[InterventionCode] IS NOT NULL AND del.[InterventionCode] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[InterventionCode] AS varbinary(max)) <> CAST(del.[InterventionCode] AS varbinary(max)) OR (i.[InterventionCode] IS NULL AND del.[InterventionCode] IS NOT NULL) OR (i.[InterventionCode] IS NOT NULL AND del.[InterventionCode] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
@@ -1961,8 +2342,24 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @writerDocumentId OR [School_DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
     DECLARE @markerDocumentId bigint;
     DECLARE @markerContentVersion bigint;
     IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
@@ -1978,34 +2375,23 @@ BEGIN
             AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
             RETURN;
     END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-    DECLARE @dmsCanonicalStampRows bigint = 0;
-    DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    ;WITH affectedDocs AS (
+    DECLARE @firstDocumentId bigint;
+    DECLARE @lastDocumentId bigint;
+    SELECT @firstDocumentId = MIN(a.[School_DocumentId]), @lastDocumentId = MAX(a.[School_DocumentId])
+    FROM (
         SELECT i.[School_DocumentId]
         FROM inserted i
         LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
         WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[VisitCode] AS varbinary(max)) <> CAST(del.[VisitCode] AS varbinary(max)) OR (i.[VisitCode] IS NULL AND del.[VisitCode] IS NOT NULL) OR (i.[VisitCode] IS NOT NULL AND del.[VisitCode] IS NULL))
-        UNION
+        UNION ALL
         SELECT del.[School_DocumentId]
         FROM deleted del
         LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
-        WHERE i.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[VisitCode] AS varbinary(max)) <> CAST(del.[VisitCode] AS varbinary(max)) OR (i.[VisitCode] IS NULL AND del.[VisitCode] IS NOT NULL) OR (i.[VisitCode] IS NOT NULL AND del.[VisitCode] IS NULL))
-    )
-    UPDATE d
-    SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-    OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-    FROM [dms].[Document] d
-    INNER JOIN affectedDocs a ON d.[DocumentId] = a.[School_DocumentId]
-    INNER JOIN [edfi].[School] stampTarget ON stampTarget.[DocumentId] = a.[School_DocumentId];
-    SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    IF EXISTS (SELECT 1 FROM @stamped)
+        WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+    ) a;
+    IF @firstDocumentId IS NOT NULL
     BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -2015,23 +2401,66 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1
+        IF @firstDocumentId = @lastDocumentId
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+            DECLARE @newContentVersion bigint;
+            UPDATE d
+            SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM [dms].[Document] d
+            WHERE d.[DocumentId] = @firstDocumentId
+            AND EXISTS (SELECT 1 FROM [edfi].[School] r WHERE r.[DocumentId] = @firstDocumentId);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            IF @newContentVersion IS NOT NULL
+            BEGIN
+                SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                UPDATE r
+                SET r.[ContentVersion] = @newContentVersion,
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM [edfi].[School] r WITH (FORCESEEK)
+                WHERE r.[DocumentId] = @firstDocumentId;
+            END
         END
-        UPDATE r
-        SET r.[ContentVersion] = s.[ContentVersion],
-            r.[ContentLastModifiedAt] = @stampedAt
-        FROM [edfi].[School] r WITH (FORCESEEK)
-        INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
+        ELSE
+        BEGIN
+            UPDATE d
+            SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[VisitCode] AS varbinary(max)) <> CAST(del.[VisitCode] AS varbinary(max)) OR (i.[VisitCode] IS NULL AND del.[VisitCode] IS NOT NULL) OR (i.[VisitCode] IS NOT NULL AND del.[VisitCode] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+            SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+            UPDATE r
+            SET r.[ContentVersion] = d.[ContentVersion],
+                r.[ContentLastModifiedAt] = @stampedAt
+            FROM (
+                SELECT i.[School_DocumentId]
+                FROM inserted i
+                LEFT JOIN deleted del ON del.[CollectionItemId] = i.[CollectionItemId]
+                WHERE del.[CollectionItemId] IS NULL OR (i.[CollectionItemId] <> del.[CollectionItemId] OR (i.[CollectionItemId] IS NULL AND del.[CollectionItemId] IS NOT NULL) OR (i.[CollectionItemId] IS NOT NULL AND del.[CollectionItemId] IS NULL)) OR (i.[Ordinal] <> del.[Ordinal] OR (i.[Ordinal] IS NULL AND del.[Ordinal] IS NOT NULL) OR (i.[Ordinal] IS NOT NULL AND del.[Ordinal] IS NULL)) OR (i.[ParentCollectionItemId] <> del.[ParentCollectionItemId] OR (i.[ParentCollectionItemId] IS NULL AND del.[ParentCollectionItemId] IS NOT NULL) OR (i.[ParentCollectionItemId] IS NOT NULL AND del.[ParentCollectionItemId] IS NULL)) OR (i.[School_DocumentId] <> del.[School_DocumentId] OR (i.[School_DocumentId] IS NULL AND del.[School_DocumentId] IS NOT NULL) OR (i.[School_DocumentId] IS NOT NULL AND del.[School_DocumentId] IS NULL)) OR (CAST(i.[VisitCode] AS varbinary(max)) <> CAST(del.[VisitCode] AS varbinary(max)) OR (i.[VisitCode] IS NULL AND del.[VisitCode] IS NOT NULL) OR (i.[VisitCode] IS NOT NULL AND del.[VisitCode] IS NULL))
+                UNION
+                SELECT del.[School_DocumentId]
+                FROM deleted del
+                LEFT JOIN inserted i ON i.[CollectionItemId] = del.[CollectionItemId]
+                WHERE i.[CollectionItemId] IS NULL OR i.[School_DocumentId] <> del.[School_DocumentId]
+            ) a
+            INNER LOOP JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = a.[School_DocumentId]
+            INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[School_DocumentId]
+            OPTION (FORCE ORDER);
+        END
     END
     DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
     IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'

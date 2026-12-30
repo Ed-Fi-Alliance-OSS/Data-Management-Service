@@ -859,11 +859,11 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
             }
 
             writer.Append("FROM ");
-            writer.AppendRelation(new SqlRelationRef.PhysicalTable(storedTarget.RootTable));
-            writer.AppendLine($" {RootAlias}");
+            AppendSeekableRelation(writer, storedTarget.RootTable, RootAlias);
+            writer.AppendLine();
             writer.Append("INNER JOIN ");
-            writer.AppendRelation(new SqlRelationRef.PhysicalTable(_documentTable));
-            writer.AppendLine($" {DocumentAlias}");
+            AppendSeekableRelation(writer, _documentTable, DocumentAlias);
+            writer.AppendLine();
             writer.Append($"    ON {DocumentAlias}.");
             writer.AppendQuoted(_documentIdColumn.Value);
             writer.Append($" = {RootAlias}.");
@@ -1177,8 +1177,7 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
             .ToArray();
 
         writer.Append("SELECT 1 FROM ");
-        writer.AppendRelation(new SqlRelationRef.PhysicalTable(personMetadata.StoredAnchor.RootTable));
-        writer.Append($" {rootAlias}");
+        AppendSeekableRelation(writer, personMetadata.StoredAnchor.RootTable, rootAlias);
 
         var currentSourceAlias = rootAlias;
 
@@ -1196,8 +1195,8 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
             var joinAlias = pathJoinAliases[stepIndex];
 
             writer.Append(" JOIN ");
-            writer.AppendRelation(new SqlRelationRef.PhysicalTable(targetTable));
-            writer.Append($" {joinAlias} ON {joinAlias}.");
+            AppendSeekableRelation(writer, targetTable, joinAlias);
+            writer.Append($" ON {joinAlias}.");
             writer.AppendQuoted(targetColumn.Value);
             writer.Append($" = {currentSourceAlias}.");
             writer.AppendQuoted(step.SourceColumnName.Value);
@@ -1489,8 +1488,7 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
         var currentSourceAlias = firstHopAlias;
 
         writer.Append("SELECT 1 FROM ");
-        writer.AppendRelation(new SqlRelationRef.PhysicalTable(firstHopTable));
-        writer.Append($" {firstHopAlias}");
+        AppendSeekableRelation(writer, firstHopTable, firstHopAlias);
 
         for (var stepIndex = 1; stepIndex < pathSteps.Count - 1; stepIndex++)
         {
@@ -1506,8 +1504,8 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
             var joinAlias = $"p{strategyOrdinal}_{subjectOrdinal}_{stepIndex}";
 
             writer.Append(" JOIN ");
-            writer.AppendRelation(new SqlRelationRef.PhysicalTable(targetTable));
-            writer.Append($" {joinAlias} ON {joinAlias}.");
+            AppendSeekableRelation(writer, targetTable, joinAlias);
+            writer.Append($" ON {joinAlias}.");
             writer.AppendQuoted(targetColumn.Value);
             writer.Append($" = {currentSourceAlias}.");
             writer.AppendQuoted(step.SourceColumnName.Value);
@@ -1601,8 +1599,8 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
     )
     {
         writer.Append("SELECT 1 FROM ");
-        writer.AppendRelation(new SqlRelationRef.PhysicalTable(authObject.Name));
-        writer.Append($" {authAlias} WHERE {authAlias}.");
+        AppendSeekableRelation(writer, authObject.Name, authAlias);
+        writer.Append($" WHERE {authAlias}.");
         writer.AppendQuoted(authObject.SubjectValueColumn.Value);
         writer.Append(" = ");
         appendSubjectValue(writer);
@@ -1692,11 +1690,53 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
 
         if (fromTarget)
         {
-            writer.AppendLine($"FROM {TargetCte};");
-            return;
+            writer.Append($"FROM {TargetCte}");
         }
 
+        AppendPinnedPlanOption(writer);
         writer.AppendLine(";");
+    }
+
+    /// <summary>
+    /// Appends a table or view reference that is always read by key.
+    /// </summary>
+    /// <remarks>
+    /// The FORCESEEK hint keeps scans out of the plan that <see cref="AppendPinnedPlanOption"/> keeps. On a
+    /// view the hint applies to every table the view reads.
+    /// </remarks>
+    private static void AppendSeekableRelation(SqlWriter writer, DbTableName table, string alias)
+    {
+        writer.AppendRelation(new SqlRelationRef.PhysicalTable(table));
+        writer.Append($" {alias}");
+
+        if (writer.Dialect.Rules.Dialect is SqlDialect.Mssql)
+        {
+            writer.Append(" WITH (FORCESEEK)");
+        }
+    }
+
+    /// <summary>
+    /// Keeps the statement's SQL Server plan when statistics change.
+    /// </summary>
+    /// <remarks>
+    /// Every write runs this statement, and compiling it costs far more than running it. The tables it reads
+    /// are the ones being written, so their statistics thresholds are crossed continuously and each crossing
+    /// would recompile every authorization statement in the cache.
+    /// <para>
+    /// The kept plan must be right even when it is compiled while the tables are empty and every plan looks
+    /// equally cheap. FORCESEEK does not ensure that: a plan that starts from the claims also seeks, but reads
+    /// everyone below them. FORCE ORDER joins in the order the statement is written: record, person, claims. It
+    /// also follows the order inside the people auth views, so those must start at the person; see
+    /// <see cref="AuthObjectDefinitions.PeopleAuthViewDefinitions"/>.
+    /// </para>
+    /// </remarks>
+    private void AppendPinnedPlanOption(SqlWriter writer)
+    {
+        if (_dialect is SqlDialect.Mssql)
+        {
+            writer.AppendLine();
+            writer.Append("OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)");
+        }
     }
 
     private static void AppendPostgresqlFailurePayloadSql(SqlWriter writer, int emittedAuth1Index)

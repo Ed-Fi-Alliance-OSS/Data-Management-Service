@@ -74,8 +74,9 @@ Reading these numbers:
 - The first command for all four scenarios is the production first phase. Its first logical statement
   captures and locks the target, and its later logical statements consume only that captured decision.
   The ordinary path co-batches stored authorization (vacuous here), reference lookup (absent here), and
-  current-state hydration. On create and missing-target paths hydration owns empty result sets rather
-  than re-observing a target.
+  current-state hydration. On create and missing-target paths PostgreSQL runs stored authorization and
+  hydration and gets empty result sets. SQL Server skips both, so they return no result set at all. Neither
+  observes the target again.
 - The POST create stream is: first-phase composite; then one DML-mode composite carrying the
   `dms.Document` insert, the root insert, the collection insert, and the `ContentVersion` read. No
   `CollectionItemId` reservation is issued, because each collection row produces its own key inline.
@@ -236,8 +237,8 @@ has a recorded command count yet.
 | Variant | Commands |
 | --- | --- |
 | No authorization | 2 — already at the draft target |
-| Namespace authorization only | 4 (adds the authorization command and `ShouldRetryPostHydrationReadBoundaryAsync`) |
-| Namespace and relationship authorization | 5 |
+| Namespace authorization only | 3 (adds the authorization command) |
+| Namespace and relationship authorization | 4 |
 | Custom-view authorization | unrecorded. A regular resource adds one command for the view-contract probe that precedes the membership run; the `cv1` statement itself joins the authorization command. A descriptor GET-by-id has no authorization command to join — it evaluates namespace in memory — so its membership query is an added command alongside that probe |
 | Ownership authorization | one command more than the same variant without it. The ownership check does not join the authorization command; see the deviation recorded below |
 
@@ -332,17 +333,20 @@ two-command floor for authorized writes is therefore structural.
 
 ## Verification-Only Deviations
 
-### Authorized GET-by-id: 4 to 5 Commands Against a Draft Target of 2
+### Authorized GET-by-id: 3 to 4 Commands Against a Draft Target of 2
 
 Unauthenticated GET-by-id is already at the draft target of two commands. The additional commands on
-the authorized path are the stored namespace check, the stored relationship check, and
-`ShouldRetryPostHydrationReadBoundaryAsync`, which re-resolves the target after hydration to prove the
-served representation matches the state that was authorized.
+the authorized path are the stored namespace check and the stored relationship check.
 
-That recheck is a deliberate correctness device, not accidental cost. Collapsing it requires its own
-design, and doing so inside a write-path story would put read-path correctness at risk. DMS-1332
-therefore records the deviation and changes nothing on this path; the read path must not regress and
-read regression coverage is run. A follow-on story is recommended for co-batching authorized
+The path used to have one command more, which resolved the target again after hydration to prove the
+served representation matches the state that was authorized. Two other checks already prove it:
+
+- Hydration reads the document's `ContentVersion` at the start and at the end of its batch and starts
+  over when they differ, so the rows it returns belong to the version it returns.
+- The repository compares that version with the one the authorization command observed, and authorizes
+  again when they differ.
+
+DMS-1332 changes nothing else on this path. A follow-on story is recommended for co-batching authorized
 GET-by-id.
 
 ### Ownership GET-by-id: One Added Command
@@ -1023,6 +1027,6 @@ floor of roughly a quarter of session time.
   and result-shape assertions arranged the way they always were. Removing them means repointing that
   fixture's arrangements at the second-command seam, and the same is true of the stale-no-op retry path
   already recorded on this story. Both are their own change, not a test-cleanup afterthought.
-- Co-batching the authorized GET-by-id path, including the post-hydration read boundary.
+- Co-batching the authorized GET-by-id path.
 - `NpgsqlBatch` for per-statement plan caching on PostgreSQL, already an acceptance criterion on
   DMS-1065 (`reference/design/backend-redesign/epics/14-authorization/16-further-performance-optimizations.md`).

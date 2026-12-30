@@ -39,7 +39,9 @@ internal static class MssqlForceSeekInvariant
 {
     /// <summary>
     /// Matches an emitted SQL Server mirror-stamp UPDATE, capturing the target table, whatever table
-    /// hint it carries, and the column the <c>@stamped</c> table variable is joined on.
+    /// hint it carries, and the column its row is found by. The owner row is found in one of three ways:
+    /// a join to the <c>@stamped</c> table variable of the descriptor trigger, the id of the only
+    /// changed document, or a loop join from the changed rows of the statement.
     ///
     /// <para>One pattern rather than a hinted/unhinted pair. A pair only classifies the two spellings
     /// it anticipates: a mirror stamp carrying any other hint — <c>WITH (INDEX(…))</c>, or
@@ -48,7 +50,11 @@ internal static class MssqlForceSeekInvariant
     /// Capturing the hint instead makes every spelling land somewhere.</para>
     /// </summary>
     private static readonly Regex _mssqlMirrorUpdate = new(
-        @"FROM \[(?<schema>[^\]]+)\]\.\[(?<table>[^\]]+)\] r(?<hint>[^\r\n]*)\r?\n\s*INNER JOIN @stamped s ON s\.\[[^\]]+\] = r\.\[(?<targetColumn>[^\]]+)\]",
+        // No emitted mirror stamp has a semicolon before its end, so the match stays in one statement.
+        @"UPDATE r\r?\n[^;]*?(?:FROM|INNER LOOP JOIN) \[(?<schema>[^\]]+)\]\.\[(?<table>[^\]]+)\] r(?<hint>(?:(?! ON )[^\r\n])*)"
+            + @"(?:\r?\n\s*INNER JOIN @stamped s ON s\.\[[^\]]+\] = r\.\[(?<targetColumn>[^\]]+)\]"
+            + @"|\r?\n\s*WHERE r\.\[(?<targetColumn>[^\]]+)\] = @firstDocumentId;"
+            + @"| ON r\.\[(?<targetColumn>[^\]]+)\] = a\.\[)",
         RegexOptions.Compiled
     );
 
@@ -59,10 +65,10 @@ internal static class MssqlForceSeekInvariant
     private const string RequiredHint = " WITH (FORCESEEK)";
 
     /// <summary>
-    /// The join every mirror stamp is built around. Counted, so that a mirror stamp
+    /// The line every mirror stamp starts with. Counted, so that a mirror stamp
     /// <see cref="_mssqlMirrorUpdate"/> stops matching fails instead of silently leaving scope.
     /// </summary>
-    private const string MirrorStampJoin = "INNER JOIN @stamped s ON";
+    private static readonly Regex _mssqlMirrorUpdateStart = new(@"\bUPDATE r\b", RegexOptions.Compiled);
 
     private static readonly Regex _mssqlCreateTable = new(
         @"CREATE TABLE \[(?<schema>[^\]]+)\]\.\[(?<table>[^\]]+)\]\r?\n\((?<body>.*?)\r?\n\);",
@@ -98,11 +104,11 @@ internal static class MssqlForceSeekInvariant
 
         // This pattern is the only thing that decides what gets checked below, so a mirror stamp it
         // stops matching takes its own hint and seekability out of scope without failing anything.
-        // Counting the join every mirror stamp is built around turns that into a failure.
+        // Counting the line every mirror stamp starts with turns that into a failure.
         mirrorStamps
             .Count.Should()
             .Be(
-                generatedSql.AsSpan().Count(MirrorStampJoin),
+                _mssqlMirrorUpdateStart.Count(generatedSql),
                 $"every mirror stamp in the DDL emitted for {source} must be recognized by the "
                     + "mirror-stamp pattern; one it does not recognize is one whose hint and "
                     + "seekability go unchecked"
@@ -123,9 +129,9 @@ internal static class MssqlForceSeekInvariant
                     RequiredHint,
                     $"change-queries.md invariant 7 requires exactly WITH (FORCESEEK) on every mirror "
                         + $"stamp, and the one emitted for {source} against {qualifiedTable} carries "
-                        + "something else. The join is on a table variable, so any plan free to scan "
-                        + "the mirror table takes update locks across rows the transaction never "
-                        + "touched."
+                        + "something else. The cached plan is made for the row count of whichever firing "
+                        + "compiled it, so any plan free to scan the mirror table takes update locks "
+                        + "across rows the transaction never touched."
                 );
 
             keyLeadColumns

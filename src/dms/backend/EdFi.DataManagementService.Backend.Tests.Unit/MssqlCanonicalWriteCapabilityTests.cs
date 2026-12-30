@@ -39,6 +39,31 @@ public class Given_Mssql_CanonicalWriteCapability
     }
 
     [Test]
+    public void It_accepts_two_stamping_statements_only_when_each_is_followed_by_its_capture()
+    {
+        const string Capture = "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();";
+        const string OtherBranch =
+            "UPDATE d SET d.ContentVersion = NEXT VALUE FOR dms.ChangeVersion WHERE d.DocumentId = @firstDocumentId;";
+
+        MssqlCanonicalWriteCapabilityValidator
+            .HasExpectedExecutableSites(
+                $"IF @firstDocumentId = @lastDocumentId BEGIN {OtherBranch} {Capture} END ELSE BEGIN {ValidDefinition} END",
+                historyInsertSites: 1,
+                stampSites: 2
+            )
+            .Should()
+            .BeTrue();
+        MssqlCanonicalWriteCapabilityValidator
+            .HasExpectedExecutableSites(
+                $"IF @firstDocumentId = @lastDocumentId BEGIN {OtherBranch} END {Capture} {ValidDefinition}",
+                historyInsertSites: 1,
+                stampSites: 2
+            )
+            .Should()
+            .BeFalse();
+    }
+
+    [Test]
     public void It_rejects_a_message_guard_that_stays_silent_for_updates_without_stamped_rows()
     {
         // A statement that touches rows but changes no stored value (for example a decimal that

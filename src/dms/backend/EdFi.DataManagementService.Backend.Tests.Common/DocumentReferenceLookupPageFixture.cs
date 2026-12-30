@@ -327,11 +327,12 @@ public static class DocumentReferenceLookupPageFixture
         );
 
         CREATE TABLE {schema}.[StudentSectionAssociationProgram] (
-            [CollectionItemId] bigint PRIMARY KEY,
+            [CollectionItemId] bigint PRIMARY KEY NONCLUSTERED,
             [StudentSectionAssociation_DocumentId] bigint NOT NULL,
             [Ordinal] int NOT NULL,
             [Program_DocumentId] bigint NULL,
-            [Program_ProgramName] varchar(60) NULL
+            [Program_ProgramName] varchar(60) NULL,
+            UNIQUE CLUSTERED ([StudentSectionAssociation_DocumentId], [Ordinal])
         );
         """;
 

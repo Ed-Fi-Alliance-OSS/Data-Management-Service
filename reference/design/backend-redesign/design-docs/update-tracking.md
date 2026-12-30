@@ -190,6 +190,24 @@ timestamp" holds the marker contract. A document is stamped again in the same tr
   trigger fires once per row, so a statement over several roots does not stamp again the root that
   holds the marker when it reaches that root first.
 
+The API's write path stamps the resource documents it creates. It allocates the version in the statement that
+inserts `dms.Document` and sets the owner's stamps in the statement that inserts the owner row. Before it
+touches a resource table it records a second marker. On PostgreSQL that marker is the transaction-local
+settings `dms.writer_transaction` and `dms.writer_document`; a third one, `dms.writer_version`, only carries
+the version to the statement that inserts the owner row. On SQL Server it is the session context keys
+`dms.WriterTransactionId`, `dms.WriterDatabaseId` and `dms.WriterDocumentId`. A firing for added rows that all
+belong to that document of that transaction (and database) returns at once. Any other firing does not match the
+marker and stamps as described above, so direct SQL needs to know nothing about it. Direct SQL MUST NOT set
+these names.
+
+An UPDATE or DELETE never matches this marker, whoever sends it. For an update the write path compares the
+request with the stored rows as well, but only to leave out statements that change nothing. The two
+comparisons can disagree, for example about a decimal that the column rounds, and the trigger then decides on
+the values the columns hold: an update that changes none of them leaves the stamps alone.
+
+On SQL Server every table has one stamping trigger for all three operations. Those of the resource tables
+declare no table variable, which SQL Server would set up on every firing, also one that returns at once.
+
 Every owner timestamp a stamping trigger writes in one transaction uses one value. PostgreSQL's
 `now()` is the transaction start time. SQL Server reads `SYSUTCDATETIME()` at the transaction's
 first trigger stamp, stores it in the session context keyed by `CURRENT_TRANSACTION_ID()`, and every
@@ -203,18 +221,20 @@ for identity tracking.
 ### Initialization on insert (normative)
 
 Inserting a new document is a representation change (and also an identity projection change).
-The `dms.Document` default allocates one new `ChangeVersionSequence` value per inserted row.
+The `dms.Document` default allocates one new `ChangeVersionSequence` value per inserted row; for a
+resource document that the API creates, the write path allocates it in the same statement instead.
 Inserting its resource root or descriptor copies that existing version without a second allocation
 and initializes the authoritative owner timestamp in UTC. The same owner insertion sets
 `ContentCreatedAt` and the initial `ContentLastModifiedAt` from one database timestamp, so the two
 values are equal on a newly created owner. The two stored initial values MUST come from one clock
 reading: column defaults only satisfy `NOT NULL`, and the insert stamp overwrites both. Both rows are created in one transaction. Child/extension inserts
 change an existing representation; they never set the root's `ContentCreatedAt`. In the creating
-transaction they find the marker the root insert recorded and allocate nothing, so a resource
-created with child or `_ext` rows commits with the version its document row allocated. In a later
-transaction they allocate a fresh version normally. A stamp that does follow in the creating
-transaction, such as a key change, reuses the transaction's timestamp (see "Stamp updates"), so
-the two values still commit equal on both engines.
+transaction they find the marker the root insert or the write path recorded and allocate nothing, so
+a resource created with child or `_ext` rows commits with the version its document row allocated. In a
+later transaction they allocate a fresh version normally. When a trigger stamped the new root, a stamp
+that does follow in the creating transaction, such as a key change, reuses the transaction's timestamp
+(see "Stamp updates"), so the two values still commit equal on both engines. The write path sends no
+such statement after a create.
 
 Direct SQL MUST create both rows in one transaction too, or stamp the document itself. A resource
 root inserted for a `dms.Document` row that an earlier transaction committed copies that row's
@@ -232,7 +252,7 @@ Notes:
 - A successful no-op update path (request accepted, but no stored/writable row values changed) MUST NOT allocate new content stamps.
 - For watermark-only compatibility, allocating stamps must be **per-document**, not “one stamp for the whole statement”:
   - when a trigger stamps N `dms.Document` rows, it MUST allocate N distinct `ChangeVersionSequence` values (one per affected `DocumentId`).
-  - SQL Server: do **not** assign `NEXT VALUE FOR dms.ChangeVersionSequence` to a variable and reuse it; use `NEXT VALUE FOR dms.ChangeVersionSequence` directly in the set-based `UPDATE` that stamps `dms.Document` (and dedupe `DocumentId`s so each document is updated once per trigger execution).
+  - SQL Server: do **not** assign `NEXT VALUE FOR dms.ChangeVersionSequence` to a variable and reuse it; use `NEXT VALUE FOR dms.ChangeVersionSequence` directly in the `UPDATE` that stamps `dms.Document` (and dedupe `DocumentId`s so each document is updated once per trigger execution).
 
 ### Creation time (normative)
 

@@ -19,7 +19,7 @@
                   "schema": "edfi",
                   "name": "PresenceGateExample"
                 },
-                "insert_sql_sha256": "564cadc980a6e1d33482d70740e4975ba725c6368a93f2b95e7ca669a3783e99",
+                "insert_sql_sha256": "df12638bb1056c88c2ce3497d19e84d0f848d63828da7ef7cefda02114cfa1b4",
                 "update_sql_sha256": "91400a12037d34e0421cb2939465ce49f88b132fb10fa1281d68ef7db6ed345f",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -118,7 +118,7 @@
                   "schema": "edfi",
                   "name": "PresenceGateExample"
                 },
-                "select_by_keyset_sql_sha256": "5568aea267d644c571e9c03aad741c3af091ab5f0a31d13657f698189a024ab0",
+                "select_by_keyset_sql_sha256": "9d40b12eab6df9e982710f4747a9223486ef7deddcd8a6d82474581f4dca3b83",
                 "select_by_single_document_sql_sha256": "b09dde3a6ad681ef049c53b26954801de61fd93adf6a9051695932ed1c2fa739",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -137,7 +137,7 @@
             "reference_identity_projection_plans_in_dependency_order": [],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "43b1170882d4f3ea39b8b21f1d41ecfc80eb0e508004b1ee582210598be7f739",
+                "select_by_keyset_sql_sha256": "a7e78bfe9308ce59287a781a1cddad33ae258a0cbcd00af438a3d65341641763",
                 "select_by_single_document_sql_sha256": "41a073d6eb14b24d1e46259550f81d74e96c14e5ef515710abf3fe044d680609",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,
@@ -229,7 +229,7 @@
                   "schema": "edfi",
                   "name": "PresenceGateExample"
                 },
-                "insert_sql_sha256": "db09e0dbdaad0376ee085ebf7c81fe4f130595fcaa4e1c7f2f649d35b0630308",
+                "insert_sql_sha256": "a987e837e7e73492347d18e90890fd1a7ba84b7a172902cd4a7f5c12d87fcc93",
                 "update_sql_sha256": "6dd6fa4478b267062fbae278fa9c52a756e6d17bfedb88ea1dc570acf3d54e80",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -330,7 +330,7 @@
                   "schema": "edfi",
                   "name": "PresenceGateExample"
                 },
-                "select_by_keyset_sql_sha256": "d29d887f99d6ee12024f71a88c974d41ab836b2157ff4417d7ad6c2d5c168ea5",
+                "select_by_keyset_sql_sha256": "29a35405248d54ac4b5e80a0d513f308bd368832238ed3c001d1b8fb7ba3b079",
                 "select_by_single_document_sql_sha256": "3a7e000a60f91a3971550aa374c91edaac574fdd6f296ee77c660bddb41b3a03",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -349,7 +349,7 @@
             "reference_identity_projection_plans_in_dependency_order": [],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "f8464f0c64773adea4d51a4bd6124362a2cdb7916eb3beafc034588b8096d162",
+                "select_by_keyset_sql_sha256": "1ad2ebeb7b435b457c43b6aaceb01c137108dbd37c1bf1ebbad58ebdc3cea99c",
                 "select_by_single_document_sql_sha256": "321abe4f4e84e2136d64b6601fea59da930da08c572ef649978c8744d4c36984",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,

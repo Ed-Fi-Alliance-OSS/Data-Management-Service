@@ -31,7 +31,11 @@ public interface IDocumentHydrator
     /// does not run the corresponding SQL.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The hydrated page containing document metadata and per-table row data.</returns>
+    /// <returns>
+    /// The hydrated page containing document metadata and per-table row data. Every document in it kept
+    /// the returned <c>ContentVersion</c> from the start of the batch to its end, so its rows belong to that
+    /// version.
+    /// </returns>
     /// <exception cref="HydrationConsistencyException">
     /// Standalone hydration exhausted its attempts to read a stable representation under concurrent writes.
     /// </exception>

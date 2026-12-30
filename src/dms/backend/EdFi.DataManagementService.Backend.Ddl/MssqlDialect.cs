@@ -113,6 +113,13 @@ public sealed class MssqlDialect : SqlDialectBase
         return $"DROP TRIGGER IF EXISTS {QuoteIdentifier(table.Schema.Value)}.{QuoteIdentifier(triggerName)};";
     }
 
+    /// <summary>
+    /// Values a sequence hands out between metadata writes. Every session that needs a value waits for such
+    /// a write, and with the default of 50 a busy database performs dozens of them per second. An unclean
+    /// shutdown skips at most this many values.
+    /// </summary>
+    private const int SequenceCacheSize = 1000;
+
     /// <inheritdoc />
     public override string CreateSequenceIfNotExists(
         DbSchemaName schema,
@@ -132,7 +139,7 @@ public sealed class MssqlDialect : SqlDialectBase
                 JOIN sys.schemas sch ON s.schema_id = sch.schema_id
                 WHERE sch.name = N'{escapedSchema}' AND s.name = N'{escapedSequence}'
             )
-            CREATE SEQUENCE {qualifiedName} START WITH {startWith};
+            CREATE SEQUENCE {qualifiedName} START WITH {startWith} CACHE {SequenceCacheSize};
             """;
     }
 

@@ -297,7 +297,8 @@ file static class WriteSessionCommandStreamTestSupport
             ),
             // Hydration also reads a bound key list through OPENJSON, but never one named for a lookup group.
             NaturalKeyLookupCount: commands.Count(command =>
-                command.CommandText.Contains(NaturalKeyLookupMarker, StringComparison.Ordinal)
+                command.CommandText.Contains(NaturalKeyListLookupMarker, StringComparison.Ordinal)
+                || command.CommandText.Contains(NaturalKeySingleLookupMarker, StringComparison.Ordinal)
             ),
             NaturalKeyCaptureCount: commands.Count(command =>
                 command.CommandText.Contains(NaturalKeyCaptureMarker, StringComparison.Ordinal)
@@ -311,10 +312,17 @@ file static class WriteSessionCommandStreamTestSupport
     public const string NaturalKeyCaptureMarker = "@nk";
 
     /// <summary>
-    /// A natural-key lookup group reads its bound JSON key list through a leftmost <c>OPENJSON</c> of a parameter
-    /// named <c>@g{groupOrdinal}_keys</c>. The composite rewrite only suffixes that name, so the prefix survives.
+    /// A natural-key lookup group with several entries reads its bound JSON key list through a leftmost
+    /// <c>OPENJSON</c> of a parameter named <c>@g{groupOrdinal}_keys</c>. The composite rewrite only suffixes
+    /// that name, so the prefix survives.
     /// </summary>
-    public const string NaturalKeyLookupMarker = "OPENJSON(@g";
+    public const string NaturalKeyListLookupMarker = "OPENJSON(@g";
+
+    /// <summary>
+    /// A natural-key lookup group with one entry reads its values from plain parameters named
+    /// <c>@g{groupOrdinal}_k{keyOrdinal}</c>, through a leftmost row constructor.
+    /// </summary>
+    public const string NaturalKeySingleLookupMarker = "FROM (VALUES (1, @g";
 
     /// <summary>
     /// Whether any statement in the command modifies a resource table. Scoped to the resource schemas
@@ -503,7 +511,7 @@ public class Given_A_Mssql_Production_First_Phase_With_A_Large_Reference_Lookup
         _recorder
             .Commands[0]
             .CommandText.Should()
-            .Contain(WriteSessionCommandStreamTestSupport.NaturalKeyLookupMarker);
+            .Contain(WriteSessionCommandStreamTestSupport.NaturalKeyListLookupMarker);
         _recorder
             .Commands[0]
             .Parameters.Should()
@@ -555,9 +563,15 @@ public class Given_A_Mssql_Production_First_Phase_With_A_Small_Reference_Lookup
         _recorder
             .Commands[0]
             .CommandText.Should()
-            .Contain(WriteSessionCommandStreamTestSupport.NaturalKeyLookupMarker);
-        // The capture's two parameters plus the lookup group's JSON key list.
+            .Contain(WriteSessionCommandStreamTestSupport.NaturalKeySingleLookupMarker);
+        // The capture's two parameters plus the one key of the lookup group's only entry, bound as it is.
         _recorder.Commands[0].Parameters.Should().HaveCount(3);
+        _recorder
+            .Commands[0]
+            .Parameters.Should()
+            .ContainSingle(parameter => parameter.Name.StartsWith("@g", StringComparison.Ordinal))
+            .Which.Value.Should()
+            .Be("missing-0");
         _recorder.ShouldHaveTransactionBoundary(
             expectedBeginCount: 1,
             expectedCommitCount: 0,

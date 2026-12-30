@@ -1134,6 +1134,9 @@ DECLARE
     _affectedDocumentIds bigint[];
     _stampedContentVersion bigint;
 BEGIN
+    IF current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId"::text IS DISTINCT FROM current_setting('dms.writer_document', true)) THEN
+        RETURN NULL;
+    END IF;
     IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
         _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
         _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
@@ -1335,6 +1338,9 @@ DECLARE
     _affectedDocumentIds bigint[];
     _stampedContentVersion bigint;
 BEGIN
+    IF current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId"::text IS DISTINCT FROM current_setting('dms.writer_document', true)) THEN
+        RETURN NULL;
+    END IF;
     IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
         _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
         _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
@@ -1536,6 +1542,9 @@ DECLARE
     _affectedDocumentIds bigint[];
     _stampedContentVersion bigint;
 BEGIN
+    IF current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId"::text IS DISTINCT FROM current_setting('dms.writer_document', true)) THEN
+        RETURN NULL;
+    END IF;
     IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
         _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
         _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
@@ -1736,6 +1745,9 @@ DECLARE
     _markerDocumentId bigint;
     _markerContentVersion bigint;
 BEGIN
+    IF TG_OP = 'INSERT' AND current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND current_setting('dms.writer_document', true) = NEW."DocumentId"::text THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1829,6 +1841,9 @@ DECLARE
     _affectedDocumentIds bigint[];
     _stampedContentVersion bigint;
 BEGIN
+    IF current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId"::text IS DISTINCT FROM current_setting('dms.writer_document', true)) THEN
+        RETURN NULL;
+    END IF;
     IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
         _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
         _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;

@@ -234,6 +234,14 @@ public class Given_A_Relational_Composite_Command_Dialect
     }
 
     [Test]
+    public void It_does_not_guard_statements_on_postgresql()
+    {
+        var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Pgsql).Carrier;
+
+        carrier.TryEmitOnlyWithCapturedTarget("SELECT 1;").Should().BeNull();
+    }
+
+    [Test]
     public void It_emits_the_sql_server_capture_statement_for_a_predicate_byte_for_byte()
     {
         var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Mssql).Carrier;

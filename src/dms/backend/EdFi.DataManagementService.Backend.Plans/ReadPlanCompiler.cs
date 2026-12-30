@@ -435,19 +435,19 @@ public sealed class ReadPlanCompiler(SqlDialect dialect)
         TableReadSqlMetadata metadata
     )
     {
-        var keysetAlias = PlanNamingConventions.GetFixedAlias(PlanSqlAliasRole.Keyset);
         var writer = new SqlWriter(_sqlDialect);
 
-        AppendTableSelect(writer, tableModel, tableAlias);
-
-        writer.Append("INNER JOIN ").AppendRelation(keysetTable.Table).Append($" {keysetAlias} ON ");
-        AppendQualifiedColumn(writer, tableAlias, metadata.RootScopeLocatorColumn);
-        writer.Append(" = ");
-        AppendQualifiedColumn(writer, keysetAlias, keysetTable.DocumentIdColumnName);
-        writer.AppendLine();
-
+        AppendTableSelectList(writer, tableModel, tableAlias);
+        PageJoinSql.AppendFrom(
+            writer,
+            keysetTable,
+            PlanNamingConventions.GetFixedAlias(PlanSqlAliasRole.Keyset),
+            tableModel.Table,
+            tableAlias,
+            metadata.RootScopeLocatorColumn
+        );
         AppendTableOrderBy(writer, tableAlias, metadata.HydrationOrderingColumns);
-        writer.AppendLine(";");
+        PageJoinSql.AppendEnd(writer);
 
         return writer.ToString();
     }
@@ -463,7 +463,8 @@ public sealed class ReadPlanCompiler(SqlDialect dialect)
     {
         var writer = new SqlWriter(_sqlDialect);
 
-        AppendTableSelect(writer, tableModel, tableAlias);
+        AppendTableSelectList(writer, tableModel, tableAlias);
+        writer.Append("FROM ").AppendTable(tableModel.Table).AppendLine($" {tableAlias}");
 
         writer.Append("WHERE ");
         AppendQualifiedColumn(writer, tableAlias, metadata.RootScopeLocatorColumn);
@@ -478,9 +479,9 @@ public sealed class ReadPlanCompiler(SqlDialect dialect)
     }
 
     /// <summary>
-    /// Appends the common table hydration SELECT list and FROM relation.
+    /// Appends the common table hydration SELECT list.
     /// </summary>
-    private static void AppendTableSelect(SqlWriter writer, DbTableModel tableModel, string tableAlias)
+    private static void AppendTableSelectList(SqlWriter writer, DbTableModel tableModel, string tableAlias)
     {
         writer.AppendLine("SELECT");
 
@@ -500,8 +501,6 @@ public sealed class ReadPlanCompiler(SqlDialect dialect)
                 }
             }
         }
-
-        writer.Append("FROM ").AppendTable(tableModel.Table).AppendLine($" {tableAlias}");
     }
 
     /// <summary>

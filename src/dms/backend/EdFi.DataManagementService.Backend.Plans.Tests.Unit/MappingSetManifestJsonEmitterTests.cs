@@ -2107,6 +2107,10 @@ public class Given_MappingSetManifestJsonEmitter
             .Reverse()
             .ToArray();
         var orderByExpressions = selectExpressions.Take(Math.Min(2, selectExpressions.Length)).ToArray();
+        // SQL Server page reads end with query hints.
+        var orderByEnd = tablePlan.SelectByKeysetSql.Contains("\nOPTION (", StringComparison.Ordinal)
+            ? "OPTION ("
+            : ";";
 
         return ReplaceSqlSectionExpressions(
             ReplaceSqlSectionExpressions(
@@ -2117,7 +2121,7 @@ public class Given_MappingSetManifestJsonEmitter
                 expression => expression
             ),
             "ORDER BY",
-            ";",
+            orderByEnd,
             orderByExpressions,
             expression => $"{expression} ASC"
         );

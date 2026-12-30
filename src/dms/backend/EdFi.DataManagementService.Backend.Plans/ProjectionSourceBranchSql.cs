@@ -95,10 +95,9 @@ internal static class ProjectionSourceBranchSql
             writer.Append(" AS ").AppendQuoted(projectedColumn.Value).AppendLine();
         }
 
-        writer.Append("FROM ").AppendTable(sourceGroup.TableModel.Table).AppendLine($" {aliases.TableAlias}");
-
-        ProjectionSourceFilterSql.AppendSourceJoin(
+        ProjectionSourceFilterSql.AppendSourceFrom(
             writer,
+            sourceGroup.TableModel.Table,
             aliases.TableAlias,
             rootScopeLocatorColumn,
             sourceFilter

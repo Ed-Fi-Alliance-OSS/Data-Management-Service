@@ -52,10 +52,11 @@ public class Given_PgsqlPlanDialect
                     d."ContentVersion",
                     r."ContentLastModifiedAt",
                     d."ResourceKeyId"
-                FROM "dms"."Document" d
+                FROM (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k
+                INNER JOIN "dms"."Document" d ON d."DocumentId" = k."DocumentId"
                 INNER JOIN "edfi"."School" r ON r."DocumentId" = d."DocumentId"
-                INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON d."DocumentId" = k."DocumentId"
-                ORDER BY COALESCE(k."Ordinal", d."DocumentId"), d."DocumentId";
+                ORDER BY COALESCE(k."Ordinal", d."DocumentId"), d."DocumentId"
+                ;
 
                 """
             );

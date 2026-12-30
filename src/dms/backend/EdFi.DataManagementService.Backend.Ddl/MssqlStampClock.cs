@@ -19,14 +19,23 @@ namespace EdFi.DataManagementService.Backend.Ddl;
 internal static class MssqlStampClock
 {
     /// <summary>
-    /// The variable the emitted block declares and owner stamps assign from.
+    /// The variable <see cref="Emit"/> sets and owner stamps assign from.
     /// </summary>
     public const string Variable = "@stampedAt";
 
-    public static void Emit(SqlWriter writer)
+    /// <summary>
+    /// Declares the variables of <see cref="Emit"/>. A trigger needs them once, however many of its branches
+    /// read the clock.
+    /// </summary>
+    public static void EmitDeclarations(SqlWriter writer)
     {
         writer.AppendLine("DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();");
-        writer.AppendLine($"DECLARE {Variable} datetime2(7) = CASE");
+        writer.AppendLine($"DECLARE {Variable} datetime2(7);");
+    }
+
+    public static void Emit(SqlWriter writer)
+    {
+        writer.AppendLine($"SET {Variable} = CASE");
         using (writer.Indent())
         {
             writer.AppendLine(

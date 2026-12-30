@@ -90,7 +90,7 @@ public class Given_Dialect_Ddl_Boundary_Contracts(SqlDialect dialectKind)
                         JOIN sys.schemas sch ON s.schema_id = sch.schema_id
                         WHERE sch.name = N'Owner''s' AND s.name = N'Sequence''s'
                     )
-                    CREATE SEQUENCE [Owner's].[Sequence's] START WITH 17;
+                    CREATE SEQUENCE [Owner's].[Sequence's] START WITH 17 CACHE 1000;
                     """.ReplaceLineEndings("\n")
                 );
             defaultExpression.Should().Be("(NEXT VALUE FOR [Owner's].[Sequence's])");

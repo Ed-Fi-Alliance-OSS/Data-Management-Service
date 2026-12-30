@@ -363,6 +363,63 @@ public class Given_A_Relational_Composite_Command_Builder
     }
 
     [Test]
+    public void It_runs_a_sql_server_statement_for_the_captured_target_only_when_there_is_one()
+    {
+        var builder = CreateBuilder(SqlDialect.Mssql);
+        var capture = AppendSourcedCapture(builder);
+        builder.OnlyWithCapturedTarget = true;
+        var guarded = builder.Append("hydrate", "SELECT 1;\n", [], RelationalCompositeResultShape.Scalar);
+        builder.OnlyWithCapturedTarget = false;
+        var later = builder.Append("resolve", "SELECT 2;", [], RelationalCompositeResultShape.Scalar);
+
+        var statements = builder.Seal().StatementsInOrder;
+
+        statements[capture].OnlyWithCapturedTarget.Should().BeFalse();
+        statements[guarded].OnlyWithCapturedTarget.Should().BeTrue();
+        statements[guarded]
+            .Sql.Should()
+            .Be($"IF {builder.Carrier.CapturedTargetPresentPredicate}\nBEGIN\nSELECT 1;\nEND;");
+
+        statements[later].OnlyWithCapturedTarget.Should().BeFalse();
+        statements[later].Sql.Should().Be("SELECT 2;");
+    }
+
+    [Test]
+    public void It_leaves_a_postgresql_statement_for_the_captured_target_unguarded()
+    {
+        var builder = CreateBuilder();
+        builder.AppendCaptureTarget(TargetPredicate, [Allocate(builder, "documentUuid", 0)]);
+        builder.OnlyWithCapturedTarget = true;
+        var ordinal = builder.Append("hydrate", "SELECT 1;", [], RelationalCompositeResultShape.Scalar);
+
+        // PostgreSQL runs the statement in any case, so its result set always has to be read.
+        var statement = builder.Seal().StatementsInOrder[ordinal];
+
+        statement.OnlyWithCapturedTarget.Should().BeFalse();
+        statement.Sql.Should().Be("SELECT 1;");
+    }
+
+    [Test]
+    public void It_never_guards_a_statement_that_yields_a_sentinel()
+    {
+        var builder = CreateBuilder(SqlDialect.Mssql);
+        AppendSourcedCapture(builder);
+        builder.OnlyWithCapturedTarget = true;
+        var ordinal = builder.Append(
+            "update",
+            "UPDATE t SET a = 1;",
+            [],
+            RelationalCompositeResultShape.Sentinel
+        );
+
+        // The sentinel select follows the statement and is not part of it, so it runs without a target too.
+        var statement = builder.Seal().StatementsInOrder[ordinal];
+
+        statement.OnlyWithCapturedTarget.Should().BeFalse();
+        statement.Sql.Should().Be("UPDATE t SET a = 1;");
+    }
+
+    [Test]
     public async Task It_decodes_a_present_captured_target_with_its_content_version_and_uuid()
     {
         var documentUuid = Guid.NewGuid();

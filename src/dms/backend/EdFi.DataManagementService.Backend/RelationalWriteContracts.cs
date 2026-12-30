@@ -109,8 +109,9 @@ public abstract record RelationalWriteTargetLookupResult
 
 /// <summary>
 /// The committed root document identity plus the final persisted <c>ContentVersion</c> stamp
-/// returned by a successful persistence pass. <c>ContentVersion</c> is read after every table
-/// mutation so stamp-trigger bumps from child-table writes are captured. Defaults to 0 for the
+/// returned by a successful persistence pass. For an update <c>ContentVersion</c> is read after every
+/// table mutation so stamp-trigger bumps from child-table writes are captured; a create returns the
+/// version it allocated, which nothing else can change. Defaults to 0 for the
 /// incremental rollout; production persistence always sets a positive value and
 /// <see cref="RelationalWritePersistedTargetValidator"/> enforces that on applied writes.
 /// </summary>

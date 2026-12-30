@@ -720,6 +720,57 @@ public class Given_The_Composite_Relational_Write_First_Phase
         session.Commands.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// On SQL Server a command whose capture found no target skips the checks and the hydration of an update,
+    /// so a create reads no result set but the capture's.
+    /// </summary>
+    [Test]
+    public async Task It_skips_stored_authorization_and_hydration_on_sql_server_after_an_absent_capture()
+    {
+        var input = CreateInput(RelationalWriteOperationKind.Post, dialect: SqlDialect.Mssql) with
+        {
+            StoredNamespaceAuthorization = CreateStoredNamespaceAuthorization(SqlDialect.Mssql),
+            StoredOwnershipAuthorization = CreateStoredOwnershipAuthorization(dialect: SqlDialect.Mssql),
+            CustomViewAuthorization = CreateStoredCustomViewAuthorization(("SchoolWithATag", 0)),
+        };
+        input = input with
+        {
+            StoredRelationshipAuthorization =
+                Given_Default_Relational_Write_Executor.CreateStoredSchoolIdRelationshipAuthorization(
+                    input,
+                    [255901L]
+                ),
+        };
+        var session = new ScriptedWriteSession(CreateCaptureReader(target: null))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateSut().ResolveAsync(input, session);
+
+        resolution.ImmediateResult.Should().BeNull();
+        resolution
+            .Outcome!.ExecutionRequest.TargetContext.Should()
+            .BeOfType<RelationalWriteTargetContext.CreateNew>();
+        resolution.Outcome.LockedTarget.Should().BeNull();
+        resolution.Outcome.CurrentState.Should().BeNull();
+
+        var guardedParts = session
+            .Commands.Should()
+            .ContainSingle()
+            .Subject.CommandText.Split("IF @dms_composite_target_documentid IS NOT NULL\nBEGIN\n");
+
+        // The capture, then the custom view, namespace, ownership and relationship checks and the hydration.
+        guardedParts.Should().HaveCount(6);
+        guardedParts[0].Should().Contain("WITH (UPDLOCK, ROWLOCK)");
+        guardedParts[1].Should().Contain("SchoolWithATag");
+        guardedParts[2].Should().Contain("namespacePrefixes");
+        guardedParts[3].Should().Contain("CreatedByOwnershipTokenId");
+        guardedParts[4].Should().Contain("AUTH1").And.NotContain("CreatedByOwnershipTokenId");
+        guardedParts[5].Should().Contain("[ContentLastModifiedAt]");
+        guardedParts[1..].Should().OnlyContain(part => part.Contains("\nEND;"));
+    }
+
     [Test]
     public async Task It_declares_the_stored_namespace_prefix_patterns_as_nvarchar_max_on_sql_server()
     {
@@ -731,9 +782,7 @@ public class Given_The_Composite_Relational_Write_First_Phase
         {
             StoredNamespaceAuthorization = CreateStoredNamespaceAuthorization(SqlDialect.Mssql),
         };
-        var session = new ScriptedWriteSession(
-            CreateReader(CreateCaptureTable(target: null), CreateAuthorizationTable())
-        )
+        var session = new ScriptedWriteSession(CreateCaptureReader(target: null))
         {
             Dialect = SqlDialect.Mssql,
         };
@@ -1305,7 +1354,7 @@ public class Given_The_Composite_Relational_Write_First_Phase
         session
             .Commands[0]
             .CommandText.Should()
-            .Contain(dialect is SqlDialect.Pgsql ? "unnest(@" : "OPENJSON(@");
+            .Contain(dialect is SqlDialect.Pgsql ? "unnest(@" : "FROM (VALUES (1, @g1_k1_");
     }
 
     [TestCase(SqlDialect.Pgsql, false)]
@@ -1333,8 +1382,11 @@ public class Given_The_Composite_Relational_Write_First_Phase
                 StoredRelationshipAuthorization = new RelationshipAuthorizationResult.NoClaims([], []),
             };
         }
+        // SQL Server skips the hydration when there is no target.
         var session = new ScriptedWriteSession(
-            segmented ? CreateCaptureReader(target: null) : CreateCompositeReader(target: null)
+            segmented || dialect is SqlDialect.Mssql
+                ? CreateCaptureReader(target: null)
+                : CreateCompositeReader(target: null)
         );
 
         var resolution = await CreateSut(new ThrowingNaturalKeyLookupCommandBuilder())
@@ -2158,9 +2210,8 @@ public class Given_The_Composite_Relational_Write_First_Phase
             )
         );
 
-        var probe = new ScriptedWriteSession(
-            CreateReader(CreateCaptureTable(target: null), CreateAuthorizationTable())
-        );
+        // Without a target SQL Server skips the stored-token check, so only the capture returns a result set.
+        var probe = new ScriptedWriteSession(CreateCaptureReader(target: null));
         await CreateSut().ResolveAsync(input, probe);
         var exactFit = probe.Commands.Should().ContainSingle().Subject.Parameters.Count;
         var budget = new RelationalCommandBudget(exactFit - parametersOverBudget, MaxRowsPerStatement: 1000);
@@ -2185,11 +2236,7 @@ public class Given_The_Composite_Relational_Write_First_Phase
             IReadOnlyList<(string CommandText, (string Name, object? Value)[] Parameters)>
         > RecordFirstPhaseAsync(RelationalWriteExecutorInput recordedInput)
         {
-            var session = new ScriptedWriteSession(
-                parametersOverBudget == 0
-                    ? CreateReader(CreateCaptureTable(target: null), CreateAuthorizationTable())
-                    : CreateCaptureReader(target: null)
-            );
+            var session = new ScriptedWriteSession(CreateCaptureReader(target: null));
 
             var resolution = await CreateSut(commandBudget: budget).ResolveAsync(recordedInput, session);
 

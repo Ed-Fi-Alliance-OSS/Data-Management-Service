@@ -434,6 +434,7 @@ public class Given_DdlPipelineHelpers_With_Focused_Stable_Key_Fixture
             .OnlyContain(static group => group.Count() == 1);
 
         var indexPositions = new List<int>(_stableKeyForeignKeyIndexExpectations.Length);
+        var clusteredTables = new List<string>();
 
         foreach (var expectation in _stableKeyForeignKeyIndexExpectations)
         {
@@ -453,11 +454,49 @@ public class Given_DdlPipelineHelpers_With_Focused_Stable_Key_Fixture
             var indexPosition = combinedSql.IndexOf(index.Name.Value, StringComparison.Ordinal);
 
             foreignKeyPosition.Should().BeGreaterThanOrEqualTo(0);
+
+            var clusteredSiblingOrder =
+                $"UNIQUE CLUSTERED ({string.Join(", ", expectation.IndexColumns.Select(column => $"[{column}]"))}, [Ordinal])";
+
+            if (
+                dialect is SqlDialect.Mssql
+                && MssqlTableDdl(combinedSql, expectation)
+                    .Contains(clusteredSiblingOrder, StringComparison.Ordinal)
+            )
+            {
+                // The clustered index of the collection already starts with the foreign key's columns.
+                indexPosition.Should().Be(-1);
+                clusteredTables.Add(expectation.TableName);
+                continue;
+            }
+
             indexPosition.Should().BeGreaterThan(foreignKeyPosition);
             indexPositions.Add(indexPosition);
         }
 
         indexPositions.Should().BeInAscendingOrder();
+
+        string[] expectedClusteredTables =
+            dialect is SqlDialect.Mssql
+                ?
+                [
+                    "SchoolAddressPeriod",
+                    "SchoolExtensionAddressSponsorReference",
+                    "SchoolExtensionInterventionVisit",
+                ]
+                : [];
+        clusteredTables.Should().Equal(expectedClusteredTables);
+    }
+
+    private static string MssqlTableDdl(string combinedSql, StableKeyForeignKeyIndexExpectation expectation)
+    {
+        var start = combinedSql.IndexOf(
+            $"CREATE TABLE [{expectation.Schema}].[{expectation.TableName}]",
+            StringComparison.Ordinal
+        );
+        start.Should().BeGreaterThanOrEqualTo(0);
+
+        return combinedSql[start..combinedSql.IndexOf(';', start)];
     }
 
     private static string TableDdlForScope(

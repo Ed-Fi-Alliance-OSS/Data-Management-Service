@@ -219,7 +219,14 @@ internal sealed class DescriptorProjectionPlanCompiler(SqlDialect dialect)
             writer.AppendLine(" ASC");
         }
 
-        writer.AppendLine(";");
+        if (sourceFilter.KeysetTable is null)
+        {
+            writer.AppendLine(";");
+        }
+        else
+        {
+            PageJoinSql.AppendEnd(writer);
+        }
 
         return writer.ToString();
     }

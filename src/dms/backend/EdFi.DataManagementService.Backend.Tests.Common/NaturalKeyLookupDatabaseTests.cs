@@ -609,6 +609,7 @@ public abstract class NaturalKeyLookupDatabaseTests
     [Test]
     public async Task It_rejects_a_descriptor_uri_that_matches_more_than_one_row()
     {
+        // The SQL Server lookup names the index, so there it stays, without the uniqueness.
         var descriptor = Table("dms", "Descriptor");
         await ExecuteAsync(
             _connection,
@@ -619,6 +620,7 @@ public abstract class NaturalKeyLookupDatabaseTests
                 """
                 : $"""
                 DROP INDEX [UX_Descriptor_UriLowered_ResourceKeyId] ON {descriptor};
+                CREATE INDEX [UX_Descriptor_UriLowered_ResourceKeyId] ON {descriptor} ([UriLowered], [ResourceKeyId]);
                 """
         );
         await InsertDescriptorAsync(

@@ -536,22 +536,15 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         // A child collection insert stamps its root document, and the child trigger's mirror
         // UPDATE on [edfi].[Contact] re-fires TR_Contact_Stamp as an UPDATE whose SET list holds
         // only mirrored stamp columns. That re-firing must not resolve a join against
-        // [dms].[Document]. Two things keep it from doing so:
-        //
-        // - A statement over one document records the stamp marker before the mirror UPDATE, so
-        //   the re-firing returns at the marker check, ahead of the guard.
-        // - A statement over several documents records no marker. The re-firing then reaches the
-        //   guard, whose affectedDocs workset is provably empty, and the guard skips the statement.
+        // [dms].[Document]. It returns at its column guard, ahead of the marker check and of the
+        // search for affected documents, whether the statement covers one document or several.
         //
         // Every stamping assertion in this fixture is satisfied identically by "the statement was
         // skipped" and by "the statement ran and found nothing", so this test reads the actual
         // execution plan: a skipped statement executes no plan and therefore contributes no plan
         // node at all.
-        const string Guard =
-            "IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(";
-        const string MarkerCheck = "[ContentVersion] = @markerContentVersion";
-
         var rootStampTriggerObjectId = await GetTriggerObjectIdAsync("edfi.TR_Contact_Stamp");
+        const string ChildStampUpdate = "UPDATE d";
         var childStampTriggerObjectId = await GetTriggerObjectIdAsync("edfi.TR_ContactAddress_Stamp");
         var addressTypeDescriptorId = await GetDescriptorIdAsync("Ed-Fi", "AddressTypeDescriptor", "Home");
         var stateAbbreviationDescriptorId = await GetDescriptorIdAsync(
@@ -562,7 +555,7 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         var before = await GetDocumentStampStateAsync(_seedData.ContactDocumentId);
         var otherBefore = await GetDocumentStampStateAsync(_seedData.OtherContactDocumentId);
 
-        // ---- A statement over two documents: no marker, so the re-firing reaches the guard.
+        // ---- A statement over two documents: it leaves no marker for either of them.
         await DelayForDistinctTimestampsAsync();
         var twoDocumentInsertStatements = await ReadExecutedPlanStatementsAsync(
             """
@@ -597,25 +590,19 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         );
 
         // The capture is only evidence if it reads statements executed inside triggers at all,
-        // and the child's own affectedDocs UPDATE is the statement that must still run.
+        // and the child's own stamp UPDATE is the statement that must still run.
         childTriggerStatements
             .Should()
-            .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+            .ContainSingle(statementText =>
+                statementText.Contains(ChildStampUpdate, StringComparison.Ordinal)
+            );
 
-        // The root trigger did re-fire and did evaluate the guard.
-        rootTriggerStatements
-            .Should()
-            .Contain(statementText => statementText.Contains(Guard, StringComparison.Ordinal));
-
-        // The defect itself: the guarded statement contributed no plan, so it did not execute.
-        rootTriggerStatements
-            .Should()
-            .NotContain(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+        AssertReturnedAtColumnGuard(rootTriggerStatements);
 
         afterTwoDocuments.ContentVersion.Should().BeGreaterThan(before.ContentVersion);
         otherAfter.ContentVersion.Should().BeGreaterThan(otherBefore.ContentVersion);
 
-        // ---- A statement over one document: the re-firing returns at the marker check.
+        // ---- A statement over one document: it records the marker before the mirror UPDATE.
         var oneDocumentInsertStatements = await ReadExecutedPlanStatementsAsync(
             """
             INSERT INTO [edfi].[ContactAddress] (
@@ -643,32 +630,21 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         );
 
         var after = await GetDocumentStampStateAsync(_seedData.ContactDocumentId);
-        var markerExitRootStatements = PlanStatementTextsFor(
-            oneDocumentInsertStatements,
-            rootStampTriggerObjectId
-        );
 
         PlanStatementTextsFor(oneDocumentInsertStatements, childStampTriggerObjectId)
             .Should()
-            .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+            .ContainSingle(statementText =>
+                statementText.Contains(ChildStampUpdate, StringComparison.Ordinal)
+            );
 
-        // The root trigger did re-fire and did check the marker against [dms].[Document].
-        markerExitRootStatements
-            .Should()
-            .Contain(statementText => statementText.Contains(MarkerCheck, StringComparison.Ordinal));
-
-        // It returned there: neither the guard nor the guarded statement ran.
-        markerExitRootStatements
-            .Should()
-            .NotContain(statementText => statementText.Contains(Guard, StringComparison.Ordinal));
-        markerExitRootStatements
-            .Should()
-            .NotContain(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+        AssertReturnedAtColumnGuard(
+            PlanStatementTextsFor(oneDocumentInsertStatements, rootStampTriggerObjectId)
+        );
 
         after.ContentVersion.Should().BeGreaterThan(afterTwoDocuments.ContentVersion);
 
-        // Control arm. The same statement is captured when the guard admits real work, so its
-        // absence above is "it did not execute", not "it is not visible to this capture".
+        // Control arm. The same statements are captured when the guard admits real work, so their
+        // absence above is "they did not execute", not "they are not visible to this capture".
         var rootUpdateStatements = await ReadExecutedPlanStatementsAsync(
             """
             UPDATE [edfi].[Contact]
@@ -679,25 +655,61 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             new SqlParameter("@documentId", _seedData.ContactDocumentId)
         );
 
-        PlanStatementTextsFor(rootUpdateStatements, rootStampTriggerObjectId)
+        AssertSearchedForAffectedDocumentsAndStamped(
+            PlanStatementTextsFor(rootUpdateStatements, rootStampTriggerObjectId)
+        );
+    }
+
+    /// <summary>
+    /// Asserts that a root stamp trigger fired for a statement that set only mirrored stamp columns, and
+    /// returned at its column guard. The guard reads no table and so has no plan of its own. The check ahead
+    /// of it proves the firing, and the statements behind it start with the names that must be absent: the
+    /// marker check, the search for affected documents, and the stamp.
+    /// </summary>
+    private static void AssertReturnedAtColumnGuard(IReadOnlyList<string> triggerStatements)
+    {
+        triggerStatements
             .Should()
-            .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+            .Contain(statementText =>
+                statementText.Contains("IF NOT EXISTS (SELECT 1 FROM inserted)", StringComparison.Ordinal)
+            );
+
+        foreach (var laterStatement in new[] { "@markerDocumentId", "@firstDocumentId", "UPDATE d" })
+        {
+            triggerStatements
+                .Should()
+                .NotContain(statementText =>
+                    statementText.Contains(laterStatement, StringComparison.Ordinal)
+                );
+        }
+    }
+
+    /// <summary>
+    /// The counterpart of <see cref="AssertReturnedAtColumnGuard"/> for a statement that changed a stored
+    /// value of one root row.
+    /// </summary>
+    private static void AssertSearchedForAffectedDocumentsAndStamped(IReadOnlyList<string> triggerStatements)
+    {
+        foreach (var statement in new[] { "SELECT @firstDocumentId = MIN(", "UPDATE d" })
+        {
+            triggerStatements
+                .Should()
+                .ContainSingle(statementText => statementText.Contains(statement, StringComparison.Ordinal));
+        }
     }
 
     [Test]
     public async Task It_should_not_run_the_root_affected_docs_update_on_a_pure_insert()
     {
-        // The other half of the resource root guard's predicate, and the case the ticket opened on:
-        // both affectedDocs branches require a matching deleted row, so on a pure INSERT into a root
-        // table the workset is provably empty while the statement would still resolve its join
-        // against [dms].[Document] and take update locks on rows it never modifies.
+        // The case the ticket opened on: a pure INSERT into a root table changes no existing document,
+        // so nothing in its stamping may resolve a join against [dms].[Document] to update it and take
+        // update locks on rows it never modifies.
         //
-        // Covered here rather than inferred from the descriptor test above: that test proves the
-        // pure-INSERT skip for CoreDdlEmitter's predicate, and the child re-firing test proves the
-        // skip for RelationalModelDdlEmitter's, but the two emitters build the predicate
-        // independently, so neither result carries to the other's shape. As everywhere else in this
-        // suite, every stamping assertion is satisfied identically by "the statement was skipped"
-        // and by "the statement ran and found nothing", so this reads the actual execution plan.
+        // Covered here rather than inferred from the descriptor test: the two emitters build their
+        // triggers independently, so neither result carries to the other's shape. As everywhere else
+        // in this suite, every stamping assertion is satisfied identically by "the statement was
+        // skipped" and by "the statement ran and found nothing", so this reads the actual execution
+        // plan.
         var rootStampTriggerObjectId = await GetTriggerObjectIdAsync("edfi.TR_Contact_Stamp");
         var contactResourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "Contact");
         var documentId = await InsertDocumentAsync(
@@ -717,30 +729,20 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             new SqlParameter("@lastSurname", "Nakamura")
         );
 
-        var rootTriggerStatements = PlanStatementTextsFor(rootInsertStatements, rootStampTriggerObjectId);
-
-        // The trigger did fire and did evaluate the guard, so the capture reads inside it.
-        rootTriggerStatements
+        // The insert changes the mirror and never the document.
+        PlanStatementTextsFor(rootInsertStatements, rootStampTriggerObjectId)
+            .Where(statementText => statementText.Contains("UPDATE ", StringComparison.Ordinal))
             .Should()
-            .Contain(statementText =>
-                statementText.Contains(
-                    "IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(",
-                    StringComparison.Ordinal
-                )
-            );
+            .ContainSingle()
+            .Which.Should()
+            .StartWith("UPDATE r");
 
-        // The defect itself: the guarded statement contributed no plan, so it did not execute.
-        rootTriggerStatements
-            .Should()
-            .NotContain(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
-
-        // The @stamped pre-population sits outside the guard precisely so a root insert still carries
-        // the document's existing stamp into the mirror. If the guard ever swallowed it, the mirror
+        // The insert carries the document's existing stamp into the mirror. Without it, the mirror
         // would keep its DEFAULT 0 sentinel and this would fail.
         await AssertRootVersionMatchesDocumentAsync("edfi", "Contact", documentId);
 
-        // Control arm. The same statement is captured when the guard admits real work, so its
-        // absence above is "it did not execute", not "it is not visible to this capture".
+        // Control arm. The same statements are captured when the guard admits real work, so their
+        // absence above is "they did not execute", not "they are not visible to this capture".
         var rootUpdateStatements = await ReadExecutedPlanStatementsAsync(
             """
             UPDATE [edfi].[Contact]
@@ -751,15 +753,15 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             new SqlParameter("@documentId", documentId)
         );
 
-        PlanStatementTextsFor(rootUpdateStatements, rootStampTriggerObjectId)
-            .Should()
-            .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+        AssertSearchedForAffectedDocumentsAndStamped(
+            PlanStatementTextsFor(rootUpdateStatements, rootStampTriggerObjectId)
+        );
     }
 
     [Test]
     public async Task It_should_not_run_the_descriptor_affected_docs_update_on_a_pure_insert()
     {
-        // The descriptor stamping trigger carries the same guard as the resource root shape. Its
+        // The descriptor stamping trigger needs a guard where the trigger of a resource root branches. Its
         // reachable half here is the pure-INSERT case: both affectedDocs branches require a matching
         // deleted row, so on an insert the workset is provably empty while the statement would still
         // resolve its join against [dms].[Document] and take update locks on rows it never modifies.
@@ -846,17 +848,17 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
     public async Task It_should_stamp_every_document_when_one_statement_produces_a_multi_row_mirror_workset()
     {
         // The mirror stamp is hinted WITH (FORCESEEK), which forbids a scan of the mirror table and
-        // so constrains the plan to one seek per @stamped row. It matters because SQL Server does not
+        // so constrains the plan to one seek per changed document. It matters because SQL Server does not
         // fall back when it cannot honor the hint - it fails the statement with error 8622 - and
         // because a multi-row workset is what a cascade fan-out or a bulk delete produces in
-        // production. One UPDATE across many root rows yields one trigger firing whose @stamped
-        // carries all of them.
+        // production. One UPDATE across many root rows yields one trigger firing over all of them,
+        // which takes the trigger's set-based path.
         //
         // Not redundant with It_should_allocate_distinct_content_versions_for_multi_row_root_updates,
         // which also drives a multi-row statement: that test reads only dms.Document, so nothing in
-        // it would notice the mirror UPDATE landing on some rows of @stamped and not others. This one
+        // it would notice the mirror UPDATE landing on some of the changed roots and not others. This one
         // asserts the mirror per document. The workset is also deliberately larger than two, so a
-        // plan built on the table variable's fixed one-row estimate is unambiguously wrong for it.
+        // plan compiled for the one-row firings that seeded it is unambiguously wrong for it.
         const int AdditionalContacts = 10;
         var contactResourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "Contact");
 
@@ -878,8 +880,8 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             .Count.Should()
             .BeGreaterThan(
                 2,
-                "the workset must be unambiguously larger than the table variable's fixed one-row "
-                    + "cardinality estimate, and larger than the two-row sibling test"
+                "the workset must be unambiguously larger than the one-row firings a cached plan may come "
+                    + "from, and larger than the two-row sibling test"
             );
 
         Dictionary<long, DocumentStampState> before = [];
@@ -891,7 +893,7 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         await DelayForDistinctTimestampsAsync();
 
         // No WHERE clause: every seeded Contact changes in one statement, so the root trigger fires
-        // once with a @stamped of documentIds.Count rows. None of them is already named "Rowan", so
+        // once with documentIds.Count changed rows. None of them is already named "Rowan", so
         // the null-safe value diff admits all of them.
         var affectedRows = await _database.ExecuteNonQueryAsync(
             """

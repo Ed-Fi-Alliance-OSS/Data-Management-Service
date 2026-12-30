@@ -251,14 +251,14 @@ IF NOT EXISTS (
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'ChangeVersionSequence'
 )
-CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1;
+CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1 CACHE 1000;
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.sequences s
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'CollectionItemIdSequence'
 )
-CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1;
+CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1 CACHE 1000;
 
 -- ==========================================================
 -- Phase 4: Functions and Types
@@ -699,7 +699,8 @@ BEGIN
     IF EXISTS (SELECT 1 FROM @stamped)
     BEGIN
         DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        DECLARE @stampedAt datetime2(7);
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -879,63 +880,27 @@ AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @writerDocumentId OR [DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
-    IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
-    BEGIN
-        DECLARE @markerDocumentId bigint;
-        DECLARE @markerContentVersion bigint;
-        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
-            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
-        BEGIN
-            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
-            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
-        END
-        IF @markerDocumentId IS NOT NULL
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] WHERE (i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)))
-                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
-                RETURN;
-        END
-    END
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
     DECLARE @dmsCanonicalStampRows bigint = 0;
     DECLARE @dmsCanonicalHistoryRows bigint = 0;
-    INSERT INTO @stamped ([DocumentId], [ContentVersion])
-    SELECT d.[DocumentId], d.[ContentVersion]
-    FROM [dms].[Document] d
-    INNER JOIN inserted i ON d.[DocumentId] = i.[DocumentId]
-    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-    WHERE del.[DocumentId] IS NULL;
-    IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE([DocumentId]) OR UPDATE([NamingStressItemId]) OR UPDATE([Order]) OR UPDATE([ShortName]) OR UPDATE([ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree]) OR UPDATE([ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX]) OR UPDATE([VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL]))
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+    DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @newMarkerDatabaseId int = DB_ID();
+    DECLARE @newMarkerDocumentId bigint;
+    DECLARE @newMarkerContentVersion bigint;
+    IF NOT EXISTS (SELECT 1 FROM deleted)
     BEGIN
-        ;WITH affectedDocs AS (
-            SELECT i.[DocumentId]
-            FROM inserted i
-            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-            WHERE del.[DocumentId] IS NOT NULL AND ((i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)) OR (i.[Order] <> del.[Order] OR (i.[Order] IS NULL AND del.[Order] IS NOT NULL) OR (i.[Order] IS NOT NULL AND del.[Order] IS NULL)) OR (CAST(i.[ShortName] AS varbinary(max)) <> CAST(del.[ShortName] AS varbinary(max)) OR (i.[ShortName] IS NULL AND del.[ShortName] IS NOT NULL) OR (i.[ShortName] IS NOT NULL AND del.[ShortName] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL)) OR (CAST(i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) <> CAST(del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL)))
-            UNION ALL
-            SELECT del.[DocumentId]
-            FROM deleted del
-            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
-            WHERE i.[DocumentId] IS NULL
-        )
-        UPDATE d
-        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-        OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-        FROM [dms].[Document] d
-        INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
-        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
-    END
-    IF EXISTS (SELECT 1 FROM @stamped)
-    BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
+        SET @stampedAt = CASE
             WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
             THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
         END;
@@ -945,38 +910,31 @@ BEGIN
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
         END
-        IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted)
+        IF (SELECT COUNT(*) FROM inserted) = 1
         BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
+            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM [dms].[Document] WHERE [DocumentId] = (SELECT [DocumentId] FROM inserted);
             EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
             EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
         END
-        IF EXISTS (SELECT 1 FROM deleted)
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt
-            FROM [edfi].[NamingStressItem] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
-        ELSE
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt,
-                r.[ContentCreatedAt] = @stampedAt
-            FROM [edfi].[NamingStressItem] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
+        UPDATE r
+        SET r.[ContentVersion] = d.[ContentVersion],
+            r.[ContentCreatedAt] = @stampedAt,
+            r.[ContentLastModifiedAt] = @stampedAt
+        FROM inserted a
+        INNER LOOP JOIN [edfi].[NamingStressItem] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+        OPTION (FORCE ORDER);
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)
+    ELSE IF NOT EXISTS (SELECT 1 FROM inserted)
     BEGIN
+        UPDATE d
+        SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+        FROM deleted del
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = del.[DocumentId]
+        OPTION (FORCE ORDER);
+        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
         INSERT INTO [tracked_changes_edfi].[NamingStressItem] (
             [OldNamingStressItemId],
             [Id],
@@ -992,14 +950,116 @@ BEGIN
         INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = del.[DocumentId];
         SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)
+    ELSE
     BEGIN
-        DECLARE @changedDocs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
-        INSERT INTO @changedDocs ([DocumentId])
-        SELECT i.[DocumentId]
-        FROM inserted i INNER JOIN deleted d ON d.[DocumentId] = i.[DocumentId]
-        WHERE (i.[NamingStressItemId] <> d.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND d.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND d.[NamingStressItemId] IS NULL));
-        IF EXISTS (SELECT 1 FROM @changedDocs)
+        IF NOT (UPDATE([DocumentId]) OR UPDATE([NamingStressItemId]) OR UPDATE([Order]) OR UPDATE([ShortName]) OR UPDATE([ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree]) OR UPDATE([ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX]) OR UPDATE([VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL]))
+            RETURN;
+        DECLARE @keyChanges int;
+        SELECT @keyChanges = COUNT(*) FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)));
+        DECLARE @markerDocumentId bigint;
+        DECLARE @markerContentVersion bigint;
+        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
+        BEGIN
+            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
+            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
+        END
+        IF @markerDocumentId IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND @keyChanges = 0
+                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
+                RETURN;
+        END
+        DECLARE @firstDocumentId bigint;
+        DECLARE @lastDocumentId bigint;
+        SELECT @firstDocumentId = MIN(a.[DocumentId]), @lastDocumentId = MAX(a.[DocumentId])
+        FROM (
+            SELECT i.[DocumentId]
+            FROM inserted i
+            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)) OR (i.[Order] <> del.[Order] OR (i.[Order] IS NULL AND del.[Order] IS NOT NULL) OR (i.[Order] IS NOT NULL AND del.[Order] IS NULL)) OR (CAST(i.[ShortName] AS varbinary(max)) <> CAST(del.[ShortName] AS varbinary(max)) OR (i.[ShortName] IS NULL AND del.[ShortName] IS NOT NULL) OR (i.[ShortName] IS NOT NULL AND del.[ShortName] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL)) OR (CAST(i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) <> CAST(del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL))
+            UNION ALL
+            SELECT del.[DocumentId]
+            FROM deleted del
+            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+            WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+        ) a;
+        IF @firstDocumentId IS NOT NULL
+        BEGIN
+            SET @stampedAt = CASE
+                WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
+                THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
+            END;
+            IF @stampedAt IS NULL
+            BEGIN
+                SET @stampedAt = sysutcdatetime();
+                EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
+                EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
+            END
+            IF @firstDocumentId = @lastDocumentId
+            BEGIN
+                DECLARE @newContentVersion bigint;
+                UPDATE d
+                SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM [dms].[Document] d
+                WHERE d.[DocumentId] = @firstDocumentId
+                AND EXISTS (SELECT 1 FROM [edfi].[NamingStressItem] r WHERE r.[DocumentId] = @firstDocumentId);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                IF @newContentVersion IS NOT NULL
+                BEGIN
+                    SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM (VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion]);
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+                    EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
+                    UPDATE r
+                    SET r.[ContentVersion] = @newContentVersion,
+                        r.[ContentLastModifiedAt] = @stampedAt
+                    FROM [edfi].[NamingStressItem] r WITH (FORCESEEK)
+                    WHERE r.[DocumentId] = @firstDocumentId;
+                END
+            END
+            ELSE
+            BEGIN
+                UPDATE d
+                SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)) OR (i.[Order] <> del.[Order] OR (i.[Order] IS NULL AND del.[Order] IS NOT NULL) OR (i.[Order] IS NOT NULL AND del.[Order] IS NULL)) OR (CAST(i.[ShortName] AS varbinary(max)) <> CAST(del.[ShortName] AS varbinary(max)) OR (i.[ShortName] IS NULL AND del.[ShortName] IS NOT NULL) OR (i.[ShortName] IS NOT NULL AND del.[ShortName] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL)) OR (CAST(i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) <> CAST(del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[NamingStressItem] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+                SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
+                UPDATE r
+                SET r.[ContentVersion] = d.[ContentVersion],
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM (
+                    SELECT i.[DocumentId]
+                    FROM inserted i
+                    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE del.[DocumentId] IS NULL OR (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL)) OR (i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)) OR (i.[Order] <> del.[Order] OR (i.[Order] IS NULL AND del.[Order] IS NOT NULL) OR (i.[Order] IS NOT NULL AND del.[Order] IS NULL)) OR (CAST(i.[ShortName] AS varbinary(max)) <> CAST(del.[ShortName] AS varbinary(max)) OR (i.[ShortName] IS NULL AND del.[ShortName] IS NOT NULL) OR (i.[ShortName] IS NOT NULL AND del.[ShortName] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThree] IS NULL)) OR (CAST(i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) <> CAST(del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] AS varbinary(max)) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL) OR (i.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NOT NULL AND del.[ThisIsAVeryLongFieldNameThatWillBeTruncatedByPostgreSQLAtSixtyThreeX] IS NULL)) OR (CAST(i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) <> CAST(del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] AS varbinary(max)) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL) OR (i.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NOT NULL AND del.[VeryLongIdentifierNameThatExceedsSixtyThreeCharactersInPostgreSQL] IS NULL))
+                    UNION
+                    SELECT del.[DocumentId]
+                    FROM deleted del
+                    LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+                    WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+                ) a
+                INNER LOOP JOIN [edfi].[NamingStressItem] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+            END
+        END
+        IF @keyChanges > 0
         BEGIN
             INSERT INTO [tracked_changes_edfi].[NamingStressItem] (
                 [OldNamingStressItemId],
@@ -1014,9 +1074,8 @@ BEGIN
                 doc.[DocumentUuid],
                 doc.[ContentVersion],
                 i.[DocumentId]
-            FROM @changedDocs cd
-            INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]
-            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            FROM inserted i
+            INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] AND ((i.[NamingStressItemId] <> del.[NamingStressItemId] OR (i.[NamingStressItemId] IS NULL AND del.[NamingStressItemId] IS NOT NULL) OR (i.[NamingStressItemId] IS NOT NULL AND del.[NamingStressItemId] IS NULL)))
             INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId];
             SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
         END

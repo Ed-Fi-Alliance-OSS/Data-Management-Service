@@ -21,7 +21,9 @@ namespace EdFi.DataManagementService.Backend.Composite;
 /// <item>
 /// Every logical statement emits exactly one result set. Data-modifying statements get a trailing sentinel
 /// select, so a provider can never skip past a statement while looking for the next result set.
-/// Ordinal-based failure attribution is only sound because of this.
+/// Ordinal-based failure attribution is only sound because of this. The exception is a statement marked
+/// <see cref="RelationalCompositeStatement.OnlyWithCapturedTarget"/>, which SQL Server skips together with
+/// its result sets when the capture found nothing; the reader knows the capture's result and skips it too.
 /// </item>
 /// <item>
 /// Once the captured-target statement is emitted, no later statement may reference the target through a
@@ -83,6 +85,13 @@ internal sealed class RelationalCompositeCommandBuilder
     /// The carrier's captured-target expressions, valid only after <see cref="AppendCaptureTarget"/>.
     /// </summary>
     public IRelationalCompositeTargetCarrier Carrier => _dialect.Carrier;
+
+    /// <summary>
+    /// Whether the statements appended from now on work on an existing document. Where the provider can branch,
+    /// a command whose capture observed no target skips them, so a create does not pay for the checks and
+    /// reads of an update.
+    /// </summary>
+    public bool OnlyWithCapturedTarget { get; set; }
 
     /// <summary>
     /// Appends the locking capture statement. Later statements must reference the target only through
@@ -178,15 +187,22 @@ internal sealed class RelationalCompositeCommandBuilder
 
         var ordinal = _statements.Count;
 
+        // A sentinel is selected after its statement and always has to be read, so its statement is not skipped.
+        var skippableSql =
+            OnlyWithCapturedTarget && resultShape is not RelationalCompositeResultShape.Sentinel
+                ? _dialect.Carrier.TryEmitOnlyWithCapturedTarget(sql.TrimEnd())
+                : null;
+
         _statements.Add(
             new RelationalCompositeStatement(
                 ordinal,
                 label,
-                sql,
+                skippableSql ?? sql,
                 parameters,
                 resultShape,
                 read,
-                resultSetCount
+                resultSetCount,
+                OnlyWithCapturedTarget: skippableSql is not null
             )
         );
         _parameters.AddRange(parameters);

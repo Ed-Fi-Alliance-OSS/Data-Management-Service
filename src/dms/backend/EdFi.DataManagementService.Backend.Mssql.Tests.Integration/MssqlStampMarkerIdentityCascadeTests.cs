@@ -425,9 +425,9 @@ public class Given_A_Provisioned_Mssql_Database_With_Identity_Cascades_And_A_Sta
         (await CountRootsWhoseVersionDiffersAsync(connection)).Should().Be(0L);
     }
 
-    // The counterparts of the PostgreSQL upsert cases. A MERGE fires the insert trigger with the rows it
-    // inserted, so a MERGE that only updates, or does nothing, leaves no marker for a row it did not
-    // insert.
+    // The counterparts of the PostgreSQL upsert cases. A MERGE fires the trigger once per action, each time
+    // with the rows of that action, so a MERGE that only updates, or does nothing, leaves no marker for a
+    // row it did not insert.
     [Test]
     public async Task It_stamps_the_update_of_a_merge_on_an_existing_root()
     {
@@ -470,18 +470,73 @@ public class Given_A_Provisioned_Mssql_Database_With_Identity_Cascades_And_A_Sta
         (await CountRootsWhoseVersionDiffersAsync(connection)).Should().Be(0L);
     }
 
+    // The trigger takes a firing without deleted rows for an insert. The two added roots keep the versions of
+    // their documents, and only the changed one gets a new version.
+    [Test]
+    public async Task It_stamps_the_added_and_the_changed_roots_of_a_merge()
+    {
+        await using var connection = await OpenDedicatedConnectionAsync();
+        await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+        await ExecuteAsync(
+            connection,
+            """
+            CREATE TABLE #added ([DocumentId] bigint);
+            INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
+            OUTPUT inserted.[DocumentId] INTO #added
+            SELECT NEWID(), d.[ResourceKeyId]
+            FROM [edfi].[Session] s
+            INNER JOIN [dms].[Document] d ON d.[DocumentId] = s.[DocumentId]
+            CROSS JOIN (VALUES (1), (2)) copies ([Copy])
+            WHERE s.[SessionName] = N'Sess-0';
+            """
+        );
+        var since = await ReadAllocatedVersionAsync(connection);
+
+        await ExecuteAsync(
+            connection,
+            MergeSession(
+                "WHEN MATCHED THEN UPDATE SET [TotalInstructionalDays] = target.[TotalInstructionalDays] + 1",
+                addedDocuments: "#added"
+            )
+        );
+
+        (await ReadAllocatedVersionAsync(connection) - since).Should().Be(1L);
+        (await ReadDocumentsStampedAsync(connection, since)).Should().Be("Session=1");
+        (await CountRootsWhoseVersionDiffersAsync(connection)).Should().Be(0L);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*)
+            FROM [edfi].[Session] s
+            INNER JOIN #added a ON a.[DocumentId] = s.[DocumentId]
+            WHERE s.[ContentCreatedAt] = s.[ContentLastModifiedAt];
+            """;
+        (await command.ExecuteScalarAsync()).Should().Be(2);
+    }
+
     /// <summary>
-    /// An upsert of session <c>Sess-0</c> from its own row: the row matches, so the insert arm never runs.
+    /// An upsert of session <c>Sess-0</c> from its own row, which matches. The insert arm runs only for the
+    /// documents in the table <paramref name="addedDocuments"/>, each a copy of that session with another name.
     /// </summary>
-    private static string MergeSession(string whenMatched)
+    private static string MergeSession(string whenMatched, string? addedDocuments = null)
     {
         const string Columns =
             "[DocumentId], [SchoolYear_DocumentId], [SchoolYear_SchoolYear], [School_DocumentId], [School_SchoolId], "
             + "[TermDescriptor_DescriptorId], [BeginDate], [EndDate], [SessionName], [TotalInstructionalDays]";
 
+        var source = $"SELECT {Columns} FROM [edfi].[Session] WHERE [SessionName] = N'Sess-0'";
+        if (addedDocuments is not null)
+        {
+            var addedColumns = Columns
+                .Replace("[DocumentId]", "added.[DocumentId]")
+                .Replace("[SessionName]", "CONCAT(N'added-', added.[DocumentId])");
+            source +=
+                $" UNION ALL SELECT {addedColumns} FROM [edfi].[Session] CROSS JOIN {addedDocuments} added WHERE [SessionName] = N'Sess-0'";
+        }
+
         return $"""
             MERGE [edfi].[Session] AS target
-            USING (SELECT {Columns} FROM [edfi].[Session] WHERE [SessionName] = N'Sess-0') AS source
+            USING ({source}) AS source
             ON target.[DocumentId] = source.[DocumentId]
             {whenMatched}
             WHEN NOT MATCHED THEN INSERT ({Columns})

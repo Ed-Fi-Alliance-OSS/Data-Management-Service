@@ -39,6 +39,10 @@ internal interface IRelationalWritePersister
 /// Both consume one plan so a change to which statements a write owes, or to the order they are owed in,
 /// cannot apply to one path and not the other. This path splits a statement's rows at the table's compiled
 /// bulk-insert row cap; the co-batched path packs them against the command's parameter budget instead.
+/// <para>
+/// No request runs through this path. Its root INSERT reads the write stamp (<see cref="WriterStampSql"/>),
+/// which only the co-batched command allocates.
+/// </para>
 /// </remarks>
 internal sealed class RelationalWriteNoProfilePersister(
     IRelationalParameterConfigurator? parameterConfigurator = null,

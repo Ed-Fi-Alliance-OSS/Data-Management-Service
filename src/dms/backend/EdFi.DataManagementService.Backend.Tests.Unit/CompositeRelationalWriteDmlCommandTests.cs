@@ -316,13 +316,20 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
         resolution.PersistResult!.DocumentId.Should().Be(900L);
     }
 
-    [Test]
-    public async Task It_derives_the_created_document_id_from_a_scalar_subquery_on_the_document_uuid()
+    [TestCase(SqlDialect.Pgsql, "current_setting('dms.writer_document')::bigint")]
+    [TestCase(SqlDialect.Mssql, "@dms_write_documentid")]
+    public async Task It_takes_the_created_document_id_from_the_write_stamp(
+        SqlDialect dialect,
+        string stampedDocumentId
+    )
     {
-        var request = CreateCreatedTargetRequest();
+        var request = CreateCreatedTargetRequest(dialect: dialect);
         var session = new ScriptedWriteSession(
             CreateReader(Scalar(900L), Sentinel(1), PersistObservation(1L))
-        );
+        )
+        {
+            Dialect = dialect,
+        };
 
         await CreateSut()
             .ResolveAsync(
@@ -333,54 +340,37 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
             );
 
         // dms.Document.DocumentId is an identity column, so the value only exists once the insert has run
-        // server-side. A CTE cannot be referenced from a following statement's VALUES list, so the
-        // portable way for a later statement in the same command to consume it is a scalar subquery on
-        // the unique DocumentUuid.
+        // server-side. The insert keeps it for the statements that follow, which need no lookup and no
+        // parameter of their own for it.
         var command = session.Commands.Should().ContainSingle().Subject;
-        command.CommandText.Should().Contain(CreatedDocumentIdSubqueryPrefix);
+        var rootInsert = command.CommandText[
+            command.CommandText.IndexOf("insert into edfi.\"School\"", StringComparison.OrdinalIgnoreCase)..
+        ];
+        rootInsert[..rootInsert.IndexOf(';')].Should().Contain(stampedDocumentId);
+        command
+            .Parameters.Should()
+            .ContainSingle(parameter => CreatedDocumentUuid.Value.Equals(parameter.Value));
     }
 
+    /// <summary>
+    /// SQL Server batch variables end with their command, so a later command of the same create looks the
+    /// document up by its uuid, and the split has to leave room for that parameter.
+    /// </summary>
     [Test]
-    public async Task It_binds_one_created_document_uuid_parameter_for_every_statement_that_derives_the_id()
+    public async Task It_reserves_space_for_the_created_document_uuid_when_splitting_sql_server_commands()
     {
-        var request = CreateCreatedTargetRequest();
+        const int Budget = 4;
+        var request = CreateCreatedTargetRequest(dialect: SqlDialect.Mssql);
         var session = new ScriptedWriteSession(
-            CreateReader(Scalar(900L), Sentinel(1), PersistObservation(1L))
-        );
+            CreateReader(Scalar(900L)),
+            CreateReader(Sentinel(0), Sentinel(1)),
+            CreateReader(Sentinel(0), PersistObservation(81L))
+        )
+        {
+            Dialect = SqlDialect.Mssql,
+        };
 
-        await CreateSut()
-            .ResolveAsync(
-                request,
-                CreateNewRootMergeResult(request),
-                RelationalWriteSecondCommandMode.Dml,
-                session
-            );
-
-        // Both the root insert and the ContentVersion read derive the id, and they share the command's
-        // single bound uuid parameter rather than each binding their own copy of the same value.
-        var command = session.Commands.Should().ContainSingle().Subject;
-        var boundNames = SubqueryParameterNames(command.CommandText);
-        boundNames.Should().HaveCountGreaterThan(1);
-        boundNames.Distinct(StringComparer.Ordinal).Should().ContainSingle();
-    }
-
-    [TestCase(5)]
-    [TestCase(6)]
-    public async Task It_reserves_space_for_the_created_document_uuid_when_splitting_commands(int budget)
-    {
-        var request = CreateCreatedTargetRequest();
-        var session =
-            budget == 5
-                ? new ScriptedWriteSession(
-                    CreateReader(Scalar(900L)),
-                    CreateReader(Sentinel(0), PersistObservation(81L))
-                )
-                : new ScriptedWriteSession(
-                    CreateReader(Scalar(900L), Sentinel(1)),
-                    CreateReader(PersistObservation(81L))
-                );
-
-        var resolution = await CreateSut(new RelationalCommandBudget(budget, 1000))
+        var resolution = await CreateSut(new RelationalCommandBudget(Budget, 1000))
             .ResolveAsync(
                 request,
                 CreateNewRootMergeResult(request),
@@ -391,32 +381,43 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
         resolution.ImmediateResult.Should().BeNull();
         resolution.PersistResult!.DocumentId.Should().Be(900L);
         resolution.PersistResult.ContentVersion.Should().Be(81L);
-        session.Commands.Should().HaveCount(2);
-        session.Commands.Should().OnlyContain(command => command.Parameters.Count <= budget);
+        session.Commands.Should().HaveCount(3);
         session
-            .Commands.Select(command => command.Parameters.Count)
-            .Should()
-            .Equal(budget == 5 ? [3, 5] : [6, 3]);
+            .Commands.Should()
+            .OnlyContain(command =>
+                command.Parameters.Count <= Budget
+                && command.Parameters.Count(parameter => CreatedDocumentUuid.Value.Equals(parameter.Value))
+                    == 1
+            );
+    }
 
-        // Each command that derives the new id needs its own UUID binding. Within that
-        // command, the root insert and version read must share the same binding.
-        foreach (
-            var command in session.Commands.Where(command =>
-                command.CommandText.Contains(CreatedDocumentIdSubqueryPrefix, StringComparison.Ordinal)
-            )
-        )
-        {
-            var parameterName = SubqueryParameterNames(command.CommandText)
-                .Distinct(StringComparer.Ordinal)
-                .Should()
-                .ContainSingle()
-                .Subject;
-            command
-                .Parameters.Should()
-                .ContainSingle(parameter => parameter.Name == parameterName)
-                .Which.Value.Should()
-                .Be(CreatedDocumentUuid.Value);
-        }
+    /// <summary>The PostgreSQL stamp lasts for the transaction, so a later command needs nothing for it.</summary>
+    [Test]
+    public async Task It_binds_nothing_for_the_created_document_in_later_postgresql_commands()
+    {
+        var request = CreateCreatedTargetRequest();
+        var session = new ScriptedWriteSession(
+            CreateReader(Scalar(900L)),
+            CreateReader(Sentinel(0)),
+            CreateReader(PersistObservation(81L))
+        );
+
+        var resolution = await CreateSut(new RelationalCommandBudget(4, 1000))
+            .ResolveAsync(
+                request,
+                CreateNewRootMergeResult(request),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        resolution.ImmediateResult.Should().BeNull();
+        resolution.PersistResult!.DocumentId.Should().Be(900L);
+        session.Commands.Should().HaveCount(3);
+        session
+            .Commands.Skip(1)
+            .SelectMany(command => command.Parameters)
+            .Should()
+            .NotContain(parameter => CreatedDocumentUuid.Value.Equals(parameter.Value));
     }
 
     [Test]
@@ -1371,40 +1372,7 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
         return request;
     }
 
-    private const string CreatedDocumentIdSubqueryPrefix =
-        """(SELECT "DocumentId" FROM dms."Document" WHERE "DocumentUuid" = """;
-
-    private const string DocumentInsertStatementPrefix = """INSERT INTO dms."Document" """;
-
-    /// <summary>
-    /// The parameter name each occurrence of the created-document-id subquery binds, in emission order.
-    /// </summary>
-    private static IReadOnlyList<string> SubqueryParameterNames(string commandText)
-    {
-        List<string> names = [];
-
-        for (
-            var index = commandText.IndexOf(CreatedDocumentIdSubqueryPrefix, StringComparison.Ordinal);
-            index >= 0;
-            index = commandText.IndexOf(CreatedDocumentIdSubqueryPrefix, index + 1, StringComparison.Ordinal)
-        )
-        {
-            var nameStart = index + CreatedDocumentIdSubqueryPrefix.Length;
-            var nameEnd = nameStart;
-
-            while (
-                nameEnd < commandText.Length
-                && (char.IsLetterOrDigit(commandText[nameEnd]) || commandText[nameEnd] is '_' or '@')
-            )
-            {
-                nameEnd++;
-            }
-
-            names.Add(commandText[nameStart..nameEnd]);
-        }
-
-        return names;
-    }
+    private const string DocumentInsertStatementPrefix = """INSERT INTO "dms"."Document" """;
 
     private static CompositeRelationalWriteSecondCommand CreateSut(
         RelationalCommandBudget? commandBudget = null,

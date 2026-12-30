@@ -942,6 +942,93 @@ public class Given_PageDocumentIdSqlCompiler
     }
 
     [Test]
+    public void It_should_answer_an_indexed_reference_predicate_in_the_referenced_table()
+    {
+        var plan = new PageDocumentIdSqlCompiler(SqlDialect.Mssql).Compile(
+            CreateSpec(
+                [
+                    new QueryValuePredicate(
+                        new DbColumnName("StudentAcademicRecord_StudentUniqueId"),
+                        QueryComparisonOperator.Equal,
+                        "studentUniqueId"
+                    )
+                    {
+                        IndexedReference = new IndexedReferenceColumn(
+                            new DbColumnName("StudentAcademicRecord_DocumentId"),
+                            new DbTableName(new DbSchemaName("edfi"), "StudentAcademicRecord"),
+                            new DbColumnName("Student_StudentUniqueId")
+                        ),
+                    },
+                ],
+                // The column is a unified alias. The reference is looked up by its document id, so a row
+                // without the reference does not match and needs no presence check.
+                [
+                    CreateUnifiedAliasMapping(
+                        new DbColumnName("StudentAcademicRecord_StudentUniqueId"),
+                        new DbColumnName("StudentUniqueId_Unified"),
+                        new DbColumnName("StudentAcademicRecord_DocumentId")
+                    ),
+                ],
+                includeTotalCountSql: true
+            )
+        );
+
+        string[] statements = [plan.PageDocumentIdSql, plan.TotalCountSql!];
+        statements
+            .Should()
+            .AllSatisfy(static sql =>
+                sql.Should()
+                    .MatchRegex(
+                        @"r\.\[StudentAcademicRecord_DocumentId\] IN \(SELECT (\w+)\.\[DocumentId\] FROM \[edfi\]\.\[StudentAcademicRecord\] \1 WHERE \1\.\[Student_StudentUniqueId\] = @studentUniqueId\)"
+                    )
+                    .And.NotContain("StudentUniqueId_Unified")
+            );
+    }
+
+    [TestCase(0L)]
+    [TestCase(16_384L)]
+    public void It_should_plan_a_mssql_page_for_its_depth(long plannedOffset)
+    {
+        var spec = CreateSpec(
+            [],
+            [],
+            authorization: CreateAuthorizationSpec(
+                SqlDialect.Mssql,
+                CreateAuthorizationStrategy(
+                    AuthorizationStrategyNameConstants.RelationshipsWithEdOrgsOnly,
+                    true,
+                    CreateAuthorizationSubject("SchoolId")
+                )
+            )
+        );
+
+        var plan = new PageDocumentIdSqlCompiler(SqlDialect.Mssql).Compile(
+            spec with
+            {
+                Mode = new PageCandidateMode.Traditional(PlannedOffset: plannedOffset),
+            }
+        );
+
+        // The first pages test row after row. A deep page tests all rows before it, so it looks the claims
+        // and the hierarchy up as one set.
+        const string RowByRow =
+            "(r.[SchoolId] IN (@ClaimEducationOrganizationIds_0) OR r.[SchoolId] IN (SELECT t0.[TargetEducationOrganizationId]";
+        const string AsOneSet =
+            "r.[SchoolId] IN (SELECT claims.[Id] FROM (VALUES (@ClaimEducationOrganizationIds_0)) claims([Id]) UNION ALL SELECT t0.[TargetEducationOrganizationId]";
+
+        if (plannedOffset == 0)
+        {
+            plan.PageDocumentIdSql.Should().Contain(RowByRow).And.NotContain("UNION ALL");
+            plan.PageStatementOptionSql.Should().Be("OPTION (OPTIMIZE FOR (@offset = 0))");
+        }
+        else
+        {
+            plan.PageDocumentIdSql.Should().Contain(AsOneSet).And.NotContain(RowByRow);
+            plan.PageStatementOptionSql.Should().Be("OPTION (OPTIMIZE FOR (@offset = 16384))");
+        }
+    }
+
+    [Test]
     public void It_should_not_apply_a_query_side_collation_for_mssql_unified_alias_predicates()
     {
         var compiler = new PageDocumentIdSqlCompiler(SqlDialect.Mssql);
@@ -1181,9 +1268,14 @@ public class Given_PageDocumentIdSqlCompiler
         plan.PageDocumentIdSql.Should().Contain(expectedDirectMatchFragment);
         plan.PageDocumentIdSql.Should().Contain(expectedHierarchyFragment);
         plan.TotalCountSql.Should().NotBeNull();
-        plan.TotalCountSql.Should().Contain(expectedDirectAndHierarchyFragment);
-        plan.TotalCountSql.Should().Contain(expectedDirectMatchFragment);
-        plan.TotalCountSql.Should().Contain(expectedHierarchyFragment);
+
+        // A count checks every row, so it looks the claims and the hierarchy up as one set.
+        plan.TotalCountSql.Should()
+            .Contain(
+                dialect is SqlDialect.Mssql
+                    ? "r.[SchoolId] IN (SELECT claims.[Id] FROM (VALUES (@ClaimEducationOrganizationIds_0)) claims([Id]) UNION ALL SELECT t0.[TargetEducationOrganizationId] FROM [auth].[EducationOrganizationIdToEducationOrganizationId] t0 WHERE t0.[SourceEducationOrganizationId] IN (@ClaimEducationOrganizationIds_0))"
+                    : "r.\"SchoolId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL SELECT t0.\"TargetEducationOrganizationId\" FROM \"auth\".\"EducationOrganizationIdToEducationOrganizationId\" t0 WHERE t0.\"SourceEducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds))"
+            );
     }
 
     [TestCase(
@@ -1260,8 +1352,13 @@ public class Given_PageDocumentIdSqlCompiler
         plan.PageDocumentIdSql.Should().Contain(expectedDirectMatchFragment);
         plan.PageDocumentIdSql.Should().Contain(expectedHierarchyFragment);
         plan.TotalCountSql.Should().NotBeNull();
-        plan.TotalCountSql.Should().Contain(expectedDirectMatchFragment);
         plan.TotalCountSql.Should().Contain(expectedHierarchyFragment);
+        plan.TotalCountSql.Should()
+            .Contain(
+                dialect is SqlDialect.Mssql
+                    ? "r.[SchoolId] IN (SELECT claims.[Id] FROM (VALUES (@ClaimEducationOrganizationIds_0)) claims([Id]) UNION ALL SELECT t0.[SourceEducationOrganizationId]"
+                    : "r.\"SchoolId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL SELECT t0.\"SourceEducationOrganizationId\""
+            );
     }
 
     [Test]
@@ -1287,9 +1384,9 @@ public class Given_PageDocumentIdSqlCompiler
         );
 
         const string ExpectedNormalHierarchyFragment =
-            "r.\"SchoolId\" IN (SELECT t0.\"TargetEducationOrganizationId\" FROM \"auth\".\"EducationOrganizationIdToEducationOrganizationId\" t0 WHERE t0.\"SourceEducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds))";
+            "SELECT t0.\"TargetEducationOrganizationId\" FROM \"auth\".\"EducationOrganizationIdToEducationOrganizationId\" t0 WHERE t0.\"SourceEducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds))";
         const string UnexpectedInvertedHierarchyFragment =
-            "r.\"SchoolId\" IN (SELECT t0.\"SourceEducationOrganizationId\" FROM \"auth\".\"EducationOrganizationIdToEducationOrganizationId\" t0 WHERE t0.\"TargetEducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds))";
+            "SELECT t0.\"SourceEducationOrganizationId\" FROM \"auth\".\"EducationOrganizationIdToEducationOrganizationId\" t0 WHERE t0.\"TargetEducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds))";
 
         plan.PageDocumentIdSql.Should().Contain(ExpectedNormalHierarchyFragment);
         plan.PageDocumentIdSql.Should().NotContain(UnexpectedInvertedHierarchyFragment);
@@ -3064,7 +3161,10 @@ public class Given_PageDocumentIdSqlCompiler
                 "WHERE t0.[SourceEducationOrganizationId] IN (SELECT [Id] FROM @ClaimEducationOrganizationIds)"
             );
         plan.TotalCountSql.Should().NotBeNull();
-        plan.TotalCountSql.Should().Contain(ExpectedDirectAndHierarchyFragment);
+        plan.TotalCountSql.Should()
+            .Contain(
+                "r.[SchoolId] IN (SELECT claims.[Id] FROM @ClaimEducationOrganizationIds claims UNION ALL SELECT t0.[TargetEducationOrganizationId]"
+            );
         plan.TotalCountSql.Should()
             .Contain(
                 "WHERE t0.[SourceEducationOrganizationId] IN (SELECT [Id] FROM @ClaimEducationOrganizationIds)"
@@ -3112,7 +3212,10 @@ public class Given_PageDocumentIdSqlCompiler
             .Be(2);
         plan.PageDocumentIdSql.Should().Contain(" OR ");
         plan.TotalCountSql.Should().NotBeNull();
-        CountOrdinalOccurrences(plan.TotalCountSql!, "r.\"SchoolId\" = ANY(@ClaimEducationOrganizationIds)")
+        CountOrdinalOccurrences(
+                plan.TotalCountSql!,
+                "r.\"SchoolId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL "
+            )
             .Should()
             .Be(2);
     }

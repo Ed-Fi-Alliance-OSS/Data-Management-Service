@@ -344,6 +344,10 @@ INNER JOIN edfi.[Session] AS target
 OPTION (FORCE ORDER);
 ```
 
+A group with a single entry binds its key values as typed parameters instead,
+`FROM (VALUES (1, @g1_k1, @g1_k2, @g1_k3)) AS keys(o, k1, k2, k3)`, and the rest of the statement stays the
+same. A value that does not fit its column is a miss before any lookup is built.
+
 **Descriptor-valued identity parts** (a descriptor URI inside a target's identity) will resolve with
 an inline `dms.Descriptor` join on the lowered URI key plus a compile-time `ResourceKeyId` literal
 for the descriptor type. The join compares the target's stored `int ..._DescriptorId` to

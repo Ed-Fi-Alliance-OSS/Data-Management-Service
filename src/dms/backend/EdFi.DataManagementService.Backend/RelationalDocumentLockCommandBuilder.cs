@@ -35,43 +35,6 @@ internal static class RelationalDocumentLockCommandBuilder
             ]
         );
 
-    /// <summary>
-    /// The same statement with the document id supplied as a SQL expression instead of a bound value, for a
-    /// create whose identity an earlier statement of the same command generated.
-    /// </summary>
-    public static RelationalCommand BuildContentVersionWithDocumentCacheEnqueueOutcomeCommand(
-        SqlDialect dialect,
-        string documentIdSql
-    )
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(documentIdSql);
-
-        return new RelationalCommand(
-            RelationalParameterTokenRewriter.Rewrite(
-                BuildContentVersionWithDocumentCacheEnqueueOutcomeSql(dialect),
-                dialect,
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [RelationalParameterTokenRewriter.BareName(DocumentIdParameterName)] = documentIdSql,
-                    [RelationalParameterTokenRewriter.BareName(EnqueueOutcomeNoWorkQueuedParameterName)] =
-                        EnqueueOutcomeNoWorkQueuedParameterName,
-                    [RelationalParameterTokenRewriter.BareName(EnqueueOutcomeAlreadySatisfiedParameterName)] =
-                        EnqueueOutcomeAlreadySatisfiedParameterName,
-                }
-            ),
-            [
-                new RelationalParameter(
-                    EnqueueOutcomeNoWorkQueuedParameterName,
-                    (int)DocumentCacheEnqueueOutcome.NoWorkQueued
-                ),
-                new RelationalParameter(
-                    EnqueueOutcomeAlreadySatisfiedParameterName,
-                    (int)DocumentCacheEnqueueOutcome.AlreadySatisfied
-                ),
-            ]
-        );
-    }
-
     private static string BuildContentVersionSql(SqlDialect dialect)
     {
         return dialect switch

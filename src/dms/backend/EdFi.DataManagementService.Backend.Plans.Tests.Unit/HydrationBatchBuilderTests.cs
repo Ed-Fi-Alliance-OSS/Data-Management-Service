@@ -104,11 +104,13 @@ public class Given_HydrationBatchBuilder_With_Single_Keyset
             );
         _pgsqlBatch
             .Should()
-            .Contain($"INNER JOIN {singleDocumentRelationSql} k ON d.\"DocumentId\" = k.\"DocumentId\"");
+            .Contain(
+                $"FROM {singleDocumentRelationSql} k\nINNER JOIN \"dms\".\"Document\" d ON d.\"DocumentId\" = k.\"DocumentId\""
+            );
         _pgsqlBatch
             .Should()
             .Contain(
-                $"ORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\";\n\n{rootSql}\n\n"
+                $"ORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\"\n;\n\n{rootSql}\n\n"
             );
         _pgsqlBatch.Should().Contain($"{rootSql}\n\n{childSql}\n");
 
@@ -129,7 +131,7 @@ public class Given_HydrationBatchBuilder_With_Single_Keyset
         _mssqlBatch
             .Should()
             .Contain(
-                "ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId];\n\nSELECT root columns FROM root;\n\n"
+                "ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId]\nOPTION (FORCE ORDER, LOOP JOIN);\n\nSELECT root columns FROM root;\n\n"
             );
         _mssqlBatch.Should().Contain("SELECT root columns FROM root;\n\nSELECT child columns FROM child;\n");
     }
@@ -235,12 +237,12 @@ public class Given_HydrationBatchBuilder_With_Pgsql_Selected_Page_Keyset
                     d."ContentVersion",
                     r."ContentLastModifiedAt",
                     d."ResourceKeyId"
-                FROM "dms"."Document" d
+                FROM {PgsqlPageKeysetRelationSql} k
+                INNER JOIN "dms"."Document" d ON d."DocumentId" = k."DocumentId"
                 INNER JOIN "edfi"."School" r ON r."DocumentId" = d."DocumentId"
-                INNER JOIN {PgsqlPageKeysetRelationSql} k ON d."DocumentId" = k."DocumentId"
                 """
             );
-        _batch.Should().Contain("ORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\";");
+        _batch.Should().Contain("ORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\"\n;");
     }
 
     [Test]
@@ -294,7 +296,11 @@ public class Given_HydrationBatchBuilder_With_Mssql_Selected_Page_Keyset
         _batch.Should().Contain("FROM OPENJSON(@selectedDocumentIdsJson)");
         _batch.Should().Contain("[DocumentId] bigint '$.DocumentId'");
         _batch.Should().Contain("[Ordinal] int '$.Ordinal'");
-        _batch.Should().Contain("ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId];");
+        _batch
+            .Should()
+            .Contain(
+                "ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId]\nOPTION (FORCE ORDER, LOOP JOIN);"
+            );
         _batch.Should().NotContain("@selectedDocumentId_");
     }
 
@@ -1160,7 +1166,7 @@ public class Given_HydrationBatchBuilder_With_Compiled_Query_Keyset
         _pgsqlBatch.Should().Contain("WITH page_ids AS (");
         _pgsqlBatch.Should().Contain("FROM page_ids p) c");
         _mssqlBatch.Should().Contain("WITH page_ids AS (");
-        _mssqlBatch.Should().Contain("FROM page_ids;");
+        _mssqlBatch.Should().Contain("FROM page_ids\nOPTION (OPTIMIZE FOR (@offset = 0));");
     }
 
     [TestCase(SqlDialect.Pgsql)]
@@ -1185,7 +1191,7 @@ public class Given_HydrationBatchBuilder_With_Compiled_Query_Keyset
         var rootJoin =
             dialect == SqlDialect.Pgsql
                 ? "INNER JOIN \"edfi\".\"School\" r ON r.\"DocumentId\" = d.\"DocumentId\""
-                : "INNER JOIN [edfi].[School] r ON r.[DocumentId] = d.[DocumentId]";
+                : "INNER JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = d.[DocumentId]";
 
         foreach (var pageSize in new long[] { 0, 1, 25 })
         {

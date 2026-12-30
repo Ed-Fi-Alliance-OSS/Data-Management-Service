@@ -34,16 +34,7 @@ public class Given_RelationalDocumentLockCommandBuilder
                         123L
                     )
             )
-        ).SetArgDisplayNames("ContentVersionWithEnqueueOutcome(boundId)");
-        yield return new TestCaseData(
-            (Func<SqlDialect, RelationalCommand>)(
-                dialect =>
-                    RelationalDocumentLockCommandBuilder.BuildContentVersionWithDocumentCacheEnqueueOutcomeCommand(
-                        dialect,
-                        "@createdDocumentId"
-                    )
-            )
-        ).SetArgDisplayNames("ContentVersionWithEnqueueOutcome(idSql)");
+        ).SetArgDisplayNames("ContentVersionWithEnqueueOutcome");
     }
 
     [TestCaseSource(nameof(LockCommandBuilders))]

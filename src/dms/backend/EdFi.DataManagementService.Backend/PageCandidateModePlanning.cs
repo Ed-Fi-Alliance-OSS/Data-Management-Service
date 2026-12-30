@@ -135,15 +135,17 @@ internal static class PageCandidateModePlanning
         PageOrderingMode orderingMode
     )
     {
+        long offset = traditional.Parameters.Offset ?? 0;
         var mode = new PageCandidateMode.Traditional(
             IncludeTotalCountSql: traditional.Parameters.TotalCount,
-            OrderingMode: orderingMode
+            OrderingMode: orderingMode,
+            PlannedOffset: MssqlPagePlanning.PlanOffsetFor(offset)
         );
 
         return Plan(
             mode,
             [
-                new(mode.OffsetParameterName, (long)(traditional.Parameters.Offset ?? 0)),
+                new(mode.OffsetParameterName, offset),
                 new(
                     mode.LimitParameterName,
                     (long)(traditional.Parameters.Limit ?? traditional.Parameters.MaximumPageSize)

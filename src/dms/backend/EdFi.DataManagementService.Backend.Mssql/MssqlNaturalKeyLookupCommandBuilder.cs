@@ -14,21 +14,34 @@ using Microsoft.Data.SqlClient;
 namespace EdFi.DataManagementService.Backend.Mssql;
 
 /// <summary>
-/// Builds the SQL Server natural-key lookup commands. Each group binds one JSON parameter and reads it through
-/// a leftmost <c>OPENJSON(...) WITH (...)</c>, so the command text depends only on the group shapes and never
-/// on the number of lookups. Every statement is pinned with <c>OPTION (FORCE ORDER)</c> so that the keys drive
-/// the descriptor and target seeks in the written order.
+/// Builds the SQL Server natural-key lookup commands. A group with a single entry, the common case, binds its
+/// key values as parameters. Any other group binds one JSON parameter and reads it through a leftmost
+/// <c>OPENJSON(...) WITH (...)</c>, so the command text never depends on how many entries it has.
+/// <c>FORCE ORDER</c> makes the keys drive the descriptor and target seeks in the written order.
 /// </summary>
+/// <remarks>
+/// <c>KEEPFIXED PLAN</c> stops statistics changes from recompiling the statement. The targets are the tables
+/// being written, so their statistics thresholds are crossed continuously, and compiling costs far more than
+/// running. A kept plan must be right at any table size, including one compiled while the tables were empty.
+/// <c>LOOP JOIN</c> and <c>FORCESEEK</c> are not enough for that: on an empty table every index looks equally
+/// good, so the seek may use one that holds only part of the key. The hint therefore names the unique index
+/// and all of its key columns.
+/// </remarks>
 internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCommandBuilder
 {
     private const string KeysAlias = "keys";
     private const string TargetAlias = "target";
     private const string DescriptorTargetAlias = "d";
     private const string OrdinalKeyName = "o";
-    private const string ForceOrder = "OPTION (FORCE ORDER)";
+    private const string PlanOptions = "OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)";
 
-    private static readonly string DescriptorUriType =
-        $"nvarchar({NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength.ToString(CultureInfo.InvariantCulture)})";
+    private static readonly string DescriptorSeekHint = SeekHint(
+        DescriptorProbeTarget.UriLoweredIndexName,
+        [
+            new DbColumnName(DescriptorProbeTarget.MssqlUriLoweredColumn),
+            DescriptorProbeTarget.SharedDescriptorTable.ResourceKeyIdColumn,
+        ]
+    );
 
     private static readonly string IdentityCollation = IdentityEqualityContract
         .SqlServer
@@ -37,14 +50,17 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
 
     public RelationalCommand BuildCommand(NaturalKeyLookupRequest request) =>
         Build(request, statements =>
-            string.Join(Environment.NewLine, statements.Select(s => $"{s}{Environment.NewLine}{ForceOrder};"))
+            string.Join(
+                Environment.NewLine,
+                statements.Select(s => $"{s}{Environment.NewLine}{PlanOptions};")
+            )
         );
 
     public RelationalCommand BuildEmbeddableCommand(NaturalKeyLookupRequest request) =>
         Build(request, statements =>
             string.Join(Environment.NewLine + "UNION ALL" + Environment.NewLine, statements)
             + Environment.NewLine
-            + ForceOrder
+            + PlanOptions
         );
 
     private static RelationalCommand Build(
@@ -62,7 +78,7 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
             );
         }
 
-        // Each group binds exactly one JSON parameter.
+        // Each group binds at least one parameter.
         if (request.Groups.Count > MssqlCommandLimits.MaxUserParametersPerCommand)
         {
             throw new InvalidOperationException(
@@ -76,7 +92,15 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
 
         foreach (var group in request.Groups)
         {
-            statements.Add(BuildGroup(request.MappingSet, group, parameters));
+            var laterGroups = request.Groups.Count - statements.Count - 1;
+            statements.Add(
+                BuildGroup(
+                    request.MappingSet,
+                    group,
+                    parameters,
+                    MssqlCommandLimits.MaxUserParametersPerCommand - parameters.Count - laterGroups
+                )
+            );
         }
 
         return new RelationalCommand(combineStatements(statements), parameters);
@@ -85,7 +109,8 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
     private static string BuildGroup(
         MappingSet mappingSet,
         NaturalKeyLookupGroup group,
-        List<RelationalParameter> parameters
+        List<RelationalParameter> parameters,
+        int availableParameters
     )
     {
         if (group.Entries.Count == 0)
@@ -105,15 +130,10 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
             );
         }
 
-        var parameterName = $"@g{group.GroupOrdinal.ToString(CultureInfo.InvariantCulture)}_keys";
-        parameters.Add(CreateJsonParameter(parameterName, SerializeKeys(group.Entries)));
-
-        List<string> withColumns = [$"{OrdinalKeyName} int '$.{OrdinalKeyName}'"];
-
-        for (var keyIndex = 0; keyIndex < keyTypes.Count; keyIndex++)
-        {
-            withColumns.Add($"{KeyName(keyIndex)} {keyTypes[keyIndex].SqlType} '$.{KeyName(keyIndex)}'");
-        }
+        var fromKeys =
+            group.Entries.Count == 1 && keyTypes.Count <= availableParameters
+                ? BuildFromParameters(group, keyTypes, parameters)
+                : BuildFromJson(group, keyTypes, parameters);
 
         StringBuilder sql = new();
         var descriptorProbe = mappingSet.DescriptorProbeTarget;
@@ -128,7 +148,8 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
                     resourceKeyId: Column(DescriptorTargetAlias, descriptorProbe.ResourceKeyIdColumn)
                 )
             );
-            AppendOpenJson(sql, parameterName, withColumns);
+            sql.AppendLine();
+            sql.Append(fromKeys);
             AppendDescriptorJoin(
                 sql,
                 descriptorProbe,
@@ -158,7 +179,8 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
                 }
             )
         );
-        AppendOpenJson(sql, parameterName, withColumns);
+        sql.AppendLine();
+        sql.Append(fromKeys);
 
         // Descriptor parts are joined before the target so that every target key predicate is known when the
         // target is read. Each part compares the compact DescriptorId the target stores, never DocumentId.
@@ -196,7 +218,9 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
         }
 
         sql.AppendLine();
-        sql.Append($"INNER JOIN {QuoteTable(probe.Table)} AS {TargetAlias}");
+        sql.Append(
+            $"INNER JOIN {QuoteTable(probe.Table)} AS {TargetAlias} {SeekHint(RequireRefKeyName(probe), probe.KeyColumns.Select(static key => key.Column).Distinct())}"
+        );
         sql.AppendLine();
         sql.Append("    ON ");
         sql.Append(string.Join(Environment.NewLine + "   AND ", targetPredicates));
@@ -216,15 +240,44 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
         + $"{descriptorId} AS {QuoteIdentifier(NaturalKeyLookupColumns.DescriptorId)}, "
         + $"{resourceKeyId} AS {QuoteIdentifier(NaturalKeyLookupColumns.ResourceKeyId)}";
 
-    private static void AppendOpenJson(
-        StringBuilder sql,
-        string parameterName,
-        IReadOnlyList<string> withColumns
+    private static string BuildFromParameters(
+        NaturalKeyLookupGroup group,
+        IReadOnlyList<KeyType> keyTypes,
+        List<RelationalParameter> parameters
     )
     {
-        sql.AppendLine();
-        sql.Append($"FROM OPENJSON({parameterName}) WITH ({string.Join(", ", withColumns)}) AS {KeysAlias}");
+        List<string> names = [];
+
+        for (var keyIndex = 0; keyIndex < keyTypes.Count; keyIndex++)
+        {
+            var parameterName = ParameterName(group, KeyName(keyIndex));
+            names.Add(parameterName);
+            parameters.Add(
+                new RelationalParameter(
+                    parameterName,
+                    group.Entries[0].KeyValues[keyIndex],
+                    MssqlParameterDeclarations.For(keyTypes[keyIndex].ScalarType)
+                )
+            );
+        }
+
+        return $"FROM (VALUES (1, {string.Join(", ", names)})) AS {KeysAlias}({OrdinalKeyName}, {string.Join(", ", keyTypes.Select(static (_, keyIndex) => KeyName(keyIndex)))})";
     }
+
+    private static string BuildFromJson(
+        NaturalKeyLookupGroup group,
+        IReadOnlyList<KeyType> keyTypes,
+        List<RelationalParameter> parameters
+    )
+    {
+        var parameterName = ParameterName(group, "keys");
+        parameters.Add(CreateJsonParameter(parameterName, SerializeKeys(group.Entries)));
+
+        return $"FROM OPENJSON({parameterName}) WITH ({OrdinalKeyName} int '$.{OrdinalKeyName}', {string.Join(", ", keyTypes.Select(static (keyType, keyIndex) => $"{KeyName(keyIndex)} {keyType.SqlType} '$.{KeyName(keyIndex)}'"))}) AS {KeysAlias}";
+    }
+
+    private static string ParameterName(NaturalKeyLookupGroup group, string suffix) =>
+        $"@g{group.GroupOrdinal.ToString(CultureInfo.InvariantCulture)}_{suffix}";
 
     private static void AppendDescriptorJoin(
         StringBuilder sql,
@@ -235,7 +288,9 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
     )
     {
         sql.AppendLine();
-        sql.Append($"INNER JOIN {QuoteTable(descriptorProbe.DescriptorTable)} AS {alias}");
+        sql.Append(
+            $"INNER JOIN {QuoteTable(descriptorProbe.DescriptorTable)} AS {alias} {DescriptorSeekHint}"
+        );
         sql.AppendLine();
         sql.Append(
             $"    ON {alias}.{QuoteIdentifier(DescriptorProbeTarget.MssqlUriLoweredColumn)} = LOWER({keyColumn} COLLATE {IdentityCollation})"
@@ -245,6 +300,15 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
             $"   AND {Column(alias, descriptorProbe.ResourceKeyIdColumn)} = {SmallintLiteral(resourceKeyId)}"
         );
     }
+
+    private static string RequireRefKeyName(NaturalKeyProbeTarget probe) =>
+        probe.RefKeyName
+        ?? throw new InvalidOperationException(
+            $"Natural-key probe for '{RelationalWriteSupport.FormatResource(probe.Resource)}' has no RefKey constraint name."
+        );
+
+    private static string SeekHint(string indexName, IEnumerable<DbColumnName> keyColumns) =>
+        $"WITH (FORCESEEK({QuoteIdentifier(indexName)}({string.Join(", ", keyColumns.Select(static column => QuoteIdentifier(column.Value)))})))";
 
     private static string KeyOperand(int keyIndex, KeyType keyType) =>
         keyType.IsText ? $"{KeyColumn(keyIndex)} COLLATE {IdentityCollation}" : KeyColumn(keyIndex);
@@ -378,36 +442,42 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
         "[" + identifier.Replace("]", "]]", StringComparison.Ordinal) + "]";
 
     /// <summary>
-    /// The OPENJSON column type for one key, and whether it is compared under the identity text collation.
+    /// The type of one key and its OPENJSON column type. Text is compared under the identity text collation.
     /// </summary>
-    private sealed record KeyType(string SqlType, bool IsText)
+    private sealed record KeyType(RelationalScalarType ScalarType, string SqlType)
     {
-        public static KeyType DescriptorUri { get; } = new(DescriptorUriType, IsText: true);
+        public static KeyType DescriptorUri { get; } =
+            ForScalar(
+                new RelationalScalarType(
+                    ScalarKind.String,
+                    NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength
+                )
+            );
+
+        public bool IsText => ScalarType.Kind is ScalarKind.String;
 
         public static KeyType ForScalar(RelationalScalarType scalarType) =>
-            scalarType.Kind switch
-            {
-                ScalarKind.String => new(
-                    scalarType.MaxLength is { } maxLength
+            new(
+                scalarType,
+                scalarType.Kind switch
+                {
+                    ScalarKind.String => scalarType.MaxLength is { } maxLength
                         ? $"nvarchar({maxLength.ToString(CultureInfo.InvariantCulture)})"
                         : "nvarchar(max)",
-                    IsText: true
-                ),
-                ScalarKind.Int16 => new("smallint", IsText: false),
-                ScalarKind.Int32 => new("int", IsText: false),
-                ScalarKind.Int64 => new("bigint", IsText: false),
-                ScalarKind.Decimal when scalarType.Decimal is { } decimalType => new(
-                    $"decimal({decimalType.Precision.ToString(CultureInfo.InvariantCulture)}, "
-                        + $"{decimalType.Scale.ToString(CultureInfo.InvariantCulture)})",
-                    IsText: false
-                ),
-                ScalarKind.Boolean => new("bit", IsText: false),
-                ScalarKind.Date => new("date", IsText: false),
-                ScalarKind.DateTime => new("datetime2(7)", IsText: false),
-                ScalarKind.Time => new("time(7)", IsText: false),
-                _ => throw new InvalidOperationException(
-                    $"Scalar kind '{scalarType.Kind}' is not supported by the SQL Server natural-key lookup."
-                ),
-            };
+                    ScalarKind.Int16 => "smallint",
+                    ScalarKind.Int32 => "int",
+                    ScalarKind.Int64 => "bigint",
+                    ScalarKind.Decimal when scalarType.Decimal is { } decimalType =>
+                        $"decimal({decimalType.Precision.ToString(CultureInfo.InvariantCulture)}, "
+                            + $"{decimalType.Scale.ToString(CultureInfo.InvariantCulture)})",
+                    ScalarKind.Boolean => "bit",
+                    ScalarKind.Date => "date",
+                    ScalarKind.DateTime => "datetime2(7)",
+                    ScalarKind.Time => "time(7)",
+                    _ => throw new InvalidOperationException(
+                        $"Scalar kind '{scalarType.Kind}' is not supported by the SQL Server natural-key lookup."
+                    ),
+                }
+            );
     }
 }

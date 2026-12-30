@@ -936,7 +936,51 @@ are in the design docs:
 - [`update-tracking.md`](../reference/design/backend-redesign/design-docs/update-tracking.md)
 - [`change-queries.md`](../reference/design/backend-redesign/design-docs/change-queries.md)
 
+### Write design
+
+The write path stamps the documents it creates; the triggers stamp every update and delete. A create
+allocates the version with the `dms.Document` row and inserts the resource root with `ContentVersion`,
+`ContentLastModifiedAt` and `ContentCreatedAt` set. In an update the write path leaves out the tables that do
+not change, but only the triggers decide whether the document changed, because they compare the values as the
+columns store them.
+
+Before a create touches a resource table, the write path announces the document together with the id of the
+transaction: in the transaction-local settings `dms.writer_transaction` and `dms.writer_document` on
+PostgreSQL, and in the session context keys `dms.WriterTransactionId`, `dms.WriterDatabaseId` and
+`dms.WriterDocumentId` on SQL Server. A stamping trigger that fires for added rows leaves right away when they
+all belong to that document. The triggers stamp everything else: updates, deletes, SQL that people run
+directly, and the rows of other documents that an identity cascade updates. `dms.Descriptor` is written rarely
+and its trigger always does the work.
+
+SQL that changes the tables directly does not have to set any stamp, and must not set the names above.
+The rules for it are in
+[`update-tracking.md`](../reference/design/backend-redesign/design-docs/update-tracking.md).
+
+The foreign keys, their delete actions and the rules for stamps are the same on both databases. SQL Server
+differs in these points:
+
+- **Triggers.** Every table has one stamping trigger, `TR_<table>_Stamp`, while PostgreSQL has three per child
+  table, one for each operation. The triggers of the resource tables use no table variables, because SQL
+  Server sets those up whenever a trigger fires, also when it leaves right away, as it does in a create. A
+  statement that changes rows of one document, as nearly all do, stamps that document by its id; only a
+  statement over several documents runs the set-based form, which sorts. While the
+  [canonical write counters](CANONICAL-WRITE-TELEMETRY.md) observe a create, the write path does not
+  announce it, so that the triggers do the work the counters count.
+- **Creates.** The first command of a write looks for an existing document and then checks and reads it. When
+  there is none, SQL Server skips those checks and reads. PostgreSQL cannot branch in a plain command: it
+  runs them and they find no row.
+- **Natural-key lookups.** A lookup of one key binds its values as parameters, a lookup of several binds them
+  as one JSON list.
+- **Plans.** Natural-key lookups and single-record authorization checks use `KEEPFIXED PLAN`, so a
+  statistics change under load does not recompile them. A kept plan can come from an empty database,
+  so the statements leave the optimizer no choice that depends on the table sizes: they fix the join
+  order, and the lookups also name their index and all of its key columns.
+- **Child tables** are clustered by document and `Ordinal`; their primary key is nonclustered.
+
 ### Stored stamps and tracked-change tables
+
+The write path sets the stamps of the documents it creates, and the triggers described here do the
+rest; see [Write design](#write-design).
 
 Each document has a `ContentVersion` on `dms.Document` (allocated from the global sequence) and
 an authoritative `ContentLastModifiedAt` on its resource root or `dms.Descriptor`. The owner also
@@ -947,7 +991,7 @@ copies it while generating its timestamp. Owner insertion also sets `ContentCrea
 same timestamp; it is not a stamp, and every later write preserves it. Every stamp the stamping
 triggers write in one transaction uses one timestamp on both engines (PostgreSQL's `now()`; on SQL
 Server, the first trigger stamp's `sysutcdatetime()` reading, kept in the session context for that transaction), so a
-stamp that follows in the creating transaction leaves the two values equal. Document locks, optimistic concurrency and projection
+trigger stamp that follows another in the creating transaction leaves the two values equal. Document locks, optimistic concurrency and projection
 enqueueing remain version-only. Those triggers
 also populate per-resource **tracked-change tables** that live under a per-project schema named
 `tracked_changes_<projectSchema>` (for example the `tracked_changes_edfi` schema), recording the

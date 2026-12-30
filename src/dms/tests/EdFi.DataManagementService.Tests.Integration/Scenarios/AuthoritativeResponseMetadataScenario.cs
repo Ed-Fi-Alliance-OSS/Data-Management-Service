@@ -386,15 +386,18 @@ internal static class AuthoritativeResponseMetadataScenario
             recorder
                 .RelationalCommandExecutions.Should()
                 .Be(otherCommands, "no per-document metadata queries");
-            string sql = Normalize(commands.Sql.Should().ContainSingle().Subject);
+            // SQL Server names the access method in a table hint.
+            string sql = Normalize(commands.Sql.Should().ContainSingle().Subject)
+                .Replace(" WITH (FORCESEEK)", "", StringComparison.Ordinal);
             string metadata = sql.Split(';')
                 .Single(statement => statement.Contains("r.ContentLastModifiedAt", StringComparison.Ordinal));
             metadata.Should().Contain("r.ContentLastModifiedAt");
             metadata.Should().Contain("JOIN edfi.CompactDescriptorItem r ON r.DocumentId = d.DocumentId");
             metadata.Should().NotContain("d.ContentLastModifiedAt");
+            // PostgreSQL starts the version check from the document, SQL Server from the page.
             string[] fences = sql.Split(';')
                 .Where(statement =>
-                    statement.Contains("FROM dms.Document d", StringComparison.Ordinal)
+                    statement.Contains(" dms.Document d ", StringComparison.Ordinal)
                     && !statement.Contains("ContentLastModifiedAt", StringComparison.Ordinal)
                 )
                 .Select(statement => statement.Trim())

@@ -3824,7 +3824,7 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
     }
 
     [Test]
-    public async Task It_retries_get_hydration_when_the_post_hydration_content_version_guard_observes_a_change()
+    public async Task It_looks_the_get_target_up_only_once_when_the_hydrated_version_is_the_authorized_one()
     {
         var documentUuid = new DocumentUuid(Guid.Parse("bbbbbbbb-2222-3333-4444-fefefefefefe"));
         var mappingSet = CreateQuerySupportedMappingSetWithRootEdOrgSubject(_schoolResourceInfo);
@@ -3841,28 +3841,15 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
             ],
             claimEducationOrganizationIds: [255901L]
         );
-        Queue<RelationalReadTargetLookupResult> targetLookupResults = new([
-            new RelationalReadTargetLookupResult.ExistingDocument(345L, documentUuid, 91L),
-            new RelationalReadTargetLookupResult.ExistingDocument(345L, documentUuid, 92L),
-            new RelationalReadTargetLookupResult.ExistingDocument(345L, documentUuid, 92L),
-            new RelationalReadTargetLookupResult.ExistingDocument(345L, documentUuid, 92L),
-        ]);
-        Queue<SingleRecordRelationshipAuthorizationExecutionResult> authorizationResults = new([
-            new SingleRecordRelationshipAuthorizationExecutionResult.Authorized(91L),
-            new SingleRecordRelationshipAuthorizationExecutionResult.Authorized(92L),
-        ]);
-        Queue<HydratedPage> hydratedPages = new([
-            CreateHydratedPage(
-                readPlan,
-                CreateDocumentMetadataRow(documentUuid, 345L, 91L),
-                (345L, "Rows Read After Concurrent Update")
-            ),
-            CreateHydratedPage(
-                readPlan,
-                CreateDocumentMetadataRow(documentUuid, 345L, 92L),
-                (345L, "Stable Lincoln High")
-            ),
-        ]);
+        RelationalReadTargetLookupResult targetLookupResult =
+            new RelationalReadTargetLookupResult.ExistingDocument(345L, documentUuid, 91L);
+        SingleRecordRelationshipAuthorizationExecutionResult authorizationResult =
+            new SingleRecordRelationshipAuthorizationExecutionResult.Authorized(91L);
+        var hydratedPage = CreateHydratedPage(
+            readPlan,
+            CreateDocumentMetadataRow(documentUuid, 345L, 91L),
+            (345L, "Lincoln High")
+        );
         RelationalReadMaterializationRequest capturedReadRequest = null!;
 
         A.CallTo(() =>
@@ -3873,14 +3860,14 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
                     A<CancellationToken>._
                 )
             )
-            .ReturnsLazily(() => Task.FromResult(targetLookupResults.Dequeue()));
+            .Returns(targetLookupResult);
         A.CallTo(() =>
                 _singleRecordRelationshipAuthorizationExecutor.ExecuteAsync(
                     A<SingleRecordRelationshipAuthorizationExecutionRequest>._,
                     A<CancellationToken>._
                 )
             )
-            .ReturnsLazily(() => Task.FromResult(authorizationResults.Dequeue()));
+            .Returns(authorizationResult);
         A.CallTo(() =>
                 _documentHydrator.HydrateAsync(
                     readPlan,
@@ -3889,7 +3876,7 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
                     A<CancellationToken>._
                 )
             )
-            .ReturnsLazily(() => hydratedPages.Dequeue());
+            .Returns(hydratedPage);
         A.CallTo(() => _readMaterializer.Materialize(A<RelationalReadMaterializationRequest>._))
             .Invokes(call => capturedReadRequest = call.GetArgument<RelationalReadMaterializationRequest>(0)!)
             .Returns(JsonNode.Parse("""{"id":"stable"}""")!);
@@ -3897,15 +3884,26 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
         var result = await _sut.GetDocumentById(getRequest);
 
         result.Should().BeOfType<GetResult.GetSuccess>();
-        capturedReadRequest.DocumentMetadata.ContentVersion.Should().Be(92L);
-        capturedReadRequest.TableRowsInDependencyOrder[0].Rows[0][1].Should().Be("Stable Lincoln High");
+        capturedReadRequest.DocumentMetadata.ContentVersion.Should().Be(91L);
+        capturedReadRequest.TableRowsInDependencyOrder[0].Rows[0][1].Should().Be("Lincoln High");
+        // The hydrator already guarantees that the rows belong to the version it returns, so a second lookup
+        // would only add a round trip.
+        A.CallTo(() =>
+                _readTargetLookupService.ResolveForGetByIdAsync(
+                    A<MappingSet>._,
+                    A<QualifiedResourceName>._,
+                    A<DocumentUuid>._,
+                    A<CancellationToken>._
+                )
+            )
+            .MustHaveHappenedOnceExactly();
         A.CallTo(() =>
                 _singleRecordRelationshipAuthorizationExecutor.ExecuteAsync(
                     A<SingleRecordRelationshipAuthorizationExecutionRequest>._,
                     A<CancellationToken>._
                 )
             )
-            .MustHaveHappenedTwiceExactly();
+            .MustHaveHappenedOnceExactly();
         A.CallTo(() =>
                 _documentHydrator.HydrateAsync(
                     readPlan,
@@ -3914,7 +3912,7 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
                     A<CancellationToken>._
                 )
             )
-            .MustHaveHappenedTwiceExactly();
+            .MustHaveHappenedOnceExactly();
         A.CallTo(() => _readMaterializer.Materialize(A<RelationalReadMaterializationRequest>._))
             .MustHaveHappenedOnceExactly();
     }
@@ -6190,7 +6188,7 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
         capturedKeyset
             .Plan.TotalCountSql.Should()
             .Contain(
-                "r.\"LocalEducationAgencyId\" = ANY(@ClaimEducationOrganizationIds) OR r.\"LocalEducationAgencyId\" IN (SELECT"
+                "r.\"LocalEducationAgencyId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL SELECT"
             );
         capturedKeyset.Plan.TotalCountSql.Should().Contain("@ClaimEducationOrganizationIds");
         A.CallTo(() => _readMaterializer.MaterializePage(A<RelationalReadPageMaterializationRequest>._))

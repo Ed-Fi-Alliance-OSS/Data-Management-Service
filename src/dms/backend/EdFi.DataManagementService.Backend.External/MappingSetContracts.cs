@@ -209,7 +209,14 @@ public sealed record NaturalKeyProbeTarget(
     IReadOnlyList<NaturalKeyProbeKeyColumn> KeyColumns,
     DbColumnName DocumentIdColumn,
     DbColumnName? ResourceKeyIdColumn = null
-);
+)
+{
+    /// <summary>
+    /// The name of the unique constraint on the distinct key columns followed by the document id
+    /// (<c>UX_&lt;R&gt;_RefKey</c>). The SQL Server lookup names it in its seek hint.
+    /// </summary>
+    public string? RefKeyName { get; init; }
+}
 
 /// <summary>
 /// A resource's probe for its own natural key, sharing the <c>UX_&lt;R&gt;_NK</c> column contract.
@@ -259,6 +266,11 @@ public sealed record DescriptorProbeTarget(
     /// <c>LOWER(@uri COLLATE &lt;identity collation&gt;)</c>.
     /// </summary>
     public const string MssqlUriLoweredColumn = "UriLowered";
+
+    /// <summary>
+    /// The unique index on the lowered descriptor URI and the resource key, which every descriptor probe seeks.
+    /// </summary>
+    public const string UriLoweredIndexName = "UX_Descriptor_UriLowered_ResourceKeyId";
 
     /// <summary>
     /// The probe for <c>dms.Descriptor</c>, which core DDL owns and which is the same for every schema.

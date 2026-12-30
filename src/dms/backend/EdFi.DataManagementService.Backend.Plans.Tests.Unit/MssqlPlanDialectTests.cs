@@ -85,10 +85,11 @@ public class Given_MssqlPlanDialect
                     d.[ContentVersion],
                     r.[ContentLastModifiedAt],
                     d.[ResourceKeyId]
-                FROM [dms].[Document] d
-                INNER JOIN [edfi].[School] r ON r.[DocumentId] = d.[DocumentId]
-                INNER JOIN [#page] k ON d.[DocumentId] = k.[DocumentId]
-                ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId];
+                FROM [#page] k
+                INNER JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = k.[DocumentId]
+                INNER JOIN [edfi].[School] r WITH (FORCESEEK) ON r.[DocumentId] = d.[DocumentId]
+                ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId]
+                OPTION (FORCE ORDER, LOOP JOIN);
 
                 """
             );

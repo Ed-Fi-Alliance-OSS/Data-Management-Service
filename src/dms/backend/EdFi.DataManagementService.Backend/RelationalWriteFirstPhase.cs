@@ -149,10 +149,10 @@ internal sealed class RelationalWriteLockedTarget
 /// On the single-composite path, statements behind the capture are emitted before the target is known,
 /// so each is written to be
 /// vacuous when the capture observed nothing: the namespace checks carry a row guard, the relationship
-/// check's own target CTE yields no row, and the hydration batch hydrates no document. A POST that
-/// resolves to create-new therefore pays the statements' empty result sets rather than a second
-/// command shape — one command must serve both branches, because choosing per branch would require
-/// knowing the target before the command runs.
+/// check's own target CTE yields no row, and the hydration batch hydrates no document. One command
+/// must serve both branches, because choosing per branch would require knowing the target before the
+/// command runs. For a POST that resolves to create-new, SQL Server skips those statements and
+/// PostgreSQL, which cannot branch in a plain command, returns their empty result sets.
 /// </para>
 /// <para>
 /// A target-dependent POST immediate result or a combined parameter count above the command budget
@@ -334,6 +334,8 @@ internal sealed class CompositeRelationalWriteFirstPhase(
             return null;
         }
 
+        builder.OnlyWithCapturedTarget = true;
+
         RelationalCompositeStoredAuthorization.AppendCustomViewRun(
             builder,
             carrier,
@@ -394,6 +396,8 @@ internal sealed class CompositeRelationalWriteFirstPhase(
             return null;
         }
 
+        builder.OnlyWithCapturedTarget = false;
+
         if (
             !TryAppendReferenceResolution(
                 builder,
@@ -406,6 +410,7 @@ internal sealed class CompositeRelationalWriteFirstPhase(
             return null;
         }
 
+        builder.OnlyWithCapturedTarget = true;
         var hydrationPlan = AppendCurrentStateHydration(builder, carrier, input);
 
         return new CompositeFirstPhasePlan(

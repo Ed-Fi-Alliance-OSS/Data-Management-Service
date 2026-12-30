@@ -34,8 +34,7 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
     private const string SelectedKeysFromAggregate =
         "unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])";
 
-    private const string FencePrefix =
-        "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d";
+    private const string FencePrefix = "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM ";
 
     private static readonly QualifiedResourceName _resource = new("Ed-Fi", "StudentSchoolAssociation");
 
@@ -230,7 +229,8 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
             HydrationBatchBuilder.BuildConsistent(_plan, keyset, SqlDialect.Pgsql, options)
         );
         var unfenced = Statements(HydrationBatchBuilder.Build(_plan, keyset, SqlDialect.Pgsql, options));
-        var fence = $"{FencePrefix} INNER JOIN {_pageRelation} k ON d.\"DocumentId\" = k.\"DocumentId\"";
+        var fence =
+            $"{FencePrefix}{_pageRelation} k\nINNER JOIN \"dms\".\"Document\" d ON d.\"DocumentId\" = k.\"DocumentId\"";
 
         string[] expected = [fence, .. unfenced, fence];
 

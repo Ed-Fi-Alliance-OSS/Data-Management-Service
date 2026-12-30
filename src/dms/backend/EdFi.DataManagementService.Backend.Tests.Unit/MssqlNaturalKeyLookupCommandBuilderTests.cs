@@ -20,7 +20,7 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 public class Given_Mssql_Natural_Key_Lookup_Command_Builder
 {
     private const string Collation = "SQL_Latin1_General_CP1_CI_AS";
-    private const string ForceOrder = "OPTION (FORCE ORDER)";
+    private const string PlanOptions = "OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)";
     private const string ProgramTypeUri =
         "uri://ed-fi.org/ProgramTypeDescriptor#Career and Technical Education";
 
@@ -62,7 +62,7 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
     }
 
     [Test]
-    public void It_emits_the_same_text_for_one_and_five_hundred_entries()
+    public void It_emits_the_same_text_for_two_and_five_hundred_entries()
     {
         NaturalKeyLookupRequest Request(int entryCount) =>
             new(
@@ -86,45 +86,80 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
 
         var large = _builder.BuildEmbeddableCommand(Request(500));
 
-        large.CommandText.Should().Be(_builder.BuildEmbeddableCommand(Request(1)).CommandText);
+        large.CommandText.Should().Be(_builder.BuildEmbeddableCommand(Request(2)).CommandText);
         large.Parameters.Should().ContainSingle().Which.Name.Should().Be("@g1_keys");
         _builder
             .BuildCommand(Request(500))
             .CommandText.Should()
-            .Be(_builder.BuildCommand(Request(1)).CommandText);
+            .Be(_builder.BuildCommand(Request(2)).CommandText);
     }
 
     [Test]
-    public void It_emits_the_exact_program_statement()
+    public void It_emits_the_same_text_for_every_value_of_a_single_entry()
+    {
+        RelationalCommand Command(long educationOrganizationId, string programName, string programTypeUri) =>
+            _builder.BuildEmbeddableCommand(
+                new NaturalKeyLookupRequest(
+                    _mappingSet,
+                    [
+                        Group(
+                            1,
+                            ProbeTarget(_mappingSet, Program),
+                            [educationOrganizationId, programName, programTypeUri]
+                        ),
+                    ]
+                )
+            );
+
+        Command(1L, "A", "uri://x#y")
+            .CommandText.Should()
+            .Be(Command(255901L, "Career Prep", ProgramTypeUri).CommandText);
+    }
+
+    [TestCase(false, "FROM (VALUES (1, @g3_k1, @g3_k2, @g3_k3)) AS keys(o, k1, k2, k3)")]
+    [TestCase(
+        true,
+        "FROM OPENJSON(@g3_keys) WITH (o int '$.o', k1 bigint '$.k1', k2 nvarchar(60) '$.k2', k3 nvarchar(4000) '$.k3') AS keys"
+    )]
+    public void It_emits_the_exact_program_statement(bool severalEntries, string expectedKeySource)
     {
         var programResourceKeyId = _mappingSet.ResourceKeyIdByResource[Program];
         var programTypeResourceKeyId = _mappingSet.ResourceKeyIdByResource[ProgramTypeDescriptor];
+        var statements = severalEntries
+            ? SplitStatements(_builder.BuildCommand(WithTwoEntriesPerGroup(_mixedRequest)).CommandText)
+            : _statements;
 
-        _statements[2]
+        statements[2]
             .Should()
             .Be(
                 string.Join(
                     Environment.NewLine,
                     $"SELECT CAST(3 AS int) AS [GroupOrdinal], keys.o AS [Ordinal], target.[DocumentId] AS [DocumentId], CAST(NULL AS int) AS [DescriptorId], CAST({programResourceKeyId} AS smallint) AS [ResourceKeyId]",
-                    "FROM OPENJSON(@g3_keys) WITH (o int '$.o', k1 bigint '$.k1', k2 nvarchar(60) '$.k2', k3 nvarchar(4000) '$.k3') AS keys",
-                    "INNER JOIN [dms].[Descriptor] AS d1",
+                    expectedKeySource,
+                    "INNER JOIN [dms].[Descriptor] AS d1 WITH (FORCESEEK([UX_Descriptor_UriLowered_ResourceKeyId]([UriLowered], [ResourceKeyId])))",
                     $"    ON d1.[UriLowered] = LOWER(keys.k3 COLLATE {Collation})",
                     $"   AND d1.[ResourceKeyId] = CAST({programTypeResourceKeyId} AS smallint)",
-                    "INNER JOIN [edfi].[Program] AS target",
+                    "INNER JOIN [edfi].[Program] AS target WITH (FORCESEEK([UX_Program_RefKey]([EducationOrganization_EducationOrganizationId], [ProgramName], [ProgramTypeDescriptor_DescriptorId])))",
                     "    ON target.[EducationOrganization_EducationOrganizationId] = keys.k1",
                     $"   AND target.[ProgramName] = keys.k2 COLLATE {Collation}",
                     "   AND target.[ProgramTypeDescriptor_DescriptorId] = d1.[DescriptorId]",
-                    $"{ForceOrder};"
+                    $"{PlanOptions};"
                 )
             );
     }
 
-    [Test]
-    public void It_reads_openjson_before_any_joined_table_in_every_branch()
+    [TestCase(false, "FROM (VALUES (")]
+    [TestCase(true, "FROM OPENJSON(")]
+    public void It_reads_the_keys_before_any_joined_table_in_every_branch(
+        bool severalEntries,
+        string keySource
+    )
     {
-        foreach (var branch in _mixedUnionCommand.CommandText.Split(UnionSeparator))
+        var request = severalEntries ? WithTwoEntriesPerGroup(_mixedRequest) : _mixedRequest;
+
+        foreach (var branch in _builder.BuildEmbeddableCommand(request).CommandText.Split(UnionSeparator))
         {
-            var fromIndex = branch.IndexOf("FROM OPENJSON(", StringComparison.Ordinal);
+            var fromIndex = branch.IndexOf(keySource, StringComparison.Ordinal);
 
             fromIndex.Should().BeGreaterThan(0);
             Regex.Matches(branch, @"\bFROM\b").Count.Should().Be(1);
@@ -133,26 +168,26 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
     }
 
     [Test]
-    public void It_forces_join_order_once_at_the_end_of_the_union_statement()
+    public void It_fixes_the_plan_once_at_the_end_of_the_union_statement()
     {
         var text = _mixedUnionCommand.CommandText;
 
-        Regex.Matches(text, Regex.Escape(ForceOrder)).Count.Should().Be(1);
-        text.Should().EndWith(Environment.NewLine + ForceOrder);
+        Regex.Matches(text, Regex.Escape(PlanOptions)).Count.Should().Be(1);
+        text.Should().EndWith(Environment.NewLine + PlanOptions);
         text.Should().NotContain(";");
         text.Split(UnionSeparator).Should().HaveCount(_mixedRequest.Groups.Count);
     }
 
     [Test]
-    public void It_forces_join_order_once_per_statement_in_the_standalone_form()
+    public void It_fixes_the_plan_once_per_statement_in_the_standalone_form()
     {
         _mixedMultiStatementCommand.CommandText.Should().NotContain("UNION ALL");
         _statements.Should().HaveCount(_mixedRequest.Groups.Count);
         Regex
-            .Matches(_mixedMultiStatementCommand.CommandText, Regex.Escape(ForceOrder))
+            .Matches(_mixedMultiStatementCommand.CommandText, Regex.Escape(PlanOptions))
             .Count.Should()
             .Be(_mixedRequest.Groups.Count);
-        _statements.Should().OnlyContain(statement => statement.EndsWith(ForceOrder + ";"));
+        _statements.Should().OnlyContain(statement => statement.EndsWith(PlanOptions + ";"));
 
         for (var index = 0; index < _statements.Count; index++)
         {
@@ -161,11 +196,30 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
     }
 
     [Test]
+    public void It_changes_only_the_key_source_when_a_group_has_several_entries()
+    {
+        static IReadOnlyList<string> WithoutKeySource(RelationalCommand command) =>
+            [
+                .. command
+                    .CommandText.Split(Environment.NewLine)
+                    .Where(line => !line.StartsWith("FROM ", StringComparison.Ordinal)),
+            ];
+
+        var severalEntries = _builder.BuildEmbeddableCommand(WithTwoEntriesPerGroup(_mixedRequest));
+
+        severalEntries.CommandText.Should().NotBe(_mixedUnionCommand.CommandText);
+        WithoutKeySource(severalEntries).Should().Equal(WithoutKeySource(_mixedUnionCommand));
+    }
+
+    [Test]
     public void It_collates_every_textual_key_operand_and_every_lower_argument()
     {
+        // Only the JSON key source names the key types. The rest of the text is the same for a single entry,
+        // which It_changes_only_the_key_source_when_a_group_has_several_entries checks.
+        var commandText = _builder.BuildEmbeddableCommand(WithTwoEntriesPerGroup(_mixedRequest)).CommandText;
         var textualOperands = 0;
 
-        foreach (var branch in _mixedUnionCommand.CommandText.Split(UnionSeparator))
+        foreach (var branch in commandText.Split(UnionSeparator))
         {
             var textualKeys = Regex
                 .Matches(branch, @"(?<key>k\d+) nvarchar\(\d+\) '\$\.k\d+'")
@@ -187,9 +241,9 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
             }
         }
 
-        var lowerCalls = Regex.Matches(_mixedUnionCommand.CommandText, @"LOWER\(").Count;
+        var lowerCalls = Regex.Matches(commandText, @"LOWER\(").Count;
         var collatedLowerCalls = Regex
-            .Matches(_mixedUnionCommand.CommandText, $@"LOWER\(keys\.k\d+ COLLATE {Collation}\)")
+            .Matches(commandText, $@"LOWER\(keys\.k\d+ COLLATE {Collation}\)")
             .Count;
 
         // Program, GeneralStudentProgramAssociation and the descriptor target each fold one URI.
@@ -252,21 +306,93 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
     }
 
     [Test]
-    public void It_binds_one_unbounded_nvarchar_json_parameter_per_group()
+    public void It_names_a_key_unified_column_once_in_the_seek_hint()
     {
-        _mixedUnionCommand
+        Regex.Matches(_statements[3], Regex.Escape("[SchoolId_Unified], ")).Count.Should().Be(1);
+        _statements[3].Should().Contain("WITH (FORCESEEK([UX_CourseOffering_RefKey]([");
+    }
+
+    [Test]
+    public void It_rejects_a_target_without_the_name_of_its_unique_key()
+    {
+        var probe = _mappingSet.NaturalKeyProbeTargets[School] with { RefKeyName = null };
+
+        var act = () =>
+            _builder.BuildCommand(
+                new NaturalKeyLookupRequest(
+                    _mappingSet,
+                    [Group(1, NaturalKeyLookupTarget.ForProbe(probe, 1), [255901L])]
+                )
+            );
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*Ed-Fi.School*no RefKey constraint name*");
+    }
+
+    [Test]
+    public void It_binds_one_unbounded_nvarchar_json_parameter_per_group_with_several_entries()
+    {
+        var command = _builder.BuildEmbeddableCommand(WithTwoEntriesPerGroup(_mixedRequest));
+
+        command
             .Parameters.Select(parameter => parameter.Name)
             .Should()
             .Equal(Enumerable.Range(1, 6).Select(groupOrdinal => $"@g{groupOrdinal}_keys"));
 
-        foreach (var parameter in _mixedUnionCommand.Parameters)
+        foreach (var parameter in command.Parameters)
         {
-            SqlParameter sqlParameter = new();
-            parameter.ConfigureParameter!(sqlParameter);
-
-            sqlParameter.SqlDbType.Should().Be(SqlDbType.NVarChar);
-            sqlParameter.Size.Should().Be(-1);
+            AssertUnboundedNVarChar(parameter);
         }
+    }
+
+    [Test]
+    public void It_binds_one_typed_parameter_per_key_of_a_single_entry()
+    {
+        var command = _builder.BuildCommand(
+            new NaturalKeyLookupRequest(
+                _mappingSet,
+                [Group(1, ProbeTarget(_mappingSet, Program), [255901L, "Career Prep", ProgramTypeUri])]
+            )
+        );
+
+        command.CommandText.Should().NotContain("OPENJSON");
+        command
+            .Parameters.Select(parameter => (parameter.Name, parameter.Value))
+            .Should()
+            .Equal(("@g1_k1", 255901L), ("@g1_k2", "Career Prep"), ("@g1_k3", ProgramTypeUri));
+
+        var declared = command.Parameters.Select(Declare).ToList();
+
+        declared
+            .Select(parameter => parameter.SqlDbType)
+            .Should()
+            .Equal(SqlDbType.BigInt, SqlDbType.NVarChar, SqlDbType.NVarChar);
+
+        // The sizes come from the columns, not from the values.
+        declared[1].Size.Should().Be(60);
+        declared[2].Size.Should().Be(NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength);
+    }
+
+    [Test]
+    public void It_chooses_the_key_source_of_each_group_on_its_own()
+    {
+        var command = _builder.BuildEmbeddableCommand(
+            new NaturalKeyLookupRequest(
+                _mappingSet,
+                [
+                    Group(1, ProbeTarget(_mappingSet, School), [255901L]),
+                    new NaturalKeyLookupGroup(
+                        2,
+                        ProbeTarget(_mappingSet, School),
+                        [new NaturalKeyLookupEntry([255901L]), new NaturalKeyLookupEntry([255902L])]
+                    ),
+                ]
+            )
+        );
+
+        command.Parameters.Select(parameter => parameter.Name).Should().Equal("@g1_k1", "@g2_keys");
+        command.Parameters[1].Value.Should().Be("[{\"o\":1,\"k1\":255901},{\"o\":2,\"k1\":255902}]");
     }
 
     [Test]
@@ -318,25 +444,31 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
                 ),
             ],
             new DbColumnName("DocumentId")
-        );
+        )
+        {
+            RefKeyName = "UX_Synthetic_RefKey",
+        };
 
         var command = _builder.BuildCommand(
-            new NaturalKeyLookupRequest(
-                _mappingSet,
-                [
-                    new NaturalKeyLookupGroup(
-                        1,
-                        NaturalKeyLookupTarget.ForProbe(probe, 1),
-                        [new NaturalKeyLookupEntry([.. cases.Select(testCase => testCase.Value)])]
-                    ),
-                ]
+            WithTwoEntriesPerGroup(
+                new NaturalKeyLookupRequest(
+                    _mappingSet,
+                    [
+                        Group(
+                            1,
+                            NaturalKeyLookupTarget.ForProbe(probe, 1),
+                            [.. cases.Select(testCase => testCase.Value)]
+                        ),
+                    ]
+                )
             )
         );
 
-        var expectedJson =
-            "[{\"o\":1,"
-            + string.Join(",", cases.Select((testCase, index) => $"\"k{index + 1}\":{testCase.Json}"))
-            + "}]";
+        var expectedKeys = string.Join(
+            ",",
+            cases.Select((testCase, index) => $"\"k{index + 1}\":{testCase.Json}")
+        );
+        var expectedJson = $"[{{\"o\":1,{expectedKeys}}},{{\"o\":2,{expectedKeys}}}]";
 
         command.Parameters.Should().ContainSingle().Which.Value.Should().Be(expectedJson);
         JsonDocument
@@ -358,14 +490,32 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
         }
     }
 
+    /// <summary>
+    /// Every group needs at least one parameter. One that would take a parameter from a later group falls back
+    /// to JSON, so the number of groups alone decides whether a request fits into a command.
+    /// </summary>
     [Test]
     public void It_builds_at_the_parameter_limit()
     {
         var command = _builder.BuildEmbeddableCommand(
-            SchoolGroups(MssqlCommandLimits.MaxUserParametersPerCommand)
+            new NaturalKeyLookupRequest(
+                _mappingSet,
+                [
+                    .. Enumerable
+                        .Range(1, MssqlCommandLimits.MaxUserParametersPerCommand)
+                        .Select(groupOrdinal =>
+                            Group(
+                                groupOrdinal,
+                                ProbeTarget(_mappingSet, Program),
+                                [(long)groupOrdinal, "Career Prep", ProgramTypeUri]
+                            )
+                        ),
+                ]
+            )
         );
 
         command.Parameters.Should().HaveCount(MssqlCommandLimits.MaxUserParametersPerCommand);
+        command.Parameters.Should().OnlyContain(parameter => parameter.Name.EndsWith("_keys"));
     }
 
     [Test]
@@ -398,6 +548,36 @@ public class Given_Mssql_Natural_Key_Lookup_Command_Builder
         NaturalKeyLookupTarget target,
         IReadOnlyList<object> keyValues
     ) => new(groupOrdinal, target, [new NaturalKeyLookupEntry(keyValues)]);
+
+    private static NaturalKeyLookupRequest WithTwoEntriesPerGroup(NaturalKeyLookupRequest request) =>
+        request with
+        {
+            Groups =
+            [
+                .. request.Groups.Select(group =>
+                    group with
+                    {
+                        Entries = [group.Entries[0], group.Entries[0]],
+                    }
+                ),
+            ],
+        };
+
+    private static SqlParameter Declare(RelationalParameter parameter)
+    {
+        SqlParameter sqlParameter = new() { ParameterName = parameter.Name, Value = parameter.Value };
+        parameter.ConfigureParameter!(sqlParameter);
+
+        return sqlParameter;
+    }
+
+    private static void AssertUnboundedNVarChar(RelationalParameter parameter)
+    {
+        var sqlParameter = Declare(parameter);
+
+        sqlParameter.SqlDbType.Should().Be(SqlDbType.NVarChar);
+        sqlParameter.Size.Should().Be(-1);
+    }
 
     private static IReadOnlyList<string> SplitStatements(string commandText) =>
         [

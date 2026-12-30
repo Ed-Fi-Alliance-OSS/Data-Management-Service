@@ -221,7 +221,8 @@ public class Given_TrackedChange_Descriptor_Snapshots(SqlDialect dialectKind, bo
                 keyChangeWriter,
                 _dialect,
                 plan,
-                documentId
+                documentId,
+                "i.[DocumentId] <> del.[DocumentId]"
             );
         }
         _tombstone = tombstoneWriter.ToString();

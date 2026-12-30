@@ -263,6 +263,7 @@ public static class PlanNamingConventions
             PlanSqlAliasRole.Descriptor => "d",
             PlanSqlAliasRole.RowSet => "v",
             PlanSqlAliasRole.CollectionFilter => "ci",
+            PlanSqlAliasRole.ReferencedFilter => "rf",
             _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown SQL alias role."),
         };
     }
@@ -333,6 +334,11 @@ public enum PlanSqlAliasRole
     /// Collection-table alias inside a correlated <c>EXISTS</c> filter of a page-<c>DocumentId</c> query.
     /// </summary>
     CollectionFilter,
+
+    /// <summary>
+    /// Referenced resource's root table alias inside a filter answered there.
+    /// </summary>
+    ReferencedFilter,
 }
 
 /// <summary>

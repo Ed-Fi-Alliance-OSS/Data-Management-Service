@@ -272,12 +272,17 @@ public sealed class WritePlanCompiler(SqlDialect dialect)
             collectionKeyPreallocationPlan
         );
 
+        var insertStampColumns = WriterStamp.InsertColumns(tableModel);
         var insertSql = _insertSqlEmitter.Emit(
             tableModel.Table,
-            tableCompilationContext
-                .ColumnBindings.Select(static binding => binding.Column.ColumnName)
-                .ToArray(),
-            tableCompilationContext.ColumnBindings.Select(static binding => binding.ParameterName).ToArray()
+            [
+                .. tableCompilationContext.ColumnBindings.Select(static binding => binding.Column.ColumnName),
+                .. insertStampColumns.Select(static stamp => stamp.Column),
+            ],
+            [
+                .. tableCompilationContext.ColumnBindings.Select(static binding => binding.ParameterName),
+                .. insertStampColumns.Select(static stamp => stamp.ValueName),
+            ]
         );
         var updateSql = TryEmitUpdateSql(tableCompilationContext);
         var collectionMergePlan = TryCompileCollectionMergePlan(tableCompilationContext);

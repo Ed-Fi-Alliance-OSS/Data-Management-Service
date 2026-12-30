@@ -195,6 +195,7 @@ internal static class RelationalWriteRowStatements
     )
     {
         private readonly Dictionary<string, string> _replacementsByBareName = new(
+            WriterStampSql.IdentitySubstitutions,
             StringComparer.OrdinalIgnoreCase
         );
 

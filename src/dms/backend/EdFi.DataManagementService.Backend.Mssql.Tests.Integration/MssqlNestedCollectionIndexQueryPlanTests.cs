@@ -20,8 +20,9 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 
 /// <summary>
 /// SQL Server evidence (DMS-1722) that single-document hydration of every nested / collection-aligned table
-/// whose FK support index became root-leading seeks that index by the root locator alone, at two
-/// unrelated-document volumes. The actual execution plan of the production-compiled
+/// whose FK support index became root-leading seeks a root-leading index by the root locator alone, at two
+/// unrelated-document volumes. That index is the table's clustered index where it starts with the columns
+/// of the support index, which is then not created. The actual execution plan of the production-compiled
 /// <c>SelectBySingleDocumentSql</c> is read structurally, and the real <see cref="HydrationExecutor"/> is run
 /// as well so the plan is not the only evidence.
 /// </summary>
@@ -140,11 +141,10 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
 
                     var usedIndex = AssertRootSeek(plan, scenario, context);
 
-                    // Behavioral seek checks come first; the derived-helper identity and the physical catalog
-                    // key order are then asserted against the index the plan actually sought.
+                    // Behavioral seek checks come first; the physical key order of the index the plan actually
+                    // sought is then asserted against the derived helper.
                     var helper = RequireExpectedHelper(scenario);
-                    usedIndex.Should().Be($"[{helper.Name.Value}]", context);
-                    await AssertCatalogKeyOrderAsync(database, scenario, helper, context);
+                    await AssertCatalogKeyOrderAsync(database, scenario, usedIndex, helper, context);
                     verifiedTables++;
                 }
 
@@ -193,6 +193,7 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
     private static async Task AssertCatalogKeyOrderAsync(
         MssqlGeneratedDdlTestDatabase database,
         NestedCollectionIndexCase scenario,
+        string usedIndex,
         DbIndexInfo helper,
         string context
     )
@@ -210,14 +211,15 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
             """,
             new SqlParameter("schema", scenario.Table.Schema.Value),
             new SqlParameter("table", scenario.Table.Name),
-            new SqlParameter("index", helper.Name.Value)
+            new SqlParameter("index", usedIndex.Trim('[', ']'))
         );
 
-        rows.Should().ContainSingle($"{context}: helper index must exist in the catalog");
-        rows[0]
-            ["Columns"]
+        rows.Should().ContainSingle($"{context}: the sought index must exist in the catalog");
+        ((string)rows[0]["Columns"]!)
+            .Split(',')
+            .Take(helper.KeyColumns.Count)
             .Should()
-            .Be(string.Join(",", helper.KeyColumns.Select(column => column.Value)), context);
+            .Equal(helper.KeyColumns.Select(column => column.Value), context);
     }
 
     private static async Task AssertSeededCountsAsync(
@@ -326,7 +328,7 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
     }
 
     /// <summary>
-    /// The one non-lookup access to the affected table must be an Index Seek whose seek keys are exactly the
+    /// The one non-lookup access to the affected table must be an index seek whose seek keys are exactly the
     /// root locator columns (an equality prefix), not a residual predicate over a scan or a seek elsewhere.
     /// Returns the sought index name as showplan renders it.
     /// </summary>
@@ -352,7 +354,10 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
 
         ((string?)access.Operator!.Attribute("PhysicalOp"))
             .Should()
-            .Be("Index Seek", $"{context}: the affected table must be sought, not scanned");
+            .BeOneOf(
+                ["Index Seek", "Clustered Index Seek"],
+                $"{context}: the affected table must be sought, not scanned"
+            );
 
         var seekKeys = access
             .Operator.Descendants(_showplan + "SeekPredicateNew")

@@ -106,20 +106,27 @@ internal static class MssqlDocumentStampMarker
     }
 
     /// <summary>
-    /// Records the marker from the single row of <c>@stamped</c>. Callers guard the emitted block so it
-    /// only runs when <c>@stamped</c> holds exactly one row, and emit it before the owner stamp update
-    /// so the nested root-trigger firing caused by that update hits the marker.
+    /// Declares the variables of <see cref="EmitSet"/>. A trigger needs them once, however many of its branches
+    /// record the marker.
     /// </summary>
-    public static void EmitSetFromStamped(SqlWriter writer)
+    public static void EmitDeclarations(SqlWriter writer)
     {
+        // Procedure arguments cannot be function calls, hence the first two.
         writer.AppendLine("DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();");
         writer.AppendLine("DECLARE @newMarkerDatabaseId int = DB_ID();");
         writer.AppendLine("DECLARE @newMarkerDocumentId bigint;");
         writer.AppendLine("DECLARE @newMarkerContentVersion bigint;");
+    }
+
+    /// <summary>
+    /// Records the marker from the only row of <paramref name="source"/>, a table with the columns
+    /// <c>DocumentId</c> and <c>ContentVersion</c> and, if it has more rows, a WHERE clause.
+    /// </summary>
+    public static void EmitSet(SqlWriter writer, string source)
+    {
         writer.AppendLine(
-            "SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;"
+            $"SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM {source};"
         );
-        // Procedure arguments cannot be function calls, hence the variables.
         writer.AppendLine(
             $"EXEC sys.sp_set_session_context @key = N'{TransactionIdKey}', @value = @newMarkerTransactionId;"
         );

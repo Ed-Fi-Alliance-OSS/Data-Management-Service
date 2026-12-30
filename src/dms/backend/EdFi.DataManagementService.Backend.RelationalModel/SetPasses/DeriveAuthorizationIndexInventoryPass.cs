@@ -120,6 +120,38 @@ public sealed class DeriveAuthorizationIndexInventoryPass(bool throwOnMissingPaL
         EmitSecurableElementIndexes(context, authIndexLookup, pkUkLeadingColumns);
 
         EmitPersonJoinIndexes(context, authIndexLookup, resourceLookup);
+
+        CoverPrimaryAssociationsFromPerson(context, authIndexLookup);
+    }
+
+    /// <summary>
+    /// Adds each PrimaryAssociation's key column to the index on its person column.
+    /// </summary>
+    /// <remarks>
+    /// A page of authorized rows is selected by asking, row by row, which education organizations the
+    /// row's person belongs to. The PrimaryAssociation index answers the opposite question. Without the
+    /// organization in the index on the person, SQL Server builds that index itself, in a spool over the
+    /// whole association, for every request.
+    /// </remarks>
+    private static void CoverPrimaryAssociationsFromPerson(
+        RelationalModelSetBuilderContext context,
+        Dictionary<(DbTableName Table, DbColumnName Column), DbIndexInfo> authIndexLookup
+    )
+    {
+        foreach (var entry in PrimaryAssociationIndexes)
+        {
+            var rootTable = FindPrimaryAssociation(context, entry)?.RelationalModel.Root;
+
+            if (
+                rootTable is not null
+                && ResolveCanonical(rootTable, entry.KeyColumn) is { } organization
+                && ResolveCanonical(rootTable, entry.IncludeColumn) is { } person
+                && authIndexLookup.TryGetValue((rootTable.Table, person), out var existing)
+            )
+            {
+                WidenAuthIndex(context, authIndexLookup, existing, organization);
+            }
+        }
     }
 
     /// <summary>
@@ -157,14 +189,7 @@ public sealed class DeriveAuthorizationIndexInventoryPass(bool throwOnMissingPaL
     {
         foreach (var entry in PrimaryAssociationIndexes)
         {
-            var concrete = context.ConcreteResourcesInNameOrder.Find(concrete =>
-                DataModelConstants.IsCoreProjectName(concrete.ResourceKey.Resource.ProjectName)
-                && string.Equals(
-                    concrete.ResourceKey.Resource.ResourceName,
-                    entry.ResourceName,
-                    StringComparison.Ordinal
-                )
-            );
+            var concrete = FindPrimaryAssociation(context, entry);
             if (concrete is null)
             {
                 continue;
@@ -218,6 +243,19 @@ public sealed class DeriveAuthorizationIndexInventoryPass(bool throwOnMissingPaL
             authIndexLookup[(rootTable.Table, canonicalKey.Value)] = index;
         }
     }
+
+    private static ConcreteResourceModel? FindPrimaryAssociation(
+        RelationalModelSetBuilderContext context,
+        PrimaryAssociationIndex entry
+    ) =>
+        context.ConcreteResourcesInNameOrder.Find(concrete =>
+            DataModelConstants.IsCoreProjectName(concrete.ResourceKey.Resource.ProjectName)
+            && string.Equals(
+                concrete.ResourceKey.Resource.ResourceName,
+                entry.ResourceName,
+                StringComparison.Ordinal
+            )
+        );
 
     /// <summary>
     /// Emits authorization indexes for EducationOrganization and Namespace securable elements
@@ -501,27 +539,12 @@ public sealed class DeriveAuthorizationIndexInventoryPass(bool throwOnMissingPaL
                 return;
             }
 
-            var merged = (currentIncludes ?? [])
-                .Concat([RelationalNameConventions.DocumentIdColumnName])
-                .Distinct()
-                .OrderBy(c => c.Value, StringComparer.Ordinal)
-                .ToArray();
-
-            var widened = existing with { IncludeColumns = merged };
-
-            for (var i = 0; i < context.IndexInventory.Count; i++)
-            {
-                if (
-                    context.IndexInventory[i].Name == existing.Name
-                    && context.IndexInventory[i].Table == existing.Table
-                )
-                {
-                    context.IndexInventory[i] = widened;
-                    break;
-                }
-            }
-
-            authIndexLookup[key] = widened;
+            WidenAuthIndex(
+                context,
+                authIndexLookup,
+                existing,
+                RelationalNameConventions.DocumentIdColumnName
+            );
             return;
         }
 
@@ -536,6 +559,42 @@ public sealed class DeriveAuthorizationIndexInventoryPass(bool throwOnMissingPaL
 
         context.IndexInventory.Add(index);
         authIndexLookup[key] = index;
+    }
+
+    /// <summary>
+    /// Replaces an emitted auth index with one that also includes <paramref name="column"/>.
+    /// </summary>
+    private static void WidenAuthIndex(
+        RelationalModelSetBuilderContext context,
+        Dictionary<(DbTableName Table, DbColumnName Column), DbIndexInfo> authIndexLookup,
+        DbIndexInfo existing,
+        DbColumnName column
+    )
+    {
+        var widened = existing with
+        {
+            IncludeColumns =
+            [
+                .. (existing.IncludeColumns ?? [])
+                    .Append(column)
+                    .Distinct()
+                    .OrderBy(c => c.Value, StringComparer.Ordinal),
+            ],
+        };
+
+        for (var i = 0; i < context.IndexInventory.Count; i++)
+        {
+            if (
+                context.IndexInventory[i].Name == existing.Name
+                && context.IndexInventory[i].Table == existing.Table
+            )
+            {
+                context.IndexInventory[i] = widened;
+                break;
+            }
+        }
+
+        authIndexLookup[(existing.Table, existing.KeyColumns[0])] = widened;
     }
 
     /// <summary>
