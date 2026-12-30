@@ -338,11 +338,11 @@ Describe 'Asset rows' {
 
     It 'fails only the row of a missing SQL Server template asset, like any other' {
         $state = Get-FakeReleaseState
-        $state.Assets.Remove('minimal.template.mssql.intoto.jsonl') | Out-Null
+        $state.Assets.Remove('minimal.template.mssql.provenance.sigstore.json') | Out-Null
         $failed = Get-Failed (Invoke-Readiness -State $state)
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Asset'
-        $failed[0].Item | Should -Be 'minimal.template.mssql.intoto.jsonl'
+        $failed[0].Item | Should -Be 'minimal.template.mssql.provenance.sigstore.json'
     }
 
     It 'fails the extra asset host-assembly-manifest.md when it is missing' {

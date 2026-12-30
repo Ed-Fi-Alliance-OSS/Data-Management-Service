@@ -492,8 +492,13 @@ Describe 'Reusable package workflows and merge-or-tag workflows' {
         @{ File = 'build-sdk-package.yml'; Root = 'build-sdk' }
     ) {
         $workflow = script:Read-Workflow $File
-        foreach ($need in script:Get-JobNeed (script:Get-Job $workflow 'attach-sbom-and-provenance-to-release')) {
-            @(script:Get-JobNeed (script:Get-Job $workflow $need)) | Should -Contain $Root
+        $needs = @(script:Get-JobNeed (script:Get-Job $workflow 'attach-sbom-and-provenance-to-release'))
+        $needs | Should -Not -BeNullOrEmpty
+        foreach ($need in $needs) {
+            # The build job itself, or a job that follows it.
+            if ($need -cne $Root) {
+                @(script:Get-JobNeed (script:Get-Job $workflow $need)) | Should -Contain $Root
+            }
         }
     }
 

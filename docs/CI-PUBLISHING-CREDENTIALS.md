@@ -324,7 +324,7 @@ and while the organization secrets were still shared with this repository:
   and [Scheduled Smoke Test](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/41476474646).
 - **Prerelease dry run:** [a manual run on the pull request branch](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/41485910918)
   passed. It produced the `-NuGet` and `-SBOM` artifacts and the `edfiApi*.intoto.jsonl`
-  provenance for `EdFi.Api.Plugins`, `EdFi.Api.CustomValidation`, `EdFi.Api.Identity` and
+  provenance (before the move to GitHub Artifact Attestations) for `EdFi.Api.Plugins`, `EdFi.Api.CustomValidation`, `EdFi.Api.Identity` and
   `EdFi.Api.Secrets`, and checked all four contracts against the feed without a token. Every
   publish, Docker Hub and release-attachment job was skipped.
 

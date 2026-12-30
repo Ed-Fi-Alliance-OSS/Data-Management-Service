@@ -80,6 +80,8 @@ permissions:
   contents: write
   actions: read
   id-token: write
+  attestations: write
+  artifact-metadata: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -107,8 +109,8 @@ jobs:
           REQUESTED_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.standard_version || '' }}
         run: |
           legs='[
-            {"standard_version":"5.2.0","package_name":"EdFi.Api.Populated.Template.MsSql.5.2.0","provenance_file":"populated.template.mssql.intoto.jsonl","environment_file":"./.env.template"},
-            {"standard_version":"6.1.0","package_name":"EdFi.Api.Populated.Template.MsSql.6.1.0","provenance_file":"populated.template.mssql.6.1.0.intoto.jsonl","environment_file":"./.env.template.ds61"}
+            {"standard_version":"5.2.0","package_name":"EdFi.Api.Populated.Template.MsSql.5.2.0","provenance_file":"populated.template.mssql.provenance.sigstore.json","sbom_attestation_file":"populated.template.mssql.sbom.sigstore.json","environment_file":"./.env.template"},
+            {"standard_version":"6.1.0","package_name":"EdFi.Api.Populated.Template.MsSql.6.1.0","provenance_file":"populated.template.mssql.6.1.0.provenance.sigstore.json","sbom_attestation_file":"populated.template.mssql.6.1.0.sbom.sigstore.json","environment_file":"./.env.template.ds61"}
           ]'
           if [ -n "$REQUESTED_VERSION" ]; then
             include=$(jq -c --arg v "$REQUESTED_VERSION" '[.[] | select(.standard_version == $v)]' <<< "$legs")
@@ -129,7 +131,7 @@ jobs:
     # outside main and v* tags. It passes no Azure Artifacts secret, so nothing it runs can read
     # the publishing token; publish-populated-template is skipped on these runs.
     if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS') && !(github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true)) }}
-    # Each leg invokes the whole reusable build/SBOM/provenance pipeline, so per-version outputs
+    # Each leg invokes the whole reusable build/SBOM/attestation pipeline, so per-version outputs
     # stay correlated. The matrix is computed by configure-matrix (filterable on dispatch).
     strategy:
       fail-fast: false
@@ -141,6 +143,7 @@ jobs:
       package_name: ${{ matrix.package_name }}
       manifest_file: "_manifest/spdx_2.2/manifest.spdx.json"
       provenance_file: ${{ matrix.provenance_file }}
+      sbom_attestation_file: ${{ matrix.sbom_attestation_file }}
       publish_package: false
       environment_file: ${{ matrix.environment_file }}
       database_engine: mssql
@@ -156,7 +159,7 @@ jobs:
     # and manual runs on main or a v* tag with publish_package on. The reusable workflow reads
     # them only in its 'publishing' environment jobs.
     if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS') && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true) }}
-    # Each leg invokes the whole reusable build/SBOM/provenance pipeline, so per-version outputs
+    # Each leg invokes the whole reusable build/SBOM/attestation pipeline, so per-version outputs
     # stay correlated. The matrix is computed by configure-matrix (filterable on dispatch).
     strategy:
       fail-fast: false
@@ -168,6 +171,7 @@ jobs:
       package_name: ${{ matrix.package_name }}
       manifest_file: "_manifest/spdx_2.2/manifest.spdx.json"
       provenance_file: ${{ matrix.provenance_file }}
+      sbom_attestation_file: ${{ matrix.sbom_attestation_file }}
       publish_package: true
       environment_file: ${{ matrix.environment_file }}
       database_engine: mssql

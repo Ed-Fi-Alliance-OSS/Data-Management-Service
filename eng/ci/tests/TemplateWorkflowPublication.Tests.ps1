@@ -94,28 +94,23 @@ Describe "template build workflows publish without signing (<WorkflowFile>)" -Fo
         $script:content | Should -Not -Match $script:removedSigningTerms
     }
 
-    It "makes publish-template-package wait for the build, SBOM, and provenance alone" {
-        foreach ($need in @("build-template", "generate-package-sbom", "generate-package-provenance")) {
-            $script:publishJob.Contains("`n      - $need`n") | Should -BeTrue -Because "publication waits for $need"
-        }
-        @([regex]::Matches($script:publishJob, '(?m)^      - \S+\r?$')).Count | Should -Be 3 -Because "publication waits for no other job"
+    It "makes publish-template-package wait for the build alone, which attests the package before it uploads it" {
+        $script:publishJob.Contains("`n      - build-template`n") | Should -BeTrue -Because "publication waits for the build"
+        @([regex]::Matches($script:publishJob, '(?m)^      - \S+\r?$')).Count | Should -Be 1 -Because "publication waits for no other job"
+        $script:content | Should -Not -Match '(?m)^  generate-package-(sbom|provenance):' -Because "the SBOM and attestations are made and verified in the build job"
         $script:publishJob | Should -Not -Match 'sign-template-package|build-attestation-companion'
         $script:publishCondition | Should -Not -BeNullOrEmpty
         $script:publishCondition | Should -Not -Match 'sign-template-package|build-attestation-companion'
     }
 
     It "publishes for <Case>: <Publishes>" -ForEach @(
-        @{ Case = "a successful build"; PublishPackage = $true; Build = "success"; Sbom = "success"; Provenance = "success"; Engine = "postgresql"; Publishes = $true }
-        @{ Case = "a successful SQL Server build"; PublishPackage = $true; Build = "success"; Sbom = "success"; Provenance = "success"; Engine = "mssql"; Publishes = $true }
-        @{ Case = "a failed build"; PublishPackage = $true; Build = "failure"; Sbom = "skipped"; Provenance = "skipped"; Engine = "postgresql"; Publishes = $false }
-        @{ Case = "a failed SBOM"; PublishPackage = $true; Build = "success"; Sbom = "failure"; Provenance = "success"; Engine = "postgresql"; Publishes = $false }
-        @{ Case = "a failed provenance"; PublishPackage = $true; Build = "success"; Sbom = "success"; Provenance = "failure"; Engine = "mssql"; Publishes = $false }
-        @{ Case = "a run that does not publish"; PublishPackage = $false; Build = "success"; Sbom = "success"; Provenance = "success"; Engine = "postgresql"; Publishes = $false }
+        @{ Case = "a successful build"; PublishPackage = $true; Build = "success"; Engine = "postgresql"; Publishes = $true }
+        @{ Case = "a successful SQL Server build"; PublishPackage = $true; Build = "success"; Engine = "mssql"; Publishes = $true }
+        @{ Case = "a failed build, which includes a failed SBOM or attestation step"; PublishPackage = $true; Build = "failure"; Engine = "postgresql"; Publishes = $false }
+        @{ Case = "a run that does not publish"; PublishPackage = $false; Build = "success"; Engine = "postgresql"; Publishes = $false }
     ) {
         Test-PublishCondition -Expression $script:publishCondition -PublishPackage $PublishPackage -Engine $Engine -Results @{
-            "build-template"              = $Build
-            "generate-package-sbom"       = $Sbom
-            "generate-package-provenance" = $Provenance
+            "build-template" = $Build
         } | Should -Be $Publishes
     }
 
@@ -260,11 +255,11 @@ Describe "SQL Server template callers run each job exactly when the PostgreSQL c
 }
 
 Describe "populated template notify-results waits only for jobs that exist" {
-    It "lists the build, SBOM, provenance, and publish jobs" {
+    It "lists the build and publish jobs" {
         $content = Get-Content -LiteralPath ([System.IO.Path]::GetFullPath(
                 (Join-Path $PSScriptRoot "../../../.github/workflows/build-populated-template.yml"))) -Raw
         $notify = Get-WorkflowJobBlock -Content $content -JobName "notify-results"
-        $notify.Contains("needs: [build-template, generate-package-sbom, generate-package-provenance, publish-template-package]") | Should -BeTrue
+        $notify.Contains("needs: [build-template, publish-template-package]") | Should -BeTrue
     }
 }
 

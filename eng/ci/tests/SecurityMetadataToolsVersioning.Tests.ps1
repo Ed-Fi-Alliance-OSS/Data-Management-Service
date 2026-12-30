@@ -858,15 +858,19 @@ Describe 'SecurityMetadataTools independent workflow wiring' {
         $build | Should -Not -Match 'publish_package|release.tag_name'
     }
     It 'always attests the exact artifact and gates publication on both attestations' {
-        $script:dispatch | Should -Match 'needs: \[build, check-secrets-contract, sbom-create-security-metadata-tools, provenance-create-security-metadata-tools\]'
-        $script:dispatch | Should -Match 'base64-subjects: \$\{\{ needs.build.outputs.hash-code \}\}'
-        $script:dispatch | Should -Match '-Sha256 "\$\{\{ needs.build.outputs.sha256 \}\}"'
+        $script:dispatch | Should -Match 'needs: \[build, check-secrets-contract\]'
+        $script:dispatch | Should -Not -Match 'slsa-github-generator|hash-code|sbom-create|provenance-create'
+        $script:dispatch | Should -Match 'TOOL_SHA256: \$\{\{ needs.build.outputs.sha256 \}\}'
         $check = [regex]::Match($script:dispatch, '(?ms)^  check-secrets-contract:.*?(?=^  publish:)').Value
         $check | Should -Match 'Assert-PublishedSecretsContract'
         $check | Should -Not -Match 'if:|publish_package'
         $check | Should -Not -Match 'secrets\.|ApiKey|environment:'
-        $script:dispatch | Should -Match './eng/ci/New-SecurityMetadataToolsSbom.ps1'
-        $script:dispatch | Should -Match 'provenance-name: edfiApiSecurityMetadataTools.intoto.jsonl'
+        $build = [regex]::Match($script:dispatch, '(?ms)^  build:.*?(?=^  [\w-]+:)').Value
+        $build | Should -Match 'New-PackageSbom'
+        $build | Should -Match 'Assert-PackageAttestation'
+        ([regex]::Matches($build, 'actions/attest@[0-9a-f]{40}')).Count | Should -Be 2
+        $build | Should -Match '(?m)^      attestations: write'
+        $build | Should -Match 'persist-credentials: false'
     }
     It 'guards both mutations and retries promotion with only the original build version' {
         $publish = [regex]::Match($script:dispatch, '(?ms)^  publish:.*?(?=^  promote:)').Value
@@ -884,77 +888,5 @@ Describe 'SecurityMetadataTools independent workflow wiring' {
         $promote | Should -Match '-Version \$env:TOOL_VERSION'
         $promote | Should -Not -Match 'Publish-SecurityMetadataTools|Get-SecurityMetadataToolsVersion|dotnet pack|ReleaseBuild'
         $script:dispatch | Should -Not -Match 'on-prerelease.yml|on-release.yml|nuget push.*Secrets'
-    }
-}
-
-Describe 'SecurityMetadataTools shared SBOM generation' {
-    BeforeAll {
-        $script:sbomScript = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../New-SecurityMetadataToolsSbom.ps1'))
-        function dotnet { throw "Unmocked dotnet: $args" }
-        function sbom-tool {
-            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'Matches the external executable name for mocking.')]
-            param()
-            throw "Unmocked sbom-tool: $args"
-        }
-    }
-
-    BeforeEach {
-        $workspace = Join-Path $TestDrive ([guid]::NewGuid().ToString())
-        New-Item -ItemType Directory -Path $workspace | Out-Null
-        Push-Location $workspace
-        $script:packageFile = Join-Path $workspace 'EdFi.Api.SecurityMetadataTools.8.1.0-alpha.42.nupkg'
-        Set-Content -LiteralPath $script:packageFile -Value 'downloaded package'
-        $script:sha256 = (Get-FileHash -LiteralPath $script:packageFile).Hash.ToLowerInvariant()
-        Mock dotnet { $global:LASTEXITCODE = 0 }
-        Mock sbom-tool {
-            New-Item -ItemType Directory -Path '_manifest/spdx_2.2' -Force | Out-Null
-            Set-Content '_manifest/spdx_2.2/manifest.spdx.json' -Value 'generated manifest'
-            $global:LASTEXITCODE = 0
-        }
-    }
-
-    AfterEach { Pop-Location }
-
-    It 'generates and copies the manifest for the verified package and supplied version' {
-        & $script:sbomScript -PackageFile $script:packageFile -Version '8.1.0-alpha.42' -Sha256 $script:sha256
-
-        (Get-Content 'buildfilelist.txt') | Should -BeExactly $script:packageFile
-        Should -Invoke sbom-tool -Times 1 -Exactly -ParameterFilter {
-            ($args -join '|') -ceq 'generate|-b|./|-bl|./buildfilelist.txt|-bc|./|-pn|EdFi.Api.SecurityMetadataTools|-pv|8.1.0-alpha.42|-nsb|https://ed-fi.org|-m|./|-ps|Ed-Fi Alliance'
-        }
-        (Get-Content 'manifest.spdx.json') | Should -BeExactly 'generated manifest'
-        Should -Invoke dotnet -Times 1 -Exactly -ParameterFilter {
-            ($args -join ' ') -ceq 'tool install --global Microsoft.Sbom.DotNetTool'
-        }
-    }
-
-    It 'rejects a <Failure> package before installing or generating anything' -ForEach @(
-        @{ Failure = 'missing'; Message = '*package was not found*' }
-        @{ Failure = 'changed'; Message = '*differs from the build artifact*' }
-    ) {
-        if ($Failure -eq 'missing') { Remove-Item -LiteralPath $script:packageFile }
-        else { Set-Content -LiteralPath $script:packageFile -Value 'changed bytes' }
-
-        { & $script:sbomScript -PackageFile $script:packageFile -Version '8.1.0' -Sha256 $script:sha256 } |
-            Should -Throw $Message
-        Should -Invoke dotnet -Times 0 -Exactly
-        Should -Invoke sbom-tool -Times 0 -Exactly
-    }
-
-    It 'stops when the tool installation fails' {
-        Mock dotnet { $global:LASTEXITCODE = 1 }
-
-        { & $script:sbomScript -PackageFile $script:packageFile -Version '8.1.0' -Sha256 $script:sha256 } |
-            Should -Throw '*SBOM tool installation failed*'
-        Should -Invoke sbom-tool -Times 0 -Exactly
-    }
-
-    It 'does not copy a manifest when generation fails' {
-        Mock sbom-tool { $global:LASTEXITCODE = 1 }
-        Mock Copy-Item { throw 'Must not copy a failed generation' }
-
-        { & $script:sbomScript -PackageFile $script:packageFile -Version '8.1.0' -Sha256 $script:sha256 } |
-            Should -Throw '*SBOM generation failed*'
-        Should -Invoke Copy-Item -Times 0 -Exactly
     }
 }
