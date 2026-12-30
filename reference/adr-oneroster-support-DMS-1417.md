@@ -157,6 +157,9 @@ stores, even when a list is empty. Never substitute the application's broader gr
 3. Resolve applicable profiles per source from trusted assignments. A OneRoster `Accept` header
    cannot select Ed-Fi profiles. Apply profile, relationship, ownership and namespace restrictions
    **before** using facts in joins, fallbacks, aggregates, filters, sorts, counts or pages.
+   Reading a source record includes its modification time unless explicitly restricted.
+   An edit to an omitted property of that record can advance the timestamp. Exclude the
+   timestamps of records the caller cannot read, including those in other organizations.
 4. Allow a school to use ancestor-owned reference data, such as a district's Course, when
    the source policy permits it. This grants no access to the district's other schools,
    people or rosters. Keep organizations within the authorized roster hierarchy.
@@ -287,7 +290,7 @@ changes during retrieval when deciding whether to act on missing records.
 3. **Multi-school access.** Test shared people and demographics across tenants, districts and
    profiles. On 5.2 and 6.1, verify a school can read Classes and Enrollments with an authorized
    district Course and loses them when the Course is hidden. Check sibling isolation and
-   verify hidden facts cannot affect visible values, timestamps, references, totals or pages.
+   verify hidden records cannot affect visible values, timestamps, references, totals or pages.
 4. **Full reads.** With fixed data, mappings and permissions, verify each ID appears once per
    collection, totals match and references resolve. With scheduled refreshes, verify that
    ordinary edits wait for publication. Compare offset and ID range paging across a refresh
