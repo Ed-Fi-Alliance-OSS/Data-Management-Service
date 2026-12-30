@@ -875,7 +875,7 @@ Describe 'SecurityMetadataTools independent workflow wiring' {
     It 'guards both mutations and retries promotion with only the original build version' {
         $publish = [regex]::Match($script:dispatch, '(?ms)^  publish:.*?(?=^  promote:)').Value
         # Both mutations need the publish switch and a main or v* tag ref, never another branch.
-        $trustedGate = "if: `${{ inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}"
+        $trustedGate = "if: `${{ github.repository_owner == 'Ed-Fi-Alliance-OSS' && inputs.publish_package && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) }}"
         $promote = [regex]::Match($script:dispatch, '(?ms)^  promote:.*').Value
         $publish | Should -Match ([regex]::Escape($trustedGate))
         $publish | Should -Match '(?m)^    environment: publishing$'

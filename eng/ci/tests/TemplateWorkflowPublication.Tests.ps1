@@ -33,12 +33,14 @@ BeforeAll {
             [string]$EventName = "push",
             [string]$Ref = "refs/heads/main",
             [string]$RefType = "branch",
-            [string]$Engine = "postgresql"
+            [string]$Engine = "postgresql",
+            [string]$Owner = "Ed-Fi-Alliance-OSS"
         )
 
         $run = @{
             "inputs.publish_package" = $PublishPackage
             "inputs.database_engine" = $Engine
+            "github.repository_owner" = $Owner
             "github.event_name" = $EventName
             "github.ref" = $Ref
             "github.ref_type" = $RefType
@@ -112,6 +114,15 @@ Describe "template build workflows publish without signing (<WorkflowFile>)" -Fo
         Test-PublishCondition -Expression $script:publishCondition -PublishPackage $PublishPackage -Engine $Engine -Results @{
             "build-template" = $Build
         } | Should -Be $Publishes
+    }
+
+    It "never publishes from a fork, whatever the event" -ForEach @(
+        @{ EventName = "push"; Ref = "refs/tags/v8.1.0"; RefType = "tag" }
+        @{ EventName = "workflow_dispatch"; Ref = "refs/heads/main"; RefType = "branch" }
+    ) {
+        Test-PublishCondition -Expression $script:publishCondition -PublishPackage $true -Owner "someone-else" -EventName $EventName -Ref $Ref -RefType $RefType -Results @{
+            "build-template" = "success"
+        } | Should -BeFalse
     }
 
     It "publishes a successful build only from <Case>: <Publishes>" -ForEach @(
