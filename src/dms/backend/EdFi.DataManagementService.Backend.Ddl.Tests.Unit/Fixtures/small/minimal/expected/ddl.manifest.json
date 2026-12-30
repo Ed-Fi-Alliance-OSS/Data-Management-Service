@@ -1,16 +1,16 @@
 {
-  "effective_schema_hash": "806e8b17fd93a87e0ad9874dfebabb40cef6681bc128fb75a61784283629e7d4",
-  "relational_mapping_version": "v3",
+  "effective_schema_hash": "85e56986e5c7007cdb4dde317a9012c3be9a3a099049ebd0ba0c1d246cbdb40e",
+  "relational_mapping_version": "v4",
   "ddl": [
     {
       "dialect": "mssql",
       "mssql_physical_schema_version": "v2",
-      "normalized_sql_sha256": "a746354ef42e3f777af530d1554b4ba6ad46072d467720c5527ce9e4b2f739e4",
+      "normalized_sql_sha256": "be8ee1a063d2402bac8061898cb59e423afbc20e799a4e952d18d0ab7a349864",
       "statement_count": 135
     },
     {
       "dialect": "pgsql",
-      "normalized_sql_sha256": "5426674dd600c87e4f35ea062b6ab1dca8d323dd8c42749734c5b7059496dfcf",
+      "normalized_sql_sha256": "2fe3f6dce20eeb13d057b0f37a9143b322ef7ba0e52c72624c38373558c542f7",
       "statement_count": 93
     }
   ]

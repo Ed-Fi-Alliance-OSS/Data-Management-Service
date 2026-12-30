@@ -57,13 +57,13 @@ the same physical database as DMS, as described in [bootstrap command
 boundaries](bootstrap/command-boundaries.md).
 
 The migration will be **code-only and re-provision-only**; no in-place upgrade scripts will be
-provided. `RelationalMappingVersion` tracks the DMS release line: 8.0 shipped with `v1`, and 8.1
-ships with `v3`. All qualifying mapping changes before 8.1 ships retain `v3`; do not lower it or
-bump it again within that release. The next legitimate bump is `v4`, at the first qualifying
-relational mapping change after 8.1 ships, then at most once per subsequent release. The effective
+provided. `RelationalMappingVersion` tracks the DMS release line: 8.0 shipped with `v1`, 8.1.0
+with `v3`, and 8.1.1 uses `v4` (DMS-1746). Do not lower it or bump it again within a release. The
+next legitimate bump is `v5`, at the first qualifying relational mapping change after 8.1.1 ships,
+then at most once per subsequent release. The effective
 schema hash does not include generated DDL or mapping-set output, so a mapping-only change can
-leave the fingerprint unchanged. Deliberately reprovision older physical schemas even when `v3`
-and the hash match; startup validation cannot be assumed to detect them. See the
+leave the fingerprint unchanged. Deliberately reprovision older physical schemas even when the
+version and the hash match; startup validation cannot be assumed to detect them. See the
 [schema-fingerprint and reprovisioning guidance](../../../../docs/RELATIONAL-BACKEND.md#reprovisioning-and-legacy-data-carry-forward).
 
 The rollout is filed as epic DMS-1402 with fourteen stories, DMS-1443 through DMS-1456; this
@@ -325,9 +325,13 @@ reintroduce a second ordinal model and could incorrectly encourage implementers 
 input row position rather than by `Entries[ordinal-1]`.
 
 SQL Server will shred one JSON parameter per group; the OPENJSON input will always be the leftmost
-input in the join tree, and every statement will end with `OPTION (FORCE ORDER)` (the rationale is
+input in the join tree, and every statement will end with
+`OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)` (the rationale for the join order is
 measured — see
-["Performance validation"](#performance-validation)):
+["Performance validation"](#performance-validation)). `KEEPFIXED PLAN` stops statistics changes from
+recompiling the statement, so a plan compiled on an empty table must stay right at any size. Each target
+and descriptor join therefore also names its unique index and all of the index's key columns in a
+`FORCESEEK` hint:
 
 ```sql
 SELECT keys.ordinal, target.[DocumentId]
@@ -338,10 +342,11 @@ FROM OPENJSON(@sessionKeys) WITH (
     SessionName nvarchar(60)  '$.k3'
 ) AS keys
 INNER JOIN edfi.[Session] AS target
+    WITH (FORCESEEK([UX_Session_RefKey]([SchoolReference_SchoolId], [SchoolYearTypeReference_SchoolYear], [SessionName])))
     ON  target.[SchoolReference_SchoolId] = keys.SchoolId
     AND target.[SchoolYearTypeReference_SchoolYear] = keys.SchoolYear
     AND target.[SessionName] = keys.SessionName COLLATE SQL_Latin1_General_CP1_CI_AS
-OPTION (FORCE ORDER);
+OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN);
 ```
 
 A group with a single entry binds its key values as typed parameters instead,
@@ -591,8 +596,9 @@ statements are multi-statement, so the natural-key builders will also expose a *
 form**: `UNION ALL` across target groups projecting the superset columns
 `(GroupOrdinal, Ordinal, DocumentId, DescriptorId, ResourceKeyId)` plus an optional diagnostic
 `AbstractDiscriminator` for abstract groups. The resolver's compatibility path will use
-`ResourceKeyId`, not the discriminator string. On SQL Server every branch will keep its OPENJSON input
-leftmost under one statement-level `OPTION (FORCE ORDER)`.
+`ResourceKeyId`, not the discriminator string. On SQL Server every branch will keep its key input
+(`OPENJSON`, or `VALUES` for a group with a single entry) leftmost under one statement-level
+`OPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)`.
 
 `DescriptorId` is an `int` slot populated for descriptor-target groups and typed NULL for ordinary
 concrete/abstract groups; `DocumentId` remains `bigint` for every resolved document. Descriptor-valued
@@ -1404,14 +1410,14 @@ root/descriptor timestamps; natural-key work preserves stamp ownership on its im
 The SQL Server `dms.UniqueIdentifierTable` TVP type stays: `MssqlRepresentationRestampStore`
 (DMS-1318) still binds it for restamping by document UUID. `dms.BigIntTable` stays — it serves
 authorization. `RelationalMappingVersion` follows the release
-cadence above; matching `v3` alone does not establish physical compatibility.
+cadence above; a matching version alone does not establish physical compatibility.
 
 ## Release compatibility and rollback
 
 The fourteen natural-key stories ship atomically in one release; intermediate trunk states are
 internal checkpoints and are not deployed. DMS-1404 and DMS-1401 are independently deliverable
-and outside that atomicity boundary. Retain `v3` for changes before 8.1 ships; the first qualifying
-post-8.1 mapping change is eligible for `v4`, not one bump per physical change. Deliberate
+and outside that atomicity boundary. They all shipped in 8.1.0 under `v3`: a release gets one bump,
+not one per physical change. Deliberate
 reprovisioning and compatible verified templates remain necessary even with a matching fingerprint.
 For the planned DMS-1404 then DMS-1401 sequence, the latter owns the combined template gates and
 consumer pins described in the [compact baseline](#compact-descriptor-storage-baseline).

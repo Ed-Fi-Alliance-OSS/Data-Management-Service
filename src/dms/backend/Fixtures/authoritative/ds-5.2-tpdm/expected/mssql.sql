@@ -151,9 +151,9 @@ IF OBJECT_ID(N'dms.EffectiveSchema', N'U') IS NOT NULL
 BEGIN
     SELECT @preflight_stored_hash = [EffectiveSchemaHash] FROM [dms].[EffectiveSchema]
     WHERE [EffectiveSchemaSingletonId] = 1;
-    IF @preflight_stored_hash IS NOT NULL AND @preflight_stored_hash <> N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9'
+    IF @preflight_stored_hash IS NOT NULL AND @preflight_stored_hash <> N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a'
     BEGIN
-        DECLARE @preflight_msg nvarchar(500) = CONCAT(N'EffectiveSchemaHash mismatch: database has ''', @preflight_stored_hash, N''' but expected ''', N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9', N'''');
+        DECLARE @preflight_msg nvarchar(500) = CONCAT(N'EffectiveSchemaHash mismatch: database has ''', @preflight_stored_hash, N''' but expected ''', N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a', N'''');
         THROW 50000, @preflight_msg, 1;
     END
 END
@@ -165,7 +165,7 @@ IF OBJECT_ID(N'dms.EffectiveSchema', N'U') IS NOT NULL
 BEGIN
     SELECT @preflight_completed_hash = [EffectiveSchemaHash] FROM [dms].[EffectiveSchema]
     WHERE [EffectiveSchemaSingletonId] = 1;
-    IF @preflight_completed_hash = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9'
+    IF @preflight_completed_hash = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a'
     BEGIN
         IF OBJECT_ID(N'dms.DataStoreIdentity', N'U') IS NULL
         BEGIN
@@ -251,14 +251,14 @@ IF NOT EXISTS (
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'ChangeVersionSequence'
 )
-CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1 CACHE 1000;
+CREATE SEQUENCE [dms].[ChangeVersionSequence] START WITH 1;
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.sequences s
     JOIN sys.schemas sch ON s.schema_id = sch.schema_id
     WHERE sch.name = N'dms' AND s.name = N'CollectionItemIdSequence'
 )
-CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1 CACHE 1000;
+CREATE SEQUENCE [dms].[CollectionItemIdSequence] START WITH 1;
 
 -- ==========================================================
 -- Phase 4: Functions and Types
@@ -128745,7 +128745,7 @@ END
 -- EffectiveSchema singleton insert-if-missing
 IF NOT EXISTS (SELECT 1 FROM [dms].[EffectiveSchema] WHERE [EffectiveSchemaSingletonId] = 1)
     INSERT INTO [dms].[EffectiveSchema] ([EffectiveSchemaSingletonId], [ApiSchemaFormatVersion], [EffectiveSchemaHash], [ResourceKeyCount], [ResourceKeySeedHash])
-    VALUES (1, N'1.0.0', N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9', 384, 0xF7816F4770F793D5E211735A3159B82645766F95178DC8CB784DC6B5CF0BCFB6);
+    VALUES (1, N'1.0.0', N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a', 384, 0xF7816F4770F793D5E211735A3159B82645766F95178DC8CB784DC6B5CF0BCFB6);
 
 -- EffectiveSchema validation (ApiSchemaFormatVersion + ResourceKeyCount + ResourceKeySeedHash)
 DECLARE @es_stored_api_schema_format_version nvarchar(255);
@@ -128774,19 +128774,19 @@ BEGIN
 END
 
 -- SchemaComponent seed inserts (insert-if-missing)
-IF NOT EXISTS (SELECT 1 FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9' AND [ProjectEndpointName] = N'ed-fi')
+IF NOT EXISTS (SELECT 1 FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a' AND [ProjectEndpointName] = N'ed-fi')
     INSERT INTO [dms].[SchemaComponent] ([EffectiveSchemaHash], [ProjectEndpointName], [ProjectName], [ProjectVersion], [IsExtensionProject])
-    VALUES (N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9', N'ed-fi', N'Ed-Fi', N'5.2.0', 0);
-IF NOT EXISTS (SELECT 1 FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9' AND [ProjectEndpointName] = N'tpdm')
+    VALUES (N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a', N'ed-fi', N'Ed-Fi', N'5.2.0', 0);
+IF NOT EXISTS (SELECT 1 FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a' AND [ProjectEndpointName] = N'tpdm')
     INSERT INTO [dms].[SchemaComponent] ([EffectiveSchemaHash], [ProjectEndpointName], [ProjectName], [ProjectVersion], [IsExtensionProject])
-    VALUES (N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9', N'tpdm', N'TPDM', N'1.1.0', 1);
+    VALUES (N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a', N'tpdm', N'TPDM', N'1.1.0', 1);
 
 -- SchemaComponent exact-match validation (count + content)
 DECLARE @sc_actual_count integer;
 DECLARE @sc_mismatched_count integer;
 DECLARE @sc_mismatched_names nvarchar(max);
 
-SELECT @sc_actual_count = COUNT(*) FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9';
+SELECT @sc_actual_count = COUNT(*) FROM [dms].[SchemaComponent] WHERE [EffectiveSchemaHash] = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a';
 IF @sc_actual_count <> 2
 BEGIN
     DECLARE @sc_count_msg nvarchar(200) = CONCAT(N'dms.SchemaComponent count mismatch: expected 2, found ', CAST(@sc_actual_count AS nvarchar(10)));
@@ -128795,7 +128795,7 @@ END
 
 SELECT @sc_mismatched_count = COUNT(*)
 FROM [dms].[SchemaComponent] sc
-WHERE sc.[EffectiveSchemaHash] = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9'
+WHERE sc.[EffectiveSchemaHash] = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a'
 AND NOT EXISTS (
     SELECT 1 FROM (VALUES
         (N'ed-fi', N'Ed-Fi', N'5.2.0', 0),
@@ -128812,7 +128812,7 @@ BEGIN
     FROM (
         SELECT TOP 10 sc.[ProjectEndpointName]
         FROM [dms].[SchemaComponent] sc
-        WHERE sc.[EffectiveSchemaHash] = N'7015c5ec99731a4a1f5b09a5fa7a9bef4c4e80e967776b0f8b437610ca492ed9'
+        WHERE sc.[EffectiveSchemaHash] = N'b3908a8c4a64a7a066c87e289181d57845489805295f63c3530ec3fe272c160a'
         AND NOT EXISTS (
             SELECT 1 FROM (VALUES
                 (N'ed-fi', N'Ed-Fi', N'5.2.0', 0),

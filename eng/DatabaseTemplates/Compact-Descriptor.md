@@ -1,6 +1,6 @@
 Compact descriptor catalog verification accepts a reviewed implementation baseline through
-`ExpectedModelManifestPath`. Select that baseline explicitly; `EffectiveSchemaHash` and mapping
-version `v3` do not identify the physical descriptor schema. The verifier reads observed metadata
+`ExpectedModelManifestPath`. Select that baseline explicitly; `EffectiveSchemaHash` and the mapping
+version do not identify the physical descriptor schema. The verifier reads observed metadata
 from the inspected database, and expected metadata only from the manifest and the compact schema
 contract in these assertion assets. It never adapts expectations to an older source or restore.
 
@@ -116,4 +116,4 @@ missing or cascading composite document FK, a missing or stale lowered whole-URI
 leftover unlowered whole-URI index.
 Every mutation preserves the current schema fingerprint and is rolled back. Old schemas fail the
 same assertions even with a matching hash. Existing databases need deliberate reprovisioning
-from changed DDL or compatible rebuilt templates; retaining `v3` does not confer compatibility.
+from changed DDL or compatible rebuilt templates; a matching mapping version does not confer compatibility.

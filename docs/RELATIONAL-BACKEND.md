@@ -209,12 +209,18 @@ over to pooled runtime connections; direct SQL clients must supply the effective
 ### RelationalMappingVersion release cadence
 
 `SchemaHashConstants.RelationalMappingVersion` tracks releases: bump at most once per release when mapping
-changes, never lower it, and do not add another bump before 8.1 ships. The next eligible
-bump is `v4` for the first qualifying mapping change after 8.1 ships.
+changes, and never lower it. A patch release counts as a release.
 
-DMS 8.0 released with `v1`. The 8.1 cycle bumped twice (`v1` -> `v2` -> `v3`), exceeding
-the once-per-release convention. Keep `v3` throughout 8.1; do not revert it or bump again.
-Do not infer the release line from `src/dms/Directory.Build.props`, which is not kept in
+| Release | Mapping version |
+| --- | --- |
+| 8.0 | `v1` |
+| 8.1.0 | `v3` |
+| 8.1.1 | `v4` |
+
+The 8.1.0 cycle bumped twice (`v1` -> `v2` -> `v3`), exceeding the once-per-release convention.
+[DMS-1746](https://edfi.atlassian.net/browse/DMS-1746) made the one bump of the 8.1.1 cycle, so keep `v4`
+until 8.1.1 ships. The next eligible bump is `v5` for the first qualifying mapping change after that.
+See [mapping version `v4`](#mapping-version-v4-811) for what it changes. Do not infer the release line from `src/dms/Directory.Build.props`, which is not kept in
 step with releases. Inspect the constant's change history from the repository root:
 
 ```shell
@@ -229,7 +235,9 @@ request time until reprovisioned. Each additional bump forces another reprovisio
 ### Reprovisioning and legacy data carry-forward
 
 Existing databases require deliberate reprovisioning before using the runtime with compact
-descriptors, authoritative root/descriptor timestamps and no referential-identity objects.
+descriptors, authoritative root/descriptor timestamps and no referential-identity objects. A
+database from 8.1.0 already has these; for 8.1.1 it needs the
+[`v4` changes](#mapping-version-v4-811).
 
 `EffectiveSchemaHash` includes that constant and normalized ApiSchema inputs, but excludes
 generated DDL and mapping-set output. Consequently, this mapping-only physical change can
@@ -276,10 +284,10 @@ dataset republication is not a prerequisite for this schema change.
 `dms.Document.CreatedAt` on either engine. The DMS API data path did not use this column;
 removing it does not change API fields, ETags, change queries, or authorization decisions. It
 is not replaced on `dms.Document`; resource creation time is stored on the owner as
-`ContentCreatedAt` (see DMS-1656 below). `RelationalMappingVersion` stays `v3`, and generated
-DDL is not a hash input, so `EffectiveSchemaHash` is unchanged. A matching hash and successful
-startup validation therefore cannot prove that a database no longer has the column. Verify the
-catalog instead. The first query must return at least one row, which proves the table exists.
+`ContentCreatedAt` (see DMS-1656 below). This change kept `RelationalMappingVersion` at `v3`, and
+generated DDL is not a hash input, so `EffectiveSchemaHash` did not change. A matching `v3` hash and
+successful 8.1.0 startup validation therefore cannot prove that a database no longer has the column.
+Verify the catalog instead. The first query must return at least one row, which proves the table exists.
 The second must return no rows:
 
 ```sql
@@ -312,9 +320,9 @@ and no documented sequence moves an established binding onto a reprovisioned dat
 treat carry-forward or generation retirement as one. Resolving this is a separate release
 coordination item.
 
-Database template packages built before this change still have the column. They restore and
-serve, but they do not deliver the saving. Replace them with packages built from DDL that
-includes this change. `eng/DatabaseTemplates/verify-template-restore.ps1` rejects them: it fails
+Database template packages built before this change still have the column. An 8.1.0 build restores
+and serves them, but they do not deliver the saving; 8.1.1 refuses every `v3` package. Replace them
+with packages built from DDL that includes this change. `eng/DatabaseTemplates/verify-template-restore.ps1` rejects them: it fails
 when the source database (before the restore) or the restored database (before the API probe)
 has no `dms.Document` table, still has `CreatedAt`, or cannot be queried.
 
@@ -334,9 +342,10 @@ exception: the copy runs with triggers disabled and keeps each row's source `Con
 so `ContentCreatedAt` takes its default, the copy time, which is later than the carried
 `ContentLastModifiedAt`.
 
-`RelationalMappingVersion` stays `v3`, and generated DDL is not a hash input, so a database
-provisioned before this change passes startup validation but lacks the column until it is
-deliberately reprovisioned. Verify the catalog. The first query must return at least one row
+This change kept `RelationalMappingVersion` at `v3`, and generated DDL is not a hash input, so a
+database provisioned before it passes the startup validation of 8.1.0 but lacks the column until it
+is deliberately reprovisioned. 8.1.1 refuses that database because its hash is a `v3` hash. Verify
+the catalog. The first query must return at least one row
 (the owner tables). The second lists owners without the column and must return no rows:
 
 ```sql
@@ -358,7 +367,8 @@ WHERE o.name = N'ContentLastModifiedAt'
                   WHERE c.object_id = o.object_id AND c.name = N'ContentCreatedAt');
 ```
 
-Do not rerun `ddl provision` against such a database to add the column. On PostgreSQL the rerun
+Do not rerun `ddl provision` against such a database to add the column. The 8.1.1 tool refuses to
+run, because the hashes differ. With the 8.1.0 tool on PostgreSQL the rerun
 succeeds: it keeps the existing tables but replaces the stamping trigger functions, so every later
 INSERT into a resource root table or `dms.Descriptor` fails (`record "new" has no field
 "ContentCreatedAt"`), while updates keep working. On SQL Server the rerun fails at the first
@@ -367,9 +377,10 @@ reload its data instead; a PostgreSQL database that has already been rerun needs
 carry-forward route does not apply: it accepts only legacy dumps, and these databases already have
 compact descriptors.
 
-Database template packages built before this change lack the column. They restore and serve,
-but `Assert-TemplateSchema.ps1` checks only `ContentLastModifiedAt` on each owner, so it does not
-reject them. Run the two queries above on the source and restored catalogs of every rebuilt
+Database template packages built before this change lack the column. 8.1.1 refuses them, because they
+are `v3` packages, and they cannot serve it either: a create names the column in the root's `INSERT`
+and fails. `Assert-TemplateSchema.ps1` checks only `ContentLastModifiedAt` on each owner, so it does
+not reject them. Run the two queries above on the source and restored catalogs of every rebuilt
 package.
 
 **Cached `ContentCreatedAt` (DMS-1657).** `dms.DocumentCache.ContentCreatedAt` (non-null, same
@@ -398,6 +409,57 @@ SELECT 1 FROM sys.columns
 WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = N'ContentCreatedAt';
 ```
 
+### Mapping version `v4` (8.1.1)
+
+Release 8.1.1 raises `RelationalMappingVersion` from `v3` to `v4`
+([DMS-1746](https://edfi.atlassian.net/browse/DMS-1746)), so `EffectiveSchemaHash` changes for every
+schema set. DMS answers HTTP 503 for requests to a database that 8.1.0 or an earlier 8.1.1 prerelease
+provisioned, `ddl provision` refuses to run against it, and a `v3` template package cannot be
+restored for 8.1.1.
+
+The hash has to change because the new write path depends on the new triggers. It stamps the documents
+that the API creates and announces them, and the triggers leave those rows alone. The 8.1.0 triggers
+do not know the announcement: when a create also stores collection or extension rows, they stamp the
+document again, and the response carries an older `_etag` than the stored version.
+
+| Generated objects | PostgreSQL | SQL Server |
+| --- | --- | --- |
+| Stamping triggers | Skip the documents that the write path announces | Same |
+| People authorization views | Join from the association that holds the person | Same |
+| Person authorization indexes | Some also include the education organization or the other person | Same |
+| [Foreign-key support indexes of nested collections](#root-leading-fk-support-indexes-811) | Lead with the document | Dropped where the clustered key covers them |
+| Collection tables | Unchanged | Clustered by document, parent row and `Ordinal`; nonclustered primary key |
+| [`dms.DocumentCache.DocumentJson`](#sql-server-native-documentcache-rollout) | Unchanged | Native `json` |
+
+A schema set with extensions can also have
+[changed extension tables](#extension-tables-for-inlined-objects-and-required-extension-members-811).
+
+Create-only provisioning makes none of these changes to an existing database. Choose one of these:
+
+1. **Fresh database or rebuilt template (preferred).** Provision a database from the 8.1.1 DDL, or
+   restore a template built for 8.1.1, and carry the data forward.
+2. **In-place migration.** Make all of the changes, compare the catalog with the `ddl emit` output of
+   the 8.1.1 tool, and only then record the new hash with
+   [`ddl re-stamp --migration-completed`](#re-stamping-after-a-validated-physical-migration). The
+   command changes metadata only. If the database still has the 8.1.0 triggers, a re-stamp ends the
+   HTTP 503 but lets creates return the older `_etag`. DMS ships no script for this migration, and the
+   [offline upgrade pilot](UPGRADE-8.1.1.md#pilot-eligibility) targets a `v3` prerelease and does not
+   make these changes.
+
+#### SQL Server permission for creates
+
+On SQL Server, a create takes its change version with `NEXT VALUE FOR [dms].[ChangeVersionSequence]` in
+the write itself. In 8.1.0 only the column default and the triggers did, and they need no grant of their
+own. The DMS login therefore needs `UPDATE` on that sequence. Members of `db_datawriter` and logins with
+`UPDATE` on the `dms` schema have it. For a login with only table-level grants, creates fail with error
+229 until you run:
+
+```sql
+GRANT UPDATE ON OBJECT::dms.ChangeVersionSequence TO <dms_user>;
+```
+
+Such a login already needs the same grant on `dms.CollectionItemIdSequence` to write collections.
+
 ### Root-leading FK support indexes (8.1.1)
 
 Release 8.1.1 changes the generated foreign-key support index of nested collection tables and
@@ -407,47 +469,49 @@ Single-document reads filter those tables by the root locator alone. Leading wit
 enables one direct lookup without repeated searches across parent keys. PostgreSQL 18 can use
 a skip scan with the previous parent-first order when there are few distinct parent keys
 (see [multicolumn indexes](https://www.postgresql.org/docs/18/indexes-multicolumn.html)).
-The index keeps the same column set; foreign keys, primary keys and unique keys do not change.
+The index keeps the same column set, and the foreign keys do not change. On SQL Server, 8.1.1 also
+clusters the collection tables by document, parent row and `Ordinal`. That key starts with the columns of
+the index, so the DDL emits no separate index for those tables.
 
 | Dialect | Previous index (8.1.0) | Current index (8.1.1) |
 | --- | --- | --- |
 | PostgreSQL | `"IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId"` on `("ParentCollectionItemId", "School_DocumentId")` | `"IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId"` on `("School_DocumentId", "ParentCollectionItemId")` |
-| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | `[IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId]` |
+| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | None; the clustered `[UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId]` on `([School_DocumentId], [ParentCollectionItemId], [Ordinal])` covers the foreign key |
 
-Authoritative schemas change by 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM) and 41
-reordered plus 3 added (sample extension: `ContactExtensionAddress`,
+On PostgreSQL, authoritative schemas change by 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM)
+and 41 reordered plus 3 added (sample extension: `ContactExtensionAddress`,
 `StudentEducationOrganizationAssociationExtensionAddress` and
-`StudentEducationOrganizationAssociationExtensionStudentCharacteristic`) per dialect. The
-three added indexes have no previous index to drop, because a parent-first unique key stood in
-for them; they add index storage and maintenance work to writes on those tables. Long PostgreSQL
-names are shortened with a hash suffix, so take exact old and new
-names from generated output rather than composing them by hand.
+`StudentEducationOrganizationAssociationExtensionStudentCharacteristic`). On SQL Server the same 35, 38
+and 41 previous indexes are gone without a replacement, and the 3 are added: those tables have no
+`Ordinal`, so they are not clustered this way. The three added indexes have no previous index to drop,
+because a parent-first unique key stood in for them; they add index storage and maintenance work to
+writes on those tables. Long PostgreSQL names are shortened with a hash suffix, so take exact old and
+new names from generated output rather than composing them by hand.
 
-**This index-only change does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).**
-DMS starts normally against an otherwise compatible 8.1.0 database and cannot tell these index
-orders apart. This is not a compatibility guarantee for every earlier 8.1 build: different mapping
-hashes cause fingerprint validation to return HTTP 503 for requests routed to the affected
-instance while service startup continues, and older `v3` physical layouts can require
-[reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
-The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
-database creates the new index next to the old one and drops nothing.
+**Replacing these indexes does not make an 8.1.0 database usable with 8.1.1.** They are one part of
+[mapping version `v4`](#mapping-version-v4-811), and DMS answers HTTP 503 for the database until it has
+all of the changes and the new hash. Generated DDL is not a hash input, so a matching hash does not prove
+the index order either: verify the catalog.
 
 Before manually replacing any index on a populated 8.1.0 primary, check whether the
 deployment qualifies for the offline upgrade pilot. The utility expects either the
 complete source set or the complete target set of affected indexes on each primary.
 A mix of old and new indexes blocks preflight for the whole selection. Eligible
-operators should run the utility's `dry-run` before changing indexes. [Pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility)
+operators should run the utility's `dry-run` before changing indexes. The pilot upgrades to a `v3`
+prerelease, not to `v4`. [Pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility)
 
 For deployments outside the pilot, choose one of the following paths.
 
 1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
    DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
    template, and do not infer index freshness from a matching hash.
-2. **In-place replacement of an existing database.**
+2. **In-place replacement, as one step of an in-place migration to `v4`.** On SQL Server, first
+   recluster the collection tables as the 8.1.1 DDL defines them.
    1. Run `ddl emit` for the database's exact core and extension schema set with the 8.1.1 tool
-      and with the build that provisioned it, and compare the `CREATE INDEX` statements. Each
-      reordered index appears as a removed statement and an added one over the same table and the
-      same column set; the three additions appear only as added statements.
+      and with the build that provisioned it, and compare the `CREATE INDEX` statements. On
+      PostgreSQL each reordered index appears as a removed statement and an added one over the same
+      table and the same column set; on SQL Server it appears only as a removed statement. The three
+      additions appear only as added statements.
    2. Create the new indexes (the emitted `CREATE INDEX IF NOT EXISTS` on PostgreSQL or the
       guarded `CREATE INDEX` on SQL Server). On a live PostgreSQL database use
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS` with the same name and columns to avoid blocking
@@ -461,7 +525,8 @@ For deployments outside the pilot, choose one of the following paths.
       invalid index that `IF NOT EXISTS` skips; drop that invalid index and recreate it before
       proceeding. On SQL Server, require `sys.indexes.is_disabled = 0`. A disabled index retains
       its catalog definition, so the name guard skips creation and its key order can still match;
-      rebuild the disabled replacement and verify it is enabled before proceeding.
+      rebuild the disabled replacement and verify it is enabled before proceeding. The replacement of a
+      reordered SQL Server index is the clustered unique key of its table.
    4. Drop each superseded index only after its replacement is verified. PostgreSQL:
       `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
       SQL Server:
@@ -492,6 +557,7 @@ SQL Server:
 
 ```sql
 SELECT i.name AS index_name,
+       i.type_desc,
        i.is_disabled,
        STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal) AS key_columns
 FROM sys.indexes i
@@ -501,11 +567,12 @@ JOIN sys.index_columns ic
   ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE s.name = 'edfi' AND t.name = 'SchoolAddressPeriod'
-GROUP BY i.name, i.is_disabled;
+GROUP BY i.name, i.type_desc, i.is_disabled;
 ```
 
-The root-leading index must list the root locator (`School_DocumentId`) first and be valid
-(`indisvalid = true` on PostgreSQL) or enabled (`is_disabled = 0` on SQL Server) before step 4.
+The root-leading index on PostgreSQL, or the `CLUSTERED` key on SQL Server, must list the root locator
+(`School_DocumentId`) first and be valid (`indisvalid = true` on PostgreSQL) or enabled
+(`is_disabled = 0` on SQL Server) before step 4.
 The superseded parent-first index should be absent once step 4 is complete.
 
 #### Template release handoff
@@ -515,7 +582,8 @@ template rebuild and consumer-pin update before story/release closure. A success
 build does not complete this step: those builds do not publish packages. If
 [DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) ships in the same release, the stories
 allow a shared rebuild, but that allocation must be recorded explicitly in both delivery
-handoffs. Until then, this remains a DMS-1722 release dependency.
+handoffs. Until then, this remains a DMS-1722 release dependency. The rebuild must come from a revision
+that includes the [`v4` changes](#mapping-version-v4-811); 8.1.1 refuses any earlier package.
 
 Complete the following against the final release revision:
 
@@ -528,7 +596,9 @@ Complete the following against the final release revision:
    `POSTGRESQL_TEMPLATE_PACKAGE_VERSION` together with the shared download step's checksum map
    for `EdFi.Api.Minimal.Template.PostgreSql.5.2.0` and
    `EdFi.Api.Populated.Template.PostgreSql.5.2.0`. These consumers currently select 8.1.0;
-   retain those valid pins until the replacement packages are published. Update other release
+   retain those valid pins until the replacement packages are published. Change the expected hash of
+   these packages with the pins (`DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` in the PostgreSQL job,
+   `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH_POSTGRESQL` in the cross-engine job). Update other release
    consumers to the corresponding rebuilt packages as well.
 3. Restore the selected packages and verify the root-leading key order and index validity
    with the catalog checks above, using each package's generated schema. Require the affected
@@ -565,9 +635,9 @@ holds them, so the database does not enforce them. In the Sample extension, `Con
 members of custom extensions become `NOT NULL` only where their own project object, or an object
 inside it, lists them.
 
-Neither change bumps `RelationalMappingVersion` (`v3`) or changes `EffectiveSchemaHash` for the
-same inputs, so startup validation accepts a database provisioned before 8.1.1, and
-[create-only](#create-only-guardrails-and-reruns) provisioning leaves its tables unchanged. To
+The hash check does not report these changes separately: 8.1.1 refuses an older database because of
+[mapping version `v4`](#mapping-version-v4-811), and `ddl re-stamp` compares no table definitions.
+[Create-only](#create-only-guardrails-and-reruns) provisioning leaves the tables unchanged. To
 find what differs, run `ddl emit` for the database's engine and exact core and extension schema
 set with the 8.1.1 tool and with the build that provisioned the database. Then compare the
 `CREATE TABLE` statements of the extension tables. Two kinds of difference can appear:
@@ -711,7 +781,7 @@ governed by the [state-continuity contract](../reference/design/backend-redesign
 The SQL Server `v2` baseline provisions `dms.DocumentCache.DocumentJson` as built-in
 `json NOT NULL` with an object-only check. The marker row `(1, 'v2')` in
 `dms.MssqlPhysicalSchema` and the catalog type together identify the baseline. The
-same `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(max)`.
+same `v3` `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(max)`.
 For the **8.1.0 to 8.1.1 prerelease pilot**, the offline utility validates the
 legacy cache rows and converts each eligible SQL Server `v1` cache to native
 `v2` in place on SQL Server 2025 or later. The offline utility also applies
@@ -1019,14 +1089,15 @@ documents. On PostgreSQL a statement over several roots may leave out the root t
 marker, because the root trigger fires per row. See the
 [stamp marker contract](../reference/design/backend-redesign/design-docs/change-queries.md#concrete-resource-version-mirror-and-authoritative-timestamp).
 
-A database provisioned before this change keeps its old triggers, which stamp once per statement.
-It stays correct, and startup validation does not report it. To give it the new triggers,
-reprovision it, or run the trigger statements of the generated DDL again: they are
-`CREATE OR ALTER TRIGGER` on SQL Server, and `CREATE OR REPLACE FUNCTION` followed by
+A database provisioned by 8.1.0 has triggers that stamp once per statement and do not know the
+documents that the write path announces, so a create can report an older version than the stored one. DMS
+8.1.1 refuses that database because its hash is a `v3` hash. Do not re-stamp the hash before the triggers
+are replaced; see [mapping version `v4`](#mapping-version-v4-811). In the generated DDL the triggers are
+`CREATE OR ALTER TRIGGER` statements on SQL Server, and `CREATE OR REPLACE FUNCTION` followed by
 `DROP TRIGGER IF EXISTS` and `CREATE TRIGGER` on PostgreSQL.
 
 A database template package built before this change restores a database with the old triggers.
-Replace it with a package built from DDL that includes this change. `Assert-TemplateSchema.ps1`
+Replace it with a package built for 8.1.1. `Assert-TemplateSchema.ps1`
 does not read trigger bodies, so it does not tell the two apart.
 
 Direct SQL that creates a document must insert the `dms.Document` row and its resource root in one
@@ -1337,6 +1408,6 @@ The ApiSchema format, resource-key seed fingerprint, ResourceKey ID/name/version
 mappings, and component endpoint/name/version/extension flags must remain identical.
 Keep any independently applicable physical migration DDL and validate it before
 re-stamping. The historical procedure's mapping-version references and physical
-DDL do not constitute a complete upgrade to today's schema; current release
-policy retains `RelationalMappingVersion = "v3"` for 8.1. A same-hash no-op cannot
+DDL do not constitute a complete upgrade to today's schema, which has
+`RelationalMappingVersion = "v4"`. A same-hash no-op cannot
 repair a stale physical database or template.

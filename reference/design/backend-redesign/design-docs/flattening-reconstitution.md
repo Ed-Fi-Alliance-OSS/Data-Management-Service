@@ -1292,8 +1292,9 @@ public enum ColumnKind
 
     /// <summary>
     /// Creation time of the current resource lifetime, on the concrete root resource table (and on
-    /// <c>dms.Descriptor</c>). Set by the owner's stamping trigger on insert, from the same timestamp
-    /// as the initial <c>AuthoritativeContentLastModifiedAt</c>, and preserved by every later write.
+    /// <c>dms.Descriptor</c>). Set on insert, by the write path when the API creates the document and
+    /// otherwise by the owner's stamping trigger, from the same timestamp as the initial
+    /// <c>AuthoritativeContentLastModifiedAt</c>, and preserved by every later write.
     /// Not client-writable; excluded from reconstitution and from representation diffs.
     /// SourceJsonPath and TargetResource are null. See <c>update-tracking.md</c> §"Creation time".
     /// </summary>

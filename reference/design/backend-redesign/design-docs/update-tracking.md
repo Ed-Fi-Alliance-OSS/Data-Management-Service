@@ -132,8 +132,8 @@ removes the document timestamp and establishes root/descriptor timestamp authori
 historical DMS-1404 handoff, the working fresh-schema RI runtime, regenerated fixtures, reusable
 descriptor catalog assertions and working load/copy tooling still had both document stamp columns.
 The planned combined template rebuild/source-restore matrix and consumer-pin updates belong
-to DMS-1401 and precede its closure; they are deferred from DMS-1404 closure. Keep 8.1 mapping
-version `v3`, deliberately reprovision old physical schemas, and defer template-backed
+to DMS-1401 and precede its closure; they are deferred from DMS-1404 closure. Both stories kept
+the 8.1.0 mapping version `v3` (8.1.1 uses `v4`), so deliberately reprovision old physical schemas, and defer template-backed
 deployment until compatible rebuilds pass catalog checks. See the
 [reprovisioning and handoff guide](../../../../docs/RELATIONAL-BACKEND.md#descriptor-catalog-checks-and-template-handoff).
 

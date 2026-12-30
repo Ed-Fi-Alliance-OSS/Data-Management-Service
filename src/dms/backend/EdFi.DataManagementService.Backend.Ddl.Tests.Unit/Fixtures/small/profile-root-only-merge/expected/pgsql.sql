@@ -10,8 +10,8 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash IS NOT NULL AND _stored_hash <> 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13' THEN
-            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13';
+        IF _stored_hash IS NOT NULL AND _stored_hash <> '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f' THEN
+            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f';
         END IF;
     END IF;
 END $$;
@@ -27,7 +27,7 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash = 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13' THEN
+        IF _stored_hash = '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f' THEN
             IF to_regclass('"dms"."DataStoreIdentity"') IS NULL THEN
                 RAISE EXCEPTION 'Completed dms.EffectiveSchema hash matches this DDL, but dms.DataStoreIdentity is missing. Drop and recreate the database before re-provisioning.';
             END IF;
@@ -1395,7 +1395,7 @@ END $$;
 
 -- EffectiveSchema singleton insert-if-missing
 INSERT INTO "dms"."EffectiveSchema" ("EffectiveSchemaSingletonId", "ApiSchemaFormatVersion", "EffectiveSchemaHash", "ResourceKeyCount", "ResourceKeySeedHash")
-VALUES (1, '1.0.0', 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13', 3, '\xA72B6D85B70E1147001E9503787A2F7173C575DDBED1DFD867AAFECC5ACD13D9'::bytea)
+VALUES (1, '1.0.0', '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f', 3, '\xA72B6D85B70E1147001E9503787A2F7173C575DDBED1DFD867AAFECC5ACD13D9'::bytea)
 ON CONFLICT ("EffectiveSchemaSingletonId") DO NOTHING;
 
 -- EffectiveSchema validation (ApiSchemaFormatVersion + ResourceKeyCount + ResourceKeySeedHash)
@@ -1423,7 +1423,7 @@ END $$;
 
 -- SchemaComponent seed inserts (insert-if-missing)
 INSERT INTO "dms"."SchemaComponent" ("EffectiveSchemaHash", "ProjectEndpointName", "ProjectName", "ProjectVersion", "IsExtensionProject")
-VALUES ('ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13', 'ed-fi', 'Ed-Fi', '5.0.0', false)
+VALUES ('99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f', 'ed-fi', 'Ed-Fi', '5.0.0', false)
 ON CONFLICT ("EffectiveSchemaHash", "ProjectEndpointName") DO NOTHING;
 
 -- SchemaComponent exact-match validation (count + content)
@@ -1433,14 +1433,14 @@ DECLARE
     _mismatched_count integer;
     _mismatched_names text;
 BEGIN
-    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13';
+    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f';
     IF _actual_count <> 1 THEN
         RAISE EXCEPTION 'dms.SchemaComponent count mismatch: expected 1, found %', _actual_count;
     END IF;
 
     SELECT COUNT(*) INTO _mismatched_count
     FROM "dms"."SchemaComponent" sc
-    WHERE sc."EffectiveSchemaHash" = 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13'
+    WHERE sc."EffectiveSchemaHash" = '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f'
     AND NOT EXISTS (
         SELECT 1 FROM (VALUES
             ('ed-fi', 'Ed-Fi', '5.0.0', false)
@@ -1455,7 +1455,7 @@ BEGIN
         FROM (
             SELECT sc."ProjectEndpointName" AS name
             FROM "dms"."SchemaComponent" sc
-            WHERE sc."EffectiveSchemaHash" = 'ef9bcd54f097f7d48bf47b7783abfe7b90069b91e004673fb5cea8f9ba258d13'
+            WHERE sc."EffectiveSchemaHash" = '99a16b1ad55eb38d1d95761aadf127dd7418567e5e6b7eabaa882c194c81ff8f'
             AND NOT EXISTS (
                 SELECT 1 FROM (VALUES
                     ('ed-fi', 'Ed-Fi', '5.0.0', false)

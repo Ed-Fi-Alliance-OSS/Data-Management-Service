@@ -1,7 +1,7 @@
 {
   "dialect": "pgsql",
-  "effective_schema_hash": "0f01f1d665b09fc0a0df0dff64733693f8daf75e097cc90a1ac93c7d12ca47d1",
-  "relational_mapping_version": "v3",
+  "effective_schema_hash": "1dc6370cd9077445865f920e189add3c3a8b7f7e49a50f9f04c99c5bfdc7757a",
+  "relational_mapping_version": "v4",
   "projects": [
     {
       "project_endpoint_name": "aligned",

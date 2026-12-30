@@ -91,21 +91,23 @@ public enum ColumnKind
     /// <summary>
     /// A synthesized root-table column that mirrors <c>dms.Document.ContentVersion</c> for the row,
     /// enabling row-local change-version range filters without joining <c>dms.Document</c>. Has no
-    /// source JSONPath and no target resource; maintained only by document-stamping triggers and
-    /// excluded from client-writable projections.
+    /// source JSONPath and no target resource; set by the write path when the API creates the document,
+    /// otherwise maintained by document-stamping triggers, and excluded from client-writable projections.
     /// </summary>
     MirroredContentVersion,
 
     /// <summary>
     /// The authoritative last-modified timestamp for the resource row. Has no source JSONPath or
-    /// target resource; maintained by stamping triggers and excluded from client-writable projections.
+    /// target resource; set by the write path when the API creates the document, otherwise maintained by
+    /// stamping triggers, and excluded from client-writable projections.
     /// </summary>
     AuthoritativeContentLastModifiedAt,
 
     /// <summary>
     /// The authoritative creation timestamp for the current lifetime of the resource row. Has no source
-    /// JSONPath or target resource; set by the owner's stamping trigger on insert, never client-writable,
-    /// and excluded from JSON reconstitution and representation (no-op) comparisons.
+    /// JSONPath or target resource; set on insert, by the write path when the API creates the document and
+    /// otherwise by the owner's stamping trigger, never client-writable, and excluded from JSON
+    /// reconstitution and representation (no-op) comparisons.
     /// </summary>
     AuthoritativeContentCreatedAt,
 }

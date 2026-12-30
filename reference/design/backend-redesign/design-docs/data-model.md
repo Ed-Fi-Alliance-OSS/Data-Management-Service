@@ -503,12 +503,12 @@ Canonical JSON contract (normative for `canonicalizeJson(...)`):
 
 `RelationalMappingVersion` contract:
 
-- `RelationalMappingVersion` is a single DMS-owned release-line constant, currently `v3` for 8.1.
+- `RelationalMappingVersion` is a single DMS-owned release-line constant: `v3` in 8.1.0 and `v4` in 8.1.1.
 - The value used in the `EffectiveSchemaHash` manifest MUST match the value used for mapping pack selection (`relational_mapping_version` in `.mpack`).
-- Bump at most once per release, only when relational mapping changes, and never lower it.
-  The current 8.1 cycle already reached `v3`; further pre-release changes, including DMS-1404,
-  keep it. The next eligible bump is `v4` at the first qualifying mapping change after 8.1 ships.
-- Holding `v3` means a mapping-only physical change can retain `EffectiveSchemaHash`. Startup
+- Bump at most once per release, only when relational mapping changes, and never lower it. A patch
+  release counts as a release. DMS-1746 made the 8.1.1 bump to `v4`; further changes before 8.1.1
+  ships keep it. The next eligible bump is `v5` at the first qualifying mapping change after that.
+- Holding the version within a release means a mapping-only physical change can retain `EffectiveSchemaHash`. Startup
   validation cannot detect that older physical schema through this hash; deliberately
   reprovision affected databases and verify template catalogs against the implementation
   baseline. A same-hash provisioning rerun is not a schema conversion.
@@ -523,7 +523,7 @@ Algorithm (suggested):
 4. Compute `ProjectHash = SHA-256(canonicalJson(projectSchema))` for each project.
 5. Compute `EffectiveSchemaHash = SHA-256(manifestString)` where `manifestString` is:
    - a constant header (e.g., `dms-effective-schema-hash:v1`)
-   - a constant mapping version (e.g., `relationalMappingVersion=v3`)
+   - a constant mapping version (e.g., `relationalMappingVersion=v4`)
    - `ApiSchemaFormatVersion`
    - one line per project: `ProjectEndpointName|ProjectName|ProjectVersion|IsExtensionProject|ProjectHash`
 
@@ -531,7 +531,7 @@ Pseudocode:
 
 ```text
 const HashVersion = "dms-effective-schema-hash:v1"
-const RelationalMappingVersion = "v3"
+const RelationalMappingVersion = "v4"
 
 projects = []
 apiSchemaFormatVersion = null
@@ -993,6 +993,10 @@ For each JSON array of objects under the resource:
 - Scalar columns for the element object
 - Reference/descriptor FK columns as above
 - Unique constraint on `(ParentScope, Ordinal)` to preserve sibling ordering
+  - On SQL Server this constraint also clusters the table, and the primary key is nonclustered. Its key starts
+    with the document so that the rows of one document are stored together:
+    `(<RootResource>_DocumentId, Ordinal)`, or `(<RootResource>_DocumentId, ParentCollectionItemId, Ordinal)`
+    for a nested array.
 - Unique constraints derived from the compiled collection semantic identity (separate from the PK). For a persisted
   multi-item collection scope, that identity is the non-empty ordered member set compiled from exactly one of two
   sources:

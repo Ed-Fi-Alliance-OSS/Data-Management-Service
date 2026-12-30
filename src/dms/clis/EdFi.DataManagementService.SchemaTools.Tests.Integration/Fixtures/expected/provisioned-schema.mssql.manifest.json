@@ -133227,20 +133227,20 @@
     "effective_schema": {
       "effective_schema_singleton_id": 1,
       "api_schema_format_version": "1.0.0",
-      "effective_schema_hash": "7aad4f19daf83c0847728c1fc0208c667fafeb7b1fa44dafd8c6de133619f44a",
+      "effective_schema_hash": "97a9f149fd343b508add584a5d469d89382b6c59f2ab2b470d295e23dd1136dc",
       "resource_key_count": 358,
       "resource_key_seed_hash": "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4"
     },
     "schema_components": [
       {
-        "effective_schema_hash": "7aad4f19daf83c0847728c1fc0208c667fafeb7b1fa44dafd8c6de133619f44a",
+        "effective_schema_hash": "97a9f149fd343b508add584a5d469d89382b6c59f2ab2b470d295e23dd1136dc",
         "project_endpoint_name": "ed-fi",
         "project_name": "Ed-Fi",
         "project_version": "5.2.0",
         "is_extension_project": false
       },
       {
-        "effective_schema_hash": "7aad4f19daf83c0847728c1fc0208c667fafeb7b1fa44dafd8c6de133619f44a",
+        "effective_schema_hash": "97a9f149fd343b508add584a5d469d89382b6c59f2ab2b470d295e23dd1136dc",
         "project_endpoint_name": "sample",
         "project_name": "Sample",
         "project_version": "1.0.0",

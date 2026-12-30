@@ -410,7 +410,7 @@ public abstract class CompactDescriptorSchemaTests
     {
         await ExecuteAsync(assertionSql);
         var model = JsonNode.Parse(await File.ReadAllTextAsync(_manifestPath))!;
-        model["relational_mapping_version"]!.GetValue<string>().Should().Be("v3");
+        model["relational_mapping_version"]!.GetValue<string>().Should().Be("v4");
         var fingerprint = (
             await RowsAsync($"SELECT {Q("EffectiveSchemaHash")} FROM {Table("dms", "EffectiveSchema")};")
         ).Single()[0];
