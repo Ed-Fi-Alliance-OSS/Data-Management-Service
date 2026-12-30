@@ -226,13 +226,16 @@ jobs:
           }
           "file=$($packages[0].Name)" >> $env:GITHUB_OUTPUT
 
+      # The generated SDK project resolves only a handful of packages (6 in the first fork run), so
+      # the minimum is below the default of 10 and still fails an SBOM that found none.
       - name: Generate SDK SBOM
         run: |
           Import-Module ./eng/ci/package-attestation.psm1
           New-PackageSbom `
               -PackageFile "${{ steps.package.outputs.file }}" `
               -PackageName "${{ inputs.sdk_package_name }}" `
-              -Version "${{ steps.versions.outputs.dms-v }}" | Out-Null
+              -Version "${{ steps.versions.outputs.dms-v }}" `
+              -MinimumDependencies 3 | Out-Null
 
       - name: Attest SDK build provenance
         id: provenance
