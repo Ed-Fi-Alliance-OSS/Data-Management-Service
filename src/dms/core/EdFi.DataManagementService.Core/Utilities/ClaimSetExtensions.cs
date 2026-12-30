@@ -16,7 +16,7 @@ internal static class ClaimSetExtensions
     {
         return claimSet
             .ResourceClaims.Where(r =>
-                string.Equals(r.Name, resourceClaimUri, StringComparison.OrdinalIgnoreCase)
+                string.Equals(r.Name, resourceClaimUri, StringComparison.InvariantCultureIgnoreCase)
             )
             .ToArray();
     }

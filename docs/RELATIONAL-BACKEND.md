@@ -441,10 +441,46 @@ Create-only provisioning makes none of these changes to an existing database. Ch
 2. **In-place migration.** Make all of the changes, compare the catalog with the `ddl emit` output of
    the 8.1.1 tool, and only then record the new hash with
    [`ddl re-stamp --migration-completed`](#re-stamping-after-a-validated-physical-migration). The
-   command changes metadata only. If the database still has the 8.1.0 triggers, a re-stamp ends the
-   HTTP 503 but lets creates return the older `_etag`. DMS ships no script for this migration, and the
+   command changes metadata only. DMS ships no script for this migration, and the
    [offline upgrade pilot](UPGRADE-8.1.1.md#pilot-eligibility) targets a `v3` prerelease and does not
    make these changes.
+
+**Do not re-stamp an 8.1.0 database that you have not migrated.** The re-stamp ends the HTTP 503, but the
+database does not work with 8.1.1:
+
+- With the 8.1.0 triggers, creates can return the older `_etag` described above.
+- With the 8.1.0 keys and indexes on SQL Server, reads of resources with nested collections, such as
+  School, fail with error 8622 ("Query processor could not produce a query plan because of the hints
+  defined in this query"), even when the resource stores no nested rows. The read plans require an index
+  that starts with the document.
+
+#### ETags and the document cache after the upgrade
+
+An ETag contains the first eight characters of `EffectiveSchemaHash`, and `If-Match` compares them. The
+change to `v4` therefore invalidates every ETag that a client obtained before the upgrade, on a rebuilt
+and on a migrated database, even for resources that did not change:
+
+- A write with `If-Match` and an old ETag returns HTTP 412. The response says that another user modified
+  the item, although it may be unchanged.
+- A GET with `If-None-Match` and an old ETag returns HTTP 200 with the resource instead of HTTP 304.
+
+Tell API clients to read the resource again after the upgrade, compare it with their pending change, and
+then write with the new ETag. A client that puts the new ETag on its old request body can overwrite a
+change that another client made in the meantime.
+
+An in-place migration also keeps the rows of `dms.DocumentCache`. Their `StreamEtag` holds the characters
+of the old hash, so DMS does not serve them: it reads the resource tables instead and reports a target
+invariant diagnostic. Responses are correct, but cached reads lose their speed. DMS replaces such a row only
+when its document gets a higher `ContentVersion`. CDC consumers likewise keep the old `document._etag` of
+a document until its next change, and cannot use that value in `If-Match`.
+
+To refresh the rows without waiting for changes, run the offline
+[representation restamp](../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp)
+for each resource and descriptor, after `ddl re-stamp` and `ddl provision` and before you restart the
+services. It gives every document a new `ContentVersion`, so Change Queries and CDC report all of them as
+changed. Do not use `rebuild-online` instead: it writes a different ETag at the same `ContentVersion`, which the
+[stream contract](../reference/design/backend-redesign/design-docs/cdc/0002-kafka-topic-and-message-contract.md#v1-compatibility-and-corrective-republishes)
+prohibits. If the cache lifecycle is `Disabled`, there are no rows to refresh.
 
 #### SQL Server permission for creates
 
@@ -459,6 +495,35 @@ GRANT UPDATE ON OBJECT::dms.ChangeVersionSequence TO <dms_user>;
 ```
 
 Such a login already needs the same grant on `dms.CollectionItemIdSequence` to write collections.
+
+#### Reclustering SQL Server collection tables
+
+In 8.1.0 the primary key of a collection table is its clustered index, and SQL Server allows only one. The
+`Ordinal` unique constraint keeps its name in 8.1.1, but it becomes the clustered index and, for nested
+collections, gains the document column. An in-place migration therefore has to drop both constraints and add
+them again:
+
+```sql
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+ALTER TABLE [edfi].[SchoolAddressPeriod]
+    DROP CONSTRAINT [UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId];
+ALTER TABLE [edfi].[SchoolAddressPeriod]
+    DROP CONSTRAINT [PK_SchoolAddressPeriod];
+ALTER TABLE [edfi].[SchoolAddressPeriod]
+    ADD CONSTRAINT [UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId]
+    UNIQUE CLUSTERED ([School_DocumentId], [ParentCollectionItemId], [Ordinal]);
+ALTER TABLE [edfi].[SchoolAddressPeriod]
+    ADD CONSTRAINT [PK_SchoolAddressPeriod] PRIMARY KEY NONCLUSTERED ([CollectionItemId]);
+COMMIT;
+```
+
+Do this, with DMS and every other writer stopped, for each table that has a `UNIQUE CLUSTERED` constraint in
+the `ddl emit` output of the 8.1.1 tool (327 tables for Data Standard 5.2), and take the names and columns
+from that output. In the Data Standard 5.2 and Sample extension schemas no foreign key references either
+constraint; if SQL Server reports one for a custom extension, drop that foreign key first and add it again
+afterwards. Each table and all of its indexes are rebuilt, so plan time, log space and disk space for the
+largest collection tables.
 
 ### Root-leading FK support indexes (8.1.1)
 
@@ -506,7 +571,8 @@ For deployments outside the pilot, choose one of the following paths.
    DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
    template, and do not infer index freshness from a matching hash.
 2. **In-place replacement, as one step of an in-place migration to `v4`.** On SQL Server, first
-   recluster the collection tables as the 8.1.1 DDL defines them.
+   [recluster the collection tables](#reclustering-sql-server-collection-tables). That step drops and
+   recreates two constraints per table; the steps below drop indexes only.
    1. Run `ddl emit` for the database's exact core and extension schema set with the 8.1.1 tool
       and with the build that provisioned it, and compare the `CREATE INDEX` statements. On
       PostgreSQL each reordered index appears as a removed statement and an added one over the same
@@ -531,8 +597,8 @@ For deployments outside the pilot, choose one of the following paths.
       `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
       SQL Server:
       `DROP INDEX [IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolAddressPeriod];`
-      Never drop a primary key or unique constraint, and do not drop anything for the three
-      added indexes.
+      In this step, never drop a primary key or unique constraint, and do not drop anything for the
+      three added indexes.
 
    Validate this sequence on a copy first; the statements are standard engine syntax and are not
    run by DMS.
@@ -1379,7 +1445,9 @@ where available to avoid granting data mutation. Retain the locks to exclude
 concurrent metadata writers. Physical migration and provisioning require their
 own privileges; see the linked command reference for details.
 
-The command preserves stored `dms.DocumentCache` entries and document versions.
+The command preserves stored `dms.DocumentCache` entries and document versions. A new hash still changes
+the ETag of every resource and makes the stored cache entries unusable; see
+[ETags and the document cache after the upgrade](#etags-and-the-document-cache-after-the-upgrade).
 If the migration changes API document representations, plan and complete the
 supported offline [DocumentCacheAdmin representation-restamp procedure](../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp)
 before reopening traffic and validate affected reads afterward. A process
