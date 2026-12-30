@@ -35,6 +35,10 @@ the matching school key. Separate section associations with different begin date
 different Enrollment keys. Use the components themselves when embedding a Section key in
 an Enrollment input.
 
+Access changes alone can alter a contact's selected school and `sourcedId`. A change to
+the mapped Section key changes the Class ID and its Enrollment IDs. Compare full reads
+to find new and missing IDs. A missing ID alone does not establish deletion.
+
 Use typed source keys to distinguish identities before rendering. Collapse duplicate inputs
 only for the same logical object. Detect competing objects that produce one public ID, reject
 the ambiguous publication and report the affected rule. Never choose by insertion order.
@@ -115,8 +119,12 @@ School and Session. Joining by section identifier alone can mix two schools or y
 | `title` | Trim the visible local course title. For missing, hidden or whitespace-only text, use the visible Course title. Withhold a Class with no usable title. |
 | `classCode`, `classType` | Local course code and `scheduled`. |
 | `course`, `school` | Required references to the mapped Course and School. The Course must be visible even when the local title wins. |
-| `terms` | At least one visible AcademicSession via the offering's Session. Suppress the Class when an unmapped term leaves no valid reference. |
+| `terms` | Link to the offering's school Session in `/academicSessions`. Never substitute a synthetic district year. If the Session is missing, hidden or unmapped, withhold the Class and its Enrollments. |
 | `location`, `periods` | Read the visible classroom identification code and distinct class period names from the Section references. Sort period names deterministically before sorting classes by the first period. |
+
+Keep the [Ed-Fi translations][term-mappings] for Class references. Quarter maps to `term`,
+Semester to `semester`, Trimester to `gradingPeriod` and Year Round to `schoolYear`.
+All four remain eligible for `Class.terms`. Only `term` appears in `/terms`.
 
 For example, a Section with a blank local title and Course title Algebra publishes Algebra.
 A Course rename appears once the reader sees the next Class publication. A Section with
@@ -144,9 +152,9 @@ visible schools in that branch. Mark the top-ranked school's role `primary` and 
 linked visible school. Omit `agents` on both students and contacts. Deduplicate roles by
 school and role, then order by school ID and role.
 
-Recompute the [contact key][behavior] using only visible links. It can change when those
-links change. Suppress people with no eligible school or required role. This excludes
-unassigned people who can appear in an unrestricted Node.js roster.
+Recompute the [contact key][behavior] using only visible links. Suppress people with
+no eligible school or required role. This excludes unassigned people who can appear
+in an unrestricted Node.js roster.
 
 ### Fields and precedence
 
@@ -224,17 +232,23 @@ could affect existing imports.
 | --- | --- | --- |
 | [Students][students] and [staff][staff] have one primary role across schools. | [OneRoster requires one primary role per organization][role]. A consumer looking for the primary role at a second school finds none. | Mark one role primary at each school and use the optional [`primaryOrg`][primary-org] for the ranked school. |
 | [All linked contacts][contacts] appear as parents without student links. | A guardian or emergency contact can be mislabeled. A consumer cannot identify the child from the roster. The [User model][user] requires reciprocal `agents` links for parent and student. | Map supported relationships explicitly and emit both links only for visible users and authorized relationships. Review contacts that would disappear or change keys. |
+| [Classes][classes] retain Trimester and Year Round sessions. | [OneRoster describes terms or semesters][class-terms]. Stricter consumers may reject these links. | Review the translations before tightening eligibility. Dropping these Classes would also remove their Enrollments. |
 | [Sessions and district years][sessions] and [Enrollments][enrollments] keep the source end day. | OneRoster treats [AcademicSession][session-end] and [Enrollment][enrollment-end] ends as exclusive. A consumer can drop the last day when the source includes it, even losing a one-day interval. | Advance inclusive ends by one day, including the last instructional day. Preserve already exclusive and absent ends. Check consumers that use `endDate >= today`. |
+| Pass through Enrollment dates even outside the Class session. | OneRoster requires supplied [begin][enrollment-begin] and [end][enrollment-end] dates to fall within the session. | Defer any correction to OR26. |
 
 [model]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html
 [role]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Role_roleType
 [primary-org]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_User_primaryOrg
 [user]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#Data_User
+[class-terms]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Class_terms
 [session-end]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_AcademicSession_endDate
+[enrollment-begin]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Enrollment_beginDate
 [enrollment-end]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Enrollment_endDate
 [students]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L79-L119
 [staff]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L376-L416
 [contacts]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L568-L659
+[classes]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/classes.sql#L72-L84
+[term-mappings]: https://docs.ed-fi.org/reference/oneroster/data-model/descriptor-mappings/
 [sessions]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/academic_sessions.sql#L60-L100
 [enrollments]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/enrollments.sql#L67-L142
 [ods]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/docs/design/oneroster-view-mappings.md

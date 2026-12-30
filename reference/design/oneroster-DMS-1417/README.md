@@ -4,7 +4,7 @@ jira: DMS-1417
 
 # OneRoster 1.2 Rostering in DMS
 
-**Draft for design review · 29 December 2026**
+**Draft for design review · 30 December 2026**
 
 [Design spike](https://edfi.atlassian.net/browse/DMS-1417) · [OneRoster epic](https://edfi.atlassian.net/browse/DMS-1416) · [Proposed ADR](../../adr-oneroster-support-DMS-1417.md) · [Investigation](https://edfi.atlassian.net/browse/DMS-1781)
 
@@ -115,7 +115,7 @@ OneRoster endpoint, real token issuance or scheduled publication. See the
 | Allow [ancestor-owned Courses](security.md#ancestor-owned-courses) through the Course Read policy. | Preserves school rosters without a district-wide grant. The 5.2 roster source claim set needs an override for parity with 6.1. |
 | Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | [Revocation can lag Node.js](security.md#when-changes-take-effect) when its relationship views are current. Enable only where the maximum source age meets the access requirement. |
 | Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
-| Retain Node.js primary-school selection, contact roles and end dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
+| Retain Node.js primary-school selection, contact roles, Class term types and source dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
 | Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |
 | Keep sources and identities in versioned JSON. Implement specialized rules as typed C# operations shared across engines. | New rules require a DMS release. Revisit public extensions or MetaEd generation only when another concrete use demonstrates the need. |
 

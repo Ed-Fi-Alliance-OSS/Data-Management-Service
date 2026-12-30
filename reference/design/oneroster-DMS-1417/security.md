@@ -90,6 +90,36 @@ If standard Keycloak configuration cannot express this contract, resolve the req
 provider extension in the first integration story before enabling that mode. An unavailable
 roster capability must leave ordinary Ed-Fi clients working.
 
+### Introspection and revocation
+
+At `/connect/introspect` and `/connect/revoke`, let authenticated OpenIddict clients inspect
+or revoke only their own tokens. Accept either the existing audience or the OneRoster
+audience, never both on one token. Keep signature, issuer, lifetime and status checks.
+Both audiences share the [per-client limit](../../../docs/CONFIGURATION.md#relevant-parameters-in-appsettingsjson-configuration-service).
+Revoking an active token frees one slot and makes introspection report it inactive.
+Repeating the request frees no further slots. In Keycloak mode, keep delegating both
+operations to Keycloak.
+
+Keep audience validation specific to each protected API. The Management API rejects roster
+tokens. [DMS validates bearer tokens locally](../../../docs/OWASP-AUTH-COVERAGE.md#dms-resource-api--stateless-bearer-validation-no-app-side-replay-cache),
+so provider revocation alone does not immediately stop access.
+
+### Changing to roster-only access
+
+CMS saves each grant change and assignment revision together and marks affected clients
+[pending synchronization](../../../docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md#application-changes)
+in the same transaction. CMS stops issuing Ed-Fi tokens as soon as it saves the removal.
+For either provider, clear a client's pending marker and enable its new roster grant only
+when the provider confirms the current revision. After a `502 partial-sync`, the administrator
+can repeat the same application update to retry pending clients.
+
+During that delay the provider may still issue Ed-Fi tokens directly. DMS checks
+`edFiApiAccess` in the effective CMS assignment before store selection. This applies to
+every protected Ed-Fi route, including Change Queries and routes without a store. A cached
+grant can allow access until the [application cache](#when-changes-take-effect) reloads or
+expires. Once DMS sees the removal, it rejects old and newly issued Ed-Fi tokens alike.
+After synchronization, the provider must also deny direct requests for Ed-Fi tokens.
+
 ## Read authorization
 
 Authenticate with [DMS JWT validation](../../../src/dms/core/EdFi.DataManagementService.Core/Security/JwtValidationService.cs).
@@ -170,11 +200,12 @@ profile and negative access cases in each operation's policy tests.
 
 ## When changes take effect
 
-**Client access.** Recheck the token against the effective CMS assignment, claim set and
-profiles on every request, including during imports. Their [cache lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19)
-are independent of roster publication. A new publication cannot renew expired permissions.
-If required access data expires and cannot be reloaded, return 503. Deny known missing grants
-with 403. Measure propagation through both providers and multiple DMS instances.
+**Client access.** Both APIs check the effective CMS assignment on every request. Use the
+existing application cache (`ApplicationContextCacheExpirationSeconds`, default 600 seconds).
+This adds a CMS dependency on cache misses for Ed-Fi routes that previously relied on the
+token alone. Recheck roster claim sets and profiles using their own [cache lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19).
+Roster publication cannot renew permissions. Return 403 for a known missing grant and 503
+if expired access data cannot be reloaded. Measure propagation across providers and DMS instances.
 
 **Source relationships and publication restrictions.** Capture these together with the facts
 from the authorized Ed-Fi store, including consent and suppression flags where applicable.
