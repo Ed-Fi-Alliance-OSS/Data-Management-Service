@@ -34,7 +34,7 @@ The design is in [design.md](./design.md):
 **Update**
 
 - An additive update of an installed extension is applied in place, also when its version number changes.
-- `--current-schema` is needed only when an installed extension changed. Its hash must equal the stored one.
+- `--current-schema` is needed only when an installed extension changed. Its hash must equal the stored one, unless the database already has the target schema.
 - If no id moves but a `ResourceVersion` changed, only that column of `dms.ResourceKey` is updated.
 - A change to the core package is refused.
 - When `ddl re-stamp` would accept an update that is not additive, the refusal also names that route, as in the [design's table](./design.md#refusals).
@@ -54,6 +54,7 @@ The design is in [design.md](./design.md):
     - The update from the prototype, with an optional column, an optional reference with its foreign key, and a new resource.
     - An update that adds a nested collection to an existing one, for example `telephones[*].notes[*]` in `BusRoute`. The existing table gets a new unique constraint.
     - An update that is refused leaves the database as it was.
+    - After a successful update, the same command runs again with the old `--current-schema`. It succeeds and changes nothing.
 - Integration on SQL Server: an update that adds an optional `EducationOrganization` reference to `BusRoute`. The key to `StaffEducationOrganizationAssignmentAssociation` changes from `CASCADE` to `NO ACTION`, and `ddl provision` then accepts the database.
 - API integration on both engines: after an update that moves ids, DMS reads and updates the old documents, and accepts the new resource. The prototype proved this only in the database.
 

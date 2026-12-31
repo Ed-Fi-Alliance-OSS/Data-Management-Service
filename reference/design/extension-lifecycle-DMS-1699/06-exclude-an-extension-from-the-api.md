@@ -48,6 +48,7 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 - Other extensions are not affected.
 - CDC messages do not change. They still contain the extension's data.
 - After the name is removed from the setting and DMS restarts, the stored data is returned again.
+- The setting does not change any `ContentVersion`. After a representation restamp, clients that follow Change Queries get the documents again, with the extension's data.
 
 **Tests**
 
@@ -58,6 +59,7 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
     - The same with a profile.
     - Write a contact with two addresses that have Sample data. Exclude Sample, and update the contact with only one of them. Remove the exclusion. The kept address has its Sample data, and the other address is gone.
     - Read a contact while Sample is excluded. Remove the exclusion, and `PUT` that body with its `_etag` in `If-Match`. The answer is 412, and the Sample data is still there.
+    - Exclude Sample, update a contact that has Sample data, and read Change Queries up to the newest version. Remove the exclusion and run the restamp for contacts. A read that starts after that version returns the contact with its Sample data.
     - A client whose profile has a rule for the excluded extension can still read and update core resources, and does not get 406.
     - A resource of the excluded extension answers 404.
     - Deleting a core document that an extension resource uses answers 409.
@@ -66,7 +68,7 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 
 - `docs/CONFIGURATION.md` describes the setting.
 - `reference/adr-etag-from-content-version.md` says that the exclusion is part of the `_etag`, and that `If-Match` compares it.
-- The operator guide describes how to stop offering an extension. It says that removing the package answers 503, that CDC messages still contain the extension's data, when that data is lost, and that clients must read documents again after the setting changes.
+- The operator guide describes how to stop offering an extension. It says that removing the package answers 503, that CDC messages still contain the extension's data, when that data is lost, and that clients must read documents again after the setting changes. For clients that follow Change Queries, it describes the restamp and the full read.
 - FR-SCHEMA-5 in the PRD gets the exception in [PRD Change](./design.md#prd-change).
 
 ## Tasks
