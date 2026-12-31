@@ -89,8 +89,8 @@ only if measurement justifies additional retention rules.
 
 ## Scheduled refresh
 
-Reuse [durable CMS jobs](../jobs-DMS-1437/spec.md) and the
-[education organization refresh pattern](../edorg-refresh-DMS-1441/spec.md). CMS has one
+Reuse [durable CMS jobs](../../../docs/CONFIGURATION-SERVICE-BACKGROUND-JOBS.md) and the
+[education organization refresh pattern](../../../docs/CMS-EDUCATION-ORGANIZATION-REFRESH.md#scheduled-refresh). CMS has one
 schedule per tenant and schedule type. Use one `OneRoster.RefreshDue` schedule per tenant
 to find due managed bindings. Keep next due time per binding. Coalesce missed intervals,
 advance from the configured UTC anchor and enqueue work once per due store and projection.
@@ -183,5 +183,5 @@ at 10:10 first appears in the 11:00 capture and retains its 10:10 `dateLastModif
 Filtering from 10:15 misses it. Overlap from the previous import's start by at least the
 maximum publication lag, including retries and catalog propagation. [Ed-Fi's guidance](https://docs.ed-fi.org/reference/oneroster/using-the-api/common-tasks/#incremental-sync)
 uses two refresh intervals as an estimate. Deduplicate by `sourcedId` and use full reads
-to reconcile longer gaps, related edits and removals. See the [ADR](../../adr-oneroster-support-DMS-1417.md#options-if-consumers-need-stronger-synchronization)
-for stronger guarantees and their costs.
+to reconcile longer gaps, related edits and removals. The [OneRoster architecture decision](../../README.md#oneroster)
+compares stronger synchronization options and their costs.

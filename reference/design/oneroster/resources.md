@@ -231,7 +231,8 @@ student to a Section at B never grants access to B through a separate enrollment
 ## Known compatibility gaps
 
 Test these initial choices explicitly and report the gaps during certification review.
-[OR26](backlog.md#deferred-stories) covers changes that could affect existing imports.
+Review the impact on existing imports with consumers before applying the
+[deferred mapping corrections](backlog.md#deferred-stories).
 
 | Initial behavior | Effect on consumers | Possible correction |
 | --- | --- | --- |
@@ -240,7 +241,7 @@ Test these initial choices explicitly and report the gaps during certification r
 | [All linked contacts][contacts] appear as parents without student links. | A guardian or emergency contact can be mislabeled. A consumer cannot identify the child from the roster. The [User model][user] requires reciprocal `agents` links for parent and student. | Map supported relationships explicitly and emit both links only for visible users and authorized relationships. Review contacts that would disappear or change keys. |
 | [Classes][classes] retain Trimester and Year Round sessions. | [OneRoster describes terms or semesters][class-terms]. Stricter consumers may reject these links. | Review the translations before tightening eligibility. Dropping these Classes would also remove their Enrollments. |
 | [Sessions and district years][sessions] and [Enrollments][enrollments] keep the source end day. | OneRoster treats [AcademicSession][session-end] and [Enrollment][enrollment-end] ends as exclusive. A consumer can drop the last day when the source includes it, even losing a one-day interval. | Advance inclusive ends by one day, including the last instructional day. Preserve already exclusive and absent ends. Check consumers that use `endDate >= today`. |
-| Pass through Enrollment dates even outside the Class session. | OneRoster requires supplied [begin][enrollment-begin] and [end][enrollment-end] dates to fall within the session. | Defer any correction to OR26. |
+| Pass through Enrollment dates even outside the Class session. | OneRoster requires supplied [begin][enrollment-begin] and [end][enrollment-end] dates to fall within the session. | Use certification results and consumer feedback to decide how to handle dates outside the session. |
 
 [model]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html
 [original-owner]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-informationmodel/OneRosterv1p2RosteringService_InfoModelv1p0.html#DataAttribute_Course_org

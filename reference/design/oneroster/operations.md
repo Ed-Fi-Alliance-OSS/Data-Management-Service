@@ -99,8 +99,9 @@ uniqueness, deterministic ordering and consistent results on both engines.
 
 ## Verification plan
 
-Run the following cases as implementation acceptance tests. DMS-1781 used experimental
-queries and simulated assignments. Its results alone cannot establish these outcomes.
+Run the following cases as implementation acceptance tests. The [source access tests](README.md#why-retain-source-facts)
+used experimental queries and simulated assignments. Their results alone cannot establish
+these outcomes.
 
 | Layer | Required evidence |
 | --- | --- |
@@ -123,22 +124,24 @@ for deployed behavior. Add independent expected business outcomes for all disput
 
 ### Performance and release review
 
-At OR12, measure preparation, item lookup, count and ordered page times for a representative
-school and district on both engines. At OR14, repeat count and page measurements with shared
-people, narrow grants and multi-district access. Inspect plans for excessive scans or joins
-that multiply rows. After each milestone, use the results to revisit estimates for the
-remaining stories. Independent work can proceed in parallel as the [story dependencies](backlog.md#sequencing-and-review) allow.
+At the **Classes milestone**, measure preparation, item lookup, count and ordered page times
+for a representative school and district on both engines. Once DMS can authorize and assemble
+**student and staff records**, repeat count and page measurements on both engines for people
+shared across schools. Test both narrow and multi-district grants. Inspect plans for excessive
+scans or joins that multiply rows. After each milestone, use the results to revisit estimates
+for the remaining work. Independent work can proceed in parallel as the
+[implementation plan](backlog.md#sequencing-and-review) allows.
 
-At OR25, run deployment-scale imports concurrent with writes against local and separate
-managed targets on both engines, including SQL Server without snapshot isolation. Report
-median and p95 page and count times, import time, preparation duration, peak storage, write
-latency and time until a revoked grant or suppressed address stops appearing. Agree on
-workload and acceptable thresholds with operators before rollout.
+During **release validation**, run deployment-scale imports concurrent with writes against
+local and separate managed targets on both engines, including SQL Server without snapshot
+isolation. Report median and p95 page and count times, import time, preparation duration,
+peak storage, write latency and time until a revoked grant or suppressed address stops
+appearing. Agree on workload and acceptable thresholds with operators before rollout.
 
-The [ADR's broader comparison](../../adr-oneroster-support-DMS-1417.md#validation-priorities)
-also covers live reads and snapshots. [DMS-1781](../../spikes/DMS-1781/README.md) measured
-synthetic live and projected queries and checked copy freshness. Defer deployment-scale
-tests of live reads and operator snapshots until a deployment needs either read path.
+The [architecture decision](../../README.md#oneroster) also calls for comparing live reads
+and snapshots. The initial tests compared live and projected queries on synthetic data and
+checked copy freshness. Defer deployment-scale tests of live reads and operator snapshots
+until a deployment needs either read path.
 
 Exercise the [provider certification scenarios][cert], especially the required 22 operations,
 role filters on Users, type filters on AcademicSessions and Orgs, and singleton field

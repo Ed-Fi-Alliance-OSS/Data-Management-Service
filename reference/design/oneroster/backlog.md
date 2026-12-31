@@ -1,6 +1,6 @@
 # Proposed implementation stories
 
-[Design overview](README.md) · [DMS-1416](https://edfi.atlassian.net/browse/DMS-1416) · [Design spike](https://edfi.atlassian.net/browse/DMS-1417)
+[Design overview](README.md) · [Architecture decision and supporting evidence](../../README.md#oneroster)
 
 These are local story candidates for review. The OR numbers identify dependencies within
 this document. Estimates use the DMS team's usual scale of 2 points for a typical story,
@@ -96,7 +96,7 @@ Reuse these cases in OR12 with real tokens.
 
 | ID | Story and scope | Depends on | Points | Acceptance criteria |
 | --- | --- | --- | ---: | --- |
-| OR23 | Qualify Data Standard 6.2 | OR15, OR22, [DMS-1693](https://edfi.atlassian.net/browse/DMS-1693) | 2 | Review all seven source maps and claims against the actual model. Bind explicitly and exercise both databases and supported extensions. Complete qualification using OR24's shared compatibility and certification scenarios and expected ODS/API identifiers. Resolve model differences before advertising support. |
+| OR23 | Qualify Data Standard 6.2 | OR15, OR22, DMS support for the 6.2 model | 2 | Review all seven source maps and claims against the actual model. Bind explicitly and exercise both databases and supported extensions. Complete qualification using OR24's shared compatibility and certification scenarios and expected ODS/API identifiers. Resolve model differences before advertising support. |
 | OR24 | Verify [compatibility and certification readiness](operations.md#verification-plan) for 5.2 and 6.1 | OR15, OR22 | 2 | Run all 24 operations, required provider scenarios and complete imports. Compare offset and ID range paging across an earlier deletion and an insertion behind the last ID. Extend the single [ODS/API-only fixture](operations.md#identifier-compatibility) for the remaining identity formulas. Validate intentional differences independently. Check missing `Course.org` against the current binding and report all [known gaps](resources.md#known-compatibility-gaps) for OR26. |
 | OR25 | Validate [operations, recovery and scale](operations.md) | OR16, OR24 | 2 | Run [deployment-scale imports](operations.md#performance-and-release-review) on both managed placements. Measure write impact and storage. Verify grant changes independent of refresh and [revocation limits](security.md#when-changes-take-effect) through a failed refresh. Test disabled workers, [compatible worker rollout](operations.md#enabling-a-service), replacement and rollback on both engines. Verify [OneRoster jobs drain before downgrade](operations.md#upgrade-and-recovery). Deliver operator and consumer guidance, dashboards or equivalent metrics and reviewed limits. |
 
@@ -115,7 +115,7 @@ certification and consumer review.
 
 The headings describe the preferred sequence. After OR12, independent target work and
 resource expansion can overlap shared-person work where the dependency column permits.
-Start 6.2 model inspection once DMS-1693 is available. Only final qualification needs
+Start inspecting the 6.2 model once DMS supports it. Only final qualification needs
 OR24's shared scenarios and identifier fixture. A delay in 6.2 need not block 5.2 and 6.1
 validation. Track the 6.2 gap explicitly in release planning.
 
@@ -126,5 +126,5 @@ team refinement if necessary. Keep live reads, guaranteed incremental delivery, 
 mapping authoring and a second API out of these estimates.
 
 Before filing the stories, review the technical choices with DMS, CMS and product owners,
-confirm the release and school-year constraints on DMS-1416, and revise estimates with the
+confirm the OneRoster release and school-year constraints, and revise estimates with the
 implementing team. Certification submission is a separate product decision.

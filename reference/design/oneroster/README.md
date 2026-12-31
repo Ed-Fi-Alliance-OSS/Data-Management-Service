@@ -1,12 +1,8 @@
----
-jira: DMS-1417
----
-
 # OneRoster 1.2 Rostering in DMS
 
 **Draft for design review · 30 December 2026**
 
-[Design spike](https://edfi.atlassian.net/browse/DMS-1417) · [OneRoster epic](https://edfi.atlassian.net/browse/DMS-1416) · [Proposed ADR](../../adr-oneroster-support-DMS-1417.md) · [Investigation](https://edfi.atlassian.net/browse/DMS-1781)
+[Architecture decision and supporting evidence](../../README.md#oneroster) · [Implementation plan](backlog.md)
 
 An instructional application uses its Ed-Fi client credentials to request a OneRoster token,
 discovers the configured service, then imports the records it can see. A district can schedule
@@ -38,12 +34,12 @@ repository. New contract names, settings, estimates and defaults are review prop
 - Offer 12 collection GETs and 12 corresponding item GETs. The [provider conformance
   guide, table 4.1][cert] lists 22 required rostering operations. Add the two Demographics
   operations for Ed-Fi compatibility. Aim for Rostering Core certification readiness.
-- Target PostgreSQL and SQL Server with Data Standards 5.2, 6.1 and 6.2. Validate 6.2 when
-  [DMS-1693](https://edfi.atlassian.net/browse/DMS-1693) supplies the supported model.
-  Exercise core and extended schemas. A successful model bind alone does not establish support.
+- Target PostgreSQL and SQL Server with Data Standards 5.2, 6.1 and 6.2. Validate 6.2 once
+  its model is available in DMS. Exercise core and extended schemas. A successful model
+  bind alone does not establish support.
 - Plan against Ed-Fi API v8.2. Product still needs to confirm certification submission,
   delivery expectations and any school-year deadlines for Tennessee, Delaware and Wisconsin.
-  Record those decisions on the epic before making a release commitment.
+  Record those decisions before making a release commitment.
 - The DMS team authors, reviews, versions and ships mappings. Operators manage access,
   enablement, read targets and refresh settings. There is no customer mapping loader.
 - Exclude assessment registration, mutations, other OneRoster services, additional nested
@@ -71,7 +67,7 @@ flowchart LR
 | DMS frontend | [Endpoint modules](../../../src/dms/frontend/EdFi.DataManagementService.Frontend.AspNetCore/Modules) | Register optional fixed routes, adapt queries and failures, localize OpenAPI and project the public operation list. |
 | DMS core | [Request orchestration](../../../src/dms/core/EdFi.DataManagementService.Core/ApiService.cs) | Give roster reads their own pipeline. Share authentication, application resolution, store matching and policy primitives. Keep Ed-Fi resource query parsing separate. |
 | DMS backend | [Plan compiler](../../../src/dms/backend/EdFi.DataManagementService.Backend.Plans) and [model contracts](../../../src/dms/backend/EdFi.DataManagementService.Backend.External/MappingSetContracts.cs) | Bind reviewed source paths, compile extraction and caller-specific reads, generate projection storage for both engines. |
-| CMS | [Applications](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApplicationModule.cs), store catalog and [jobs](../jobs-DMS-1437/spec.md) | Own grants, route settings, target assignments, schedules and the active publication reference. Extend both identity providers. |
+| CMS | [Applications](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApplicationModule.cs), store catalog and [background jobs](../../../docs/CONFIGURATION-SERVICE-BACKGROUND-JOBS.md) | Own grants, route settings, target assignments, schedules and the active publication reference. Extend both identity providers. |
 | Deployment | [DMS provisioning](../../../docs/RELATIONAL-BACKEND.md) and CMS migrations | Provision optional projection storage and separate reader and builder access. Existing Ed-Fi stores remain usable with the feature disabled. |
 
 ## Two paths through the system
@@ -95,16 +91,15 @@ even on a request for titles alone.
 
 ## Why retain source facts?
 
-[DMS-1781](https://edfi.atlassian.net/browse/DMS-1781) showed that combining two districts'
-staff data before authorization let one district change the other's first page and count.
-It also showed that a stale copy retained a deleted relationship. Keeping separate source
+In [source access tests](../../README.md#oneroster), combining two districts' staff data
+before authorization let one district change the other's first page and count.
+A stale copy also retained a deleted relationship. Keeping separate source
 facts gives DMS the inputs to enforce today's application grants against the last refresh.
 It costs storage and some query work. A prebuilt user JSON document shared by all clients
 would lose the evidence required to enforce those grants.
 
 The investigation ran experimental queries and Ed-Fi requests. It did not exercise a production
-OneRoster endpoint, real token issuance or scheduled publication. See the
-[spike findings and measurements](../../spikes/DMS-1781/README.md).
+OneRoster endpoint, real token issuance or scheduled publication.
 
 ## Decisions for review
 
@@ -115,7 +110,7 @@ OneRoster endpoint, real token issuance or scheduled publication. See the
 | Allow [ancestor-owned Courses](security.md#ancestor-owned-courses) through the Course Read policy. | Preserves school rosters without a district-wide grant. The 5.2 roster source claim set needs an override for parity with 6.1. Omitting a hidden owner link is a [conformance gap](resources.md#known-compatibility-gaps). |
 | Refresh membership and publication restrictions with source data. Reauthorize application access on each request. | [Revocation can lag Node.js](security.md#when-changes-take-effect) when its relationship views are current. Enable only where the maximum source age meets the access requirement. |
 | Preserve conventional ODS/API identities and school-specific student and staff records. | Use one deterministic result on both engines. Check a small ODS/API sample only. |
-| Retain Node.js primary-school selection, contact roles, Class term types and source dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Track corrections in [OR26](backlog.md#deferred-stories). |
+| Retain Node.js primary-school selection, contact roles, Class term types and source dates initially. | Report the [known compatibility gaps](resources.md#known-compatibility-gaps) during certification review. Revisit [mapping corrections](backlog.md#deferred-stories) with consumers before changing existing imports. |
 | Restrict person facts to eligible sources, prefer the school then eligible ancestors and suppress ambiguous optional values. | Results can be sparser than Node.js. Review the examples with data owners before enabling each resource. |
 | Bundle sources, identities, [descriptor translations](mappings.md#descriptor-handling) and simple mappings in JSON. Use C# query builders for specialized rules. | New rules require a DMS release. Defer store overrides, public extensions and MetaEd generation until needed. |
 
@@ -123,7 +118,7 @@ OneRoster endpoint, real token issuance or scheduled publication. See the
 
 | When | Reviewers | Evidence to record |
 | --- | --- | --- |
-| Before filing stories | Product and engineering | Confirm the operation and model matrix, certification expectations, school-year deadlines and revised estimates on DMS-1416. |
+| Before filing stories | Product and engineering | Confirm the operation and model matrix, certification expectations, school-year deadlines and revised estimates for the OneRoster release. |
 | Before enabling either provider | CMS and security | Demonstrate token isolation and effective client limits with real credentials. Agree on [partial scope handling](security.md#provider-validation) for both providers. |
 | Before publishing each resource | Data owners and implementers | Check source grants, identity continuity, dates, conflicting demographic values, role fallbacks and publication restrictions against representative examples. |
 | Before rollout | Operators and consumers | Agree on expected refresh time, maximum data age and acceptable access propagation delay using measured results. Validate complete imports and failure recovery. |
