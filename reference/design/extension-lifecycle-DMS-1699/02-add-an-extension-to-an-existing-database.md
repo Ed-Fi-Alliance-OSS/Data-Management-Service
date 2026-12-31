@@ -61,7 +61,7 @@ The design is in [design.md](./design.md):
 - The comparison reads only the schemas of the starting and target models. The `dmscs` schema of a shared database is ignored.
 - The tool creates the reference database and drops it, also when the run fails. If the tool stops before that, it prints the name.
 - With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
-- The comparison also reads computed-column expressions, foreign-key actions and state, index details, trigger state and column collation.
+- The comparison also reads computed-column expressions, check-constraint expressions and state, foreign-key actions and state, index details, trigger state and column collation.
 - The redundant index that the design allows, and harmless extra objects, are kept and reported.
 - A column that is nullable in the database and `NOT NULL` in the expected schema is reported before the first write. A new difference of this kind before the commit rolls everything back.
 
@@ -75,7 +75,7 @@ The design is in [design.md](./design.md):
 **DMS**
 
 - For a primary database, the 503 message and the startup log message for a schema-hash mismatch name `ddl extend` as well as a fresh database.
-- For a snapshot or read replica, the 503 message for a schema-hash mismatch says to extend the primary and then create the snapshot again.
+- For a snapshot or read replica, the 503 message for a schema-hash mismatch says to create the snapshot again after the primary was extended. It also says to register a copy of the new database if the data store now uses another one.
 - The messages for a resource-key mismatch do not change, because `ddl extend` refuses that database.
 
 **Tests**
@@ -91,7 +91,7 @@ The design is in [design.md](./design.md):
     - Adding an extension named `Alpha` to the core moves no id.
     - Adding Sample to Data Standard 5.2 core and TPDM is refused, because it moves ids. Story 03 changes this test.
     - Damaged `dms.ResourceKey` rows are refused, not repaired.
-    - A database with a missing constraint, a changed column, or a computed column with a different expression is refused before any write.
+    - A database with a missing constraint, a changed column, a computed column with a different expression, or a check constraint with the same name and a different expression is refused before any write.
     - A database with a harmless extra column is accepted, and the column is reported.
     - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
     - `--dry-run` leaves the database as it was, and a document can be created while it runs.

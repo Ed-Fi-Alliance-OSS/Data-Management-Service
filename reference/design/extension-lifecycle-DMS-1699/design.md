@@ -183,7 +183,7 @@ What the operator gets in each case:
 | A new script or fragment defines a claim set that a user already created with the same name | The script writes into it. Each tenant has its own security database. | Refused (D7) | **No.** In DMS all tenants share one set of names, and that claim set belongs to one tenant. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, with two exceptions in the first version. A renamed resource needs a fresh database. A new required reference or descriptor whose type is also new needs two updates. |
-| Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. |
+| Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes, with two differences. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. After the setting changes, DMS answers 412 to an old `_etag`, to protect the extension's data. ODS accepts it, because its `_etag` is only the last modified date. |
 | Change the core version with the extension tool | Refused | Refused | Yes |
 | Start the API before the database has the extension's tables | Starts. Requests that need a missing table fail. | Starts. Every request to that data store gets 503. | Close. The 503 stays because DMS ids can move: without the check, DMS could save data under the wrong resource. |
 | Add an extension to a database that uses CDC | ODS has no CDC | Refused in the first version (D6) | Not comparable |
@@ -448,6 +448,7 @@ This hides a real case: a database from before 8.1.1 can have a computed column 
 Story 02 must also read:
 
 - the expression of a computed column
+- the expression of a check constraint, and whether the constraint is enabled and validated
 - the referential actions of a foreign key, and whether the key is enabled and validated
 - the key order, included columns and expressions of an index, and whether it is valid
 - whether a trigger is enabled
@@ -462,7 +463,9 @@ The test helper `DmsTargetComparison` already reads the index and trigger detail
 - Column position is ignored, because `ALTER TABLE` adds columns at the end.
 - A column that is nullable in the database and `NOT NULL` in the expected schema is reported, not refused. Before the commit, only the columns that were already reported may still differ, so a migration script that forgets a `NOT NULL` still fails.
   Databases that came from 8.1.0 need this rule. 8.1.1 made `OnBusRoute` `NOT NULL` in two Sample tables, and the 8.1.1 upgrade utility does not change those columns. DMS reads and writes them correctly (`docs/changelog/8.1.1.md:383-386`).
-- Check constraints are compared by table and name, because PostgreSQL prints their text differently after a dump and restore.
+- The expression of a check constraint is compared as text, and the constraint must be enabled and validated. The name is not enough: a migration script can create a constraint with the right name and a wrong condition, and DMS would then fail on valid data.
+  PostgreSQL prints some of these expressions differently after a dump and restore. The tool therefore also accepts the text that PostgreSQL prints after the expected constraint is created again from its own printed text. It does this in the reference database, so it needs no list of known differences.
+  In a test on PostgreSQL 18.6 with Data Standard 5.2 and Sample, a dump and restore changed 3 of 347 check constraints, all on fixed `dms` tables with a list of values. Creating them again gave exactly the restored text. This was not tested on SQL Server.
 - An extra object is reported, not refused. Databases from earlier releases can have harmless leftovers, such as `dms.Document.CreatedAt`.
 - An extra object that can reject a write is refused. This means a `NOT NULL` column without a default, or an extra unique, check or foreign-key constraint.
 
@@ -768,7 +771,7 @@ For the database changes, only two things change in the runtime. D11 adds a sett
 | --- | --- | --- |
 | 503, primary database | `Middleware/ValidateDatabaseFingerprintMiddleware.cs:60-63` | Also names `ddl extend` |
 | Startup log, primary database | `Startup/ValidateStartupInstancesTask.cs:178` | Also names `ddl extend` |
-| 503, snapshot or read replica | `Middleware/ValidateDatabaseFingerprintMiddleware.cs:65-69` | Extend the primary, then create the snapshot again. A read replica follows its primary. |
+| 503, snapshot or read replica | `Middleware/ValidateDatabaseFingerprintMiddleware.cs:65-69` | If the primary was extended, create the snapshot again. A read replica follows its primary. If the data store now uses another database, register a copy of that one. |
 
 **The messages for resource keys that do not match stay as they are.**
 DMS compares the resource keys only when the schema hash already matches.
@@ -849,7 +852,12 @@ A claim set that already has a grant on an existing parent, such as `SISVendor`,
 **A new or moved claim must not give a claim set more than a new deployment would give it.**
 A claim inherits the grants of its parents, so adding or moving one can open access that nobody asked for.
 The merge checks this with `AuthorizationMetadataResolver`, the code that already computes the access of each claim set (`src/config/backend/EdFi.DmsConfigurationService.Claims/AuthorizationMetadata/AuthorizationMetadataResolver.cs`).
-If the check fails, nothing is written, and an error names the claim, the claim set and the fix: move the claim, or give it its own grant.
+If the check fails, nothing is written, and an error names the claim, the claim set and the fix:
+
+- For a claim that the composed document has: move the claim, or give it its own grant.
+- For a claim that only the database has: list it in the fragment, under its parent. The composed document then has it too, so the fragment gives that access openly. The Management API cannot add a grant here, because the claim sets of fragments are system-reserved (`docs/CLAIMS-LOADING-GUIDE.md:215`).
+
+The three cases:
 
 1. **Added claims.**
    For each added claim and each claim set in the composed document, the merged result must not have more actions, or other strategies, than the composed document.
@@ -860,11 +868,14 @@ If the check fails, nothing is written, and an error names the claim, the claim 
    A moved claim, and every claim below it, inherits the grants of the new parent and no longer those of the old one.
    For each claim set in the composed document, the move must not add an action or another strategy that the composed document does not give it.
    Grants that an administrator made on the claim itself move with it. They are not new access, so they do not stop the move.
-3. **Grants on stored claims.**
-   The grants that a fragment sets can land on stored claims, and every claim below them inherits those grants.
+3. **Grants and default strategies on stored claims.**
+   The grants and default strategies that a fragment sets can land on stored claims, and every claim below them inherits them.
    The merge checks every stored claim that has no children, not only the added and moved ones.
-   If the claim set would gain a claim, or an action on it, that the composed document does not give it, the merge stops.
+   For each claim set in the composed document, it compares the access before and after the merge.
+   If the claim set would get a claim, an action or another strategy that the composed document does not give it, the merge stops.
+   Access that the merge does not change never stops it.
    This covers a custom claim that an administrator added under a domain.
+   Example: a new fragment changes the strategy of `Read` on that domain to `NoFurtherAuthorizationRequired`. No action is new, but the clients could read every record of the custom claim's resource.
    It also covers old grants that stayed in the hierarchy after their claim set was deleted, because a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
 
 **What is not a conflict:**
@@ -986,7 +997,7 @@ The schema hash, the compiled mapping and the database do not change, so nothing
 | The API root, OpenAPI documents, dependencies, `/metadata/xsd` and `/oauth/token_info` | The extension is not listed, and its XSD files are not served |
 | Reading a core resource | `_ext` does not have the extension's data |
 | Writing a core resource with that `_ext` data | The data is ignored, without an error, as in ODS |
-| Updating a core resource that has stored extension data | The stored data stays |
+| Updating a core resource that has stored extension data | The stored data stays, except on a collection item that the update removes (see below) |
 | A profile that names the excluded extension | The profile stays valid. Its other rules apply, and the extension's data stays hidden. |
 | Deleting a core document that an extension resource uses | 409, because the reference is still in the database |
 | CDC messages | Not changed. They still contain the extension's data. |
@@ -995,9 +1006,18 @@ The schema hash, the compiled mapping and the database do not change, so nothing
 DMS profiles already do the two difficult parts: they hide `_ext` members when reading, and keep the hidden data when writing (`reference/design/backend-redesign/design-docs/profiles.md`).
 The setting would act as a rule that every request follows, together with the profile of the request, if there is one.
 
+**Extension data stays only as long as the collection item that holds it.**
+If an update leaves out an address, the extension's data on that address is deleted with it.
+A changed key field counts as a removal. The key of an address is its type, city, postal code, state and street, so correcting a street name also loses that data.
+Profiles work this way (`reference/design/backend-redesign/design-docs/profiles.md:131`), and so does ODS: the tables of Sample have `ON DELETE CASCADE` to `edfi.ContactAddress` (`Ed-Fi-Extensions`).
+DMS does not refuse such an update, because ODS accepts it and the client cannot see the data that would block it.
+
 **Points that the story must settle:**
 
-- The `_etag` must change when the setting changes, because the body changes. The profile part of the variant key is the likely place (`reference/adr-etag-from-content-version.md`).
+- The `_etag` of a resource that the extension extends must change when the setting changes, because the body changes. It must change in a part that `If-Match` compares.
+  Without this, a client could read a document while the extension is excluded, and send that body with that `_etag` after the extension is offered again. The `PUT` would pass the check and delete the extension's data.
+  The schema epoch is the likely place, because `If-Match` compares it and it already stands for the fields of a resource (`reference/adr-etag-from-content-version.md:182-184`). The profile part is the wrong place: `If-Match` ignores it on purpose (`:236-244`), and that must stay.
+- The ETag that is stored with each cached document must not include the exclusion. If it did, the cached rows would stop matching when the setting changes (`src/dms/backend/EdFi.DataManagementService.Backend/DocumentCacheReadLookupContracts.cs:826-843`).
 - A name that is not an installed extension logs a warning. ODS ignores it. The core project cannot be excluded.
 - The extension's claims can stay. They give access to nothing.
 - Profiles must still be validated against the full schema, with the excluded extension (`src/dms/core/EdFi.DataManagementService.Core/Profile/ProfileDataValidator.cs:273`). Without it, a rule for that extension can make the profile invalid, and every resource request from its clients then gets 406 (`docs/changelog/8.1.1.md:14-16`).
@@ -1089,9 +1109,10 @@ It is the only way for a renamed resource in the first version.
 3. Replace the extension's fragment file and restart the Configuration Service, as in step 4 of procedure 2. Without this, the load gets 403 for every new or renamed resource.
 4. Load the data with the new client, either from the source systems or with the API Publisher from the old deployment to the new one. The [snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher) describes a run between two DMS deployments. A run that copies extension resources was not tested.
 5. Stop the writers on the old deployment, and load the last changes.
-6. Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)). Do it now and not earlier, because the old deployment uses the same profiles. Point the data store to the new database with `PUT /v3/dataStores/{id}`. Restart DMS with the new packages. Then remove the temporary client and the second data store.
-   For a data store that the Configuration Service created, that request answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, and remove only the temporary client. Assign that data store to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token.
-7. Keep the old database until the new one is verified. If the Configuration Service uses the same database, do not drop it.
+6. Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)). Do it now and not earlier, because the old deployment uses the same profiles. Point the data store to the new database with `PUT /v3/dataStores/{id}`, and replace its read replica and snapshot (see the next paragraph). Restart DMS with the new packages. Then remove the temporary client and the second data store.
+   **The read replica and the snapshot do not move with the data store.** They are separate registrations and still use the old database, so every read that uses them would get 503. DMS does not use the primary instead. Let running extractions finish. Before the restart, remove these registrations, or point them to copies of the new database, with `/v3/dataStoreDerivatives` ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)). Without a read replica, reads use the primary.
+   For a data store that the Configuration Service created, `PUT /v3/dataStores/{id}` answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, and remove only the temporary client. Assign that data store to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token. The second data store has no read replica or snapshot. If the old one had them, register new ones.
+7. Verify the new database with an ordinary `GET`, and with `Use-Snapshot: true` if you offer snapshots. Until then, keep the old database and its connection strings, because the Configuration Service returns them encrypted. If the Configuration Service uses the same database, do not drop it.
 
 | Kept | Lost |
 | --- | --- |
@@ -1110,7 +1131,10 @@ This procedure loses more than procedure 4, so procedure 4 is better for most de
 2. Add the extension to `AppSettings:ExcludedExtensions`, and restart DMS (D11, story 06).
 
 To offer it again, remove it from the setting and restart.
-The data is still there.
+The data is still there, except on collection items that were removed, or whose key changed, while the extension was excluded (see [Exclude an Extension](#exclude-an-extension-d11)).
+
+Each time the setting changes, saved ETags of the resources that the extension extends stop matching, so a `PUT` or `DELETE` with an old `If-Match` gets 412.
+After the extension is offered again, clients must read a document again before they update it. An update without the extension's data deletes that data, as for any installed extension.
 
 If the operator removes the package instead, the schema hash no longer matches and DMS answers 503.
 
@@ -1165,7 +1189,7 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 02 | `src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md` | The `ddl extend` command |
 | 02 | `reference/design/backend-redesign/design-docs/ddl-generation.md:430`, `:512-520` and `:546`, `summary.md:303` in the same folder | Create-only stays true for `ddl provision`. `ddl extend` is the supported way to add an extension. |
 | 02 | `docs/RELATIONAL-BACKEND.md:801-810`, `:903-911`, `:917-924` and `:1204-1227` | The same, and the new 503 messages |
-| 02 | `docs/SNAPSHOTS-AND-READ-REPLICAS.md:41-44` | A snapshot must also be created again after `ddl extend` |
+| 02 | `docs/SNAPSHOTS-AND-READ-REPLICAS.md:41-44` | A snapshot must also be created again after `ddl extend`. Pointing a data store to another database does not move its read replica or snapshot. |
 | 02 | `docs/CONFIGURATION.md:603-604` | Managed data stores need templates with the extension |
 | 02 | `docs/PRD-Ed-Fi-API-v8.0.md:588-592`, or the v8.2 PRD if it exists by then | The part of the new NFR-OPS-2 about adding an extension (see [PRD Change](#prd-change)) |
 | 03 | The new guide and the tool README | Adding an extension can move ids |
@@ -1182,6 +1206,7 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:144`, `:159`, `:625-626` and `:655-656` | `Hybrid` is supported in production, for deployments with extensions. `Embedded` stays the default for the others. |
 | DMS-1603 | The new guide | The claims steps, and the rule that a changed fragment needs a new file name or folder |
 | 06 | The new guide, and `docs/CONFIGURATION.md` | How to stop offering an extension, and the `ExcludedExtensions` setting |
+| 06 | `reference/adr-etag-from-content-version.md` | The exclusion is part of the `_etag`, and `If-Match` compares it |
 | 06 | `docs/PRD-Ed-Fi-API-v8.0.md:450-453`, or the v8.2 PRD if it exists by then | The exception in FR-SCHEMA-5 |
 | 01 | `docs/changelog/8.2.0.md`, "Breaking changes" | A database with a project that sorts before `Ed-Fi` must be created again |
 | 02 to 06, DMS-1603 | `docs/changelog/8.2.0.md` | What changed |

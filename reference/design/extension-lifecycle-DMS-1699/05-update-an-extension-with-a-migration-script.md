@@ -53,7 +53,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - Unit: the dry run names a new required descriptor whose type is also new.
 - Integration on both engines:
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
-    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script with `COMMIT`, and a script with `ROLLBACK`.
+    - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script that creates a check constraint with the right name and a wrong condition, a script with `COMMIT`, and a script with `ROLLBACK`.
     - A script moves a value to a new column. After the restamp, the document has a new `ContentVersion`.
     - A removed resource is refused while its documents exist, and accepted after the script deletes them and drops the resource's tables, including the one in `tracked_changes_*`. Test it also with the resource that has the highest id, because then no id moves.
 - Integration on SQL Server: a batch with `TRY`/`CATCH` and `IF @@TRANCOUNT > 0 ROLLBACK`, followed by a write, rolls back everything.
