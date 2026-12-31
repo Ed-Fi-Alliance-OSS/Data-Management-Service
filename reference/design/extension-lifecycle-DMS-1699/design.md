@@ -242,6 +242,7 @@ It passed on PostgreSQL 18.6 and SQL Server 2025.
 - **Moved ids and extension updates through DMS.** The end-to-end test covers only a new extension that moves no id. The other cases were tested in the database only, so story 03 must prove moved ids through DMS, and story 04 must prove updates.
 - **Claims.** The end-to-end test bypassed authorization.
 - **A restored SQL Server template.** None was tested. The first ones with the current cache format were published on 2026-12-21, after the prototype (PR [#1534](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/pull/1534)). Story 02 must test one.
+- **The fresh database (procedure 5).** Nobody has run it from start to finish. Story 02 must run it once on PostgreSQL.
 
 ### Facts That Shape the Design
 
@@ -475,6 +476,7 @@ The test helper `DmsTargetComparison` already reads the index and trigger detail
   PostgreSQL prints some of these expressions differently after a dump and restore. The tool therefore also accepts the text that PostgreSQL prints after the expected constraint is created again from its own printed text. It does this in the reference database, so it needs no list of known differences.
   In a test on PostgreSQL 18.6 with Data Standard 5.2 and Sample, a dump and restore changed 3 of 347 check constraints, all on fixed `dms` tables with a list of values. Creating them again gave exactly the restored text. This was not tested on SQL Server.
 - An extra object is reported, not refused. Databases from earlier releases can have harmless leftovers, such as `dms.Document.CreatedAt`.
+- A trigger of the starting schema that the target does not have is not such an extra object. [Step 6](#transaction-steps-d3) drops it, and if it is still there before the commit, everything rolls back. Any other extra trigger is reported.
 - An extra object that can reject a write is refused. This means a `NOT NULL` column without a default, an extra unique, check or foreign-key constraint, or an extra unique index.
 - An extra column is also refused in the five tables that `dms-document-cache` compares exactly: `dms.DataStoreIdentity`, `dms.ResourceKey`, `dms.DocumentCache`, `dms.DocumentCacheState` and `dms.DocumentProjectionWork` (`src/dms/backend/EdFi.DataManagementService.Backend/DocumentCacheInventoryValidatorSupport.cs:208-354`). That tool also runs the [restamp](#migration-script-d10), and it refuses such a database even when the cache is disabled. The operator would find out only after the commit.
 
@@ -531,6 +533,9 @@ There are only three outcomes:
 - It compares the resource keys and components of the schema with the rows in `dms.ResourceKey` and `dms.SchemaComponent`, and with the stored count and seed hash.
 - It requires the single rows of `dms.DataStoreIdentity` and `dms.DocumentCacheState`. It checks that they exist and are valid, and does not compare them with the reference database.
   Without the row in `dms.DocumentCacheState`, every write of a document fails, also when the cache is disabled (`src/dms/backend/EdFi.DataManagementService.Backend.Ddl/CoreDdlEmitter.cs:1338-1349`). Check 3 does not find this, because it reads only the catalog.
+- With `--migration-script`, it also requires what the [representation restamp](#migration-script-d10) requires: `ProjectionLifecycleState` is `Disabled` or `Tracking`, and `CacheAheadRecoveryRequired` is not set (`src/dms/backend/EdFi.DataManagementService.Backend/RepresentationRestampCommand.cs:416-445`). `ddl provision` accepts the other states.
+  Without this, an interrupted cache rebuild would let the update commit, and the restamp would then be refused. The operator would have to rebuild the whole cache during the outage. When the flag is set, there may be no supported recovery (`reference/document-cache-documentation/operations-runbook.md:352-358`), and only the backup would be left.
+  The tool checks this for every run with a script, because the operator can add resources to the restamp that the tool does not know. It does not check it when the database already has the target, because nothing is written then.
 
 The preflight runs before the first write, so the dry run shows these problems too.
 It opens its own connection today, so it needs an overload that uses the open transaction, for [step 1](#transaction-steps-d3).
@@ -560,6 +565,7 @@ DMS is already stopped at that point, so this work is part of the outage. Story 
    If an authorization index gains an included column, drop the old index here. Its name does not change, so the DDL would skip it. Step 7 creates it again.
    If the `ON UPDATE` action of a foreign key changes, drop the old key here. Step 7 creates it again. In a test on SQL Server 2025, the update failed with error 1785 (multiple cascade paths) when the old key stayed.
    If a migration script ran, correct the rows that only triggers write (see [Migration Script](#migration-script-d10)). This must come before step 7, because the new foreign keys need these rows.
+   If a migration script ran, also drop the old triggers that the target does not have: each trigger that the starting schema has on a table that stays, and that the target schema does not have. On PostgreSQL, drop its function too. The DDL replaces only the triggers of the target.
 7. **Run the unchanged target DDL.**
    It creates the new objects, adds the missing foreign keys, inserts the new resource keys, and replaces the functions, triggers and views.
 8. **Run check 3 against the target schema.** Commit only if it passes.
@@ -681,6 +687,15 @@ DMS adds safety: the script, the id move and the final check are one transaction
 
   Without this correction, three updates left wrong rows in a test on both engines with the triggers of Data Standard 5.2: a type that gains its first parent had no links to it, a type that loses its parent kept the old links, and an installed type that becomes an education organization type had no identity rows. In the first case, the catalog was the same as in a fresh database, and one query over the parent columns gave exactly the links of a fresh load.
   The tool corrects the `auth` table and does not refuse a difference, because the triggers can already leave one today, for example after two agencies were each other's parent. The query must also stop when the parents form such a loop. On SQL Server, the test added links in rounds until a round found no new one.
+- **Old triggers.** An update can remove the reason for a trigger while its table stays. The target DDL does not drop such a trigger, so the tool does it in step 6. It finds them by comparing the two catalogs of the reference database, because PostgreSQL splits some triggers of the table model in three. If the script already dropped one, that is not an error.
+  In a test on PostgreSQL 18.6 and SQL Server 2025, with an edited Data Standard 5.2, two updates went wrong when the old triggers stayed:
+
+  | Update | Triggers that stay | Result |
+  | --- | --- | --- |
+  | A type loses its last parent | `TR_<name>_AuthHierarchy_Update` | Every later update of that type fails, because the trigger reads a column that is gone (`42703` on PostgreSQL, error 207 on SQL Server) |
+  | A type stops being an education organization type | `TR_<name>_AbstractIdentity` and the three `TR_<name>_AuthHierarchy_*` | No error. Each new row still gets an identity row and hierarchy links. |
+
+  Both worked after these triggers were dropped.
 - **Removed resource.** The script must delete its rows, including those in `dms.Document`, `dms.Descriptor`, `tracked_changes_edfi.Descriptor` and the abstract identity tables. If a row still uses the removed id, the tool refuses and names the resource and the number of rows. The script leaves `dms.ResourceKey` alone, because step 4 deletes the row there.
   The script must also drop the resource's tables, and its table in `tracked_changes_*`. The DDL never drops a table, and check 3 refuses the constraints and `NOT NULL` columns that stay.
   The change history of the resource goes with it, and its endpoints then answer 404. Clients that follow Change Queries never see the last deletes, and also not the ones that the script makes. They must delete their copies themselves (see step 1 of [procedure 4](#procedure-4-update-an-extension-with-a-migration-script-d10)).
@@ -761,6 +776,7 @@ The message lists what was found and what to do next:
 | The real tables do not match the starting schema, or the target schema when the database already has its hash | Lists the differences. Upgrade the database to this release first, or use a fresh database (D8). |
 | The packages do not match the stored hash | Shows the stored and the computed hash. Pass the exact core and extension packages that the database has now, in `--current-schema` (from story 04) for an extension update. Two builds with the same version can have different content. If the packages are right, the database is from another release. Upgrade it first. |
 | A fixed row is missing or damaged, for example in `dms.ResourceKey`, `dms.DataStoreIdentity` or `dms.DocumentCacheState` | Names it. Restore a backup that has it, or use a fresh database (D8). The message must not repeat the advice of `ddl provision` to drop the database. |
+| The run has a migration script, and the document cache is `Resetting` or `Rebuilding`, or its recovery flag is set | Names the state. First finish the interrupted cache command or the recovery, with the packages that the database has now (see the [document cache runbook](../../document-cache-documentation/operations-runbook.md)). |
 | Any other refusal, such as a changed core package | Use a fresh database (D8). If only the build of the core package is different, pass the build that the database has now. |
 
 `ddl re-stamp` accepts only a change that keeps the format version, the project versions and every resource key (`src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md:217-229`).
@@ -1122,7 +1138,7 @@ It is story 06. No other story depends on it.
 - **Run `ddl extend --dry-run` first, on every data store.** It does not change the DMS database, so DMS can keep running. It does need the reference database: the account must be able to create one on the same server, or the operator provides one. Provisioning it puts extra load on that server.
 - **Take the backup after DMS is stopped, and before the change.** Back up every DMS database and the Configuration Service database. Once `ddl extend` commits, the old packages answer 503, so restoring the backup is the only way back.
 - **Use the same release of the schema tool and DMS**, and the same package versions in `--schema` and in `SCHEMA_PACKAGES`.
-- **Make sure that DMS reads the package list.** The container uses `SCHEMA_PACKAGES` only with `USE_API_SCHEMA_PATH=true`, and `API_SCHEMA_PATH` must then name a folder that it can write (`src/dms/run.sh:104-114`). Without it, DMS loads its built-in schema, and every request to the extended database gets 503.
+- **Make sure that DMS reads the package list.** The container uses `SCHEMA_PACKAGES` only with `AppSettings__ApiSchema__UseCustomPath=true`, and `AppSettings__ApiSchema__Path` must then name a folder that it can write (`src/dms/run.sh:104-116`). Without the first one, DMS loads its built-in schema, and every request to the extended database gets 503. The Compose files of this repository set these two from `USE_API_SCHEMA_PATH` and `API_SCHEMA_PATH`. The container does not read the short names.
   The list must have the core and every extension, not only the new one, because the container builds its schema from this list alone. If DMS reads a prepared folder instead, add the extension there and to its `bootstrap-api-schema-manifest.json`.
 - **Keep the build of the core package, and of every extension that you do not update, that the database has now.** Two builds with the same version can have different content, and then the schema hash does not match.
 - **Give every profile rule for an extension resource its `logicalSchema`**, for example `<Resource name="Bus" logicalSchema="Sample">`. Without it, the rule works only while one extension has a resource with that name and the core has none. With it, the rule means the same before and after the change, so you can add it while DMS is running.
@@ -1183,6 +1199,7 @@ Data stores that the Configuration Service created earlier are extended like any
 ### Procedure 4: Update an Extension With a Migration Script (D10)
 
 1. Run the dry run. It lists the changes that it refuses, and the ones that no table can prove. If it names a new required reference or descriptor whose type is also new, make two updates (see [Migration Script](#migration-script-d10)).
+   With `--migration-script`, the dry run also checks that the document cache allows the restamp of step 5. Run it again with the script before the outage.
    If the update removes a resource, tell the clients that follow Change Queries to delete their copies, because they will not see the deletes. The other way is to delete its documents through the API before the update, and wait until the clients have read the changes.
 2. Write the script for the refused changes. To compare, provision a blank database with the new packages.
 3. Try it first on a restored copy of the production database.
@@ -1196,34 +1213,46 @@ Data stores that the Configuration Service created earlier are extended like any
 It is the only way for a renamed resource in the first version.
 
 1. Provision a new database with the new packages, under a new name.
-2. Register the new database in the Configuration Service as a second data store, with the same route context as the old one. Create an API client that is assigned only to it, for an application without a profile. Then start a second DMS deployment with the new packages and without `ExcludedExtensions`, also if the old deployment uses that setting.
+2. Register the new database in the Configuration Service as a second data store, with the same route context as the old one. Create an API client that is assigned only to it, for an application without a profile.
    Do not assign the second data store to an existing client. A client with two data stores on the same route gets 400 on every request.
 3. Replace the extension's fragment file and restart the Configuration Service, as in step 4 of procedure 2. Without this, the load gets 403 for every new or renamed resource.
    **The old deployment uses the same claims**, and follows within 10 minutes by default. The merge removes no claim, but a changed grant on a shared parent, such as `domains/sample`, also reaches the old resources.
    If the new fragment gives less access or moves a claim, clients of the old deployment could get 403 before the switch. In that case, keep the old file until step 6, and add a temporary fragment with only the claims that are new, under the same parents. Its path must sort after the old file's, because the composer applies fragments in path order.
-4. Load the data with the new client, either from the source systems or with the API Publisher from the old deployment to the new one. The [snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher) describes a run between two DMS deployments. The Publisher reads the old data store through a snapshot by default, so register one first. A run that copies extension resources was not tested.
+   When the log of the Configuration Service shows no merge error, start a second DMS deployment with the new packages and without `ExcludedExtensions`, also if the old deployment uses that setting. Do not start it earlier: DMS loads the claims when it starts and keeps them for 10 minutes by default, so the load would get 403 for the new resources.
+4. Stop the writers on the old deployment, wait until every running write has ended, and load the new database.
+   **The writers stay stopped until step 7 is done.** Nobody can write during the whole copy, the checks and the switch. This can take long on a large database. Clients can still read from the old deployment. Until the switch in step 6, the operator can go back by starting the writers again.
+   The data can come from the source systems, or from the old deployment with the API Publisher. **In both cases, load the descriptors and the school years first.** The new database has neither, and DMS refuses a document that refers to a missing one.
+   For the API Publisher ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher)):
+    - **School years.** Copy `/ed-fi/schoolYearTypes` through the API before the run. The Publisher never copies them, with any option.
+    - **Options.** Run it with `--includeDescriptors=true` and `--ignoreIsolation=true`. By default it skips the descriptors, and it reads from a snapshot. No snapshot is needed here, because nothing writes. One run is enough, except after a failure or with some renames (see below).
+    - **Resources that only the new version has.** Name them in `--excludeOnly`, for example `/sample/buses`. The Publisher takes its list of resources from the new deployment. The old one answers 404 for a new or renamed resource, and the run then ends as failed, although it copied the rest.
+    - **Renames.** Before the outage, list every resource and property that the update renames or moves, with its old and new name. The Publisher does not copy a renamed resource, because it matches resources by name. It sends a renamed property with the old name, and DMS removes a property that it does not know, without an error (`src/dms/core/EdFi.DataManagementService.Core/Validation/DocumentValidator.cs:172-181`). The value is then lost, or the document is refused if the property is required. The operator must transform and load this data, in this order:
+        1. Run the Publisher. Also leave out the resources with a renamed required property (`--excludeOnly`). Documents that refer to a resource that is not there yet can fail here.
+        2. Load the renamed resources and the ones that were left out through the API, with the new names.
+        3. If documents failed, run the Publisher again.
+        4. Write the values of the other renamed properties. This must come last, because a new run of the Publisher would remove them again.
+    - **Read replica.** If the old data store has one, remove its registration before the writers stop, and wait until DMS stops using it (up to 10 minutes by default, or restart the old DMS). The Publisher would read from it, and it can be behind.
+
    **The Publisher copies only what its clients can see, and hidden data gives no error.** The new database would then never have that data.
-   The application of the source client must also have no profile. DMS applies a profile even when the request does not name it, if it is the only one for that resource (`src/dms/core/EdFi.DataManagementService.Core/Profile/CachedProfileService.cs:583-588`).
-   If the old deployment uses `ExcludedExtensions`, start one more instance of the old release without the setting, and let only the Publisher use it. Nothing changes for the other clients.
-   **Before you create that snapshot, note the newest change version of the old primary database.** Run `SELECT dms."GetMaxChangeVersion"()` on PostgreSQL, or `SELECT dms.GetMaxChangeVersion()` on SQL Server. Then wait until every write that was running at that moment has ended, also a bulk load, and create the snapshot. The writers do not have to stop. Step 5 needs this number.
-   Give the source and the target a name in both runs (`--sourceName` and `--targetName`). Without the names, the Publisher does not use change versions: the last run would copy everything again and skip the deletes and the key changes.
-5. Stop the writers on the old deployment, and load the last changes.
-   **With the API Publisher, the last run needs a new snapshot.** The first one does not have the writes that came after it. The Publisher would not see them, and would end without an error. After the writers stop, create a new snapshot of the old database under a new name, and register it in place of the first one. Wait until the old DMS uses it (up to 10 minutes by default, or restart the old DMS), and run the Publisher again.
-   The last run can also read the old database directly, with `--ignoreIsolation=true`, because nothing writes to it any more. On PostgreSQL this avoids a second dump and restore during the outage. If the old data store has a read replica, remove its registration first and wait in the same way, because these reads would use it and it can be behind.
-   **In both cases, pass the number from step 4 with `--lastChangeVersionProcessed`.** It replaces the version that the Publisher saved after the first run. That version can be too high, and the last run would then skip changes without an error:
+    - **Claim sets.** Both clients need a claim set that covers the extension's own resources. The shipped Sample and Homograph fragments give access to those only to `EdFiSandbox`. That claim set cannot create school years, so load those with another client, for example with `EdFiAPIPublisherWriter`.
+    - **Education organizations.** Both applications need every top-level education organization of the data. The shipped claim sets read students, staff and contacts by their relationships, so a missing organization hides its people. A person without such a relationship is hidden too, for example a student without an enrollment. A claim set that reads with `NoFurtherAuthorizationRequired` avoids this.
+    - **Namespaces.** Both applications belong to a vendor, and that vendor needs a prefix for every namespace in the data. `EdFiSandbox` writes descriptors, and reads and writes surveys, assessments and gradebook entries, by namespace. A missing prefix gives 403 on a write. A read of many records leaves the hidden ones out without an error. `SELECT DISTINCT "Namespace" FROM dms."Descriptor"` on the old database lists the ones of the descriptors.
+    - **Profiles.** The application of the source client must have no profile. DMS applies a profile even when the request does not name it, if it is the only one for that resource (`src/dms/core/EdFi.DataManagementService.Core/Profile/CachedProfileService.cs:583-588`).
+    - **Excluded extensions.** If the old deployment uses `ExcludedExtensions`, start one more instance of the old release without the setting, and let only the Publisher use it. Nothing changes for the other clients.
 
-   | First snapshot | Writers | Newest version in the snapshot | Changes that the last run skips |
-   | --- | --- | --- | --- |
-   | `pg_dump` | One write still open, with version 41 | 42 | 41 |
-   | A storage copy of a PostgreSQL server | All stopped | 66, but the last one used is 42 | 43 to 66 |
+   **Check the access before the writers stop.** For each resource, compare the total that the source client gets (`?limit=0&totalCount=true`) with the number of documents in the old database. A lower total means that documents are hidden, whatever the reason. While clients write, a small difference is normal. This does not find a hidden field, so the rules for profiles and excluded extensions still apply. For the target, compare the prefixes of its vendor with the namespaces in the data.
 
-   These are tests on PostgreSQL 18.6. A write takes its version before it commits, and PostgreSQL logs sequence values ahead. With the number from step 4, some records are copied twice, which does no harm.
-   Before the switch, compare the number of documents of each resource in both databases (`dms.Document` joined with `dms.ResourceKey`, by `ProjectName` and `ResourceName`). Also read on the new deployment a record that was changed after the first run.
+   If the run fails, correct the cause and run it again. The old data does not change, so a repeated copy does no harm.
+   A run that copies extension resources was not tested. Story 02 must run this procedure once. The README of the [Publisher test harness](../../../eng/verification/PublisherSnapshotInterop/README.md) lists what else a run between two DMS data stores needs.
+5. Compare the two databases before the switch.
+   Compare the number of documents of each resource that both versions have (`dms.Document` joined with `dms.ResourceKey`, by `ProjectName` and `ResourceName`). This includes the descriptors and the school years.
+   **Then account for every resource that only one version has.** It must be new, removed on purpose, or in the list of renames from step 4. For each rename, compare the old name with the new one: the number of documents, or the number of rows that have a value in the property. Compare the keys too, because an equal number does not prove that they are the same records.
    Compare also the number of rows in each extension table that both versions have. The document count does not show missing `_ext` data, because a resource extension has no resource key (`src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:46-50`). These counts do not show one missing field in a row, so they do not replace the rules in step 4.
+   **If a number or a key differs and the operator cannot explain it, do not switch.**
 6. Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)). Do it now and not earlier, because the old deployment uses the same profiles. If step 3 used a temporary fragment, remove it and the old file, add the new one, and restart the Configuration Service. Point the data store to the new database with `PUT /v3/dataStores/{id}`, and replace its read replica and snapshot (see the next paragraph). Restart DMS with the new packages. Then remove the temporary client and the second data store.
    **The read replica and the snapshot do not move with the data store.** They are separate registrations and still use the old database, so every read that uses them would get 503. DMS does not use the primary instead. Let running extractions finish. Before the restart, remove these registrations, or point them to copies of the new database, with `/v3/dataStoreDerivatives` ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)). Without a read replica, reads use the primary.
    For a data store that the Configuration Service created, `PUT /v3/dataStores/{id}` answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, and remove only the temporary client. Assign that data store to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token. The second data store has no read replica or snapshot. If the old one had them, register new ones.
-7. Verify the new database with an ordinary `GET`, and with `Use-Snapshot: true` if you offer snapshots. Until then, keep the old database and its connection strings, because the Configuration Service returns them encrypted. If the Configuration Service uses the same database, do not drop it.
+7. Verify the new database with an ordinary `GET`, and with `Use-Snapshot: true` if you offer snapshots. Then start the writers. From then on, going back to the old database loses the new writes. Keep the old database and its connection strings until this step is done, because the Configuration Service returns them encrypted. If the Configuration Service uses the same database, do not drop it.
 
 | Kept | Lost |
 | --- | --- |
@@ -1231,8 +1260,11 @@ It is the only way for a renamed resource in the first version.
 | Vendors, applications, credentials and claims, which are in the Configuration Service | Change versions, so every Change Queries client must start with a full load |
 | | Record ownership |
 
-The Publisher matches resources by name, so it does not move the data of a renamed resource.
-The operator must transform and load that data.
+**Why the data is copied only once.**
+A first copy while clients write, and a second one for the last changes, would make the outage shorter.
+But a record that is renamed once before the first copy and again after it would stay in the new database under its middle name. In a test on PostgreSQL 18.6 with a class period, DMS returned the two changes as one, from the first name to the last. The new database had only the middle name, so there was nothing to rename.
+The Publisher also never copies the delete of a descriptor.
+A shorter outage needs its own story, with its own tests.
 
 This procedure loses more than procedure 4, so procedure 4 is better for most deployments.
 
@@ -1356,4 +1388,5 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | **Never overwrite a stored grant** | The operator could not change the grants of an installed extension, because its claim set is system-reserved. ODS overwrites them. |
 | **Take a skipped grant from the fragment file**, which is closer to ODS | A new deployment and `reload-claims` would give a different result from the merge, unless the composer changes too. |
 | **Leave a stored claim under its old parent**, with a warning | The operator could not move an extension's claim without a reload, which replaces every stored claim. The ODS script moves it. |
+| **Copy the data twice in procedure 5**, first while clients write and then the last changes | A renamed record can keep an old name in the new database. See [Procedure 5](#procedure-5-fresh-database-d8). |
 | **Remove an extension's claims to block access** | It hides only the extension's own resources. Its `_ext` data on core resources stays visible, because DMS authorizes a request by the resource in the URL. No endpoint removes one claim. |

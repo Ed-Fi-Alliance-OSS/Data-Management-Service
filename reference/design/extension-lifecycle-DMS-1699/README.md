@@ -25,6 +25,8 @@ The design must be approved before any ticket below is implemented.
 | 2026-12-23 | The spike owner decided that `Hybrid` becomes a supported claims mode for production, for deployments with extensions |
 | 2026-12-23 | The spike owner split the old story 03 in two: moved ids (03) and updates of an installed extension (04). Both are planned for version 8.2. |
 | 2026-12-31 | The spike owner decided that a claims merge is refused when it would give new access to a stored system-reserved claim set that no file defines any more. ODS would let the claim set inherit the access. |
+| 2026-12-31 | The spike owner decided that the fresh database procedure copies the data once, with the writers stopped until the switch. A shorter outage needs its own story. |
+| 2026-12-31 | The spike owner decided that story 02 must run that procedure once by hand on PostgreSQL |
 | | Team approval of the finished design |
 
 **Points for reviewers.** These have the most effect or cost:
@@ -63,8 +65,8 @@ The design must be approved before any ticket below is implemented.
 
 **The points of the six stories are suggestions.** The team reviews them in sprint refinement. Four need a closer look:
 
-- Story 02: the reference database and the extra catalog details were added after the first estimate.
-- Story 05: the correction of the rows that only triggers write was added after the first estimate.
+- Story 02: the reference database, the extra catalog details and the manual run of the fresh database procedure were added after the first estimate.
+- Story 05: the correction of the rows that only triggers write, the drop of old triggers and the check of the document cache were added after the first estimate.
 - Story 06: it was not prototyped.
 - DMS-1603: the journal, the overwrite rule and the move to another parent were added after its 3 points were set.
 

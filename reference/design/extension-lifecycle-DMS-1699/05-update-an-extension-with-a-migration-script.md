@@ -32,11 +32,13 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - SQL Server scripts can use `GO`.
 - The refusal message for an update that is not additive names `--migration-script` and the fresh database.
 - `--dry-run` lists the changes that the script must cover. It names a new required reference or descriptor whose type is also new, and says that it needs two updates when existing rows need a value.
+- With a script, the command is refused when the document cache is `Resetting` or `Rebuilding`, or when its recovery flag is set, because the restamp would be refused after the commit. The dry run checks this too, and the real run checks it again under the locks. A database that already has the target schema is not refused for this.
 
 **Result**
 
 - The real tables must match the target schema at the end, or everything rolls back.
 - After a script, `auth.EducationOrganizationIdToEducationOrganizationId` and the abstract identity tables have the same rows as after a fresh load of the same data. The tool corrects them, not the script, and it does so before it adds the new foreign keys.
+- After a script, the tables that stay have no trigger of the starting schema that the target schema does not have. The tool drops these triggers, not the script.
 - The output lists the differences that no table can prove, such as a higher `minItems`.
 - The output names each resource where check 1 or 2 refuses a difference, because its old documents can need the representation restamp. There are two exceptions: a validation rule that keeps the type, such as a higher `minItems`, and an existing optional property that becomes required. The output also says that the operator must add each resource where the script fills a new optional column or a new child table.
 - That list has only concrete resources of the target schema. For `_ext` data, also when the update removes the whole extension of a core resource, it names the core resource. A removed resource is shown with the changes, but not in this list, because the restamp refuses it.
@@ -64,8 +66,9 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
     - After a successful update, the same command runs again with the same script and the old `--current-schema`. It succeeds, the script does not run again, and the output still names the resources that need the restamp.
     - A removed resource is refused while its documents exist, and accepted after the script deletes them and drops the resource's tables, including the one in `tracked_changes_*`. Test it also with the resource that has the highest id, because then no id moves.
     - One update removes an unused descriptor, removes the extension of a core resource, and adds a new required property to another resource, which the script fills. The restamp list has the core resource and the resource with the new property, and not the descriptor. It is the same when the command runs again with the same inputs. The restamp accepts each name in the list.
-    - An education organization type gets its first parent reference, a type loses its parent reference, and an installed type becomes an education organization type. Each type has another organization below it. The hierarchy and the abstract identity tables have the same rows as after a fresh load. Include two organizations that are each other's parent.
+    - An education organization type gets its first parent reference, a type loses its last parent reference, an installed type becomes an education organization type, and another one stops being one. Each type has another organization below it. The hierarchy and the abstract identity tables have the same rows as after a fresh load. Include two organizations that are each other's parent. Then update an unrelated field of each type and create a new row of each type. Every write succeeds, and the rows are still the same as after a fresh load.
     - In one update, an installed type becomes an education organization type, and an installed resource gets a new required reference to it, which the script fills. The update succeeds, and the new foreign key is valid.
+    - The document cache is `Resetting`, `Rebuilding`, or has its recovery flag set. The dry run and the real run are refused, and nothing is written. `Disabled` and `Tracking` are accepted. A repeated run on a database that has the target schema succeeds in every state.
 - Integration on SQL Server: a batch with `TRY`/`CATCH` and `IF @@TRANCOUNT > 0 ROLLBACK`, followed by a write, rolls back everything.
 - API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
 - API integration on both engines: after an update that adds a parent reference, a client of the new parent can read the organization and the one below it. After an update that removes the reference, that client gets 403 for both.
@@ -80,7 +83,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 1. Add the option, and run the script on each engine so that it cannot end the transaction.
 2. Make checks 1 and 2 report instead of refusing when there is a script.
-3. Add the check for rows of removed resources.
-4. Correct the hierarchy and the abstract identity tables before the target DDL.
+3. Add the check for rows of removed resources, and the check of the document cache state.
+4. Before the target DDL, drop the old triggers, and correct the hierarchy and the abstract identity tables.
 5. Add the tests.
 6. Update the documents.
