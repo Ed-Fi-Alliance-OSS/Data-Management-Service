@@ -161,6 +161,18 @@ public enum RelationalQueryFieldFailureKind
 }
 
 /// <summary>
+/// An indexed identity column of a referenced resource, and the reference that leads to it.
+/// </summary>
+/// <param name="ReferenceColumn">The root-table column holding the referenced document's id.</param>
+/// <param name="Table">The referenced resource's root table.</param>
+/// <param name="Column">The identity column of the referenced resource.</param>
+public sealed record IndexedReferenceColumn(
+    DbColumnName ReferenceColumn,
+    DbTableName Table,
+    DbColumnName Column
+);
+
+/// <summary>
 /// The deterministic relational predicate target for a compiled query field.
 /// </summary>
 public abstract record RelationalQueryFieldTarget
@@ -171,7 +183,15 @@ public abstract record RelationalQueryFieldTarget
     /// A query field that binds directly to one root-table column.
     /// </summary>
     /// <param name="Column">The API-bound root-table column used for the predicate.</param>
-    public sealed record RootColumn(DbColumnName Column) : RelationalQueryFieldTarget;
+    public sealed record RootColumn(DbColumnName Column) : RelationalQueryFieldTarget
+    {
+        /// <summary>
+        /// For a column that repeats part of a referenced resource's identity and leads no index of its own
+        /// table: the column it repeats, when that one is indexed. Null when the filter reads
+        /// <see cref="Column" /> itself.
+        /// </summary>
+        public IndexedReferenceColumn? IndexedReference { get; init; }
+    }
 
     /// <summary>
     /// A query field that targets <c>dms.Document.DocumentUuid</c> and therefore requires the special-case document join.

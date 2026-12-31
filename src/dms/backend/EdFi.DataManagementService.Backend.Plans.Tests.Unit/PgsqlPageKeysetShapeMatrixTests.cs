@@ -238,13 +238,12 @@ public class Given_Postgresql_Query_Keyset_Batches_Across_Every_Shape_Option
             .ExtractSelectedColumnNames(statement)
             .Should()
             .Equal("DocumentId", "DocumentUuid", "ContentVersion", "ContentLastModifiedAt", "ResourceKeyId");
-        statement.Should().Contain("\nFROM \"dms\".\"Document\" d\nINNER JOIN ");
         statement
             .Should()
-            .EndWith(
-                $"\nINNER JOIN {_pageRelation} k ON d.\"DocumentId\" = k.\"DocumentId\"\n"
-                    + "ORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\""
+            .Contain(
+                $"\nFROM {_pageRelation} k\nINNER JOIN \"dms\".\"Document\" d ON d.\"DocumentId\" = k.\"DocumentId\"\nINNER JOIN "
             );
+        statement.Should().EndWith("\nORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\"");
         CountOf(statement, _pageRelation).Should().Be(1);
     }
 
@@ -272,7 +271,7 @@ public class Given_Postgresql_Query_Keyset_Batches_Across_Every_Shape_Option
     }
 
     private static string VersionFence() =>
-        $"SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d INNER JOIN {_pageRelation} k ON d.\"DocumentId\" = k.\"DocumentId\"";
+        $"SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM {_pageRelation} k\nINNER JOIN \"dms\".\"Document\" d ON d.\"DocumentId\" = k.\"DocumentId\"";
 
     // ---------- cases ----------
 
@@ -402,10 +401,10 @@ public class Given_Postgresql_Query_Keyset_Batches_Across_Every_Shape_Option
 
 /// <summary>
 /// Runs <see cref="ReadPlanSqlShape"/> over every compiled PostgreSQL keyset reader of the authoritative
-/// fixtures. Each table reader projects its model's columns, joins the page keyset relation once on its
-/// root-scope locator, and orders by its hydration ordering; descriptor projection and document-reference
-/// lookup readers join the relation only on one-line <c>INNER JOIN … k ON … = k."DocumentId"</c> lines
-/// whose left side is a source table's root-scope locator; and no reader creates or names a temp table.
+/// fixtures. Each table reader projects its model's columns, starts from the page keyset relation once and
+/// joins its table on its root-scope locator, and orders by its hydration ordering; descriptor projection and
+/// document-reference lookup readers name the relation only in a <c>FROM … k</c> line, followed by the join of
+/// a source table on its root-scope locator; and no reader creates or names a temp table.
 /// </summary>
 [TestFixture("ds-5.2")]
 [TestFixture("ds-5.2-tpdm")]
@@ -527,12 +526,11 @@ public class Given_Every_Compiled_Postgresql_Keyset_Reader_Of_An_Authoritative_F
                     "join right",
                     ReadPlanSqlShape.ExtractJoinRightColumnName(sql) == "DocumentId"
                 );
-                Check(violations, description, "join alias", ReadPlanSqlShape.ExtractJoinAlias(sql) == "k");
                 Check(violations, description, "one relation", CountOf(sql, relation) == 1);
                 Check(
                     violations,
                     description,
-                    "relation on the join line",
+                    "table joined to the relation",
                     KeysetJoinLines(sql, relation).Length == 1
                 );
                 CheckNoTempTable(violations, description, sql);
@@ -635,7 +633,7 @@ public class Given_Every_Compiled_Postgresql_Keyset_Reader_Of_An_Authoritative_F
                 Check(
                     violations,
                     description,
-                    "relation only on join lines",
+                    "relation only ahead of a join",
                     joinLines.Length == CountOf(sql, relation)
                 );
                 Check(
@@ -650,12 +648,6 @@ public class Given_Every_Compiled_Postgresql_Keyset_Reader_Of_An_Authoritative_F
 
                 foreach (var joinLine in joinLines)
                 {
-                    Check(
-                        violations,
-                        description,
-                        $"join alias in '{joinLine}'",
-                        ReadPlanSqlShape.ExtractJoinAlias(joinLine) == "k"
-                    );
                     Check(
                         violations,
                         description,
@@ -681,16 +673,26 @@ public class Given_Every_Compiled_Postgresql_Keyset_Reader_Of_An_Authoritative_F
         checkedReaders.Should().BeGreaterThan(_plans.Length / 2);
     }
 
-    private static string[] KeysetJoinLines(string sql, string relation) =>
+    /// <summary>The joins that directly follow a <c>FROM</c> of the relation, and join on its alias.</summary>
+    private static string[] KeysetJoinLines(string sql, string relation)
+    {
+        string[] lines =
         [
-            .. sql.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(static line => line.Trim())
-                .Where(line =>
-                    line.StartsWith($"INNER JOIN {relation} k ON ", StringComparison.Ordinal)
-                    && !line[$"INNER JOIN {relation} k ON ".Length..]
-                        .Contains(relation, StringComparison.Ordinal)
-                ),
+            .. sql.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Trim()),
         ];
+
+        return
+        [
+            .. lines
+                .Zip(lines.Skip(1))
+                .Where(pair =>
+                    pair.First == $"FROM {relation} k"
+                    && pair.Second.StartsWith("INNER JOIN ", StringComparison.Ordinal)
+                    && pair.Second.EndsWith(" = k.\"DocumentId\"", StringComparison.Ordinal)
+                )
+                .Select(static pair => pair.Second),
+        ];
+    }
 
     private static void Check(List<string> violations, string description, string rule, bool holds)
     {

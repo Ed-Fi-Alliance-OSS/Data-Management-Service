@@ -329,7 +329,7 @@ public class Given_A_Postgresql_Relational_Write_Create_Failure_After_Early_Writ
         NoProfileAtomicRollbackAssertions.RelationalWriteStep Step
     )[] WriteStepSnippets =
     [
-        ("INSERT INTO dms.\"Document\"", NoProfileAtomicRollbackAssertions.RelationalWriteStep.Document),
+        ("INSERT INTO \"dms\".\"Document\"", NoProfileAtomicRollbackAssertions.RelationalWriteStep.Document),
         ("INSERT INTO \"edfi\".\"School\"", NoProfileAtomicRollbackAssertions.RelationalWriteStep.School),
         (
             "INSERT INTO \"edfi\".\"SchoolAddress\"",

@@ -79,8 +79,9 @@ It is used for:
    key member, so case variants stay separate entries that the engine resolves to one `DescriptorId`.
 2. Convert identity strings to typed values with the write flattener's scalar-literal parser, group
    the references by target resource, and emit **one command** with one statement and one result set
-   per group: PostgreSQL binds typed parallel arrays through `unnest`, and SQL Server shreds one
-   `OPENJSON` parameter per group with `OPTION (FORCE ORDER)`.
+   per group: PostgreSQL binds typed parallel arrays through `unnest`. SQL Server binds the values of a
+   group with one entry as parameters and shreds one `OPENJSON` parameter for any other group, both with
+   `OPTION (FORCE ORDER)`.
 3. Concrete targets probe their `RefKey` index; abstract targets probe the abstract identity table
    and return the concrete `ResourceKeyId`, which is compared with the target's allowed concrete
    resource keys. Descriptor targets probe `UX_Descriptor_UriLowered_ResourceKeyId` with the

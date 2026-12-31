@@ -1,7 +1,7 @@
 {
   "dialect": "mssql",
-  "effective_schema_hash": "9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c",
-  "relational_mapping_version": "v3",
+  "effective_schema_hash": "b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006",
+  "relational_mapping_version": "v4",
   "mssql_physical_schema_version": "v2",
   "projects": [
     {

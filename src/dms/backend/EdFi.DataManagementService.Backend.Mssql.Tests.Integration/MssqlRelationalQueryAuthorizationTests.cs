@@ -3365,7 +3365,11 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Direct_EdOrg_Clai
             "r.[School_SchoolId] IN (@ClaimEducationOrganizationIds_0) OR r.[School_SchoolId] IN (SELECT";
         keyset.Plan.PageDocumentIdSql.Should().Contain(DirectClaimMatchSql);
         keyset.Plan.TotalCountSql.Should().NotBeNull();
-        keyset.Plan.TotalCountSql!.Should().Contain(DirectClaimMatchSql);
+        keyset
+            .Plan.TotalCountSql!.Should()
+            .Contain(
+                "r.[School_SchoolId] IN (SELECT claims.[Id] FROM (VALUES (@ClaimEducationOrganizationIds_0)) claims([Id]) UNION ALL SELECT"
+            );
     }
 }
 
@@ -4966,6 +4970,8 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Identification_Co
     private const string FixtureRelativePath = "src/dms/backend/Fixtures/authoritative/ds-5.2";
     private const string EdOrgAuthorizationPredicate =
         "r.[EducationOrganization_EducationOrganizationId] IN (@ClaimEducationOrganizationIds_0)";
+    private const string EdOrgCountAuthorizationPredicate =
+        "r.[EducationOrganization_EducationOrganizationId] IN (SELECT claims.[Id] FROM (VALUES (@ClaimEducationOrganizationIds_0)) claims([Id]) UNION ALL SELECT";
     private const string NamespaceAuthorizationPredicate =
         "r.[Namespace] LIKE @namespacePrefixes_0 ESCAPE '\\'";
 
@@ -5047,7 +5053,8 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Identification_Co
         success.TotalCount.Should().Be(1, "two matching elements on one authorized document count once");
         AssertFilterAndAuthorizationInPageAndCountSql(
             "StudentEducationOrganizationAssociation",
-            EdOrgAuthorizationPredicate
+            EdOrgAuthorizationPredicate,
+            EdOrgCountAuthorizationPredicate
         );
     }
 
@@ -5121,7 +5128,11 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Identification_Co
 
         Ids(success).Should().Equal(IdentificationCodeAuthorizationSeeds.AuthorizedMatchingAssessmentUuid);
         success.TotalCount.Should().Be(1);
-        AssertFilterAndAuthorizationInPageAndCountSql("Assessment", NamespaceAuthorizationPredicate);
+        AssertFilterAndAuthorizationInPageAndCountSql(
+            "Assessment",
+            NamespaceAuthorizationPredicate,
+            NamespaceAuthorizationPredicate
+        );
     }
 
     private static IReadOnlyList<string> EdOrgStrategy =>
@@ -5133,11 +5144,13 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Identification_Co
     /// <summary>
     /// The page and count statements that just executed without an ambiguous-column error carry both the
     /// collection EXISTS, over the physical collection table the mapping set names, and the authorization
-    /// predicate on the root alias.
+    /// predicate on the root alias. A count reads every authorized row, so it matches the claims and the
+    /// hierarchy as one set; a page tests the claims first.
     /// </summary>
     private void AssertFilterAndAuthorizationInPageAndCountSql(
         string resourceName,
-        string authorizationPredicate
+        string pageAuthorizationPredicate,
+        string countAuthorizationPredicate
     )
     {
         var target = _context
@@ -5150,10 +5163,11 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_Identification_Co
             $"EXISTS (SELECT 1 FROM [{target.CollectionTable.Schema.Value}].[{target.CollectionTable.Name}] ci";
         var keyset = _context.AssertSingleQueryHydration();
 
-        foreach (var sql in new[] { keyset.Plan.PageDocumentIdSql, keyset.Plan.TotalCountSql! })
-        {
-            sql.Should().Contain(collectionExists).And.Contain(authorizationPredicate);
-        }
+        keyset
+            .Plan.PageDocumentIdSql.Should()
+            .Contain(collectionExists)
+            .And.Contain(pageAuthorizationPredicate);
+        keyset.Plan.TotalCountSql.Should().Contain(collectionExists).And.Contain(countAuthorizationPredicate);
     }
 
     private async Task<QueryResult.QuerySuccess> QueryAsync(

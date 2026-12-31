@@ -228,11 +228,12 @@ internal static class MssqlCollectionDescriptorProjectionFixture
             );
 
             CREATE TABLE [{TestSchema}].[SchoolAddress] (
-                [CollectionItemId] bigint PRIMARY KEY,
+                [CollectionItemId] bigint PRIMARY KEY NONCLUSTERED,
                 [School_DocumentId] bigint NOT NULL,
                 [Ordinal] int NOT NULL,
                 [City] varchar(100) NOT NULL,
-                [AddressType_DescriptorId] int NULL
+                [AddressType_DescriptorId] int NULL,
+                UNIQUE CLUSTERED ([School_DocumentId], [Ordinal])
             );
             """
         );

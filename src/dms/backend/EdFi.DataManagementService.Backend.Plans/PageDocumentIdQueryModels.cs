@@ -45,6 +45,13 @@ public sealed record QueryValuePredicate(
 )
 {
     /// <summary>
+    /// The indexed column of a referenced resource that holds the same value, when the predicate is to be
+    /// answered there and joined back through the reference; see
+    /// <see cref="RelationalQueryFieldTarget.RootColumn.IndexedReference" />.
+    /// </summary>
+    public IndexedReferenceColumn? IndexedReference { get; init; }
+
+    /// <summary>
     /// Initializes a root-column predicate.
     /// </summary>
     public QueryValuePredicate(
@@ -266,11 +273,15 @@ public abstract record PageCandidateMode
     /// expressed in. Page membership follows this key while hydration output remains ordered by
     /// <c>DocumentId</c>.
     /// </param>
+    /// <param name="PlannedOffset">
+    /// The offset SQL Server plans the page for; see <see cref="MssqlPagePlanning" />.
+    /// </param>
     public sealed record Traditional(
         string OffsetParameterName = PageCandidateParameterNames.Offset,
         string LimitParameterName = PageCandidateParameterNames.Limit,
         bool IncludeTotalCountSql = false,
-        PageOrderingMode OrderingMode = PageOrderingMode.DocumentId
+        PageOrderingMode OrderingMode = PageOrderingMode.DocumentId,
+        long PlannedOffset = 0
     ) : PageCandidateMode;
 
     /// <summary>

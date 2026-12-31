@@ -127,8 +127,8 @@ This redesign is split into focused docs in this directory:
 ## Compact-schema deployment boundary
 
 DMS-1404 requires deliberate reprovisioning on currently supported engines, with no
-version upgrade or benchmark requirement. The 8.1 release-line mapping constant stays
-`v3`; generated DDL and mapping-set output are not hash inputs, so the unchanged hash
+version upgrade or benchmark requirement. It kept the 8.1.0 mapping constant at
+`v3` (8.1.1 uses `v4`); generated DDL and mapping-set output are not hash inputs, so the unchanged hash
 cannot detect an older physical descriptor schema. Use fresh current DDL or verified
 compatible templates. The [developer guide](../../../../docs/RELATIONAL-BACKEND.md#reprovisioning-and-legacy-data-carry-forward)
 describes supported PostgreSQL legacy-dump staging, independent allocation, stored-reference

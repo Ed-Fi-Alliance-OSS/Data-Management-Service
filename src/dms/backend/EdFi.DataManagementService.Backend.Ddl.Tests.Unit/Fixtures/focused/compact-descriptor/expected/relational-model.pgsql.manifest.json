@@ -1,7 +1,7 @@
 {
   "dialect": "pgsql",
-  "effective_schema_hash": "374a57f60a086b94618b03e3a0c1b9c87046bf14bb51fc83d1ebfba893cf71e9",
-  "relational_mapping_version": "v3",
+  "effective_schema_hash": "05f2693e3147a33ec30f1f2f70d0c1bf2349a83451e39c7987aaff90beeea920",
+  "relational_mapping_version": "v4",
   "projects": [
     {
       "project_endpoint_name": "ed-fi",

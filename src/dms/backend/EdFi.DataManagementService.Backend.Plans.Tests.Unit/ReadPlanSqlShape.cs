@@ -49,6 +49,7 @@ internal static class ReadPlanSqlShape
         }
 
         var relationTokens = relationWithAlias[..onClauseIndex]
+            .Replace(" WITH (FORCESEEK)", "", StringComparison.Ordinal)
             .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
         return relationTokens[^1];
@@ -126,7 +127,10 @@ internal static class ReadPlanSqlShape
                 continue;
             }
 
-            if (line.StartsWith(sectionEnd, StringComparison.Ordinal))
+            if (
+                line.StartsWith(sectionEnd, StringComparison.Ordinal)
+                || line.StartsWith("OPTION (", StringComparison.Ordinal)
+            )
             {
                 break;
             }

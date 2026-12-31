@@ -479,11 +479,12 @@ for the dialect. For example, in the DS 5.2 schema:
 | Dialect | Previous index | Current index |
 | --- | --- | --- |
 | PostgreSQL | `"IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId"` | `"IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId"` |
-| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | `[IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId]` |
+| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | None; the clustered `[UX_SchoolAddressPeriod_Ordinal_ParentCollectionItemId]` starts with both columns |
 
-The expected authoritative change is 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM) and 41
-reordered plus 3 added (sample extension) per dialect. `RelationalMappingVersion` stays `v3` and
-`EffectiveSchemaHash` does not change; see
+On PostgreSQL the expected authoritative change is 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM)
+and 41 reordered plus 3 added (sample extension). On SQL Server the same 35, 38 and 41 previous indexes
+are dropped without a replacement, because the clustered key of each collection table is
+`(<root>_DocumentId, <parent>, Ordinal)`, and the same 3 are added. See
 [Root-leading FK support indexes](../../../../docs/RELATIONAL-BACKEND.md#root-leading-fk-support-indexes-811)
 for how existing databases adopt the new index.
 
@@ -517,8 +518,9 @@ The DDL generation utility is a **provisioning** tool, not a schema migration en
 - Ordinary provisioning has **no upgrade/migration** capability and cannot evolve an already-provisioned database from one `EffectiveSchemaHash` to another. The separate, bounded `ddl re-stamp` metadata operation described below records an independently completed physical migration.
 - Ordinary provisioning is not required to compute diffs/reconcile drift for previously provisioned databases; same-hash reruns retain the preservation safeguards defined in this design.
 
-DMS-1404 keeps the current 8.1 `RelationalMappingVersion` at `v3`, following the once-per-release
-cadence. `EffectiveSchemaHash` excludes generated DDL and mapping-set output, so a mapping-only
+DMS-1404 kept the 8.1.0 `RelationalMappingVersion` at `v3`, following the once-per-release
+cadence; 8.1.1 uses [`v4`](../../../../docs/RELATIONAL-BACKEND.md#mapping-version-v4-811).
+`EffectiveSchemaHash` excludes generated DDL and mapping-set output, so a mapping-only
 change can retain the hash without physical compatibility. Deliberately provision fresh compact
 schemas on supported engines; a matching hash or a provisioning rerun cannot convert old tables.
 The [PostgreSQL carry-forward workflow](../../../../eng/northridge/README.md#copy-legacy-data-into-the-current-compact-schema)

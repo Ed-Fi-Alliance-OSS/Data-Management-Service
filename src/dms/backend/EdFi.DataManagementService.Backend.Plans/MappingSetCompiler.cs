@@ -30,6 +30,7 @@ public sealed class MappingSetCompiler
         var readPlanCompiler = new ReadPlanCompiler(modelSet.Dialect);
         var writePlanCompiler = new WritePlanCompiler(modelSet.Dialect);
         var queryCapabilityCompiler = new RelationalQueryCapabilityCompiler();
+        var indexedReferenceFilterCompiler = new IndexedReferenceFilterCompiler(modelSet);
 
         var writePlansByResource = new Dictionary<QualifiedResourceName, ResourceWritePlan>();
         var readPlansByResource = new Dictionary<QualifiedResourceName, ResourceReadPlan>();
@@ -62,7 +63,10 @@ public sealed class MappingSetCompiler
             if (
                 !queryCapabilitiesByResource.TryAdd(
                     resourceModel.Resource,
-                    queryCapabilityCompiler.Compile(concreteResourceModel)
+                    indexedReferenceFilterCompiler.Compile(
+                        concreteResourceModel,
+                        queryCapabilityCompiler.Compile(concreteResourceModel)
+                    )
                 )
             )
             {

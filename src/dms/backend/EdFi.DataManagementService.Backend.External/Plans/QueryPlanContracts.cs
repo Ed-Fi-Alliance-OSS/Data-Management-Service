@@ -60,6 +60,12 @@ public sealed record PageDocumentIdSqlPlan
     public string PageDocumentIdSql { get; init; }
 
     /// <summary>
+    /// The <c>OPTION</c> clause of the statement that embeds <see cref="PageDocumentIdSql" />, which cannot
+    /// carry one itself. Null when the statement takes none.
+    /// </summary>
+    public string? PageStatementOptionSql { get; init; }
+
+    /// <summary>
     /// Optional SQL that selects a total row count over the same filters.
     /// </summary>
     public string? TotalCountSql { get; init; }

@@ -179,29 +179,13 @@ internal static class DocumentMetadataColumns
     )
     {
         var quotedDocumentIdColumn = writer.Dialect.QuoteIdentifier(DocumentId);
-        var quotedKeysetDocumentIdColumn = writer.Dialect.QuoteIdentifier(keyset.DocumentIdColumnName.Value);
+        var documentIdColumn = new DbColumnName(DocumentId);
 
         AppendSelectList(writer);
+        PageJoinSql.AppendFrom(writer, keyset, "k", documentTable, "d", documentIdColumn);
+        PageJoinSql.AppendJoin(writer, rootTable, "r", documentIdColumn, "d", documentIdColumn);
 
-        writer
-            .Append("FROM ")
-            .AppendTable(documentTable)
-            .AppendLine(" d")
-            .Append("INNER JOIN ")
-            .AppendTable(rootTable)
-            .Append(" r ON r.")
-            .Append(quotedDocumentIdColumn)
-            .Append(" = d.")
-            .Append(quotedDocumentIdColumn)
-            .AppendLine()
-            .Append("INNER JOIN ")
-            .AppendRelation(keyset.Table)
-            .Append(" k ON d.")
-            .Append(quotedDocumentIdColumn)
-            .Append(" = k.")
-            .Append(quotedKeysetDocumentIdColumn)
-            .AppendLine()
-            .Append("ORDER BY ");
+        writer.Append("ORDER BY ");
 
         if (keysetOrdinalColumnName is not null)
         {
@@ -217,7 +201,8 @@ internal static class DocumentMetadataColumns
             writer.Append("d.");
         }
 
-        writer.Append(quotedDocumentIdColumn).AppendLine(";");
+        writer.AppendLine(quotedDocumentIdColumn);
+        PageJoinSql.AppendEnd(writer);
     }
 
     /// <summary>

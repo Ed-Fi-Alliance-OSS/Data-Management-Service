@@ -11,16 +11,17 @@ namespace EdFi.DataManagementService.Backend.Plans;
 
 /// <summary>
 /// Emits the page-scoping clauses shared by projection source branches. Scoping is split into a
-/// join phase and a where phase so a caller can place additional FROM-clause sources between them.
+/// from phase and a where phase so a caller can place additional FROM-clause sources between them.
 /// </summary>
 internal static class ProjectionSourceFilterSql
 {
     /// <summary>
-    /// Appends the FROM-clause join that scopes a projection source to the page keyset. Emits
-    /// nothing for the single-document filter, which scopes through a WHERE predicate instead.
+    /// Appends the <c>FROM</c> clause of a projection source, joined to the page keyset. The single-document
+    /// filter joins nothing and scopes through a <c>WHERE</c> predicate instead.
     /// </summary>
-    public static void AppendSourceJoin(
+    public static void AppendSourceFrom(
         SqlWriter writer,
+        DbTableName table,
         string tableAlias,
         DbColumnName rootScopeLocatorColumn,
         ProjectionSourceFilter sourceFilter
@@ -28,19 +29,18 @@ internal static class ProjectionSourceFilterSql
     {
         if (sourceFilter.KeysetTable is null)
         {
+            writer.Append("FROM ").AppendTable(table).AppendLine($" {tableAlias}");
             return;
         }
 
-        var keysetAlias = PlanNamingConventions.GetFixedAlias(PlanSqlAliasRole.Keyset);
-
-        writer
-            .Append("INNER JOIN ")
-            .AppendRelation(sourceFilter.KeysetTable.Table)
-            .Append($" {keysetAlias} ON ");
-        AppendQualifiedColumn(writer, tableAlias, rootScopeLocatorColumn);
-        writer.Append(" = ");
-        AppendQualifiedColumn(writer, keysetAlias, sourceFilter.KeysetTable.DocumentIdColumnName);
-        writer.AppendLine();
+        PageJoinSql.AppendFrom(
+            writer,
+            sourceFilter.KeysetTable,
+            PlanNamingConventions.GetFixedAlias(PlanSqlAliasRole.Keyset),
+            table,
+            tableAlias,
+            rootScopeLocatorColumn
+        );
     }
 
     /// <summary>

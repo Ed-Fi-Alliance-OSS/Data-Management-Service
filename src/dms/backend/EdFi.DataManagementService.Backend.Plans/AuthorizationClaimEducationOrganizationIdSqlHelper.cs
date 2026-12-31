@@ -47,6 +47,53 @@ internal static class AuthorizationClaimEducationOrganizationIdSqlHelper
             ),
         };
 
+    /// <summary>
+    /// Appends a query returning the claim EdOrg ids themselves, one per row.
+    /// </summary>
+    public static void AppendClaimRowsSql(
+        SqlWriter writer,
+        AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization
+    )
+    {
+        const string ColumnName =
+            AuthorizationClaimEducationOrganizationIdParameterizationFactory.MssqlStructuredParameterColumnName;
+
+        if (
+            authorizationClaimParameterization.Kind
+            is AuthorizationClaimEducationOrganizationIdParameterizationKind.PgsqlArray
+        )
+        {
+            writer
+                .Append("SELECT unnest(")
+                .AppendParameter(authorizationClaimParameterization.BaseParameterName)
+                .Append(")");
+            return;
+        }
+
+        writer.Append("SELECT claims.").AppendQuoted(ColumnName).Append(" FROM ");
+
+        if (
+            authorizationClaimParameterization.Kind
+            is AuthorizationClaimEducationOrganizationIdParameterizationKind.MssqlStructured
+        )
+        {
+            writer.AppendParameter(authorizationClaimParameterization.BaseParameterName).Append(" claims");
+            return;
+        }
+
+        writer.Append("(VALUES ");
+
+        for (var index = 0; index < authorizationClaimParameterization.ParameterNamesInOrder.Count; index++)
+        {
+            writer
+                .Append(index > 0 ? ", (" : "(")
+                .AppendParameter(authorizationClaimParameterization.ParameterNamesInOrder[index])
+                .Append(")");
+        }
+
+        writer.Append(") claims(").AppendQuoted(ColumnName).Append(")");
+    }
+
     public static void AppendClaimFilterSql(
         SqlWriter writer,
         AuthorizationClaimEducationOrganizationIdParameterization authorizationClaimParameterization

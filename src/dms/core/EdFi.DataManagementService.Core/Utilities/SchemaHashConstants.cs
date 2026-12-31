@@ -25,7 +25,7 @@ public static class SchemaHashConstants
     /// repository root AGENTS.md.
     /// This value MUST match the relational_mapping_version used in .mpack files.
     /// </summary>
-    public const string RelationalMappingVersion = "v3";
+    public const string RelationalMappingVersion = "v4";
 
     /// <summary>
     /// Version identifier for the resource key seed hash algorithm format.

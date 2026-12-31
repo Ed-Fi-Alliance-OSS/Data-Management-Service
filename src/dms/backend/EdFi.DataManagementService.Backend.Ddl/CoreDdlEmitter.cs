@@ -999,10 +999,10 @@ public sealed class CoreDdlEmitter
         // pg_c_utf8 instead of following the database default collation.
         writer.AppendLine(
             _dialect.Rules.Dialect == SqlDialect.Pgsql
-                ? $"CREATE UNIQUE INDEX IF NOT EXISTS {Quote("UX_Descriptor_UriLowered_ResourceKeyId")} ON {_dialect.QualifyTable(_descriptorTable)} (lower(({Quote("Namespace")} || '#' || {Quote("CodeValue")}) COLLATE {Quote(DescriptorProbeTarget.PostgresqlUriFoldCollation)}), {Quote("ResourceKeyId")});"
+                ? $"CREATE UNIQUE INDEX IF NOT EXISTS {Quote(DescriptorProbeTarget.UriLoweredIndexName)} ON {_dialect.QualifyTable(_descriptorTable)} (lower(({Quote("Namespace")} || '#' || {Quote("CodeValue")}) COLLATE {Quote(DescriptorProbeTarget.PostgresqlUriFoldCollation)}), {Quote("ResourceKeyId")});"
                 : _dialect.CreateIndexIfNotExists(
                     _descriptorTable,
-                    "UX_Descriptor_UriLowered_ResourceKeyId",
+                    DescriptorProbeTarget.UriLoweredIndexName,
                     [Col("UriLowered"), Col("ResourceKeyId")],
                     isUnique: true
                 )
@@ -1770,11 +1770,11 @@ public sealed class CoreDdlEmitter
         writer.AppendLine();
         writer.Append("FROM ");
         writer.Append(descriptorTable);
-        // Same reason as the resource owner stamp: @stamped is a table variable, so the
-        // cached plan reflects the cardinality of whichever firing compiled it, and a plan
-        // that scans dms.Descriptor takes update locks across rows the transaction never
-        // touched. FORCESEEK forbids that scan; UX_Descriptor_DocumentId supports a seek
-        // on the unique document association even though DescriptorId is the primary key.
+        // @stamped is a table variable, so the cached plan reflects the cardinality of
+        // whichever firing compiled it, and a plan that scans dms.Descriptor takes update
+        // locks across rows the transaction never touched. FORCESEEK forbids that scan, and
+        // UX_Descriptor_DocumentId supports a seek on the unique document association even
+        // though DescriptorId is the primary key.
         writer.AppendLine(" r WITH (FORCESEEK)");
         writer.Append("INNER JOIN @stamped s ON s.");
         writer.Append(quotedDocumentKeyColumn);
@@ -1887,14 +1887,13 @@ public sealed class CoreDdlEmitter
                 MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
             }
 
-            // Same predicate the resource root shape carries, for the same two reasons. On a pure
-            // INSERT both affectedDocs branches require a matching deleted row, so the workset is
-            // provably empty while the statement still scans and locks dms.Document to resolve the
-            // join. And the owner stamp below re-fires this trigger as an UPDATE that sets only
-            // ContentVersion/ContentLastModifiedAt, where deleted is non-empty so EXISTS alone
-            // cannot exclude it - but no stored column appears in that SET clause. Descriptors have
-            // no child collections, so that recursion reaches them only directly, under the
-            // RECURSIVE_TRIGGERS ON configuration the stamp guard below already names.
+            // For two reasons. On a pure INSERT both affectedDocs branches require a matching deleted
+            // row, so the workset is provably empty while the statement still scans and locks
+            // dms.Document to resolve the join. And the owner stamp below re-fires this trigger as an
+            // UPDATE that sets only ContentVersion/ContentLastModifiedAt, where deleted is non-empty
+            // so EXISTS alone cannot exclude it - but no stored column appears in that SET clause.
+            // Descriptors have no child collections, so that recursion reaches them only directly,
+            // under the RECURSIVE_TRIGGERS ON configuration the stamp guard below already names.
             //
             // UPDATE(col) is a performance pre-filter only: it reports that a column appeared in a
             // SET clause, not that its value changed. The null-safe diff inside affectedDocs stays
@@ -1917,6 +1916,7 @@ public sealed class CoreDdlEmitter
             using (writer.Indent())
             {
                 // One value per transaction, matching the resource owner stamps.
+                MssqlStampClock.EmitDeclarations(writer);
                 MssqlStampClock.Emit(writer);
                 // Only an INSERT firing has an empty deleted set. The column defaults read the clock
                 // separately from this AFTER trigger, so the insert branch overwrites both timestamps.

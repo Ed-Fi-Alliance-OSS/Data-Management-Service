@@ -83,6 +83,40 @@ public class Given_Mssql_CanonicalWriteObservation
         capability.Reason.Should().BeNull();
     }
 
+    [TestCase("TR_SchoolAddress_Stamp")]
+    [TestCase("TR_School_Stamp")]
+    public async Task It_rejects_a_trigger_that_does_not_fire_for_every_event(string trigger)
+    {
+        const string Events = "AFTER INSERT, UPDATE, DELETE";
+
+        string definition = await _database.ExecuteScalarAsync<string>(
+            "SELECT OBJECT_DEFINITION(OBJECT_ID(@trigger));",
+            new SqlParameter("@trigger", $"edfi.{trigger}")
+        );
+        definition.Should().Contain(Events);
+
+        await using var connection = new SqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "BEGIN TRANSACTION;";
+        await command.ExecuteNonQueryAsync();
+        command.CommandText = $"DROP TRIGGER [edfi].[{trigger}]; EXEC sp_executesql @definition;";
+        command.Parameters.AddWithValue("@definition", definition.Replace(Events, "AFTER INSERT, UPDATE"));
+        await command.ExecuteNonQueryAsync();
+
+        CanonicalWriteCapability capability = await MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+            connection,
+            _fixture.MappingSet.Model,
+            CancellationToken.None
+        );
+        command.Parameters.Clear();
+        command.CommandText = "ROLLBACK;";
+        await command.ExecuteNonQueryAsync();
+
+        capability.IsAvailable.Should().BeFalse();
+        capability.Reason.Should().Be(CanonicalWriteUnavailableReason.InvalidDefinition);
+    }
+
     private async Task<long> SeedSchoolWithAddressAsync(int schoolId = 1017)
     {
         short resourceKeyId = await _database.ExecuteScalarAsync<short>(

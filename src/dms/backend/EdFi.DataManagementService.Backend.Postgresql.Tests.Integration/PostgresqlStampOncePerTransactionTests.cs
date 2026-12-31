@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Npgsql;
@@ -571,6 +572,224 @@ public class Given_A_Provisioned_Postgresql_Database_With_A_Transaction_Scoped_S
             .Should()
             .BeTrue("reading the marker must not turn a transaction that wrote nothing into a writing one");
     }
+
+    [Test]
+    public async Task It_leaves_the_rows_a_writer_adds_to_that_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 850, addressCount: 2);
+        var before = await ReadStampsAsync(documentId);
+        var allocatedBefore = await ReadAllocatedVersionAsync();
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await InsertSchoolAddressAsync(connection, documentId, 9, "City-9");
+            await transaction.CommitAsync();
+        }
+
+        (await ReadAllocatedVersionAsync() - allocatedBefore).Should().Be(1L);
+
+        // This writer left the root's version alone, which shows that no trigger wrote it either.
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().Be(writerVersion);
+        after.OwnerVersion.Should().Be(before.OwnerVersion);
+    }
+
+    /// <summary>
+    /// The write path compares values too before it sends an update, and the two comparisons can disagree. The
+    /// trigger has the last word: it stamps an update that changes a stored value and no other.
+    /// </summary>
+    [Test]
+    public async Task It_stamps_only_the_updates_that_change_a_value_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 855, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                """UPDATE "edfi"."SchoolAddress" SET "City" = "City" WHERE "School_DocumentId" = @documentId;""",
+                new NpgsqlParameter("documentId", documentId)
+            );
+            (await ReadDocumentVersionAsync(connection, documentId)).Should().Be(writerVersion);
+            await ChangeAddressCityAsync(connection, documentId, "writer");
+            await transaction.CommitAsync();
+        }
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_stamps_other_documents_that_change_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 860, addressCount: 1);
+        var otherDocumentId = await SeedSchoolAsync(schoolId: 861, addressCount: 1);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await InsertSchoolAddressAsync(connection, otherDocumentId, 9, "City-9");
+            var otherAlone = await ReadDocumentVersionAsync(connection, otherDocumentId);
+            otherAlone.Should().BeGreaterThan(writerVersion);
+
+            // One statement over both documents is not the writer's own, so it stamps both.
+            await ExecuteAsync(
+                connection,
+                """
+                INSERT INTO "edfi"."SchoolAddress" ("Ordinal", "School_DocumentId", "City")
+                VALUES (10, @documentId, 'City-10'), (10, @otherDocumentId, 'City-10');
+                """,
+                new NpgsqlParameter("documentId", documentId),
+                new NpgsqlParameter("otherDocumentId", otherDocumentId)
+            );
+            (await ReadDocumentVersionAsync(connection, otherDocumentId)).Should().BeGreaterThan(otherAlone);
+            await transaction.CommitAsync();
+        }
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+        var otherAfter = await ReadStampsAsync(otherDocumentId);
+        otherAfter.OwnerVersion.Should().Be(otherAfter.DocumentVersion);
+    }
+
+    [TestCase("COMMIT;")]
+    [TestCase("ROLLBACK;")]
+    public async Task It_stamps_sql_run_by_hand_after_the_transaction_of_a_writer_on_the_same_connection(
+        string endOfWriter
+    )
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 870, addressCount: 1);
+
+        await using var connection = await OpenDedicatedConnectionAsync();
+        await ExecuteAsync(connection, "BEGIN;");
+        await StampAsWriterAsync(connection, documentId);
+        await InsertSchoolAddressAsync(connection, documentId, 8, "City-8");
+        await ExecuteAsync(connection, endOfWriter);
+
+        var before = await ReadStampsAsync(documentId);
+        await InsertSchoolAddressAsync(connection, documentId, 9, "City-9");
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(before.DocumentVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_stamps_again_after_a_rollback_to_a_savepoint_that_held_the_stamp_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 875, addressCount: 1);
+        var before = await ReadStampsAsync(documentId);
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            await transaction.SaveAsync("before_writer");
+            await StampAsWriterAsync(connection, documentId);
+            await transaction.RollbackAsync("before_writer");
+
+            await InsertSchoolAddressAsync(connection, documentId, 9, "City-9");
+            await transaction.CommitAsync();
+        }
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(before.DocumentVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_gives_a_key_change_a_version_of_its_own_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 880, addressCount: 1);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ChangeSchoolIdAsync(connection, documentId, 1880);
+            await transaction.CommitAsync();
+        }
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+        (await ReadTrackedChangeVersionsAsync(documentId)).Should().Equal(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_stamps_the_rows_removed_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 885, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                """DELETE FROM "edfi"."SchoolAddress" WHERE "School_DocumentId" = @documentId AND "Ordinal" = 2;""",
+                new NpgsqlParameter("documentId", documentId)
+            );
+            await transaction.CommitAsync();
+        }
+
+        var after = await ReadStampsAsync(documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_gives_a_tombstone_a_version_of_its_own_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(schoolId: 890, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                """DELETE FROM "edfi"."School" WHERE "DocumentId" = @documentId;""",
+                new NpgsqlParameter("documentId", documentId)
+            );
+            await ExecuteAsync(
+                connection,
+                """DELETE FROM "dms"."Document" WHERE "DocumentId" = @documentId;""",
+                new NpgsqlParameter("documentId", documentId)
+            );
+            await transaction.CommitAsync();
+        }
+
+        (await ReadTrackedChangeVersionsAsync(documentId)).Should().Equal(writerVersion + 1);
+    }
+
+    /// <summary>
+    /// Does what the write path does before it adds a document's rows: gives the document a version and
+    /// announces it to the triggers.
+    /// </summary>
+    private static Task<long> StampAsWriterAsync(NpgsqlConnection connection, long documentId) =>
+        ScalarAsync<long>(
+            connection,
+            $"""
+            UPDATE "dms"."Document" SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+            WHERE "DocumentId" = @documentId
+            RETURNING "ContentVersion",
+                {PgsqlWriterStampMarker.BuildSet("\"DocumentId\"", "\"ContentVersion\"")};
+            """,
+            new NpgsqlParameter("documentId", documentId)
+        );
 
     /// <summary>
     /// A connection of its own, outside the pool: a session-level setting must not reach another test

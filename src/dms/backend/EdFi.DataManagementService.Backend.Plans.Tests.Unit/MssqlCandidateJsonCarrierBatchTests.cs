@@ -84,7 +84,13 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
 
         var fill = statements[position++];
         fill.Should().StartWith("WITH page_ids AS (\n");
-        fill.Should().EndWith($"\n)\nSELECT @page_keyset = (SELECT {columns} FROM page_ids FOR JSON PATH)");
+        // An offset page is planned for its depth; a cursor page and an empty one have no offset to plan for.
+        var option =
+            shape.ZeroSize || keyset.Plan.PageStatementOptionSql is null
+                ? ""
+                : "\nOPTION (OPTIMIZE FOR (@offset = 0))";
+        fill.Should()
+            .EndWith($"\n)\nSELECT @page_keyset = (SELECT {columns} FROM page_ids FOR JSON PATH){option}");
 
         if (shape.ZeroSize)
         {
@@ -124,8 +130,11 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
         metadata
             .Should()
             .EndWith(
-                $"\nINNER JOIN {_jsonRelation} k ON d.[DocumentId] = k.[DocumentId]\n"
-                    + "ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId]"
+                $"\nFROM {_jsonRelation} k\n"
+                    + "INNER JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = k.[DocumentId]\n"
+                    + "INNER JOIN [edfi].[StudentSchoolAssociation] r WITH (FORCESEEK) ON r.[DocumentId] = d.[DocumentId]\n"
+                    + "ORDER BY COALESCE(k.[Ordinal], d.[DocumentId]), d.[DocumentId]\n"
+                    + "OPTION (FORCE ORDER, LOOP JOIN)"
             );
 
         statements.Should().HaveCount(position);
@@ -207,12 +216,20 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
 
         // The metadata joins the column the carrier relation exposes, which is the canonical one.
         relation.Should().Contain($"{documentId}");
+        var orderBy =
+            $"ORDER BY COALESCE(k.{Q(HydrationSqlConventions.SelectedPageOrdinalColumnName)}, d.{documentId}), d.{documentId}";
+
+        var (tableHint, option) =
+            dialect is SqlDialect.Mssql
+                ? (" WITH (FORCESEEK)", "\nOPTION (FORCE ORDER, LOOP JOIN)")
+                : (string.Empty, string.Empty);
+
         statements[^1]
             .Should()
-            .EndWith(
-                $"\nINNER JOIN {relation} k ON d.{documentId} = k.{documentId}\n"
-                    + $"ORDER BY COALESCE(k.{Q(HydrationSqlConventions.SelectedPageOrdinalColumnName)}, d.{documentId}), d.{documentId}"
-            );
+            .Contain(
+                $"\nFROM {relation} k\nINNER JOIN {Q("dms")}.{Q("Document")} d{tableHint} ON d.{documentId} = k.{documentId}\n"
+            )
+            .And.EndWith($"\n{orderBy}{option}");
 
         if (dialect is SqlDialect.Mssql)
         {
@@ -366,14 +383,13 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
         var keyset = new SqlWriter(SqlDialectFactory.Create(SqlDialect.Pgsql))
             .AppendRelation(relation)
             .ToString();
-        var join = $"INNER JOIN {keyset} k ON d.\"DocumentId\" = k.\"DocumentId\"";
+        var from =
+            $"FROM {keyset} k\nINNER JOIN \"dms\".\"Document\" d ON d.\"DocumentId\" = k.\"DocumentId\"\n";
 
-        CountOf(batch, $"SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d {join};")
+        CountOf(batch, $"SELECT d.\"DocumentId\", d.\"ContentVersion\" {from};")
             .Should()
             .Be(expectedFences, "each version fence joins the canonical id");
-        CountOf(batch, $"\n{join}\nORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\"")
-            .Should()
-            .Be(1, "the metadata joins the canonical id");
+        CountOf(batch, $"\n{from}INNER JOIN ").Should().Be(1, "the metadata joins the canonical id");
         batch.Should().NotContain("k.\"SelectedId\"");
     }
 

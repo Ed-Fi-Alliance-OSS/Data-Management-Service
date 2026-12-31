@@ -335,11 +335,11 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
         return queryElement.SupportedField.Target switch
         {
-            RelationalQueryFieldTarget.RootColumn(var column) => PlanRootColumnPredicate(
+            RelationalQueryFieldTarget.RootColumn target => PlanRootColumnPredicate(
                 rootTable,
                 rootColumnsByName,
                 queryElement,
-                column,
+                target,
                 parameterName,
                 comparisonOperator,
                 out emptyPageReason
@@ -369,13 +369,14 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
         DbTableModel rootTable,
         IReadOnlyDictionary<DbColumnName, DbColumnModel> rootColumnsByName,
         PreprocessedRelationalQueryElement queryElement,
-        DbColumnName column,
+        RelationalQueryFieldTarget.RootColumn target,
         string parameterName,
         QueryComparisonOperator comparisonOperator,
         out string? emptyPageReason
     )
     {
         emptyPageReason = null;
+        var column = target.Column;
 
         if (queryElement.Value is not PreprocessedRelationalQueryValue.Raw(var rawValue))
         {
@@ -417,7 +418,10 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
                 comparisonOperator,
                 parameterName,
                 scalarType.Kind is ScalarKind.String ? new QuerySqlStringContract(scalarType.MaxLength) : null
-            ),
+            )
+            {
+                IndexedReference = target.IndexedReference,
+            },
             convertedValue!
         );
     }

@@ -4,7 +4,9 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 
 namespace EdFi.DataManagementService.Backend.Composite;
 
@@ -108,6 +110,13 @@ internal interface IRelationalCompositeTargetCarrier
 
     /// <summary>Expression yielding the captured content version, or SQL NULL.</summary>
     string CapturedContentVersionExpression { get; }
+
+    /// <summary>
+    /// Wraps a statement so that it runs, and returns its result sets, only when the capture observed a
+    /// target. Returns <see langword="null"/> when a plain command cannot branch, as in PostgreSQL, where the
+    /// statement runs and finds no row.
+    /// </summary>
+    string? TryEmitOnlyWithCapturedTarget(string statementSql) => null;
 }
 
 internal sealed class PgsqlCompositeCommandDialect : IRelationalCompositeCommandDialect
@@ -196,7 +205,13 @@ internal sealed class MssqlCompositeCommandDialect : IRelationalCompositeCommand
         IF @{PriorNoCountVariable} = 0 SET NOCOUNT OFF;
         """;
 
-    public IReadOnlyList<string> ReservedCommandNames => [PriorXactAbortVariable, PriorNoCountVariable];
+    public IReadOnlyList<string> ReservedCommandNames =>
+        [
+            PriorXactAbortVariable,
+            PriorNoCountVariable,
+            .. WriterStamp.Names,
+            .. MssqlWriterStampMarker.WriterVariableNames,
+        ];
 
     public string EmitSentinel(int ordinal) =>
         string.Create(CultureInfo.InvariantCulture, $"SELECT {ordinal} AS [LogicalStatementOrdinal];");
@@ -337,4 +352,7 @@ internal sealed class MssqlCompositeTargetCarrier : IRelationalCompositeTargetCa
     public string CapturedTargetPresentPredicate => $"@{DocumentIdVariable} IS NOT NULL";
 
     public string CapturedContentVersionExpression => $"@{ContentVersionVariable}";
+
+    public string TryEmitOnlyWithCapturedTarget(string statementSql) =>
+        $"IF {CapturedTargetPresentPredicate}\nBEGIN\n{statementSql}\nEND;";
 }

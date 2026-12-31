@@ -126,6 +126,88 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
         }
     }
 
+    /// <summary>
+    /// A lookup keeps its first plan whatever the statistics say later, so the plan it gets on an empty table
+    /// must already be the right one. The hint names a constraint of the target, hence every target is checked:
+    /// the server refuses a statement whose hint does not fit. One entry binds its values as parameters and
+    /// several bind a JSON list, so both forms are checked.
+    /// </summary>
+    [TestCase(1, "FROM (VALUES (1, ")]
+    [TestCase(2, "FROM OPENJSON(")]
+    public async Task It_seeks_every_lookup_target_by_its_full_key_before_the_tables_have_data(
+        int entryCount,
+        string expectedKeySource
+    )
+    {
+        await using var connection = new SqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using (var statisticsOn = new SqlCommand("SET STATISTICS XML ON;", connection))
+        {
+            await statisticsOn.ExecuteNonQueryAsync();
+        }
+
+        await using var transaction = await connection.BeginTransactionAsync();
+        IRelationalWriteSession session = new RelationalWriteSession(connection, transaction);
+        MssqlNaturalKeyLookupCommandBuilder builder = new();
+        var probes = MappingSet.NaturalKeyProbeTargets.Values.ToArray();
+        probes.Should().NotBeEmpty();
+
+        using AssertionScope scope = new();
+
+        foreach (var probe in probes)
+        {
+            var target = NaturalKeyLookupTarget.ForProbe(
+                probe,
+                MappingSet.ResourceKeyIdByResource[probe.Resource]
+            );
+            var entry = new NaturalKeyLookupEntry([.. probe.KeyColumns.Select(LookupValue)]);
+            var command = builder.BuildCommand(
+                new NaturalKeyLookupRequest(
+                    MappingSet,
+                    [new NaturalKeyLookupGroup(1, target, [.. Enumerable.Repeat(entry, entryCount)])]
+                )
+            );
+            command.CommandText.Should().Contain(expectedKeySource);
+            var accesses = (await ReadExecutedPlansAsync(session, command))
+                .SelectMany(TableAccesses)
+                .ToArray();
+            var targetTable = $"[{probe.Table.Schema.Value}].[{probe.Table.Name}]";
+            // The key of an abstract target does not hold its resource key, so the row found is read as well.
+            var targetAccess = accesses
+                .Should()
+                .ContainSingle(
+                    access => access.Table == targetTable && !IsKeyLookup(access.RelOp),
+                    targetTable
+                )
+                .Subject;
+
+            targetAccess.Index.Should().Be($"[{probe.RefKeyName}]", targetTable);
+            SeekColumns(targetAccess.RelOp)
+                .Should()
+                .Equal(probe.KeyColumns.Select(key => key.Column.Value).Distinct(), targetTable);
+
+            var descriptorAccesses = accesses.Where(access => access.Table == DescriptorTable).ToArray();
+            descriptorAccesses
+                .Should()
+                .HaveCount(
+                    probe.KeyColumns.Count(key => key.Binding is NaturalKeyProbeKeyBinding.Descriptor),
+                    targetTable
+                );
+
+            foreach (var descriptorAccess in descriptorAccesses)
+            {
+                descriptorAccess
+                    .Index.Should()
+                    .Be($"[{DescriptorProbeTarget.UriLoweredIndexName}]", targetTable);
+                SeekColumns(descriptorAccess.RelOp)
+                    .Should()
+                    .Equal([DescriptorProbeTarget.MssqlUriLoweredColumn, "ResourceKeyId"], targetTable);
+            }
+        }
+
+        await transaction.RollbackAsync();
+    }
+
     [Test]
     public async Task It_keeps_the_capture_reads_flat_as_the_attendance_event_table_grows()
     {
@@ -420,7 +502,6 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
     )
     {
         var capture = BuildCaptureCommand(resource, identity);
-        List<XDocument> executedPlans = [];
 
         await using var connection = new SqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
@@ -430,28 +511,10 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
         }
 
         await using var transaction = await connection.BeginTransactionAsync();
-        IRelationalWriteSession session = new RelationalWriteSession(connection, transaction);
-
-        await using (var command = session.CreateCommand(capture.Command.Command))
-        await using (var reader = await command.ExecuteReaderAsync())
-        {
-            do
-            {
-                while (await reader.ReadAsync())
-                {
-                    if (
-                        reader.FieldCount == 1
-                        && reader.GetFieldType(0) == typeof(string)
-                        && !await reader.IsDBNullAsync(0)
-                        && reader.GetString(0).StartsWith("<ShowPlanXML", StringComparison.Ordinal)
-                    )
-                    {
-                        executedPlans.Add(XDocument.Parse(reader.GetString(0)));
-                    }
-                }
-            } while (await reader.NextResultAsync());
-        }
-
+        var executedPlans = await ReadExecutedPlansAsync(
+            new RelationalWriteSession(connection, transaction),
+            capture.Command.Command
+        );
         await transaction.RollbackAsync();
 
         return
@@ -472,6 +535,71 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
                 ),
         ];
     }
+
+    /// <summary>
+    /// Runs the command on a session with <c>STATISTICS XML</c> on and returns the plans of its statements.
+    /// </summary>
+    private static async Task<IReadOnlyList<XDocument>> ReadExecutedPlansAsync(
+        IRelationalWriteSession session,
+        RelationalCommand relationalCommand
+    )
+    {
+        List<XDocument> executedPlans = [];
+        await using var command = session.CreateCommand(relationalCommand);
+        await using var reader = await command.ExecuteReaderAsync();
+
+        do
+        {
+            while (await reader.ReadAsync())
+            {
+                if (
+                    reader.FieldCount == 1
+                    && reader.GetFieldType(0) == typeof(string)
+                    && !await reader.IsDBNullAsync(0)
+                    && reader.GetString(0).StartsWith("<ShowPlanXML", StringComparison.Ordinal)
+                )
+                {
+                    executedPlans.Add(XDocument.Parse(reader.GetString(0)));
+                }
+            }
+        } while (await reader.NextResultAsync());
+
+        return executedPlans;
+    }
+
+    /// <summary>The columns an operator seeks by equality, in index order.</summary>
+    private static IEnumerable<string> SeekColumns(XElement relOp) =>
+        relOp
+            .Elements(Showplan + "IndexScan")
+            .Descendants(Showplan + "SeekKeys")
+            .Elements(Showplan + "Prefix")
+            .Where(prefix => prefix.Attribute("ScanType")?.Value == "EQ")
+            .Elements(Showplan + "RangeColumns")
+            .Elements(Showplan + "ColumnReference")
+            .Select(column => column.Attribute("Column")!.Value);
+
+    private static object LookupValue(NaturalKeyProbeKeyColumn keyColumn) =>
+        keyColumn.Binding switch
+        {
+            NaturalKeyProbeKeyBinding.Descriptor => "uri://ed-fi.org/Descriptor#Value",
+            NaturalKeyProbeKeyBinding.Scalar scalar => scalar.ScalarType.Kind switch
+            {
+                ScalarKind.String => "Value",
+                ScalarKind.Int16 => (short)1,
+                ScalarKind.Int32 => 1,
+                ScalarKind.Int64 => 1L,
+                ScalarKind.Decimal => 1m,
+                ScalarKind.Boolean => true,
+                ScalarKind.Date => BusyDate,
+                ScalarKind.DateTime => BusyDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+                ScalarKind.Time => TimeOnly.MinValue,
+                _ => throw new InvalidOperationException($"No lookup value for {scalar.ScalarType.Kind}."),
+            },
+            _ => throw new InvalidOperationException($"No lookup value for {keyColumn.Binding}."),
+        };
+
+    private static bool IsKeyLookup(XElement relOp) =>
+        relOp.Element(Showplan + "IndexScan")?.Attribute("Lookup")?.Value is "1" or "true";
 
     /// <summary>
     /// Every operator that reads a table, in plan order. Showplan XML lists a nested-loops join's outer input

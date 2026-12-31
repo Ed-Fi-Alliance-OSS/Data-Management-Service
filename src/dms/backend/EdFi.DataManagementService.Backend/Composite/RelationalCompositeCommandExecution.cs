@@ -20,7 +20,7 @@ namespace EdFi.DataManagementService.Backend.Composite;
 /// </para>
 /// <para>
 /// Attribution rests on the builder's invariant that every logical statement owns a declared number of
-/// result sets — one for most statements. A failure raised while opening the reader can only be statement
+/// result sets — one for most statements — or, behind a capture that found nothing, none. A failure raised while opening the reader can only be statement
 /// 0, because statement 0 always produces a result set and the provider therefore never scans past it. A
 /// failure raised while advancing between statements identifies the statement being advanced to. A
 /// statement declaring several result sets consumes its whole span through its reader, so a failure inside
@@ -78,6 +78,16 @@ internal sealed class RelationalCompositeCommandExecution
         {
             for (var ordinal = 0; ordinal < statements.Count; ordinal++)
             {
+                // The capture is always statement 0. Without a target the server skipped this statement, so
+                // there is no result set to read.
+                if (statements[ordinal].OnlyWithCapturedTarget && outcomes[0].Value is null)
+                {
+                    outcomes.Add(
+                        new RelationalCompositeStatementOutcome(ordinal, statements[ordinal].Label, null)
+                    );
+                    continue;
+                }
+
                 if (ordinal > 0)
                 {
                     bool hasNextResult;

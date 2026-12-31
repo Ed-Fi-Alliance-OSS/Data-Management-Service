@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Xml.Linq;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Tests.Common;
@@ -781,6 +782,7 @@ public class Given_A_Mssql_Relational_Get_By_Id_Authorization_With_A_Synthetic_E
 [Category(MssqlCiShards.Shard1)]
 public class Given_A_Mssql_PeopleRelationship_Crud_Authorization_Matrix
 {
+    private const string Hierarchy = "EducationOrganizationIdToEducationOrganizationId";
     private const long ClaimEducationOrganizationId =
         RelationshipAuthorizationCrudTestSupport.ClaimEducationOrganizationId;
     private const string EntryGradeLevelDescriptor = "uri://ed-fi.org/GradeLevelDescriptor#Tenth grade";
@@ -1077,6 +1079,88 @@ public class Given_A_Mssql_PeopleRelationship_Crud_Authorization_Matrix
         );
     }
 
+    // The plan is kept while the tables grow, so it must start from the person even when it is compiled on a
+    // new database, where every plan looks equally cheap.
+    [TestCase(AuthPeopleViewKind.Contact, "StudentContactAssociation", "StudentSchoolAssociation", Hierarchy)]
+    [TestCase(
+        AuthPeopleViewKind.Staff,
+        "StaffEducationOrganizationAssignmentAssociation",
+        Hierarchy,
+        "StaffEducationOrganizationEmploymentAssociation",
+        Hierarchy
+    )]
+    [TestCase(AuthPeopleViewKind.Student, "StudentSchoolAssociation", Hierarchy)]
+    [TestCase(
+        AuthPeopleViewKind.StudentThroughResponsibility,
+        "StudentEducationOrganizationResponsibilityAssociation",
+        Hierarchy
+    )]
+    public async Task It_keeps_a_plan_that_starts_from_the_person(
+        AuthPeopleViewKind viewKind,
+        params string[] expectedTableOrder
+    )
+    {
+        // A database that holds one person and none of the rows the view reads.
+        await _context.Database.ResetAsync();
+
+        string resourceName;
+        DocumentUuid documentUuid;
+        IReadOnlyList<string> strategyNames =
+            RelationshipAuthorizationCrudTestSupport.PeopleOnlyStrategyNames;
+
+        switch (viewKind)
+        {
+            case AuthPeopleViewKind.Contact:
+                (resourceName, documentUuid) = ("Contact", _authorizedContactSeed.DocumentUuid);
+                RelationalQueryAuthorizationAssertions.AssertInsertSuccess(
+                    await _context.CreateContactAsync(_authorizedContactSeed)
+                );
+                break;
+            case AuthPeopleViewKind.Staff:
+                (resourceName, documentUuid) = ("Staff", _authorizedStaffSeed.DocumentUuid);
+                RelationalQueryAuthorizationAssertions.AssertInsertSuccess(
+                    await _context.CreateStaffAsync(_authorizedStaffSeed)
+                );
+                break;
+            default:
+                (resourceName, documentUuid) = ("Student", _authorizedStudentSeed.DocumentUuid);
+                await _context.SeedStudentAsync(_authorizedStudentSeed);
+                strategyNames =
+                    viewKind is AuthPeopleViewKind.Student
+                        ? RelationshipAuthorizationCrudTestSupport.StudentsOnlyStrategyNames
+                        : RelationshipAuthorizationCrudTestSupport.StudentsOnlyThroughResponsibilityStrategyNames;
+                break;
+        }
+
+        var view = AuthObjectDefinitions.GetPeopleAuthViewDefinition(viewKind).ViewDefinition;
+        foreach (
+            var table in view.Arms.SelectMany(arm =>
+                arm.Joins.Select(join => join.Table).Prepend(arm.SourceTable)
+            )
+        )
+        {
+            await _context.Database.ExecuteNonQueryAsync(
+                $"UPDATE STATISTICS [{table.Schema.Value}].[{table.Name}] WITH FULLSCAN;"
+            );
+        }
+        await _context.Database.ExecuteNonQueryAsync(
+            "ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;"
+        );
+
+        (await GetEdFiAsync(resourceName, documentUuid, strategyNames))
+            .Should()
+            .BeOfType<GetResult.GetFailureRelationshipNotAuthorized>();
+
+        var tableOrder = await ReadCachedTableOrderAsync(view.View.Name, expectedTableOrder);
+
+        // The statement runs the check twice: for the result and for the details of a failure.
+        tableOrder.Should().NotBeEmpty();
+        tableOrder
+            .Chunk(expectedTableOrder.Length)
+            .Should()
+            .AllSatisfy(order => order.Should().Equal(expectedTableOrder));
+    }
+
     [Test]
     public async Task It_authorizes_student_self_path_when_the_auth_view_yields_duplicate_pairs()
     {
@@ -1281,6 +1365,58 @@ public class Given_A_Mssql_PeopleRelationship_Crud_Authorization_Matrix
 
         var failure = result.Should().BeOfType<GetResult.GetFailureSecurityConfiguration>().Subject;
         failure.Errors.Should().Contain(error => error.Contains("people auth views were not emitted"));
+    }
+
+    /// <summary>
+    /// The order in which the cached plan of the statement that reads <paramref name="viewName"/> reads the
+    /// given tables. In a plan of nested loops the outer table comes first in the document.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ReadCachedTableOrderAsync(
+        string viewName,
+        IReadOnlyCollection<string> tables
+    )
+    {
+        var plan = await _context.Database.ExecuteScalarAsync<string>(
+            """
+            -- Opens the plan of this database only. Plans of a database that another test drops cannot be opened.
+            DECLARE @planHandle varbinary(64);
+            SELECT TOP (1) @planHandle = cp.plan_handle
+            FROM sys.dm_exec_cached_plans AS cp
+            CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st
+            CROSS APPLY sys.dm_exec_plan_attributes(cp.plan_handle) AS pa
+            WHERE pa.attribute = N'dbid'
+              AND CONVERT(int, pa.[value]) = DB_ID()
+              AND CHARINDEX(@viewReference, st.text) > 0
+              AND CHARINDEX('dm_exec_cached_plans', st.text) = 0;
+            SELECT CONVERT(nvarchar(max), query_plan) FROM sys.dm_exec_query_plan(@planHandle);
+            """,
+            new SqlParameter("@viewReference", $"[{viewName}]")
+        );
+        await TestContext.Out.WriteLineAsync(plan);
+
+        List<string> order = [];
+        foreach (
+            var table in XDocument
+                .Parse(plan)
+                .Descendants()
+                .Where(element => element.Name.LocalName == "StmtSimple")
+                .Single(statement =>
+                    ((string?)statement.Attribute("StatementText"))!.Contains($"[{viewName}]")
+                )
+                .Descendants()
+                .Where(element => element.Name.LocalName == "Object")
+                .Select(element => ((string?)element.Attribute("Table") ?? "").Trim('[', ']'))
+                .Where(table => tables.Contains(table))
+        )
+        {
+            // An index seek followed by a key lookup names its table twice.
+            if (order.Count == 0 || order[^1] != table)
+            {
+                order.Add(table);
+            }
+        }
+
+        return order;
     }
 
     private async Task<GetResult> GetEdFiAsync(

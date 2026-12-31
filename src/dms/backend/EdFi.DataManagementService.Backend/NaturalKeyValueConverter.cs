@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 
 namespace EdFi.DataManagementService.Backend;
 
@@ -22,15 +23,16 @@ internal static class NaturalKeyValueConverter
             return null;
         }
 
-        return
-            scalarType.Kind is ScalarKind.String
-            && (
-                // PostgreSQL text cannot hold NUL, so binding it would fail the whole lookup.
-                (dialect == SqlDialect.Pgsql && rawValue.Contains('\0'))
-                || (scalarType.MaxLength is { } maxLength && StoredLength(dialect, rawValue) > maxLength)
-            )
-            ? null
-            : value;
+        var isUnstorable = dialect switch
+        {
+            // Binding a value that its typed parameter refuses would fail the whole lookup.
+            SqlDialect.Mssql => MssqlParameterDeclarations.Refuses(scalarType, value),
+            // So would binding NUL, which PostgreSQL text cannot hold.
+            _ => scalarType.Kind is ScalarKind.String
+                && (rawValue.Contains('\0') || StoredLength(dialect, rawValue) > scalarType.MaxLength),
+        };
+
+        return isUnstorable ? null : value;
     }
 
     /// <summary>

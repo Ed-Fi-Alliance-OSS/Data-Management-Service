@@ -10,8 +10,8 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash IS NOT NULL AND _stored_hash <> '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c' THEN
-            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c';
+        IF _stored_hash IS NOT NULL AND _stored_hash <> 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364' THEN
+            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364';
         END IF;
     END IF;
 END $$;
@@ -27,7 +27,7 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash = '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c' THEN
+        IF _stored_hash = 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364' THEN
             IF to_regclass('"dms"."DataStoreIdentity"') IS NULL THEN
                 RAISE EXCEPTION 'Completed dms.EffectiveSchema hash matches this DDL, but dms.DataStoreIdentity is missing. Drop and recreate the database before re-provisioning.';
             END IF;
@@ -1013,6 +1013,9 @@ DECLARE
     _markerDocumentId bigint;
     _markerContentVersion bigint;
 BEGIN
+    IF TG_OP = 'INSERT' AND current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND current_setting('dms.writer_document', true) = NEW."DocumentId"::text THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1163,7 +1166,7 @@ END $$;
 
 -- EffectiveSchema singleton insert-if-missing
 INSERT INTO "dms"."EffectiveSchema" ("EffectiveSchemaSingletonId", "ApiSchemaFormatVersion", "EffectiveSchemaHash", "ResourceKeyCount", "ResourceKeySeedHash")
-VALUES (1, '1.0.0', '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c', 1, '\xECD1439457B6F0560A20DF2668B314E42DCF6079592558C4695F2B299DFBC301'::bytea)
+VALUES (1, '1.0.0', 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364', 1, '\xECD1439457B6F0560A20DF2668B314E42DCF6079592558C4695F2B299DFBC301'::bytea)
 ON CONFLICT ("EffectiveSchemaSingletonId") DO NOTHING;
 
 -- EffectiveSchema validation (ApiSchemaFormatVersion + ResourceKeyCount + ResourceKeySeedHash)
@@ -1191,7 +1194,7 @@ END $$;
 
 -- SchemaComponent seed inserts (insert-if-missing)
 INSERT INTO "dms"."SchemaComponent" ("EffectiveSchemaHash", "ProjectEndpointName", "ProjectName", "ProjectVersion", "IsExtensionProject")
-VALUES ('11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c', 'ed-fi', 'Ed-Fi', '5.0.0', false)
+VALUES ('b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364', 'ed-fi', 'Ed-Fi', '5.0.0', false)
 ON CONFLICT ("EffectiveSchemaHash", "ProjectEndpointName") DO NOTHING;
 
 -- SchemaComponent exact-match validation (count + content)
@@ -1201,14 +1204,14 @@ DECLARE
     _mismatched_count integer;
     _mismatched_names text;
 BEGIN
-    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c';
+    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364';
     IF _actual_count <> 1 THEN
         RAISE EXCEPTION 'dms.SchemaComponent count mismatch: expected 1, found %', _actual_count;
     END IF;
 
     SELECT COUNT(*) INTO _mismatched_count
     FROM "dms"."SchemaComponent" sc
-    WHERE sc."EffectiveSchemaHash" = '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c'
+    WHERE sc."EffectiveSchemaHash" = 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364'
     AND NOT EXISTS (
         SELECT 1 FROM (VALUES
             ('ed-fi', 'Ed-Fi', '5.0.0', false)
@@ -1223,7 +1226,7 @@ BEGIN
         FROM (
             SELECT sc."ProjectEndpointName" AS name
             FROM "dms"."SchemaComponent" sc
-            WHERE sc."EffectiveSchemaHash" = '11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c'
+            WHERE sc."EffectiveSchemaHash" = 'b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364'
             AND NOT EXISTS (
                 SELECT 1 FROM (VALUES
                     ('ed-fi', 'Ed-Fi', '5.0.0', false)

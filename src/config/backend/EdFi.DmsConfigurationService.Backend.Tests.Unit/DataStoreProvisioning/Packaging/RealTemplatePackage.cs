@@ -15,7 +15,8 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 /// A lane copies the package into its own catalog directory under the name the catalog derives from the
 /// allowlist, the path an operator takes, through the real catalog, with no product bypass. The deployment's <c>Compatibility</c> values come from the package's
 /// manifest; when <c>DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH</c> is set, <see cref="Find"/> refuses a package whose manifest
-/// declares another hash, so a lane never runs against a package built for another schema.
+/// declares another hash, so a lane never runs against a package built for another schema. A lane whose engines take
+/// packages from different releases sets the hash of one engine with that name plus <c>_POSTGRESQL</c> or <c>_MSSQL</c>.
 /// </summary>
 public sealed class RealTemplatePackage
 {
@@ -31,8 +32,14 @@ public sealed class RealTemplatePackage
 
     public static string? PackageDirectory => Environment.GetEnvironmentVariable(DirectoryVariable);
 
-    public static string? ExpectedEffectiveSchemaHash =>
-        Environment.GetEnvironmentVariable(ExpectedEffectiveSchemaHashVariable);
+    /// <summary>The variable that sets the expected hash of <paramref name="databaseEngine"/>: its own, else the shared one.</summary>
+    private static string ExpectedHashVariableFor(string databaseEngine)
+    {
+        string engineVariable = $"{ExpectedEffectiveSchemaHashVariable}_{databaseEngine.ToUpperInvariant()}";
+        return string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(engineVariable))
+            ? ExpectedEffectiveSchemaHashVariable
+            : engineVariable;
+    }
 
     public static bool IsConfigured => !string.IsNullOrWhiteSpace(PackageDirectory);
 
@@ -73,14 +80,15 @@ public sealed class RealTemplatePackage
             );
         }
 
-        string? expectedHash = ExpectedEffectiveSchemaHash;
+        string expectedHashVariable = ExpectedHashVariableFor(databaseEngine);
+        string? expectedHash = Environment.GetEnvironmentVariable(expectedHashVariable);
         if (
             !string.IsNullOrWhiteSpace(expectedHash)
             && !string.Equals(matches[0].Manifest.EffectiveSchemaHash, expectedHash, StringComparison.Ordinal)
         )
         {
             throw new InvalidOperationException(
-                $"The {databaseEngine} {templateKind} package declares effective schema hash {matches[0].Manifest.EffectiveSchemaHash}; {ExpectedEffectiveSchemaHashVariable} is {expectedHash}."
+                $"The {databaseEngine} {templateKind} package declares effective schema hash {matches[0].Manifest.EffectiveSchemaHash}; {expectedHashVariable} is {expectedHash}."
             );
         }
 

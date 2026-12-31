@@ -100,7 +100,7 @@ fails for its reader, so the scripts and the recipe below use the same container
 Provision a fresh target and a separate reference database from the current DDL for the exact
 core/extension schema set. Restore the legacy dump into a third database as the source for counts
 and column-shape checks. Stop writers throughout the copy. Existing databases need deliberate
-reprovisioning: `RelationalMappingVersion` remains `v3` for the 8.1 release, and matching
+reprovisioning: 8.1.1 raises `RelationalMappingVersion` to `v4`, and even matching
 `EffectiveSchemaHash` values do not prove that an older physical descriptor schema is compatible.
 
 Both Copy and Checkpoint require `-ExpectedModelManifestPath`. Use the reviewed regenerated

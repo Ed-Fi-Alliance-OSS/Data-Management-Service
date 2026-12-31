@@ -270,6 +270,14 @@ bash "$CLASSIFIER"
             $cross | Should -Match "(?m)^      - \*$step$"
             $workflow | Should -Match "(?m)^      - &$step$"
         }
+        # Each engine's packages carry the hash their single-engine lane expects.
+        $hashPattern = 'DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH: "([0-9a-f]{64})"'
+        $postgresHash = [regex]::Match($postgres, $hashPattern).Groups[1].Value
+        $mssqlHash = [regex]::Match($mssql, $hashPattern).Groups[1].Value
+        $postgresHash | Should -Not -BeNullOrEmpty
+        $mssqlHash | Should -Not -BeNullOrEmpty
+        $cross | Should -Match "DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH_POSTGRESQL: `"$postgresHash`""
+        $cross | Should -Match "DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH_MSSQL: `"$mssqlHash`""
         $cross | Should -Match 'needs: \[detect-fresh-build-changes, build-cms-mssql-templates\]'
         $cross | Should -Match "needs.detect-fresh-build-changes.outputs.mssql_template_relevant == 'true'"
         # Both package sets land in one directory, with the PostgreSQL download first.

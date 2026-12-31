@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Xml.Linq;
+using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
@@ -288,6 +289,50 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         after.OwnerVersion.Should().Be(after.DocumentVersion);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_stamps_the_next_update_after_a_root_update_was_rolled_back_to_a_savepoint(
+        bool nextUpdateChangesTheRoot
+    )
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 765, addressCount: 1);
+        var before = await ReadStampsAsync(_database, documentId);
+        var allocatedBefore = await ReadAllocatedVersionAsync(_database);
+        long rolledBackVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            await ExecuteAsync(connection, "SAVE TRANSACTION before_stamp;");
+            await ChangeSchoolIdAsync(connection, documentId, 1765);
+            rolledBackVersion = await ReadDocumentVersionAsync(connection, documentId);
+            rolledBackVersion.Should().BeGreaterThan(before.DocumentVersion);
+            await ExecuteAsync(connection, "ROLLBACK TRANSACTION before_stamp;");
+            (await ReadDocumentVersionAsync(connection, documentId)).Should().Be(before.DocumentVersion);
+
+            if (nextUpdateChangesTheRoot)
+            {
+                await ChangeSchoolIdAsync(connection, documentId, 2765);
+            }
+            else
+            {
+                await ChangeAddressCityAsync(connection, documentId, "kept");
+            }
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        (await ReadAllocatedVersionAsync(_database) - allocatedBefore).Should().Be(2L);
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(rolledBackVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+        (await ReadRequiredProjectionVersionAsync(documentId)).Should().Be(after.DocumentVersion);
+
+        // The key-change row of the first update went with the savepoint.
+        long[] keyChangeVersions = nextUpdateChangesTheRoot ? [after.DocumentVersion] : [];
+        (await ReadTrackedChangeVersionsAsync(documentId)).Should().Equal(keyChangeVersions);
+    }
+
     [Test]
     public async Task It_stamps_each_time_a_transaction_returns_to_a_document_after_another()
     {
@@ -350,6 +395,76 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
     }
 
     [Test]
+    public async Task It_stamps_only_the_documents_whose_collection_rows_a_statement_changes()
+    {
+        var firstDocumentId = await SeedSchoolAsync(_database, schoolId: 782, addressCount: 2);
+        var secondDocumentId = await SeedSchoolAsync(_database, schoolId: 783, addressCount: 1);
+        await using var connection = await OpenDedicatedConnectionAsync(_database);
+        var movedRow = await InsertSchoolAddressAsync(connection, firstDocumentId, 9, "City-moved");
+
+        // Each statement runs in a transaction of its own and updates rows of both documents. The trigger has
+        // a path for no changed document, for one, and for several.
+        (await ReadStampedDocumentsAsync("[City] = [City]")).Should().BeEmpty();
+        (
+            await ReadStampedDocumentsAsync(
+                "[City] = CASE WHEN [School_DocumentId] = @first THEN [City] + N'-x' ELSE [City] END"
+            )
+        )
+            .Should()
+            .Equal(firstDocumentId);
+        (
+            await ReadStampedDocumentsAsync(
+                "[City] = CASE WHEN [School_DocumentId] = @second THEN [City] + N'-x' ELSE [City] END"
+            )
+        )
+            .Should()
+            .Equal(secondDocumentId);
+        (await ReadStampedDocumentsAsync("[City] = [City] + N'-x'"))
+            .Should()
+            .Equal(firstDocumentId, secondDocumentId);
+
+        // A row that goes to another document changes both.
+        (
+            await ReadStampedDocumentsAsync(
+                "[School_DocumentId] = CASE WHEN [CollectionItemId] = @moved THEN @second ELSE [School_DocumentId] END"
+            )
+        )
+            .Should()
+            .Equal(firstDocumentId, secondDocumentId);
+
+        async Task<IReadOnlyList<long>> ReadStampedDocumentsAsync(string assignment)
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            var firstBefore = await ReadDocumentVersionAsync(connection, firstDocumentId);
+            var secondBefore = await ReadDocumentVersionAsync(connection, secondDocumentId);
+            var allocatedBefore = await ReadAllocatedVersionAsync(connection);
+
+            await ExecuteAsync(
+                connection,
+                $"UPDATE [edfi].[SchoolAddress] SET {assignment} WHERE [School_DocumentId] IN (@first, @second);",
+                new SqlParameter("@first", firstDocumentId),
+                new SqlParameter("@second", secondDocumentId),
+                new SqlParameter("@moved", movedRow)
+            );
+
+            List<long> stamped = [];
+            if (await ReadDocumentVersionAsync(connection, firstDocumentId) != firstBefore)
+            {
+                stamped.Add(firstDocumentId);
+            }
+            if (await ReadDocumentVersionAsync(connection, secondDocumentId) != secondBefore)
+            {
+                stamped.Add(secondDocumentId);
+            }
+            (await ReadAllocatedVersionAsync(connection) - allocatedBefore).Should().Be(stamped.Count);
+            (await CountSchoolsWhoseVersionDiffersAsync(connection)).Should().Be(0L);
+
+            await ExecuteAsync(connection, "ROLLBACK;");
+            return stamped;
+        }
+    }
+
+    [Test]
     public async Task It_records_no_marker_for_a_statement_over_several_roots()
     {
         // The trigger fires once for the statement and stamps both roots as a set, which records no
@@ -380,6 +495,127 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
 
             await ExecuteAsync(connection, "ROLLBACK;");
         }
+    }
+
+    [Test]
+    public async Task It_gives_each_root_that_one_statement_changes_a_version_of_its_own()
+    {
+        var changed = await SeedSchoolsAsync(firstSchoolId: 910, count: 3);
+        var untouchedValue = await SeedSchoolAsync(_database, schoolId: 913, addressCount: 1);
+        var notUpdated = await SeedSchoolAsync(_database, schoolId: 914, addressCount: 1);
+        long[] seeded = [.. changed, untouchedValue, notUpdated];
+        Dictionary<long, Stamps> before = [];
+        foreach (var documentId in seeded)
+        {
+            before[documentId] = await ReadStampsAsync(_database, documentId);
+        }
+        await _database.WaitForUtcClockToAdvanceAsync();
+        var allocatedBefore = await ReadAllocatedVersionAsync(_database);
+
+        // The statement updates four rows and changes the stored value of three of them.
+        var updatedRows = await _database.ExecuteNonQueryAsync(
+            $"""
+            UPDATE [edfi].[School]
+            SET [SchoolId] = CASE WHEN [DocumentId] = @untouchedValue THEN [SchoolId] ELSE [SchoolId] + 1000 END
+            WHERE [DocumentId] IN ({string.Join(", ", changed)}, @untouchedValue);
+            """,
+            new SqlParameter("@untouchedValue", untouchedValue)
+        );
+
+        updatedRows.Should().Be(4);
+        (await ReadAllocatedVersionAsync(_database) - allocatedBefore).Should().Be(3L);
+
+        List<long> versions = [];
+        foreach (var documentId in changed)
+        {
+            var after = await ReadStampsAsync(_database, documentId);
+            after.DocumentVersion.Should().BeGreaterThan(allocatedBefore);
+            after.OwnerVersion.Should().Be(after.DocumentVersion);
+            after.OwnerLastModifiedAt.Should().BeAfter(before[documentId].OwnerLastModifiedAt);
+            after.OwnerCreatedAt.Should().Be(before[documentId].OwnerCreatedAt);
+            (await ReadRequiredProjectionVersionAsync(documentId)).Should().Be(after.DocumentVersion);
+            versions.Add(after.DocumentVersion);
+        }
+        versions.Should().OnlyHaveUniqueItems();
+
+        foreach (var documentId in new[] { untouchedValue, notUpdated })
+        {
+            (await ReadStampsAsync(_database, documentId)).Should().Be(before[documentId]);
+        }
+    }
+
+    [Test]
+    public async Task It_writes_one_key_change_row_for_each_root_that_one_statement_changes()
+    {
+        var changed = await SeedSchoolsAsync(firstSchoolId: 920, count: 3);
+        var untouchedValue = await SeedSchoolAsync(_database, schoolId: 923, addressCount: 1);
+
+        await _database.ExecuteNonQueryAsync(
+            $"""
+            UPDATE [edfi].[School]
+            SET [SchoolId] = CASE WHEN [DocumentId] = @untouchedValue THEN [SchoolId] ELSE [SchoolId] + 1000 END
+            WHERE [DocumentId] IN ({string.Join(", ", changed)}, @untouchedValue);
+            """,
+            new SqlParameter("@untouchedValue", untouchedValue)
+        );
+
+        var documents = await ReadDocumentsAsync(changed);
+        documents.Select(document => document.Version).Should().OnlyHaveUniqueItems();
+        (await ReadTrackedSchoolsAsync([.. changed, untouchedValue]))
+            .Should()
+            .Equal(
+                documents.Select(
+                    (document, index) =>
+                        new TrackedSchool(
+                            document.DocumentId,
+                            document.Uuid,
+                            920 + index,
+                            1920 + index,
+                            document.Version
+                        )
+                )
+            );
+    }
+
+    [TestCase(1)]
+    [TestCase(3)]
+    public async Task It_writes_one_tombstone_for_each_root_that_one_statement_deletes(int count)
+    {
+        var deleted = await SeedSchoolsAsync(firstSchoolId: 930, count);
+        var kept = await SeedSchoolAsync(_database, schoolId: 939, addressCount: 1);
+        var keptBefore = await ReadStampsAsync(_database, kept);
+        var allocatedBefore = await ReadAllocatedVersionAsync(_database);
+
+        var deletedRows = await _database.ExecuteNonQueryAsync(
+            $"DELETE FROM [edfi].[School] WHERE [DocumentId] IN ({string.Join(", ", deleted)});"
+        );
+
+        deletedRows.Should().Be(count);
+        (await ReadAllocatedVersionAsync(_database) - allocatedBefore)
+            .Should()
+            .Be(count, "the rows the delete cascades to allocate nothing");
+
+        var documents = await ReadDocumentsAsync(deleted);
+        documents
+            .Select(document => document.Version)
+            .Should()
+            .OnlyHaveUniqueItems()
+            .And.OnlyContain(version => version > allocatedBefore);
+        (await ReadTrackedSchoolsAsync([.. deleted, kept]))
+            .Should()
+            .Equal(
+                documents.Select(
+                    (document, index) =>
+                        new TrackedSchool(
+                            document.DocumentId,
+                            document.Uuid,
+                            930 + index,
+                            null,
+                            document.Version
+                        )
+                )
+            );
+        (await ReadStampsAsync(_database, kept)).Should().Be(keptBefore);
     }
 
     [Test]
@@ -544,6 +780,229 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         otherAfter.OwnerVersion.Should().Be(otherAfter.DocumentVersion);
     }
 
+    [Test]
+    public async Task It_leaves_the_rows_a_writer_adds_to_that_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 850, addressCount: 2);
+        var before = await ReadStampsAsync(_database, documentId);
+        var allocatedBefore = await ReadAllocatedVersionAsync(_database);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await InsertSchoolAddressAsync(connection, documentId, 9, "City-9");
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        (await ReadAllocatedVersionAsync(_database) - allocatedBefore).Should().Be(1L);
+
+        // This writer left the root's version alone, which shows that no trigger wrote it either.
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().Be(writerVersion);
+        after.OwnerVersion.Should().Be(before.OwnerVersion);
+    }
+
+    /// <summary>
+    /// The write path compares values too before it sends an update, and the two comparisons can disagree. The
+    /// trigger has the last word: it stamps an update that changes a stored value and no other.
+    /// </summary>
+    [Test]
+    public async Task It_stamps_only_the_updates_that_change_a_value_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 855, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                "UPDATE [edfi].[SchoolAddress] SET [City] = [City] WHERE [School_DocumentId] = @documentId;",
+                new SqlParameter("@documentId", documentId)
+            );
+            (await ReadDocumentVersionAsync(connection, documentId)).Should().Be(writerVersion);
+            await ChangeAddressCityAsync(connection, documentId, "writer");
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_stamps_other_documents_that_change_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 860, addressCount: 1);
+        var otherDocumentId = await SeedSchoolAsync(_database, schoolId: 861, addressCount: 1);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await InsertSchoolAddressAsync(connection, otherDocumentId, 9, "City-9");
+            var otherAlone = await ReadDocumentVersionAsync(connection, otherDocumentId);
+            otherAlone.Should().BeGreaterThan(writerVersion);
+
+            // One statement over both documents is not the writer's own, so it stamps both.
+            await ExecuteAsync(
+                connection,
+                """
+                INSERT INTO [edfi].[SchoolAddress] ([Ordinal], [School_DocumentId], [City])
+                VALUES (10, @documentId, N'City-10'), (10, @otherDocumentId, N'City-10');
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@otherDocumentId", otherDocumentId)
+            );
+            (await ReadDocumentVersionAsync(connection, otherDocumentId)).Should().BeGreaterThan(otherAlone);
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+        var otherAfter = await ReadStampsAsync(_database, otherDocumentId);
+        otherAfter.OwnerVersion.Should().Be(otherAfter.DocumentVersion);
+    }
+
+    [TestCase("COMMIT;")]
+    [TestCase("ROLLBACK;")]
+    public async Task It_stamps_sql_run_by_hand_after_the_transaction_of_a_writer_on_the_same_connection(
+        string endOfWriter
+    )
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 870, addressCount: 1);
+
+        await using var connection = await OpenDedicatedConnectionAsync(_database);
+        await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+        await StampAsWriterAsync(connection, documentId);
+        await InsertSchoolAddressAsync(connection, documentId, 8, "City-8");
+        await ExecuteAsync(connection, endOfWriter);
+
+        var before = await ReadStampsAsync(_database, documentId);
+        await InsertSchoolAddressAsync(connection, documentId, 9, "City-9");
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(before.DocumentVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_gives_a_key_change_a_version_of_its_own_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 880, addressCount: 1);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ChangeSchoolIdAsync(connection, documentId, 1880);
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+        (await ReadTrackedChangeVersionsAsync(documentId)).Should().Equal(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_stamps_the_rows_removed_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 885, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                "DELETE FROM [edfi].[SchoolAddress] WHERE [School_DocumentId] = @documentId AND [Ordinal] = 2;",
+                new SqlParameter("@documentId", documentId)
+            );
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        var after = await ReadStampsAsync(_database, documentId);
+        after.DocumentVersion.Should().BeGreaterThan(writerVersion);
+        after.OwnerVersion.Should().Be(after.DocumentVersion);
+    }
+
+    [Test]
+    public async Task It_gives_a_tombstone_a_version_of_its_own_in_the_transaction_of_a_writer()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 890, addressCount: 2);
+        long writerVersion;
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            writerVersion = await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                """
+                DELETE FROM [edfi].[School] WHERE [DocumentId] = @documentId;
+                DELETE FROM [dms].[Document] WHERE [DocumentId] = @documentId;
+                """,
+                new SqlParameter("@documentId", documentId)
+            );
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        (await ReadTrackedChangeVersionsAsync(documentId)).Should().Equal(writerVersion + 1);
+    }
+
+    [Test]
+    public async Task It_stamps_the_document_id_of_a_writer_in_another_database()
+    {
+        var documentId = await SeedSchoolAsync(_database, schoolId: 900, addressCount: 1);
+        (await SeedSchoolAsync(_otherDatabase, schoolId: 900, addressCount: 1))
+            .Should()
+            .Be(documentId, "both databases are built and seeded alike");
+        var otherBefore = await ReadStampsAsync(_otherDatabase, documentId);
+
+        await using (var connection = await OpenDedicatedConnectionAsync(_database))
+        {
+            await ExecuteAsync(connection, "BEGIN TRANSACTION;");
+            await StampAsWriterAsync(connection, documentId);
+            await ExecuteAsync(
+                connection,
+                $"""
+                INSERT INTO [{_otherDatabase.DatabaseName}].[edfi].[SchoolAddress] ([Ordinal], [School_DocumentId], [City])
+                VALUES (9, @documentId, N'City-9');
+                """,
+                new SqlParameter("@documentId", documentId)
+            );
+            await ExecuteAsync(connection, "COMMIT;");
+        }
+
+        var otherAfter = await ReadStampsAsync(_otherDatabase, documentId);
+        otherAfter.DocumentVersion.Should().BeGreaterThan(otherBefore.DocumentVersion);
+        otherAfter.OwnerVersion.Should().Be(otherAfter.DocumentVersion);
+    }
+
+    /// <summary>
+    /// Does what the write path does before it adds a document's rows: gives the document a version and
+    /// announces it to the triggers.
+    /// </summary>
+    private static Task<long> StampAsWriterAsync(SqlConnection connection, long documentId) =>
+        ScalarAsync<long>(
+            connection,
+            $"""
+            DECLARE @version bigint = NEXT VALUE FOR [dms].[ChangeVersionSequence];
+            UPDATE [dms].[Document] SET [ContentVersion] = @version WHERE [DocumentId] = @documentId;
+            {MssqlWriterStampMarker.BuildSet("@documentId")}
+            SELECT @version;
+            """,
+            new SqlParameter("@documentId", documentId)
+        );
+
     /// <summary>
     /// A connection of its own, outside the pool: a session-context value must not reach another test
     /// through a pooled connection.
@@ -599,6 +1058,19 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         return documentId;
     }
 
+    /// <summary>
+    /// Seeds schools with consecutive school ids. Their document ids ascend in the same order.
+    /// </summary>
+    private async Task<IReadOnlyList<long>> SeedSchoolsAsync(int firstSchoolId, int count)
+    {
+        List<long> documentIds = [];
+        for (var index = 0; index < count; index++)
+        {
+            documentIds.Add(await SeedSchoolAsync(_database, firstSchoolId + index, addressCount: 1));
+        }
+        return documentIds;
+    }
+
     private static Task ChangeAddressCityAsync(SqlConnection connection, long documentId, string suffix) =>
         ExecuteAsync(
             connection,
@@ -611,9 +1083,11 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         );
 
     /// <summary>
-    /// Stamps the document, then runs a collection statement and a stamp-only root update that both find
-    /// the marker, and returns how the version check of each firing read <c>dms.Document</c>, from the
-    /// plans the statements actually executed (<c>SET STATISTICS XML ON</c>).
+    /// Stamps the document, then runs a collection statement and a root update that keeps the identity,
+    /// which both find the marker, and returns how the version check of each firing read
+    /// <c>dms.Document</c>, from the plans the statements actually executed
+    /// (<c>SET STATISTICS XML ON</c>). The root update names a stored column, because the root trigger
+    /// returns ahead of the marker for one that sets only stamps.
     /// </summary>
     private async Task<IReadOnlyList<string>> ReadDocumentAccessOfTwoSkippedFiringsAsync(long documentId)
     {
@@ -631,7 +1105,7 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
             command.CommandText = """
                 UPDATE [edfi].[SchoolAddress] SET [City] = LEFT([City], 12) + N'-skip'
                 WHERE [School_DocumentId] = @documentId AND [Ordinal] = 1;
-                UPDATE [edfi].[School] SET [ContentLastModifiedAt] = SYSUTCDATETIME() WHERE [DocumentId] = @documentId;
+                UPDATE [edfi].[School] SET [SchoolId] = [SchoolId] WHERE [DocumentId] = @documentId;
                 """;
             command.Parameters.Add(new SqlParameter("@documentId", documentId));
 
@@ -847,6 +1321,51 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         return [.. rows.Select(row => Convert.ToInt64(row["ChangeVersion"]))];
     }
 
+    private async Task<IReadOnlyList<DocumentRow>> ReadDocumentsAsync(IReadOnlyList<long> documentIds)
+    {
+        var rows = await _database.QueryRowsAsync(
+            $"""
+            SELECT [DocumentId], [DocumentUuid], [ContentVersion]
+            FROM [dms].[Document]
+            WHERE [DocumentId] IN ({string.Join(", ", documentIds)})
+            ORDER BY [DocumentId];
+            """
+        );
+        return
+        [
+            .. rows.Select(row => new DocumentRow(
+                Convert.ToInt64(row["DocumentId"]),
+                (Guid)row["DocumentUuid"]!,
+                Convert.ToInt64(row["ContentVersion"])
+            )),
+        ];
+    }
+
+    /// <summary>
+    /// The tombstones and key-change rows of the documents, in document order.
+    /// </summary>
+    private async Task<IReadOnlyList<TrackedSchool>> ReadTrackedSchoolsAsync(IReadOnlyList<long> documentIds)
+    {
+        var rows = await _database.QueryRowsAsync(
+            $"""
+            SELECT [DocumentId], [Id], [OldSchoolId], [NewSchoolId], [ChangeVersion]
+            FROM [tracked_changes_edfi].[School]
+            WHERE [DocumentId] IN ({string.Join(", ", documentIds)})
+            ORDER BY [DocumentId], [ChangeVersion];
+            """
+        );
+        return
+        [
+            .. rows.Select(row => new TrackedSchool(
+                Convert.ToInt64(row["DocumentId"]),
+                (Guid)row["Id"]!,
+                Convert.ToInt32(row["OldSchoolId"]),
+                (int?)row["NewSchoolId"],
+                Convert.ToInt64(row["ChangeVersion"])
+            )),
+        ];
+    }
+
     private static async Task<Stamps> ReadStampsAsync(MssqlGeneratedDdlTestDatabase database, long documentId)
     {
         var row = (
@@ -897,6 +1416,16 @@ public class Given_A_Provisioned_Mssql_Database_With_A_Transaction_Scoped_Stamp_
         var result = await command.ExecuteScalarAsync();
         return (T)Convert.ChangeType(result!, typeof(T));
     }
+
+    private sealed record DocumentRow(long DocumentId, Guid Uuid, long Version);
+
+    private sealed record TrackedSchool(
+        long DocumentId,
+        Guid Id,
+        int OldSchoolId,
+        int? NewSchoolId,
+        long ChangeVersion
+    );
 
     private sealed record Stamps(
         long DocumentVersion,

@@ -1,7 +1,7 @@
 {
   "dialect": "mssql",
-  "effective_schema_hash": "7aad4f19daf83c0847728c1fc0208c667fafeb7b1fa44dafd8c6de133619f44a",
-  "relational_mapping_version": "v3",
+  "effective_schema_hash": "97a9f149fd343b508add584a5d469d89382b6c59f2ab2b470d295e23dd1136dc",
+  "relational_mapping_version": "v4",
   "mssql_physical_schema_version": "v2",
   "projects": [
     {
@@ -22876,7 +22876,8 @@
         "Staff_DocumentId"
       ],
       "include_columns": [
-        "DocumentId"
+        "DocumentId",
+        "EducationOrganization_EducationOrganizationId"
       ]
     },
     {
@@ -23264,7 +23265,8 @@
         "Staff_DocumentId"
       ],
       "include_columns": [
-        "DocumentId"
+        "DocumentId",
+        "EducationOrganization_EducationOrganizationId"
       ]
     },
     {
@@ -27786,7 +27788,8 @@
         "Contact_DocumentId"
       ],
       "include_columns": [
-        "DocumentId"
+        "DocumentId",
+        "Student_DocumentId"
       ]
     },
     {
@@ -29762,7 +29765,8 @@
         "Student_DocumentId"
       ],
       "include_columns": [
-        "DocumentId"
+        "DocumentId",
+        "EducationOrganization_EducationOrganizationId"
       ]
     },
     {
@@ -32840,7 +32844,8 @@
         "Student_DocumentId"
       ],
       "include_columns": [
-        "DocumentId"
+        "DocumentId",
+        "SchoolId_Unified"
       ]
     },
     {
@@ -68581,10 +68586,10 @@
           {
             "select_distinct": false,
             "source": {
-              "alias": "edOrg",
+              "alias": "sca",
               "table": {
-                "schema": "auth",
-                "name": "EducationOrganizationIdToEducationOrganizationId"
+                "schema": "edfi",
+                "name": "StudentContactAssociation"
               }
             },
             "output_columns": [
@@ -68606,25 +68611,25 @@
                 },
                 "on": [
                   {
-                    "left_alias": "edOrg",
-                    "left_column": "TargetEducationOrganizationId",
+                    "left_alias": "sca",
+                    "left_column": "Student_DocumentId",
                     "right_alias": "ssa",
-                    "right_column": "SchoolId_Unified"
+                    "right_column": "Student_DocumentId"
                   }
                 ]
               },
               {
-                "alias": "sca",
+                "alias": "edOrg",
                 "table": {
-                  "schema": "edfi",
-                  "name": "StudentContactAssociation"
+                  "schema": "auth",
+                  "name": "EducationOrganizationIdToEducationOrganizationId"
                 },
                 "on": [
                   {
                     "left_alias": "ssa",
-                    "left_column": "Student_DocumentId",
-                    "right_alias": "sca",
-                    "right_column": "Student_DocumentId"
+                    "left_column": "SchoolId_Unified",
+                    "right_alias": "edOrg",
+                    "right_column": "TargetEducationOrganizationId"
                   }
                 ]
               }
@@ -68642,10 +68647,10 @@
           {
             "select_distinct": false,
             "source": {
-              "alias": "edOrg",
+              "alias": "seoaa",
               "table": {
-                "schema": "auth",
-                "name": "EducationOrganizationIdToEducationOrganizationId"
+                "schema": "edfi",
+                "name": "StaffEducationOrganizationAssignmentAssociation"
               }
             },
             "output_columns": [
@@ -68660,17 +68665,17 @@
             ],
             "joins": [
               {
-                "alias": "seoaa",
+                "alias": "edOrg",
                 "table": {
-                  "schema": "edfi",
-                  "name": "StaffEducationOrganizationAssignmentAssociation"
+                  "schema": "auth",
+                  "name": "EducationOrganizationIdToEducationOrganizationId"
                 },
                 "on": [
                   {
-                    "left_alias": "edOrg",
-                    "left_column": "TargetEducationOrganizationId",
-                    "right_alias": "seoaa",
-                    "right_column": "EducationOrganization_EducationOrganizationId"
+                    "left_alias": "seoaa",
+                    "left_column": "EducationOrganization_EducationOrganizationId",
+                    "right_alias": "edOrg",
+                    "right_column": "TargetEducationOrganizationId"
                   }
                 ]
               }
@@ -68679,10 +68684,10 @@
           {
             "select_distinct": false,
             "source": {
-              "alias": "edOrg",
+              "alias": "seoea",
               "table": {
-                "schema": "auth",
-                "name": "EducationOrganizationIdToEducationOrganizationId"
+                "schema": "edfi",
+                "name": "StaffEducationOrganizationEmploymentAssociation"
               }
             },
             "output_columns": [
@@ -68697,17 +68702,17 @@
             ],
             "joins": [
               {
-                "alias": "seoea",
+                "alias": "edOrg",
                 "table": {
-                  "schema": "edfi",
-                  "name": "StaffEducationOrganizationEmploymentAssociation"
+                  "schema": "auth",
+                  "name": "EducationOrganizationIdToEducationOrganizationId"
                 },
                 "on": [
                   {
-                    "left_alias": "edOrg",
-                    "left_column": "TargetEducationOrganizationId",
-                    "right_alias": "seoea",
-                    "right_column": "EducationOrganization_EducationOrganizationId"
+                    "left_alias": "seoea",
+                    "left_column": "EducationOrganization_EducationOrganizationId",
+                    "right_alias": "edOrg",
+                    "right_column": "TargetEducationOrganizationId"
                   }
                 ]
               }
@@ -68725,10 +68730,10 @@
           {
             "select_distinct": false,
             "source": {
-              "alias": "edOrg",
+              "alias": "ssa",
               "table": {
-                "schema": "auth",
-                "name": "EducationOrganizationIdToEducationOrganizationId"
+                "schema": "edfi",
+                "name": "StudentSchoolAssociation"
               }
             },
             "output_columns": [
@@ -68743,17 +68748,17 @@
             ],
             "joins": [
               {
-                "alias": "ssa",
+                "alias": "edOrg",
                 "table": {
-                  "schema": "edfi",
-                  "name": "StudentSchoolAssociation"
+                  "schema": "auth",
+                  "name": "EducationOrganizationIdToEducationOrganizationId"
                 },
                 "on": [
                   {
-                    "left_alias": "edOrg",
-                    "left_column": "TargetEducationOrganizationId",
-                    "right_alias": "ssa",
-                    "right_column": "SchoolId_Unified"
+                    "left_alias": "ssa",
+                    "left_column": "SchoolId_Unified",
+                    "right_alias": "edOrg",
+                    "right_column": "TargetEducationOrganizationId"
                   }
                 ]
               }
@@ -68771,10 +68776,10 @@
           {
             "select_distinct": false,
             "source": {
-              "alias": "edOrg",
+              "alias": "seora",
               "table": {
-                "schema": "auth",
-                "name": "EducationOrganizationIdToEducationOrganizationId"
+                "schema": "edfi",
+                "name": "StudentEducationOrganizationResponsibilityAssociation"
               }
             },
             "output_columns": [
@@ -68789,17 +68794,17 @@
             ],
             "joins": [
               {
-                "alias": "seora",
+                "alias": "edOrg",
                 "table": {
-                  "schema": "edfi",
-                  "name": "StudentEducationOrganizationResponsibilityAssociation"
+                  "schema": "auth",
+                  "name": "EducationOrganizationIdToEducationOrganizationId"
                 },
                 "on": [
                   {
-                    "left_alias": "edOrg",
-                    "left_column": "TargetEducationOrganizationId",
-                    "right_alias": "seora",
-                    "right_column": "EducationOrganization_EducationOrganizationId"
+                    "left_alias": "seora",
+                    "left_column": "EducationOrganization_EducationOrganizationId",
+                    "right_alias": "edOrg",
+                    "right_column": "TargetEducationOrganizationId"
                   }
                 ]
               }

@@ -93,7 +93,11 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
                 !string.Equals(definition.Table, trigger.Table, StringComparison.OrdinalIgnoreCase)
                 || definition.IsDisabled
                 || definition.EventCount != 3
-                || !HasExpectedExecutableSites(definition.Definition, trigger.HistoryInsertSites)
+                || !HasExpectedExecutableSites(
+                    definition.Definition,
+                    trigger.HistoryInsertSites,
+                    trigger.StampSites
+                )
             )
             {
                 return new CanonicalWriteCapability(false, CanonicalWriteUnavailableReason.InvalidDefinition);
@@ -103,17 +107,21 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
         return new CanonicalWriteCapability(true, null);
     }
 
-    internal static bool HasExpectedExecutableSites(string definition, int historyInsertSites)
+    internal static bool HasExpectedExecutableSites(
+        string definition,
+        int historyInsertSites,
+        int stampSites = 1
+    )
     {
         string executable = RemoveComments(definition);
         string sessionContextKeyPattern = Regex.Escape(CanonicalWriteObservationProtocol.SessionContextKey);
         if (
-            CountOccurrences(executable, _stampRowsCapture) != 1
+            CountOccurrences(executable, _stampRowsCapture) != stampSites
             || CountOccurrences(executable, _historyRowsCapture) != historyInsertSites
             || CountStatementsFollowedByCapture(
                 executable,
                 @"UPDATE\s+d\b[^;]*;\s*SET\s+@dmsCanonicalStampRows\s*\+=\s*ROWCOUNT_BIG\s*\(\s*\)\s*;"
-            ) != 1
+            ) != stampSites
             || CountStatementsFollowedByCapture(
                 executable,
                 @"INSERT\s+INTO\b[^;]*;\s*SET\s+@dmsCanonicalHistoryRows\s*\+=\s*ROWCOUNT_BIG\s*\(\s*\)\s*;"
@@ -239,6 +247,10 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
     private static IReadOnlyList<TriggerExpectation> CreateExpectedInventory(DerivedRelationalModelSet model)
     {
         var expectations = new Dictionary<TriggerIdentity, TriggerExpectation>();
+        const int DescriptorStampSites = 1;
+
+        // The core DDL emitter owns this trigger even though it remains in the model inventory.
+        var descriptorIdentity = new TriggerIdentity("dms", "TR_Descriptor_Stamp_Document");
         foreach (
             DbTriggerInfo trigger in model.TriggersInCreateOrder.Where(static trigger =>
                 trigger.Parameters is TriggerKindParameters.DocumentStamping
@@ -268,11 +280,17 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
             }
 
             var identity = new TriggerIdentity(trigger.Table.Schema.Value, trigger.Name.Value);
-            expectations[identity] = new TriggerExpectation(identity, trigger.Table.Name, historyInsertSites);
+            // Changed rows have two stamping statements, one for a single document and one for several, and a
+            // root has one more for its deleted rows.
+            int stampSites = trigger.Table == trigger.StampTargetTable ? 3 : 2;
+            expectations[identity] = new TriggerExpectation(
+                identity,
+                trigger.Table.Name,
+                historyInsertSites,
+                identity == descriptorIdentity ? DescriptorStampSites : stampSites
+            );
         }
 
-        // The core DDL emitter owns this trigger even though it remains in the model inventory.
-        var descriptorIdentity = new TriggerIdentity("dms", "TR_Descriptor_Stamp_Document");
         if (!expectations.ContainsKey(descriptorIdentity))
         {
             int descriptorHistorySites = model.TrackedChangeTablesInNameOrder.Any(static table =>
@@ -282,7 +300,12 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
                 : 0;
             expectations.Add(
                 descriptorIdentity,
-                new TriggerExpectation(descriptorIdentity, "Descriptor", descriptorHistorySites)
+                new TriggerExpectation(
+                    descriptorIdentity,
+                    "Descriptor",
+                    descriptorHistorySites,
+                    DescriptorStampSites
+                )
             );
         }
 
@@ -306,7 +329,12 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
 
     private readonly record struct TriggerIdentity(string Schema, string Name);
 
-    private sealed record TriggerExpectation(TriggerIdentity Identity, string Table, int HistoryInsertSites);
+    private sealed record TriggerExpectation(
+        TriggerIdentity Identity,
+        string Table,
+        int HistoryInsertSites,
+        int StampSites
+    );
 
     private sealed record TriggerDefinition(
         string Table,

@@ -320,7 +320,7 @@ from these variables:
 | `ConnectionStrings__MssqlDmsAdmin` | SQL Server | `sysadmin` connection to SQL Server 2025 or later |
 | `DMS_PROVISIONING_MSSQL_STAGING_PATH`, `DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH` | SQL Server | A directory the server also sees, as the tests see it and as the server sees it |
 | `DMS_TEMPLATE_PACKAGE_DIRECTORY` | Both | The selected provider's Minimal and Populated `.nupkg` pair for one Data Standard: `EdFi.Api.{Minimal,Populated}.Template.PostgreSql` or `EdFi.Api.{Minimal,Populated}.Template.MsSql` |
-| `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` | Both | Optional: the hash those packages must declare |
+| `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` | Both | Optional: the hash those packages must declare. When the two engines' packages differ, as in a cross-engine run with packages from two releases, add `_POSTGRESQL` or `_MSSQL` to the name to set one engine's hash |
 
 Run each provider-specific lane with `Category=DmsProvisioning&Category!=DmsProvisioningCrossEngine`.
 Keep each Data Standard's package pair in a separate directory: selection requires exactly

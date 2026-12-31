@@ -95,6 +95,11 @@ EdFi.Api.SchemaTools `8.1.1-alpha.0.52` and EdFi.Api.ConfigurationService
 schema sets in the packaged `ReleaseData/Dms/inventory.json`. The API uses the
 standard ApiSchema packages at `1.0.335`.
 
+These target builds use relational mapping version `v3`. Later 8.1.1 builds use `v4` and answer
+`503` for a database that this pilot upgraded, because the pilot does not make the
+[`v4` changes](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/docs/RELATIONAL-BACKEND.md#mapping-version-v4-811).
+Do not deploy such a build after this upgrade.
+
 | Settings schemaSet | Core | Extensions |
 | --- | --- | --- |
 | `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 |

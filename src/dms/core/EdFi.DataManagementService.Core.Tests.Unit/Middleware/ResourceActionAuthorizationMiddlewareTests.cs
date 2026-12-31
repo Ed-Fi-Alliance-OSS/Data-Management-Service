@@ -1835,6 +1835,95 @@ public class ResourceActionAuthorizationMiddlewareTests
         }
     }
 
+    /// <summary>
+    /// The Configuration Service combines the grants of resource names that a culture-aware comparison takes
+    /// for one name, so it accepts a claim set that splits a resource's actions over two such names. DMS has
+    /// to combine them in the same way.
+    /// </summary>
+    [TestFixture]
+    [Parallelizable]
+    public class Given_A_Resource_Whose_Grants_Are_Split_Over_Two_Equivalent_Claim_Names
+        : ResourceActionAuthorizationMiddlewareTests
+    {
+        private const string PlainClaimUri = $"{Conventions.EdFiOdsResourceClaimBaseUri}/ed-fi/school";
+        private const string ZeroWidthSpaceClaimUri =
+            $"{Conventions.EdFiOdsResourceClaimBaseUri}/ed-fi/sch\u200Bool";
+
+        private static async Task<RequestInfo> Execute(
+            ChangeQueryEndpointOperation? changeQueryOperation,
+            params ResourceClaim[] resourceClaims
+        )
+        {
+            RequestInfo requestInfo = CreateRequestInfo(RequestMethod.GET, "ed-fi/schools");
+            requestInfo.ChangeQueryOperation = changeQueryOperation;
+            await MiddlewareWithClaimSets(new ClaimSet("SIS-Vendor", [.. resourceClaims]))
+                .Execute(requestInfo, NullNext);
+            return requestInfo;
+        }
+
+        private static ResourceClaim Grant(string claimUri, string action, string strategy) =>
+            new(claimUri, action, [new AuthorizationStrategy(strategy)]);
+
+        [Test]
+        public void It_uses_names_that_only_a_culture_aware_comparison_takes_for_one()
+        {
+            string.Equals(PlainClaimUri, ZeroWidthSpaceClaimUri, StringComparison.InvariantCultureIgnoreCase)
+                .Should()
+                .BeTrue();
+            string.Equals(PlainClaimUri, ZeroWidthSpaceClaimUri, StringComparison.OrdinalIgnoreCase)
+                .Should()
+                .BeFalse();
+        }
+
+        [TestCase(ChangeQueryEndpointOperation.Deletes)]
+        [TestCase(ChangeQueryEndpointOperation.KeyChanges)]
+        public async Task It_authorizes_a_change_query_granted_under_the_other_name(
+            ChangeQueryEndpointOperation changeQueryOperation
+        )
+        {
+            RequestInfo requestInfo = await Execute(
+                changeQueryOperation,
+                Grant(
+                    PlainClaimUri,
+                    "Read",
+                    AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired
+                ),
+                Grant(
+                    ZeroWidthSpaceClaimUri,
+                    "ReadChanges",
+                    AuthorizationStrategyNameConstants.NamespaceBased
+                )
+            );
+
+            requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+            requestInfo
+                .ResourceActionAuthStrategies.Should()
+                .Equal(AuthorizationStrategyNameConstants.NamespaceBased);
+        }
+
+        [Test]
+        public async Task It_keeps_a_stricter_strategy_that_only_the_other_name_carries()
+        {
+            RequestInfo requestInfo = await Execute(
+                changeQueryOperation: null,
+                Grant(
+                    PlainClaimUri,
+                    "Read",
+                    AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired
+                ),
+                Grant(ZeroWidthSpaceClaimUri, "Read", AuthorizationStrategyNameConstants.NamespaceBased)
+            );
+
+            requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+            requestInfo
+                .ResourceActionAuthStrategies.Should()
+                .Equal(
+                    AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired,
+                    AuthorizationStrategyNameConstants.NamespaceBased
+                );
+        }
+    }
+
     private const string AmbiguousClaimSetsError = "The token identifies multiple claim sets.";
 
     private const string DuplicateClaimSetNamesError =

@@ -10,8 +10,8 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash IS NOT NULL AND _stored_hash <> '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c' THEN
-            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c';
+        IF _stored_hash IS NOT NULL AND _stored_hash <> 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006' THEN
+            RAISE EXCEPTION 'EffectiveSchemaHash mismatch: database has ''%'' but expected ''%''', _stored_hash, 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006';
         END IF;
     END IF;
 END $$;
@@ -27,7 +27,7 @@ BEGIN
     IF to_regclass('"dms"."EffectiveSchema"') IS NOT NULL THEN
         SELECT "EffectiveSchemaHash" INTO _stored_hash FROM "dms"."EffectiveSchema"
         WHERE "EffectiveSchemaSingletonId" = 1;
-        IF _stored_hash = '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c' THEN
+        IF _stored_hash = 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006' THEN
             IF to_regclass('"dms"."DataStoreIdentity"') IS NULL THEN
                 RAISE EXCEPTION 'Completed dms.EffectiveSchema hash matches this DDL, but dms.DataStoreIdentity is missing. Drop and recreate the database before re-provisioning.';
             END IF;
@@ -1105,6 +1105,9 @@ DECLARE
     _markerDocumentId bigint;
     _markerContentVersion bigint;
 BEGIN
+    IF TG_OP = 'INSERT' AND current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND current_setting('dms.writer_document', true) = NEW."DocumentId"::text THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1203,6 +1206,9 @@ DECLARE
     _markerDocumentId bigint;
     _markerContentVersion bigint;
 BEGIN
+    IF TG_OP = 'INSERT' AND current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND current_setting('dms.writer_document', true) = NEW."DocumentId"::text THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1296,6 +1302,9 @@ DECLARE
     _affectedDocumentIds bigint[];
     _stampedContentVersion bigint;
 BEGIN
+    IF current_setting('dms.writer_transaction', true) = pg_current_xact_id_if_assigned()::text AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."School_DocumentId"::text IS DISTINCT FROM current_setting('dms.writer_document', true)) THEN
+        RETURN NULL;
+    END IF;
     IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
         _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
         _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
@@ -1559,7 +1568,7 @@ END $$;
 
 -- EffectiveSchema singleton insert-if-missing
 INSERT INTO "dms"."EffectiveSchema" ("EffectiveSchemaSingletonId", "ApiSchemaFormatVersion", "EffectiveSchemaHash", "ResourceKeyCount", "ResourceKeySeedHash")
-VALUES (1, '1.0.0', '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c', 2, '\x3F4100845FD234C31689525E02A344E042EC3E11C81EF4405143942137997C00'::bytea)
+VALUES (1, '1.0.0', 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006', 2, '\x3F4100845FD234C31689525E02A344E042EC3E11C81EF4405143942137997C00'::bytea)
 ON CONFLICT ("EffectiveSchemaSingletonId") DO NOTHING;
 
 -- EffectiveSchema validation (ApiSchemaFormatVersion + ResourceKeyCount + ResourceKeySeedHash)
@@ -1587,7 +1596,7 @@ END $$;
 
 -- SchemaComponent seed inserts (insert-if-missing)
 INSERT INTO "dms"."SchemaComponent" ("EffectiveSchemaHash", "ProjectEndpointName", "ProjectName", "ProjectVersion", "IsExtensionProject")
-VALUES ('9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c', 'ed-fi', 'Ed-Fi', '1.0.0', false)
+VALUES ('b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006', 'ed-fi', 'Ed-Fi', '1.0.0', false)
 ON CONFLICT ("EffectiveSchemaHash", "ProjectEndpointName") DO NOTHING;
 
 -- SchemaComponent exact-match validation (count + content)
@@ -1597,14 +1606,14 @@ DECLARE
     _mismatched_count integer;
     _mismatched_names text;
 BEGIN
-    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c';
+    SELECT COUNT(*) INTO _actual_count FROM "dms"."SchemaComponent" WHERE "EffectiveSchemaHash" = 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006';
     IF _actual_count <> 1 THEN
         RAISE EXCEPTION 'dms.SchemaComponent count mismatch: expected 1, found %', _actual_count;
     END IF;
 
     SELECT COUNT(*) INTO _mismatched_count
     FROM "dms"."SchemaComponent" sc
-    WHERE sc."EffectiveSchemaHash" = '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c'
+    WHERE sc."EffectiveSchemaHash" = 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006'
     AND NOT EXISTS (
         SELECT 1 FROM (VALUES
             ('ed-fi', 'Ed-Fi', '1.0.0', false)
@@ -1619,7 +1628,7 @@ BEGIN
         FROM (
             SELECT sc."ProjectEndpointName" AS name
             FROM "dms"."SchemaComponent" sc
-            WHERE sc."EffectiveSchemaHash" = '9cf6b269af4ed138094aea66b96002c50c45e449cf82d8ab0622f3e1a591796c'
+            WHERE sc."EffectiveSchemaHash" = 'b8bff13dfa504c6698d7b6625711df259ace58fa47412122835e9daeffb19006'
             AND NOT EXISTS (
                 SELECT 1 FROM (VALUES
                     ('ed-fi', 'Ed-Fi', '1.0.0', false)

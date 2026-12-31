@@ -602,7 +602,8 @@ jobs:
       ConnectionStrings__MssqlAdmin: "Server=tcp:127.0.0.1,1433;User Id=sa;Password=DmsProvisioning1!;TrustServerCertificate=true"
       DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH: /var/opt/dms-template-staging
       DMS_PROVISIONING_TEST_PROJECT: src/config/backend/EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration/EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.csproj
-      DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH: "6f7cac1476c6ede6140762df73f04c9b71f3af95f57b0ed03e0e6fa44a799d78"
+      # This workflow builds these packages from source, so a RelationalMappingVersion bump changes it.
+      DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH: "320efcbcd9c4e8702d4842f96cbf978d5d2b4c5560aa05b4af1ef6a9fd3ca978"
     steps:
       - *checkout-dms-provisioning
       - *cache-dms-provisioning
@@ -704,7 +705,10 @@ jobs:
       DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH: /var/opt/dms-template-staging
       DMS_PROVISIONING_TEST_PROJECTS: src/config/backend/EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration/EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.csproj;src/config/backend/EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration/EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.csproj
       POSTGRESQL_TEMPLATE_PACKAGE_VERSION: "8.1.0"
-      DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH: "6f7cac1476c6ede6140762df73f04c9b71f3af95f57b0ed03e0e6fa44a799d78"
+      # The released PostgreSQL packages and the MSSQL packages built from source differ in
+      # RelationalMappingVersion, so each engine has its own hash.
+      DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH_POSTGRESQL: "6f7cac1476c6ede6140762df73f04c9b71f3af95f57b0ed03e0e6fa44a799d78"
+      DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH_MSSQL: "320efcbcd9c4e8702d4842f96cbf978d5d2b4c5560aa05b4af1ef6a9fd3ca978"
     services:
       postgres:
         image: postgres:18.6-alpine

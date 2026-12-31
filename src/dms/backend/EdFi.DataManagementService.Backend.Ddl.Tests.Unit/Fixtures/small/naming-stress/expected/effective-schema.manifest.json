@@ -1,7 +1,7 @@
 {
   "api_schema_format_version": "1.0.0",
-  "relational_mapping_version": "v3",
-  "effective_schema_hash": "11fb8848a557c7df7a153c01159915b4778d67dee312d617fb0d3b1d2b7ee83c",
+  "relational_mapping_version": "v4",
+  "effective_schema_hash": "b12e0fd2d966e36a2ea6aea91aa4682c2921cb759144d283420c4ad56947b364",
   "resource_key_count": 1,
   "resource_key_seed_hash": "ecd1439457b6f0560a20df2668b314e42dcf6079592558c4695f2b299dfbc301",
   "schema_components": [

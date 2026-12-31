@@ -62,18 +62,20 @@ public class Given_A_Page_With_Multiple_Documents_Mssql
             );
 
             CREATE TABLE hydtest.SchoolAddress (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL REFERENCES hydtest.School(DocumentId),
                 Ordinal int NOT NULL,
-                City varchar(100) NOT NULL
+                City varchar(100) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, Ordinal)
             );
 
             CREATE TABLE hydtest.SchoolAddressPeriod (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL,
                 ParentCollectionItemId bigint NOT NULL REFERENCES hydtest.SchoolAddress(CollectionItemId),
                 Ordinal int NOT NULL,
-                BeginDate varchar(10) NOT NULL
+                BeginDate varchar(10) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, ParentCollectionItemId, Ordinal)
             );
             """
         );
@@ -315,18 +317,20 @@ public class Given_A_Single_DocumentId_Keyset_Mssql
             );
 
             CREATE TABLE hydsingle.SchoolAddress (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL REFERENCES hydsingle.School(DocumentId),
                 Ordinal int NOT NULL,
-                City varchar(100) NOT NULL
+                City varchar(100) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, Ordinal)
             );
 
             CREATE TABLE hydsingle.SchoolAddressPeriod (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL,
                 ParentCollectionItemId bigint NOT NULL REFERENCES hydsingle.SchoolAddress(CollectionItemId),
                 Ordinal int NOT NULL,
-                BeginDate varchar(10) NOT NULL
+                BeginDate varchar(10) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, ParentCollectionItemId, Ordinal)
             );
             """
         );
@@ -466,18 +470,20 @@ public class Given_A_Query_With_TotalCount_Requested_Mssql
             );
 
             CREATE TABLE hydcount.SchoolAddress (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL REFERENCES hydcount.School(DocumentId),
                 Ordinal int NOT NULL,
-                City varchar(100) NOT NULL
+                City varchar(100) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, Ordinal)
             );
 
             CREATE TABLE hydcount.SchoolAddressPeriod (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL,
                 ParentCollectionItemId bigint NOT NULL REFERENCES hydcount.SchoolAddress(CollectionItemId),
                 Ordinal int NOT NULL,
-                BeginDate varchar(10) NOT NULL
+                BeginDate varchar(10) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, ParentCollectionItemId, Ordinal)
             );
             """
         );
@@ -849,12 +855,13 @@ public class Given_HydrationExecutor_Single_Document_Fast_Path_With_DescriptorPr
             );
 
             CREATE TABLE hydfastpath.StudentSchoolAssociationProgram (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 StudentSchoolAssociation_DocumentId bigint NOT NULL REFERENCES hydfastpath.StudentSchoolAssociation(DocumentId),
                 Ordinal int NOT NULL,
                 Program_DocumentId bigint NULL,
                 Program_ProgramName varchar(100) NULL,
-                ProgramTypeDescriptor_DescriptorId int NULL
+                ProgramTypeDescriptor_DescriptorId int NULL,
+                UNIQUE CLUSTERED (StudentSchoolAssociation_DocumentId, Ordinal)
             );
             """
         );
@@ -1338,18 +1345,20 @@ public class Given_A_Mssql_Query_Keyset_That_Returns_Its_Selected_Ids
             );
 
             CREATE TABLE hydselected.SchoolAddress (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL REFERENCES hydselected.School(DocumentId),
                 Ordinal int NOT NULL,
-                City varchar(100) NOT NULL
+                City varchar(100) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, Ordinal)
             );
 
             CREATE TABLE hydselected.SchoolAddressPeriod (
-                CollectionItemId bigint PRIMARY KEY,
+                CollectionItemId bigint PRIMARY KEY NONCLUSTERED,
                 School_DocumentId bigint NOT NULL,
                 ParentCollectionItemId bigint NOT NULL REFERENCES hydselected.SchoolAddress(CollectionItemId),
                 Ordinal int NOT NULL,
-                BeginDate varchar(10) NOT NULL
+                BeginDate varchar(10) NOT NULL,
+                UNIQUE CLUSTERED (School_DocumentId, ParentCollectionItemId, Ordinal)
             );
             """
         );

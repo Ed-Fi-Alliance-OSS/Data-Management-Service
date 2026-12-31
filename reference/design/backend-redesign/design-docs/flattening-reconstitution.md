@@ -1292,8 +1292,9 @@ public enum ColumnKind
 
     /// <summary>
     /// Creation time of the current resource lifetime, on the concrete root resource table (and on
-    /// <c>dms.Descriptor</c>). Set by the owner's stamping trigger on insert, from the same timestamp
-    /// as the initial <c>AuthoritativeContentLastModifiedAt</c>, and preserved by every later write.
+    /// <c>dms.Descriptor</c>). Set on insert, by the write path when the API creates the document and
+    /// otherwise by the owner's stamping trigger, from the same timestamp as the initial
+    /// <c>AuthoritativeContentLastModifiedAt</c>, and preserved by every later write.
     /// Not client-writable; excluded from reconstitution and from representation diffs.
     /// SourceJsonPath and TargetResource are null. See <c>update-tracking.md</c> §"Creation time".
     /// </summary>
@@ -1975,7 +1976,7 @@ public sealed record KeysetTableContract(
 
 When `DbTableModel.KeyUnificationClasses` is non-empty:
 
-- `TableWritePlan.ColumnBindings` (and emitted `INSERT`/`UPDATE` column lists) MUST include only stored/writable columns. Any column whose `DbColumnModel.Storage` is `UnifiedAlias(...)` MUST be excluded. Columns whose `Kind` is `MirroredContentVersion`, `AuthoritativeContentLastModifiedAt` or `AuthoritativeContentCreatedAt` MUST also be excluded — they are server-stamped by the resource's `*_Stamp` trigger and rely on their DDL defaults for INSERT, never on a client-supplied value.
+- `TableWritePlan.ColumnBindings` (and emitted `INSERT`/`UPDATE` column lists) MUST include only stored/writable columns. Any column whose `DbColumnModel.Storage` is `UnifiedAlias(...)` MUST be excluded. Columns whose `Kind` is `MirroredContentVersion`, `AuthoritativeContentLastModifiedAt` or `AuthoritativeContentCreatedAt` MUST also be excluded from the bindings and from every `UPDATE` — they are server-stamped by the resource's `*_Stamp` trigger, never from a client-supplied value. The root `INSERT` names the three columns after the bound ones and sets them from the stamp the write path allocates for a create (see [update-tracking.md](update-tracking.md) §"Stamp updates").
 - Canonical storage columns and synthetic `..._Present` presence-flag columns MUST be bound as `WriteValueSource.Precomputed`.
 - `TableWritePlan.KeyUnificationPlans` MUST be emitted for every `KeyUnificationClass` to compute canonical values and synthetic presence flags during row materialization.
 - Fail fast: the plan compiler MUST reject any plan that attempts to write a `UnifiedAlias` column, or that leaves a `Precomputed` binding without exactly one corresponding `KeyUnificationWritePlan`.

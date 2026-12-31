@@ -120,39 +120,39 @@ CREATE OR REPLACE VIEW "auth"."EducationOrganizationIdToContactDocumentId" AS
 SELECT
     edOrg."SourceEducationOrganizationId",
     sca."Contact_DocumentId"
-FROM "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg
-INNER JOIN "edfi"."StudentSchoolAssociation" ssa ON edOrg."TargetEducationOrganizationId" = ssa."SchoolId_Unified"
-INNER JOIN "edfi"."StudentContactAssociation" sca ON ssa."Student_DocumentId" = sca."Student_DocumentId"
+FROM "edfi"."StudentContactAssociation" sca
+INNER JOIN "edfi"."StudentSchoolAssociation" ssa ON sca."Student_DocumentId" = ssa."Student_DocumentId"
+INNER JOIN "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg ON ssa."SchoolId_Unified" = edOrg."TargetEducationOrganizationId"
 ;
 
 CREATE OR REPLACE VIEW "auth"."EducationOrganizationIdToStaffDocumentId" AS
 SELECT
     edOrg."SourceEducationOrganizationId",
     seoaa."Staff_DocumentId"
-FROM "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg
-INNER JOIN "edfi"."StaffEducationOrganizationAssignmentAssociation" seoaa ON edOrg."TargetEducationOrganizationId" = seoaa."EducationOrganization_EducationOrganizationId"
+FROM "edfi"."StaffEducationOrganizationAssignmentAssociation" seoaa
+INNER JOIN "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg ON seoaa."EducationOrganization_EducationOrganizationId" = edOrg."TargetEducationOrganizationId"
 UNION ALL
 SELECT
     edOrg."SourceEducationOrganizationId",
     seoea."Staff_DocumentId"
-FROM "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg
-INNER JOIN "edfi"."StaffEducationOrganizationEmploymentAssociation" seoea ON edOrg."TargetEducationOrganizationId" = seoea."EducationOrganization_EducationOrganizationId"
+FROM "edfi"."StaffEducationOrganizationEmploymentAssociation" seoea
+INNER JOIN "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg ON seoea."EducationOrganization_EducationOrganizationId" = edOrg."TargetEducationOrganizationId"
 ;
 
 CREATE OR REPLACE VIEW "auth"."EducationOrganizationIdToStudentDocumentId" AS
 SELECT
     edOrg."SourceEducationOrganizationId",
     ssa."Student_DocumentId"
-FROM "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg
-INNER JOIN "edfi"."StudentSchoolAssociation" ssa ON edOrg."TargetEducationOrganizationId" = ssa."SchoolId_Unified"
+FROM "edfi"."StudentSchoolAssociation" ssa
+INNER JOIN "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg ON ssa."SchoolId_Unified" = edOrg."TargetEducationOrganizationId"
 ;
 
 CREATE OR REPLACE VIEW "auth"."EducationOrganizationIdToStudentDocumentIdThroughResponsibility" AS
 SELECT
     edOrg."SourceEducationOrganizationId",
     seora."Student_DocumentId"
-FROM "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg
-INNER JOIN "edfi"."StudentEducationOrganizationResponsibilityAssociation" seora ON edOrg."TargetEducationOrganizationId" = seora."EducationOrganization_EducationOrganizationId"
+FROM "edfi"."StudentEducationOrganizationResponsibilityAssociation" seora
+INNER JOIN "auth"."EducationOrganizationIdToEducationOrganizationId" edOrg ON seora."EducationOrganization_EducationOrganizationId" = edOrg."TargetEducationOrganizationId"
 ;
 
 CREATE OR REPLACE VIEW "auth"."EducationOrganizationIdToContactDocumentIdIncludingDeletes" AS

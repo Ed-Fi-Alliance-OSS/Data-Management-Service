@@ -1098,6 +1098,32 @@ public class Given_A_Mssql_Relational_Write_Multi_Batch_Collection_Aligned_Exten
             ]
         );
 
+    /// <summary>
+    /// The stamp lives in batch variables, so every later command has to read it back.
+    /// </summary>
+    [Test]
+    public async Task It_stamps_the_root_like_the_document_when_the_create_needs_more_than_one_command()
+    {
+        _commandRecorder
+            .Commands.Count(command =>
+                command.CommandText.Contains("@dms_write_documentid", StringComparison.Ordinal)
+            )
+            .Should()
+            .BeGreaterThan(1);
+
+        var stamps = await _database.QueryRowsAsync(
+            """
+            SELECT s.[ContentVersion], s.[ContentCreatedAt], s.[ContentLastModifiedAt]
+            FROM [edfi].[School] s
+            WHERE s.[DocumentId] = @documentId;
+            """,
+            new SqlParameter("@documentId", _persistedState.Document.DocumentId)
+        );
+        var root = stamps.Should().ContainSingle().Subject;
+        root["ContentVersion"].Should().Be(_persistedState.Document.ContentVersion);
+        root["ContentLastModifiedAt"].Should().Be(root["ContentCreatedAt"]);
+    }
+
     [Test]
     public void It_partitions_collection_aligned_extension_insert_commands_using_the_compiled_batch_limit() =>
         NoProfileMultiBatchCollectionScenarios.AssertAlignedExtensionInsertBatchPartitions(

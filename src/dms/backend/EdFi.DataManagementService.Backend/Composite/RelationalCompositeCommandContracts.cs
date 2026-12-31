@@ -47,6 +47,10 @@ internal enum RelationalCompositeResultShape
 /// <c>ResultSetCount - 1</c> result-set advances of its own. Failure attribution treats the whole span
 /// as this statement's ordinal, which keeps every later ordinal aligned.
 /// </param>
+/// <param name="OnlyWithCapturedTarget">
+/// True when the command skips this statement if the capture observed no target. It then produces no result
+/// set, and its outcome is <see langword="null"/>.
+/// </param>
 internal sealed record RelationalCompositeStatement(
     int Ordinal,
     string Label,
@@ -54,7 +58,8 @@ internal sealed record RelationalCompositeStatement(
     IReadOnlyList<RelationalParameter> Parameters,
     RelationalCompositeResultShape ResultShape,
     Func<DbDataReader, CancellationToken, Task<object?>>? Read = null,
-    int ResultSetCount = 1
+    int ResultSetCount = 1,
+    bool OnlyWithCapturedTarget = false
 );
 
 /// <summary>

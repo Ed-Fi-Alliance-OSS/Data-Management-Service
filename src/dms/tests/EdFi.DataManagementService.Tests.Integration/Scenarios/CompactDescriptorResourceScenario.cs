@@ -620,7 +620,8 @@ internal static class CompactDescriptorResourceScenario
 
     /// <summary>
     /// The string keys a command binds through its natural-key lookup group parameters: PostgreSQL binds a typed
-    /// array per key, SQL Server one JSON key list per group.
+    /// array per key, SQL Server one JSON key list per group with several entries and one plain value per key of
+    /// a single entry.
     /// </summary>
     private static IEnumerable<string> BoundLookupKeys(RecordedSessionCommand command) =>
         command
@@ -629,25 +630,27 @@ internal static class CompactDescriptorResourceScenario
                 parameter.Value switch
                 {
                     string[] keys => keys,
-                    string json => JsonNode
+                    string json when parameter.Name.Contains("_keys", StringComparison.Ordinal) => JsonNode
                         .Parse(json)!
                         .AsArray()
                         .SelectMany(entry => entry!.AsObject().Select(property => property.Value))
                         .Where(value => value!.GetValueKind() == JsonValueKind.String)
                         .Select(value => value!.GetValue<string>()),
+                    string key => [key],
                     _ => [],
                 }
             );
 
     /// <summary>
     /// The root and collection descriptor occurrences share one natural-key lookup statement, embedded in the
-    /// first-phase command. A lookup group reads its bound keys through <c>unnest(@g…</c> on PostgreSQL and
-    /// <c>OPENJSON(@g…</c> on SQL Server; hydration's own <c>OPENJSON</c> never binds a group parameter.
+    /// first-phase command. A lookup group reads its bound keys through <c>unnest(@g…</c> on PostgreSQL, and
+    /// through <c>OPENJSON(@g…</c> or, for a single entry, <c>(VALUES (1, @g…</c> on SQL Server; hydration's own
+    /// <c>OPENJSON</c> never binds a group parameter.
     /// </summary>
     private static void AssertOneEmbeddedLookupStatement(RelationalWriteSessionCommandRecorder recorder)
     {
         static int LookupStatementCount(string commandText) =>
-            Regex.Matches(commandText, @"(?:unnest|OPENJSON)\(@g").Count;
+            Regex.Matches(commandText, @"(?:unnest|OPENJSON)\(@g|\(VALUES \(1, @g").Count;
 
         LookupStatementCount(recorder.Commands[0].CommandText)
             .Should()

@@ -308,8 +308,8 @@ Combined view from `transactions-and-concurrency.md`, `flattening-reconstitution
 
 ### Reprovisioning and the combined DMS-1401 schema
 
-The combined DMS-1404/DMS-1401 schema retains `RelationalMappingVersion = v3` for 8.1. Bump at most once per release
-when mapping changes; do not lower it or bump again before 8.1 ships. Generated DDL and
+The combined DMS-1404/DMS-1401 schema shipped in 8.1.0 with `RelationalMappingVersion = v3`; 8.1.1 uses `v4`
+(DMS-1746). Bump at most once per release when mapping changes; do not lower it. Generated DDL and
 mapping-set output are not included in `EffectiveSchemaHash`, so this mapping-only change
 can leave it unchanged. Older databases need deliberate reprovisioning on currently
 supported engines. Schema counts are coverage inventories, not measured savings or

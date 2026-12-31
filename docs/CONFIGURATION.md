@@ -603,7 +603,7 @@ container the Configuration Service runs in.
 | `Compatibility:EffectiveSchemaHash` | The effective schema hash of the DMS deployment the databases are for. Both packages must declare it. | none (required) | 64 lowercase hex characters |
 | `Compatibility:Projects` | The exact set of resource schemas the DMS deployment serves. Both packages must declare the same set. | none (required) | One or more unique names, including `edfi` |
 | `Compatibility:ApiSchemaFormatVersion` | When set, both packages must declare it. | none | A version string |
-| `Compatibility:RelationalMappingVersion` | When set, both packages must declare it. | none | A version string, for example `v3` |
+| `Compatibility:RelationalMappingVersion` | When set, both packages must declare it. | none | A version string, for example `v4` |
 | `RestoreTimeout` | The longest one restore may run (one `psql` replay, or one SQL Server `RESTORE`). | `00:30:00` | 1 min – 6 h |
 | `CommandTimeout` | The longest any other administrative command or catalog read may run. | `00:01:00` | 5 s – 10 min |
 | `LockAcquireTimeout` | How long an operation waits for the per-target lock on the target server before failing with `LockTimeout`. | `00:00:05` | 1 s – 60 s |

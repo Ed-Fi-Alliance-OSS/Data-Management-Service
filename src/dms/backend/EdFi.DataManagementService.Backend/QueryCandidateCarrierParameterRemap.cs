@@ -89,6 +89,13 @@ internal static class QueryCandidateCarrierParameterRemap
                     SqlDialect.Mssql,
                     tokenReplacements
                 ),
+                PageStatementOptionSql = plan.PageStatementOptionSql is null
+                    ? null
+                    : RelationalParameterTokenRewriter.Rewrite(
+                        plan.PageStatementOptionSql,
+                        SqlDialect.Mssql,
+                        tokenReplacements
+                    ),
                 TotalCountSql = plan.TotalCountSql is null
                     ? null
                     : RelationalParameterTokenRewriter.Rewrite(

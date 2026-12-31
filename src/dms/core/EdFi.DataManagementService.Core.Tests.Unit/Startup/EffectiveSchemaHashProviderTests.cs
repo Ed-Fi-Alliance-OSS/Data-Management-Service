@@ -342,10 +342,10 @@ public class EffectiveSchemaHashProviderTests
         // This is the locked expected hash for the fixture schema file.
         // If canonicalization, manifest format, hash algorithm, or fixture content changes,
         // this value must be updated intentionally via a "bless" workflow.
-        // Last blessed for the RelationalMappingVersion v2 -> v3 bump (DMS-1408 dropped
-        // dms.Document IdentityVersion and IdentityLastModifiedAt).
+        // Last blessed for the RelationalMappingVersion v3 -> v4 bump (DMS-1746 changed the
+        // stamping triggers together with the write path that relies on them).
         private const string ExpectedHash =
-            "adcf936481b92324aa45437a0e4699afd610c40aee0cbcb614a3bda2b06b2686";
+            "33e6d5eade312faf30e051016a06a6d1e9c1be3c4f8ccc5f3c4523654a4ca081";
 
         [SetUp]
         public void Setup()

@@ -135,14 +135,14 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         EmitForeignKeys(writer, concreteResources, abstractIdentityTables);
 
         // Phase 5: Indexes
-        EmitIndexes(writer, indexes);
+        var tableModelsByTableName = BuildTableModelLookup(concreteResources, abstractIdentityTables);
+        EmitIndexes(writer, indexes, tableModelsByTableName);
 
         // Phase 6: Views (must precede Triggers per design)
         EmitAbstractUnionViews(writer, abstractUnionViews);
         EmitPeopleAuthViews(writer, authHierarchy, concreteResources);
         EmitReadChangesAuthViews(writer, authHierarchy, concreteResources, trackedChangeTables);
 
-        var tableModelsByTableName = BuildTableModelLookup(concreteResources, abstractIdentityTables);
         var trackedChangeTablesByName = trackedChangeTables.ToDictionary(t => t.Table, t => t);
 
         // Phase 7: Triggers (includes auth hierarchy triggers)
@@ -379,16 +379,22 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             definitions.Add(RenderColumnDefinition(table, column));
         }
 
+        var documentCluster = ResolveMssqlDocumentCluster(table);
+
         if (table.Key.Columns.Count > 0)
         {
+            var nonclustered = documentCluster is null ? "" : " NONCLUSTERED";
             definitions.Add(
-                $"CONSTRAINT {Quote(ResolvePrimaryKeyConstraintName(table))} PRIMARY KEY ({FormatColumnList(table.Key.Columns)})"
+                $"CONSTRAINT {Quote(ResolvePrimaryKeyConstraintName(table))} PRIMARY KEY{nonclustered} ({FormatColumnList(table.Key.Columns)})"
             );
         }
 
         foreach (var constraint in table.Constraints)
         {
-            var formatted = FormatConstraint(constraint);
+            var formatted =
+                documentCluster is not null && ReferenceEquals(constraint, documentCluster.SiblingOrder)
+                    ? $"CONSTRAINT {Quote(documentCluster.SiblingOrder.Name)} UNIQUE CLUSTERED ({FormatColumnList(documentCluster.Columns)})"
+                    : FormatConstraint(constraint);
             if (formatted is not null) // Skip null (FK) constraints
             {
                 definitions.Add(formatted);
@@ -415,6 +421,50 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         writer.AppendLine(");");
         writer.AppendLine();
     }
+
+    /// <summary>
+    /// The clustered index of a SQL Server child table: the sibling-order constraint, led by the document.
+    /// A document's rows are always read together, in this order. Clustered by their own id instead, as the
+    /// primary key would have it, every row read by document costs a further lookup in the clustered index.
+    /// </summary>
+    /// <remarks>
+    /// The document id is added in front for a nested collection, whose sibling order is unique per parent
+    /// row. A parent row belongs to one document, so the constraint admits the same rows as without it.
+    /// </remarks>
+    private MssqlDocumentCluster? ResolveMssqlDocumentCluster(DbTableModel table)
+    {
+        var identity = table.IdentityMetadata;
+
+        if (
+            _dialect.Rules.Dialect != SqlDialect.Mssql
+            || identity.TableKind is not (DbTableKind.Collection or DbTableKind.ExtensionCollection)
+            || identity.RootScopeLocatorColumns.Count == 0
+        )
+        {
+            return null;
+        }
+
+        DbColumnName[] siblingOrderColumns =
+        [
+            .. identity.ImmediateParentScopeLocatorColumns,
+            RelationalNameConventions.OrdinalColumnName,
+        ];
+        var siblingOrder = table
+            .Constraints.OfType<TableConstraint.Unique>()
+            .FirstOrDefault(unique => unique.Columns.SequenceEqual(siblingOrderColumns));
+
+        return siblingOrder is null
+            ? null
+            : new MssqlDocumentCluster(
+                siblingOrder,
+                [.. identity.RootScopeLocatorColumns.Union(siblingOrderColumns)]
+            );
+    }
+
+    private sealed record MssqlDocumentCluster(
+        TableConstraint.Unique SiblingOrder,
+        IReadOnlyList<DbColumnName> Columns
+    );
 
     /// <summary>
     /// Renders a column definition based on its storage type.
@@ -591,12 +641,21 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     /// PK and UK indexes are skipped because their constraint definitions already create
     /// them; every other kind (FK-support, Explicit, Authorization) is emitted here.
     /// </summary>
-    private void EmitIndexes(SqlWriter writer, IReadOnlyList<DbIndexInfo> indexes)
+    private void EmitIndexes(
+        SqlWriter writer,
+        IReadOnlyList<DbIndexInfo> indexes,
+        IReadOnlyDictionary<DbTableName, DbTableModel> tableModelsByTableName
+    )
     {
         foreach (var index in indexes)
         {
             // Skip PK and UK indexes - they are already created by constraint definitions
             if (index.Kind is DbIndexKind.PrimaryKey or DbIndexKind.UniqueConstraint)
+            {
+                continue;
+            }
+
+            if (IsCoveredByMssqlDocumentCluster(index, tableModelsByTableName))
             {
                 continue;
             }
@@ -613,6 +672,19 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             writer.AppendLine();
         }
     }
+
+    /// <summary>
+    /// Whether the index only repeats the leading columns of its table's clustered index.
+    /// </summary>
+    private bool IsCoveredByMssqlDocumentCluster(
+        DbIndexInfo index,
+        IReadOnlyDictionary<DbTableName, DbTableModel> tableModelsByTableName
+    ) =>
+        index is { IsUnique: false, IncludeColumns: null or { Count: 0 } }
+        && tableModelsByTableName.TryGetValue(index.Table, out var tableModel)
+        && ResolveMssqlDocumentCluster(tableModel) is { } documentCluster
+        && index.KeyColumns.Count <= documentCluster.Columns.Count
+        && index.KeyColumns.SequenceEqual(documentCluster.Columns.Take(index.KeyColumns.Count));
 
     /// <summary>
     /// Emits <c>CREATE TRIGGER</c> statements for each trigger in create-order.
@@ -751,6 +823,17 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                 // the UPDATE-path body (EmitPgsqlDocumentStampingBody). Built unconditionally
                 // so attachment inconsistencies throw even when neither branch emits.
                 trackedChangePlan = TryBuildTrackedChangePlan(trigger, tableModel, trackedChangeTablesByName);
+
+                // A row the write path adds to a document it creates has its stamps already.
+                writer.AppendLine(
+                    $"IF TG_OP = 'INSERT' AND {PgsqlWriterStampMarker.CoversNewRowSql(Quote(deleteKeyColumn))} THEN"
+                );
+                using (writer.Indent())
+                {
+                    writer.AppendLine("RETURN NEW;");
+                }
+                writer.AppendLine("END IF;");
+
                 writer.AppendLine("IF TG_OP = 'DELETE' THEN");
                 using (writer.Indent())
                 {
@@ -937,7 +1020,11 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The function first checks the transaction-local single-document stamp marker
+    /// The function for added rows first leaves when they all belong to the document the write path creates
+    /// (<see cref="PgsqlWriterStampMarker"/>), which has its stamps already.
+    /// </para>
+    /// <para>
+    /// Every function checks the transaction-local single-document stamp marker
     /// (<see cref="PgsqlDocumentStampMarker"/>). When every row of the firing's transition tables
     /// belongs to the marker document and <c>dms.Document</c> still carries the marker version, the
     /// document was already stamped in this transaction and the firing returns immediately. Otherwise a
@@ -985,6 +1072,18 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         writer.AppendLine("BEGIN");
         using (writer.Indent())
         {
+            if (transitionTables is ["newtab"])
+            {
+                writer.AppendLine(
+                    $"IF {PgsqlWriterStampMarker.CoversNewRowsSql(Quote(keyColumn), "newtab")} THEN"
+                );
+                using (writer.Indent())
+                {
+                    writer.AppendLine("RETURN NULL;");
+                }
+                writer.AppendLine("END IF;");
+            }
+
             // Marker early exit: the current transaction recorded the marker, every row image belongs
             // to the marker document, and dms.Document still carries the marker version.
             PgsqlDocumentStampMarker.EmitRead(writer);
@@ -1160,7 +1259,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     /// the new-image (<c>newtab</c>) and old-image (<c>oldtab</c>) rows by the table's stable primary
     /// key, filters to rows whose stored values changed (null-safe), and UNION-dedupes the new and old
     /// owning roots so a locator change stamps both the source and target document once. Mirrors the
-    /// SQL Server child <c>affectedDocs</c> shape.
+    /// changed-documents query of the SQL Server trigger.
     /// </summary>
     private void EmitPgsqlAffectedFromUpdateTransitionTables(
         SqlWriter writer,
@@ -1491,8 +1590,6 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                 writer,
                 trigger,
                 tableModel,
-                documentTable,
-                sequenceName,
                 keyColumn,
                 mirrorStampTargetTable,
                 trackedChangeTablesByName
@@ -1917,277 +2014,246 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     }
 
     /// <summary>
-    /// Emits the owner-stamp UPDATE that copies captured document versions onto the owner rows and
-    /// stamps them from the transaction-stable <see cref="MssqlStampClock"/>; when
-    /// <paramref name="setCreatedAt"/> is true the same value initializes <c>ContentCreatedAt</c>.
+    /// Emits the body of the SQL Server trigger that gives the document of every changed row a new version. A
+    /// new root row takes the version its document already has.
     /// </summary>
-    private void EmitMssqlOwnerStampUpdate(SqlWriter writer, string mirrorStampTarget, bool setCreatedAt)
-    {
-        writer.AppendLine("UPDATE r");
-        writer.Append("SET r.");
-        writer.Append(Quote(ContentVersionColumn));
-        writer.Append(" = s.");
-        writer.Append(Quote(ContentVersionColumn));
-        writer.AppendLine(",");
-        writer.Append("    r.");
-        writer.Append(Quote(ContentLastModifiedAtColumn));
-        writer.Append(" = ");
-        writer.Append(MssqlStampClock.Variable);
-        if (setCreatedAt)
-        {
-            writer.AppendLine(",");
-            writer.Append("    r.");
-            writer.Append(Quote(ContentCreatedAtColumn));
-            writer.Append(" = ");
-            writer.Append(MssqlStampClock.Variable);
-        }
-        writer.AppendLine();
-        writer.Append("FROM ");
-        writer.Append(mirrorStampTarget);
-        // @stamped is a table variable, so the cached plan reflects the cardinality of whichever
-        // firing compiled it, and a plan that scans this table takes update locks across rows the
-        // transaction never touched. Measured: leave this statement unhinted and that contention
-        // is the sole cycle in every deadlock graph a concurrent child-collection load produces.
-        //
-        // FORCESEEK is the hint that forbids the scan itself. OPTION (LOOP JOIN) was measured and
-        // is not sufficient: it constrains the join algorithm but still permits a scan of the
-        // inner input, and the load deadlocked identically with it. The join predicate is an
-        // equality on this table's primary key, so a seek is always available.
-        writer.AppendLine(" r WITH (FORCESEEK)");
-        writer.Append("INNER JOIN @stamped s ON s.");
-        writer.Append(Quote(DocumentIdColumn));
-        writer.Append(" = r.");
-        writer.Append(Quote(DocumentIdColumn));
-        writer.AppendLine(";");
-    }
-
+    /// <remarks>
+    /// <para>
+    /// It is the only judge of an update, also of one the write path sends: it compares the stored values, so a
+    /// statement that changes none of them leaves the document as it was.
+    /// </para>
+    /// <para>
+    /// It has no table variables. SQL Server sets them up whenever a trigger fires, even when it leaves at once,
+    /// as it does when the write path creates a document.
+    /// </para>
+    /// </remarks>
     private void EmitMssqlDocumentStampingBody(
         SqlWriter writer,
         DbTriggerInfo trigger,
         DbTableModel tableModel,
-        string documentTable,
-        string sequenceName,
         DbColumnName keyColumn,
         DbTableName mirrorStampTargetTable,
         IReadOnlyDictionary<DbTableName, TrackedChangeTableInfo> trackedChangeTablesByName
+    )
+    {
+        // Built unconditionally so attachment inconsistencies (unknown tracked table, empty identity
+        // workset on a Resource-kind attachment) throw even when no tracked-change block is emitted.
+        var trackedChangePlan = TryBuildTrackedChangePlan(trigger, tableModel, trackedChangeTablesByName);
+
+        EmitMssqlStampingExits(writer, Quote(keyColumn));
+        MssqlCanonicalWriteObservationEmitter.EmitDeclarations(writer);
+        MssqlStampClock.EmitDeclarations(writer);
+        MssqlDocumentStampMarker.EmitDeclarations(writer);
+
+        if (IsRootDocumentStampingTrigger(trigger, tableModel, mirrorStampTargetTable))
+        {
+            writer.AppendLine("IF NOT EXISTS (SELECT 1 FROM deleted)");
+            writer.AppendLine("BEGIN");
+            using (writer.Indent())
+            {
+                EmitMssqlRootInsertStamp(writer, trigger);
+            }
+            writer.AppendLine("END");
+            writer.AppendLine("ELSE IF NOT EXISTS (SELECT 1 FROM inserted)");
+            writer.AppendLine("BEGIN");
+            using (writer.Indent())
+            {
+                EmitMssqlRootDeleteStamp(writer, keyColumn, trackedChangePlan);
+            }
+            writer.AppendLine("END");
+            writer.AppendLine("ELSE");
+            writer.AppendLine("BEGIN");
+            using (writer.Indent())
+            {
+                EmitMssqlRootUpdateStamp(writer, trigger, tableModel, keyColumn, trackedChangePlan);
+            }
+            writer.AppendLine("END");
+        }
+        else
+        {
+            EmitMssqlMarkerSkip(writer, Quote(keyColumn));
+            EmitMssqlChangedDocumentsStamp(writer, trigger, tableModel, keyColumn, mirrorStampTargetTable);
+        }
+
+        MssqlCanonicalWriteObservationEmitter.EmitMessage(writer, AnyRowPredicate);
+    }
+
+    /// <summary>
+    /// Emits the stamp of deleted root rows: a fresh version for each document, which its tombstone carries.
+    /// </summary>
+    private void EmitMssqlRootDeleteStamp(
+        SqlWriter writer,
+        DbColumnName keyColumn,
+        TrackedChangeInsertPlan? trackedChangePlan
+    )
+    {
+        writer.AppendLine("UPDATE d");
+        writer.AppendLine($"SET d.{Quote(ContentVersionColumn)} = NEXT VALUE FOR {FormatSequenceName()}");
+        writer.AppendLine("FROM deleted del");
+        writer.AppendLine(
+            $"INNER LOOP JOIN {Quote(DmsTableNames.Document)} d WITH (FORCESEEK) ON d.{Quote(DocumentIdColumn)} = del.{Quote(keyColumn)}"
+        );
+        writer.AppendLine("OPTION (FORCE ORDER);");
+        MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
+
+        if (trackedChangePlan is not null)
+        {
+            TrackedChangeTriggerBodyEmitter.EmitMssqlTombstoneInsert(
+                writer,
+                _dialect,
+                trackedChangePlan,
+                keyColumn
+            );
+        }
+    }
+
+    /// <summary>
+    /// Emits the stamp of updated root rows and, for those whose identity changed, the key-change rows.
+    /// </summary>
+    private void EmitMssqlRootUpdateStamp(
+        SqlWriter writer,
+        DbTriggerInfo trigger,
+        DbTableModel tableModel,
+        DbColumnName keyColumn,
+        TrackedChangeInsertPlan? trackedChangePlan
+    )
+    {
+        var quotedKeyColumn = Quote(keyColumn);
+
+        // The owner stamps of the child tables fire this trigger as an UPDATE that touches only
+        // ContentVersion/ContentLastModifiedAt, and so does its own on databases with RECURSIVE_TRIGGERS ON.
+        // There is nothing to do then, and this exit ends the recursion.
+        //
+        // UPDATE(col) is a performance pre-filter only: it reports that a column appeared in
+        // a SET clause, not that its value changed. The null-safe value diff of the changed documents stays
+        // authoritative, so the guard can only skip firings without such a document. The disjunction covers
+        // exactly the stored columns that diff already uses, so the two cannot disagree.
+        //
+        // The case this has to survive is a stored column written by an FK cascade rather than by
+        // a client statement, because UPDATE(col) is documented to report an INSERT or UPDATE
+        // attempt and not every cascade case. That is covered by
+        // MssqlGeneratedDdlAuthoritativeSmokeTests.It_should_stamp_indirect_Identity_propagation_changes_via_native_fk_cascades_without_disabling_constraints,
+        // which cascades edfi.Session.SessionName into root edfi.CourseOffering and asserts its
+        // ContentVersion advances. If that test ever goes red, this guard is the cause.
+        writer.Append("IF NOT (");
+        EmitMssqlUpdateColumnDisjunction(
+            writer,
+            GetStoredColumnsForDocumentStamping(tableModel, trigger.Name.Value)
+        );
+        writer.AppendLine(")");
+        using (writer.Indent())
+        {
+            writer.AppendLine("RETURN;");
+        }
+
+        if (
+            trigger.IdentityProjectionColumns.Count == 0
+            || trackedChangePlan is not { Table.Kind: TrackedChangeTableKind.Resource }
+        )
+        {
+            EmitMssqlMarkerSkip(writer, quotedKeyColumn);
+            EmitMssqlChangedDocumentsStamp(writer, trigger, tableModel, keyColumn, trigger.Table);
+            return;
+        }
+
+        var identityChanged = new SqlWriter(_dialect);
+        EmitMssqlColumnValueDiffDisjunction(
+            identityChanged,
+            tableModel,
+            "i",
+            "del",
+            trigger.IdentityProjectionColumns
+        );
+        var identityChangedSql = identityChanged.ToString();
+
+        // Counted rather than tested with EXISTS, which is planned for an early hit: without one it compares
+        // every inserted row with every deleted row.
+        writer.AppendLine("DECLARE @keyChanges int;");
+        writer.AppendLine(
+            $"SELECT @keyChanges = COUNT(*) FROM inserted i INNER JOIN deleted del ON del.{quotedKeyColumn} = i.{quotedKeyColumn} AND ({identityChangedSql});"
+        );
+
+        // An identity change writes tracked-change rows, whose primary key is ChangeVersion alone, so it always
+        // allocates a fresh version.
+        EmitMssqlMarkerSkip(writer, quotedKeyColumn, "@keyChanges = 0");
+        EmitMssqlChangedDocumentsStamp(writer, trigger, tableModel, keyColumn, trigger.Table);
+
+        writer.AppendLine("IF @keyChanges > 0");
+        writer.AppendLine("BEGIN");
+        using (writer.Indent())
+        {
+            TrackedChangeTriggerBodyEmitter.EmitMssqlKeyChangeInsert(
+                writer,
+                _dialect,
+                trackedChangePlan,
+                keyColumn,
+                identityChangedSql
+            );
+        }
+        writer.AppendLine("END");
+    }
+
+    /// <summary>
+    /// Emits the stamp of the documents whose rows a statement added, removed or changed: each gets a new
+    /// version in <c>dms.Document</c>, and its root row takes that version and the time. A document without a
+    /// root row, as in the cascade of a root DELETE, has nothing to stamp.
+    /// </summary>
+    private void EmitMssqlChangedDocumentsStamp(
+        SqlWriter writer,
+        DbTriggerInfo trigger,
+        DbTableModel tableModel,
+        DbColumnName keyColumn,
+        DbTableName rootTable
     )
     {
         var tableKeyColumns = GetKeyColumnsForDocumentStamping(tableModel, trigger.Name.Value);
         var storedColumns = GetStoredColumnsForDocumentStamping(tableModel, trigger.Name.Value);
         var quotedKeyColumn = Quote(keyColumn);
         var quotedProbeKeyColumn = Quote(tableKeyColumns[0]);
-        var mirrorStampTarget = Quote(mirrorStampTargetTable);
-        var isRootDocumentStampingTrigger = IsRootDocumentStampingTrigger(
-            trigger,
-            tableModel,
-            mirrorStampTargetTable
-        );
+        var documentIdColumn = Quote(DocumentIdColumn);
+        var contentVersionColumn = Quote(ContentVersionColumn);
+        var quotedRootTable = Quote(rootTable);
 
-        // Built unconditionally so attachment inconsistencies (unknown tracked table, empty identity
-        // workset on a Resource-kind attachment) throw even when neither tracked-change block below
-        // is emitted.
-        var trackedChangePlan = TryBuildTrackedChangePlan(trigger, tableModel, trackedChangeTablesByName);
-
-        // The plan of the key-change rows this trigger writes on an identity change, or null when it
-        // writes none. The marker skip and the key-change block below both test it.
-        var keyChangePlan =
-            trigger.IdentityProjectionColumns.Count > 0
-            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource }
-                ? trackedChangePlan
-                : null;
-
-        // A firing with no rows can neither stamp nor write tracked-change rows.
-        writer.AppendLine("IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)");
-        using (writer.Indent())
+        // No-op UPDATEs are excluded.
+        void EmitFromChangedDocuments(string setOperator)
         {
-            writer.AppendLine("RETURN;");
-        }
-
-        // Marker skip, ahead of any table-variable work.
-        if (isRootDocumentStampingTrigger)
-        {
-            // Root: only UPDATE firings may skip. INSERT keeps copying the document version, and DELETE
-            // (tombstone) and identity-changing UPDATE (key change) firings write tracked-change rows,
-            // whose primary key is ChangeVersion alone, so they always allocate a fresh version.
-            writer.AppendLine("IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)");
-            writer.AppendLine("BEGIN");
+            writer.AppendLine("FROM (");
             using (writer.Indent())
             {
-                EmitMssqlMarkerSkip(
-                    writer,
-                    tableModel,
-                    documentTable,
-                    quotedKeyColumn,
-                    keyChangePlan is not null ? trigger.IdentityProjectionColumns : []
-                );
-            }
-            writer.AppendLine("END");
-        }
-        else
-        {
-            EmitMssqlMarkerSkip(writer, tableModel, documentTable, quotedKeyColumn, []);
-        }
-
-        writer.AppendLine("DECLARE @stamped TABLE (");
-        using (writer.Indent())
-        {
-            writer.AppendLine("[DocumentId] bigint NOT NULL PRIMARY KEY,");
-            writer.AppendLine("[ContentVersion] bigint NOT NULL");
-        }
-        writer.AppendLine(");");
-        MssqlCanonicalWriteObservationEmitter.EmitDeclarations(writer);
-
-        if (isRootDocumentStampingTrigger)
-        {
-            writer.AppendLine("INSERT INTO @stamped ([DocumentId], [ContentVersion])");
-            writer.Append("SELECT d.");
-            writer.Append(Quote(DocumentIdColumn));
-            writer.Append(", d.");
-            writer.Append(Quote(ContentVersionColumn));
-            writer.AppendLine();
-            writer.Append("FROM ");
-            writer.Append(documentTable);
-            writer.AppendLine(" d");
-            writer.Append("INNER JOIN inserted i ON d.");
-            writer.Append(Quote(DocumentIdColumn));
-            writer.Append(" = i.");
-            writer.AppendLine(quotedKeyColumn);
-            writer.Append("LEFT JOIN deleted del ON ");
-            EmitMssqlJoinConjunction(writer, "del", "i", tableKeyColumns);
-            writer.AppendLine();
-            writer.Append("WHERE del.");
-            writer.Append(quotedProbeKeyColumn);
-            writer.AppendLine(" IS NULL;");
-        }
-
-        // ContentVersion stamp - compute the set of affected documents from inserted/deleted
-        // rows that are inserts, deletes, or actual value changes. No-op UPDATEs are excluded.
-        void EmitContentVersionStamp()
-        {
-            writer.AppendLine(";WITH affectedDocs AS (");
-            using (writer.Indent())
-            {
-                writer.Append("SELECT i.");
-                writer.AppendLine(quotedKeyColumn);
+                writer.AppendLine($"SELECT i.{quotedKeyColumn}");
                 writer.AppendLine("FROM inserted i");
                 writer.Append("LEFT JOIN deleted del ON ");
                 EmitMssqlJoinConjunction(writer, "del", "i", tableKeyColumns);
                 writer.AppendLine();
-                writer.Append("WHERE del.");
-                writer.Append(quotedProbeKeyColumn);
-                if (isRootDocumentStampingTrigger)
-                {
-                    writer.Append(" IS NOT NULL AND (");
-                    EmitMssqlColumnValueDiffDisjunction(writer, tableModel, "i", "del", storedColumns);
-                    writer.Append(")");
-                }
-                else
-                {
-                    writer.Append(" IS NULL OR ");
-                    EmitMssqlColumnValueDiffDisjunction(writer, tableModel, "i", "del", storedColumns);
-                }
+                writer.Append($"WHERE del.{quotedProbeKeyColumn} IS NULL OR ");
+                EmitMssqlColumnValueDiffDisjunction(writer, tableModel, "i", "del", storedColumns);
                 writer.AppendLine();
-                // Root branches are disjoint (inserted-side takes changed updates, deleted-side
-                // pure deletes), so UNION ALL skips the dedup sort and the diff disjunction runs
-                // once per row. Child rows map many-to-one onto the root document, so the child
-                // shape keeps UNION's dedup and the deleted-side diff for changed updates.
-                writer.AppendLine(isRootDocumentStampingTrigger ? "UNION ALL" : "UNION");
-                writer.Append("SELECT del.");
-                writer.AppendLine(quotedKeyColumn);
+                writer.AppendLine(setOperator);
+                // The inserted side already has the document of every changed row. This side adds the documents
+                // of removed rows and those that lost a row to another document.
+                writer.AppendLine($"SELECT del.{quotedKeyColumn}");
                 writer.AppendLine("FROM deleted del");
                 writer.Append("LEFT JOIN inserted i ON ");
                 EmitMssqlJoinConjunction(writer, "i", "del", tableKeyColumns);
                 writer.AppendLine();
-                writer.Append("WHERE i.");
-                writer.Append(quotedProbeKeyColumn);
-                if (isRootDocumentStampingTrigger)
-                {
-                    writer.AppendLine(" IS NULL");
-                }
-                else
-                {
-                    writer.Append(" IS NULL OR ");
-                    EmitMssqlColumnValueDiffDisjunction(writer, tableModel, "i", "del", storedColumns);
-                    writer.AppendLine();
-                }
+                writer.AppendLine(
+                    $"WHERE i.{quotedProbeKeyColumn} IS NULL OR i.{quotedKeyColumn} <> del.{quotedKeyColumn}"
+                );
             }
-            writer.AppendLine(")");
-
-            writer.AppendLine("UPDATE d");
-            writer.Append("SET d.");
-            writer.Append(Quote(ContentVersionColumn));
-            writer.Append(" = NEXT VALUE FOR ");
-            writer.Append(sequenceName);
-            writer.AppendLine();
-            writer.AppendLine("OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped");
-            writer.Append("FROM ");
-            writer.Append(documentTable);
-            writer.AppendLine(" d");
-            writer.Append("INNER JOIN affectedDocs a ON d.");
-            writer.Append(Quote(DocumentIdColumn));
-            writer.Append(" = a.");
-            writer.Append(quotedKeyColumn);
-            if (!isRootDocumentStampingTrigger)
-            {
-                writer.AppendLine();
-                writer.Append("INNER JOIN ");
-                writer.Append(mirrorStampTarget);
-                writer.Append(" stampTarget ON stampTarget.");
-                writer.Append(Quote(DocumentIdColumn));
-                writer.Append(" = a.");
-                writer.Append(quotedKeyColumn);
-                writer.AppendLine(";");
-            }
-            else
-            {
-                writer.AppendLine(";");
-            }
-            MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
+            writer.Append(") a");
         }
 
-        if (isRootDocumentStampingTrigger)
-        {
-            // Both affectedDocs branches require a matching deleted row, so on a pure INSERT the
-            // workset is provably empty - yet the statement still scans and locks dms.Document to
-            // resolve the join, which is one half of the concurrent-write deadlocking. The other
-            // half is the owner stamp below re-firing this trigger as an UPDATE that touches only
-            // ContentVersion/ContentLastModifiedAt: deleted is non-empty there, so EXISTS alone
-            // cannot exclude it, but no stored column appears in that SET clause.
-            //
-            // UPDATE(col) is a performance pre-filter only: it reports that a column appeared in
-            // a SET clause, not that its value changed. The null-safe value diff inside
-            // affectedDocs stays authoritative, so the guard can only skip statements whose
-            // workset would have been empty. The disjunction covers exactly the stored columns
-            // that diff already uses, so the two cannot disagree.
-            //
-            // The case this has to survive is a stored column written by an FK cascade rather than by
-            // a client statement, because UPDATE(col) is documented to report an INSERT or UPDATE
-            // attempt and not every cascade case. That is covered by
-            // MssqlGeneratedDdlAuthoritativeSmokeTests.It_should_stamp_indirect_Identity_propagation_changes_via_native_fk_cascades_without_disabling_constraints,
-            // which cascades edfi.Session.SessionName into root edfi.CourseOffering and asserts its
-            // ContentVersion advances. If that test ever goes red, this guard is the cause.
-            writer.Append("IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR ");
-            EmitMssqlUpdateColumnDisjunction(writer, storedColumns);
-            writer.AppendLine(")");
-            writer.AppendLine("BEGIN");
-            using (writer.Indent())
-            {
-                EmitContentVersionStamp();
-            }
-            writer.AppendLine("END");
-        }
-        else
-        {
-            // Child shape is deliberately unguarded: its inserted-side branch legitimately matches
-            // pure inserts (a new collection row must stamp its root document), so a deleted-row
-            // guard would drop real stamps.
-            EmitContentVersionStamp();
-        }
-
-        // The guard bounds direct recursion: without it the owner self-UPDATE re-fires
-        // this trigger even with an empty workset (statement triggers fire on 0 rows),
-        // which recurses to the nesting limit on databases with RECURSIVE_TRIGGERS ON.
-        writer.AppendLine("IF EXISTS (SELECT 1 FROM @stamped)");
+        // Most statements change rows of one document. The set-based stamp costs such a firing a sort with a
+        // memory grant, so the lowest and the highest document are read first, which needs no sort. When they
+        // are the same document it is stamped by its id.
+        writer.AppendLine("DECLARE @firstDocumentId bigint;");
+        writer.AppendLine("DECLARE @lastDocumentId bigint;");
+        writer.AppendLine(
+            $"SELECT @firstDocumentId = MIN(a.{quotedKeyColumn}), @lastDocumentId = MAX(a.{quotedKeyColumn})"
+        );
+        EmitFromChangedDocuments("UNION ALL");
+        writer.AppendLine(";");
+        writer.AppendLine("IF @firstDocumentId IS NOT NULL");
         writer.AppendLine("BEGIN");
         using (writer.Indent())
         {
@@ -2196,90 +2262,148 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             // insert firing set.
             MssqlStampClock.Emit(writer);
 
-            // A single-document stamp records the marker before the owner stamp update,
-            // so the nested root-trigger firing that update causes hits it. Root DELETE firings
-            // (inserted empty) stay unchanged and record nothing.
-            writer.Append("IF (SELECT COUNT(*) FROM @stamped) = 1");
-            if (isRootDocumentStampingTrigger)
-            {
-                writer.Append(" AND EXISTS (SELECT 1 FROM inserted)");
-            }
-            writer.AppendLine();
+            writer.AppendLine("IF @firstDocumentId = @lastDocumentId");
             writer.AppendLine("BEGIN");
             using (writer.Indent())
             {
-                MssqlDocumentStampMarker.EmitSetFromStamped(writer);
+                writer.AppendLine("DECLARE @newContentVersion bigint;");
+                writer.AppendLine("UPDATE d");
+                writer.AppendLine(
+                    $"SET @newContentVersion = d.{contentVersionColumn} = NEXT VALUE FOR {FormatSequenceName()}"
+                );
+                writer.AppendLine($"FROM {Quote(DmsTableNames.Document)} d");
+                writer.AppendLine($"WHERE d.{documentIdColumn} = @firstDocumentId");
+                writer.AppendLine(
+                    $"AND EXISTS (SELECT 1 FROM {quotedRootTable} r WHERE r.{documentIdColumn} = @firstDocumentId);"
+                );
+                MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
+                writer.AppendLine("IF @newContentVersion IS NOT NULL");
+                writer.AppendLine("BEGIN");
+                using (writer.Indent())
+                {
+                    MssqlDocumentStampMarker.EmitSet(
+                        writer,
+                        "(VALUES (@firstDocumentId, @newContentVersion)) stamped ([DocumentId], [ContentVersion])"
+                    );
+                    writer.AppendLine("UPDATE r");
+                    writer.AppendLine($"SET r.{contentVersionColumn} = @newContentVersion,");
+                    writer.AppendLine(
+                        $"    r.{Quote(ContentLastModifiedAtColumn)} = {MssqlStampClock.Variable}"
+                    );
+                    writer.AppendLine($"FROM {quotedRootTable} r WITH (FORCESEEK)");
+                    writer.AppendLine($"WHERE r.{documentIdColumn} = @firstDocumentId;");
+                }
+                writer.AppendLine("END");
             }
             writer.AppendLine("END");
+            writer.AppendLine("ELSE");
+            writer.AppendLine("BEGIN");
+            using (writer.Indent())
+            {
+                writer.AppendLine("UPDATE d");
+                writer.AppendLine($"SET d.{contentVersionColumn} = NEXT VALUE FOR {FormatSequenceName()}");
+                EmitFromChangedDocuments("UNION");
+                writer.AppendLine();
+                EmitMssqlStampTargetJoins(writer, quotedRootTable, quotedKeyColumn);
+                MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
 
-            if (isRootDocumentStampingTrigger)
-            {
-                // Only a root INSERT firing creates the owner row, and its deleted set is empty. The
-                // column defaults read the clock separately from this AFTER trigger, so the insert
-                // branch overwrites both timestamps. Child and _ext INSERT firings also have an empty
-                // deleted set but stamp an existing root, so they never take this branch.
-                writer.AppendLine("IF EXISTS (SELECT 1 FROM deleted)");
-                writer.AppendLine("BEGIN");
-                using (writer.Indent())
-                {
-                    EmitMssqlOwnerStampUpdate(writer, mirrorStampTarget, setCreatedAt: false);
-                }
-                writer.AppendLine("END");
-                writer.AppendLine("ELSE");
-                writer.AppendLine("BEGIN");
-                using (writer.Indent())
-                {
-                    EmitMssqlOwnerStampUpdate(writer, mirrorStampTarget, setCreatedAt: true);
-                }
-                writer.AppendLine("END");
+                // The rows of the statement do not change meanwhile, so this finds the same documents.
+                writer.AppendLine("UPDATE r");
+                writer.AppendLine($"SET r.{contentVersionColumn} = d.{contentVersionColumn},");
+                writer.AppendLine($"    r.{Quote(ContentLastModifiedAtColumn)} = {MssqlStampClock.Variable}");
+                EmitFromChangedDocuments("UNION");
+                writer.AppendLine();
+                EmitMssqlStampTargetJoins(writer, quotedRootTable, quotedKeyColumn);
             }
-            else
-            {
-                EmitMssqlOwnerStampUpdate(writer, mirrorStampTarget, setCreatedAt: false);
-            }
+            writer.AppendLine("END");
+        }
+        writer.AppendLine("END");
+    }
+
+    /// <summary>
+    /// Emits the joins from the documents of a stamping statement, alias <c>a</c>, to their root rows and to
+    /// <c>dms.Document</c>, and ends the statement.
+    /// </summary>
+    /// <remarks>
+    /// The cached plan reflects the number of rows of whichever firing compiled it. The hints keep it a seek
+    /// per document: a scan takes update locks across rows the transaction never touched. Measured without
+    /// them, that contention is the sole cycle in every deadlock graph a concurrent child-collection load
+    /// produces. OPTION (LOOP JOIN) alone is not sufficient, because it still permits a scan of the inner input.
+    /// </remarks>
+    private void EmitMssqlStampTargetJoins(SqlWriter writer, string quotedRootTable, string quotedKeyColumn)
+    {
+        var documentIdColumn = Quote(DocumentIdColumn);
+
+        writer.AppendLine(
+            $"INNER LOOP JOIN {quotedRootTable} r WITH (FORCESEEK) ON r.{documentIdColumn} = a.{quotedKeyColumn}"
+        );
+        writer.AppendLine(
+            $"INNER LOOP JOIN {Quote(DmsTableNames.Document)} d WITH (FORCESEEK) ON d.{documentIdColumn} = a.{quotedKeyColumn}"
+        );
+        writer.AppendLine("OPTION (FORCE ORDER);");
+    }
+
+    /// <summary>
+    /// Emits the stamp of new root rows. Each takes the version its document already has, and both timestamps
+    /// from one clock reading, because the column defaults and an AFTER trigger read the clock separately.
+    /// </summary>
+    private void EmitMssqlRootInsertStamp(SqlWriter writer, DbTriggerInfo trigger)
+    {
+        var documentTable = Quote(DmsTableNames.Document);
+        var documentIdColumn = Quote(DocumentIdColumn);
+
+        MssqlStampClock.Emit(writer);
+
+        // The marker holds one document.
+        writer.AppendLine("IF (SELECT COUNT(*) FROM inserted) = 1");
+        writer.AppendLine("BEGIN");
+        using (writer.Indent())
+        {
+            MssqlDocumentStampMarker.EmitSet(
+                writer,
+                $"{documentTable} WHERE {documentIdColumn} = (SELECT {documentIdColumn} FROM inserted)"
+            );
         }
         writer.AppendLine("END");
 
-        if (trackedChangePlan is not null)
-        {
-            writer.AppendLine("IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)");
-            writer.AppendLine("BEGIN");
-            using (writer.Indent())
-            {
-                TrackedChangeTriggerBodyEmitter.EmitMssqlTombstoneInsert(
-                    writer,
-                    _dialect,
-                    trackedChangePlan,
-                    keyColumn
-                );
-            }
-            writer.AppendLine("END");
-        }
-
-        if (keyChangePlan is not null)
-        {
-            EmitMssqlIdentityKeyChange(writer, trigger, tableModel, keyColumn, keyChangePlan);
-        }
-
-        MssqlCanonicalWriteObservationEmitter.EmitMessage(
-            writer,
-            "EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)"
-        );
+        writer.AppendLine("UPDATE r");
+        writer.AppendLine($"SET r.{Quote(ContentVersionColumn)} = d.{Quote(ContentVersionColumn)},");
+        writer.AppendLine($"    r.{Quote(ContentCreatedAtColumn)} = {MssqlStampClock.Variable},");
+        writer.AppendLine($"    r.{Quote(ContentLastModifiedAtColumn)} = {MssqlStampClock.Variable}");
+        writer.AppendLine("FROM inserted a");
+        EmitMssqlStampTargetJoins(writer, Quote(trigger.Table), documentIdColumn);
     }
+
+    /// <summary>
+    /// Emits the two early exits of a stamping trigger: all rows are new and belong to the document the write
+    /// path creates, which has its stamps already, or the statement touched no rows.
+    /// </summary>
+    private static void EmitMssqlStampingExits(SqlWriter writer, string quotedKeyColumn)
+    {
+        MssqlWriterStampMarker.EmitRead(writer);
+        MssqlWriterStampMarker.EmitIfCoversInsertedRows(writer, quotedKeyColumn);
+        using (writer.Indent())
+        {
+            writer.AppendLine("AND NOT EXISTS (SELECT 1 FROM deleted)");
+            writer.AppendLine("RETURN;");
+        }
+        writer.AppendLine("IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)");
+        using (writer.Indent())
+        {
+            writer.AppendLine("RETURN;");
+        }
+    }
+
+    private const string AnyRowPredicate =
+        "EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)";
 
     /// <summary>
     /// Emits the SQL Server marker skip: returns from the trigger when the marker of the current
     /// transaction and database exists, every <c>inserted</c>/<c>deleted</c> row belongs to the marker
-    /// document, none of <paramref name="identityColumns"/> changed, and <c>dms.Document</c> still
-    /// carries the marker version (scalar primary-key seek).
+    /// document, <paramref name="condition"/> holds, and <c>dms.Document</c> still carries the marker
+    /// version (scalar primary-key seek).
     /// </summary>
-    private void EmitMssqlMarkerSkip(
-        SqlWriter writer,
-        DbTableModel tableModel,
-        string documentTable,
-        string quotedKeyColumn,
-        IReadOnlyList<DbColumnName> identityColumns
-    )
+    private void EmitMssqlMarkerSkip(SqlWriter writer, string quotedKeyColumn, string? condition = null)
     {
         MssqlDocumentStampMarker.EmitRead(writer);
         writer.Append("IF ");
@@ -2296,59 +2420,15 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                 writer.Append("AND ");
                 MssqlDocumentStampMarker.AppendAllRowsBelongToMarker(writer, "deleted", quotedKeyColumn);
                 writer.AppendLine();
-                if (identityColumns.Count > 0)
+                if (condition is not null)
                 {
-                    writer.Append("AND NOT EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted del ON del.");
-                    writer.Append(quotedKeyColumn);
-                    writer.Append(" = i.");
-                    writer.Append(quotedKeyColumn);
-                    writer.Append(" WHERE ");
-                    EmitMssqlColumnValueDiffDisjunction(writer, tableModel, "i", "del", identityColumns);
-                    writer.AppendLine(")");
+                    writer.AppendLine($"AND {condition}");
                 }
                 writer.Append("AND ");
-                MssqlDocumentStampMarker.AppendVerified(writer, documentTable);
+                MssqlDocumentStampMarker.AppendVerified(writer, Quote(DmsTableNames.Document));
                 writer.AppendLine();
                 writer.AppendLine("RETURN;");
             }
-        }
-        writer.AppendLine("END");
-    }
-
-    /// <summary>
-    /// Emits SQL Server key-change eligibility from the authoritative null-safe value-diff
-    /// workset and inserts tracked-change rows using the post-stamp content version.
-    /// </summary>
-    private void EmitMssqlIdentityKeyChange(
-        SqlWriter writer,
-        DbTriggerInfo trigger,
-        DbTableModel tableModel,
-        DbColumnName keyColumn,
-        TrackedChangeInsertPlan trackedChangePlan
-    )
-    {
-        writer.AppendLine("IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)");
-        writer.AppendLine("BEGIN");
-        using (writer.Indent())
-        {
-            EmitMssqlValueDiffWorkset(writer, tableModel, trigger.IdentityProjectionColumns);
-
-            // Identity projections change rarely; skip the key-change insert entirely when the
-            // value-diff workset is empty rather than executing its join plan against no rows.
-            writer.AppendLine("IF EXISTS (SELECT 1 FROM @changedDocs)");
-            writer.AppendLine("BEGIN");
-
-            using (writer.Indent())
-            {
-                TrackedChangeTriggerBodyEmitter.EmitMssqlKeyChangeInsert(
-                    writer,
-                    _dialect,
-                    trackedChangePlan,
-                    keyColumn
-                );
-            }
-
-            writer.AppendLine("END");
         }
         writer.AppendLine("END");
     }
@@ -3333,8 +3413,8 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     {
         // Exclude the backend-owned version mirror and authoritative timestamps: they are stamp targets, not client
         // content, so a stamp-only mirror update must not be treated as a representation change. This
-        // matches change-queries.md invariant #5 (affectedDocs excludes rows differing only in stamp
-        // columns) and keeps mirror columns out of the no-op diff predicate.
+        // matches change-queries.md invariant #5 (a row that differs only in stamp
+        // columns has not changed) and keeps mirror columns out of the no-op diff predicate.
         var storedColumns = tableModel
             .Columns.Where(column =>
                 column.Storage is ColumnStorage.Stored

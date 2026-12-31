@@ -14,7 +14,8 @@ namespace EdFi.DataManagementService.Backend.Plans;
 /// </summary>
 /// <remarks>
 /// Probes are derived from the relational model only: identity path order, column source paths, column
-/// storage and reference bindings. Trigger metadata, constraint names and discriminators are never read.
+/// storage and reference bindings. Trigger metadata and discriminators are never read. The name of the RefKey
+/// constraint is only carried along for the SQL Server seek hint; the constraint is found by its columns.
 /// </remarks>
 internal static class NaturalKeyProbeCompiler
 {
@@ -131,18 +132,9 @@ internal static class NaturalKeyProbeCompiler
                 );
             }
 
-            DbColumnName[] refKeyColumns =
-            [
-                .. target.KeyColumns.Select(key => key.Column).Distinct(),
-                target.DocumentIdColumn,
-            ];
-
-            if (
-                !table
-                    .Constraints.OfType<TableConstraint.Unique>()
-                    .Any(unique => unique.Columns.SequenceEqual(refKeyColumns))
-            )
+            if (FindRefKeyName(table, target.KeyColumns, target.DocumentIdColumn) is null)
             {
+                var refKeyColumns = GetRefKeyColumns(target.KeyColumns, target.DocumentIdColumn);
                 throw new InvalidOperationException(
                     $"Cannot compile mapping set: reference-target probe for resource '{Format(target.Resource)}' "
                         + $"has no RefKey inventory on table '{target.Table}': no unique constraint on "
@@ -315,7 +307,32 @@ internal static class NaturalKeyProbeCompiler
             root.Table,
             keys,
             RelationalNameConventions.DocumentIdColumnName
-        );
+        )
+        {
+            RefKeyName = FindRefKeyName(root, keys, RelationalNameConventions.DocumentIdColumnName),
+        };
+    }
+
+    /// <summary>
+    /// The columns of <c>UX_&lt;R&gt;_RefKey</c>: the probe's distinct key columns, then the document id.
+    /// </summary>
+    private static DbColumnName[] GetRefKeyColumns(
+        IReadOnlyList<NaturalKeyProbeKeyColumn> keys,
+        DbColumnName documentIdColumn
+    ) => [.. keys.Select(key => key.Column).Distinct(), documentIdColumn];
+
+    private static string? FindRefKeyName(
+        DbTableModel table,
+        IReadOnlyList<NaturalKeyProbeKeyColumn> keys,
+        DbColumnName documentIdColumn
+    )
+    {
+        var refKeyColumns = GetRefKeyColumns(keys, documentIdColumn);
+
+        return table
+            .Constraints.OfType<TableConstraint.Unique>()
+            .FirstOrDefault(unique => unique.Columns.SequenceEqual(refKeyColumns))
+            ?.Name;
     }
 
     /// <summary>
@@ -362,7 +379,10 @@ internal static class NaturalKeyProbeCompiler
             keys,
             RelationalNameConventions.DocumentIdColumnName,
             resourceKeyIdColumn
-        );
+        )
+        {
+            RefKeyName = FindRefKeyName(table, keys, RelationalNameConventions.DocumentIdColumnName),
+        };
     }
 
     /// <summary>

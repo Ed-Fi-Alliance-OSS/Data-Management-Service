@@ -1994,7 +1994,7 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
         command!
             .IndexOf("AUTH1", StringComparison.Ordinal)
             .Should()
-            .BeLessThan(command.IndexOf("INSERT INTO dms.\"Document\"", StringComparison.Ordinal));
+            .BeLessThan(command.IndexOf("INSERT INTO \"dms\".\"Document\"", StringComparison.Ordinal));
     }
 
     public void AssertPostCreateStandaloneRelationshipAuthorizationWithoutDocumentInsert()
@@ -2009,7 +2009,7 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
             .NotBeEmpty("deferred reference writes should force proposed authorization before returning 409");
         commands
             .Where(static commandText =>
-                commandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal)
+                commandText.Contains("INSERT INTO \"dms\".\"Document\"", StringComparison.Ordinal)
             )
             .Should()
             .BeEmpty("deferred missing references should stop before inserting the document");
@@ -2028,7 +2028,7 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
         command
             .IndexOf("AUTH1", StringComparison.Ordinal)
             .Should()
-            .BeLessThan(command.IndexOf("INSERT INTO dms.\"Document\"", StringComparison.Ordinal));
+            .BeLessThan(command.IndexOf("INSERT INTO \"dms\".\"Document\"", StringComparison.Ordinal));
     }
 
     public void AssertPostCreatePeopleAuthorizationBeforeDocumentInsert()
@@ -2040,7 +2040,7 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
         command
             .IndexOf("AUTH1", StringComparison.Ordinal)
             .Should()
-            .BeLessThan(command.IndexOf("INSERT INTO dms.\"Document\"", StringComparison.Ordinal));
+            .BeLessThan(command.IndexOf("INSERT INTO \"dms\".\"Document\"", StringComparison.Ordinal));
     }
 
     public void AssertPeopleUpdateRunsStoredThenProposedRelationshipAuthorization()
@@ -2374,7 +2374,7 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
             .Select(static recorded => recorded.CommandText)
             .FirstOrDefault(commandText =>
                 commandText.Contains("AUTH1", StringComparison.Ordinal)
-                && commandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal)
+                && commandText.Contains("INSERT INTO \"dms\".\"Document\"", StringComparison.Ordinal)
             );
 
         command.Should().NotBeNull("POST create should compose authorization and dms.Document insert");
@@ -2865,7 +2865,11 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Direct_EdOrg
             "r.\"School_SchoolId\" = ANY(@ClaimEducationOrganizationIds) OR r.\"School_SchoolId\" IN (SELECT";
         keyset.Plan.PageDocumentIdSql.Should().Contain(DirectClaimMatchSql);
         keyset.Plan.TotalCountSql.Should().NotBeNull();
-        keyset.Plan.TotalCountSql!.Should().Contain(DirectClaimMatchSql);
+        keyset
+            .Plan.TotalCountSql!.Should()
+            .Contain(
+                "r.\"School_SchoolId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL SELECT"
+            );
     }
 }
 
@@ -4283,6 +4287,8 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Identificati
     private const string FixtureRelativePath = "src/dms/backend/Fixtures/authoritative/ds-5.2";
     private const string EdOrgAuthorizationPredicate =
         "r.\"EducationOrganization_EducationOrganizationId\" = ANY(@ClaimEducationOrganizationIds)";
+    private const string EdOrgCountAuthorizationPredicate =
+        "r.\"EducationOrganization_EducationOrganizationId\" IN (SELECT unnest(@ClaimEducationOrganizationIds) UNION ALL SELECT";
     private const string NamespaceAuthorizationPredicate = "r.\"Namespace\" LIKE ANY(@namespacePrefixes)";
 
     private PostgresqlRelationalQueryAuthorizationTestContext _context = null!;
@@ -4356,7 +4362,8 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Identificati
         success.TotalCount.Should().Be(1, "two matching elements on one authorized document count once");
         AssertFilterAndAuthorizationInPageAndCountSql(
             "StudentEducationOrganizationAssociation",
-            EdOrgAuthorizationPredicate
+            EdOrgAuthorizationPredicate,
+            EdOrgCountAuthorizationPredicate
         );
     }
 
@@ -4430,7 +4437,11 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Identificati
 
         Ids(success).Should().Equal(IdentificationCodeAuthorizationSeeds.AuthorizedMatchingAssessmentUuid);
         success.TotalCount.Should().Be(1);
-        AssertFilterAndAuthorizationInPageAndCountSql("Assessment", NamespaceAuthorizationPredicate);
+        AssertFilterAndAuthorizationInPageAndCountSql(
+            "Assessment",
+            NamespaceAuthorizationPredicate,
+            NamespaceAuthorizationPredicate
+        );
     }
 
     private static IReadOnlyList<string> EdOrgStrategy =>
@@ -4446,7 +4457,8 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Identificati
     /// </summary>
     private void AssertFilterAndAuthorizationInPageAndCountSql(
         string resourceName,
-        string authorizationPredicate
+        string pageAuthorizationPredicate,
+        string countAuthorizationPredicate
     )
     {
         var target = _context
@@ -4459,10 +4471,11 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_Identificati
             $"EXISTS (SELECT 1 FROM \"{target.CollectionTable.Schema.Value}\".\"{target.CollectionTable.Name}\" ci";
         var keyset = _context.AssertSingleQueryHydration();
 
-        foreach (var sql in new[] { keyset.Plan.PageDocumentIdSql, keyset.Plan.TotalCountSql! })
-        {
-            sql.Should().Contain(collectionExists).And.Contain(authorizationPredicate);
-        }
+        keyset
+            .Plan.PageDocumentIdSql.Should()
+            .Contain(collectionExists)
+            .And.Contain(pageAuthorizationPredicate);
+        keyset.Plan.TotalCountSql.Should().Contain(collectionExists).And.Contain(countAuthorizationPredicate);
     }
 
     private async Task<QueryResult.QuerySuccess> QueryAsync(

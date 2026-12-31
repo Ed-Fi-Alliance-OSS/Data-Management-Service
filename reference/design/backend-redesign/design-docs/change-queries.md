@@ -1314,13 +1314,13 @@ Do not receive the columns:
 
 **Invariants:**
 
-1. `dms.Document.ContentVersion` remains the lock/concurrency and enqueue authority; the root/descriptor owns its timestamp. Stamps are server-maintained by defaults, `*_Stamp` triggers and the explicit representation-restamp utility; the relational write path MUST NOT include `ContentVersion`, `ContentLastModifiedAt` or `ContentCreatedAt` in client-writable column projections.
+1. `dms.Document.ContentVersion` remains the lock/concurrency and enqueue authority; the root/descriptor owns its timestamp. Stamps are server-maintained by defaults, `*_Stamp` triggers, the write path for a document it creates, and the explicit representation-restamp utility; the relational write path MUST NOT include `ContentVersion`, `ContentLastModifiedAt` or `ContentCreatedAt` in client-writable column projections.
 2. For every committed transaction, `<root>.ContentVersion = dms.Document.ContentVersion` for the same `DocumentId`; the authoritative owner timestamp and representation must belong to that version. This also applies to `dms.Descriptor`, joined by its unique `DocumentId`, not its compact `DescriptorId`.
-3. For representation-changing updates and deletes, a trigger fire allocates at most one `dms.ChangeVersionSequence` value per affected document and writes it to both `dms.Document` and the mirror, captured via `OUTPUT` (SQL Server) / `RETURNING` (PostgreSQL). A fire that touches only a document the current transaction has already stamped allocates nothing (see "Stamp marker" below), so the consecutive statements of a transaction on one document allocate one value. Root-resource and descriptor inserts are the exception: `dms.Document` defaults allocate the initial content stamp before the root/descriptor row is inserted, and the root/descriptor insert trigger copies that existing version and initializes its own UTC timestamp and creation time without allocating another content version. Owner timestamps are generated directly on the surviving root/descriptor, never captured from `dms.Document`. `NEXT VALUE FOR` MUST NOT be invoked a second time for the same document in the same fire.
+3. For representation-changing updates and deletes, a trigger fire allocates at most one `dms.ChangeVersionSequence` value per affected document and writes it to both `dms.Document` and the mirror, captured in a variable or read back from `dms.Document` (SQL Server; via `OUTPUT` in the descriptor trigger) / captured via `RETURNING` (PostgreSQL). A fire that touches only a document the current transaction has already stamped allocates nothing (see "Stamp marker" below), so the consecutive statements of a transaction on one document allocate one value. Root-resource and descriptor inserts are the exception: `dms.Document` defaults allocate the initial content stamp before the root/descriptor row is inserted, and the root/descriptor insert trigger copies that existing version and initializes its own UTC timestamp and creation time without allocating another content version. For a resource document that the API creates, the write path does both in its own `INSERT` statements and the triggers leave the added rows alone (see [update-tracking.md](update-tracking.md) §"Stamp updates"). Owner timestamps are generated directly on the surviving root/descriptor, never captured from `dms.Document`. `NEXT VALUE FOR` MUST NOT be invoked a second time for the same document in the same fire.
 4. There is no separate document-level identity counter; identity-projection changes are handled by the key-change workset and do not add extra mirrored document columns.
-5. The `affectedDocs` CTE inside each `*_Stamp` trigger MUST exclude rows whose `inserted` / `deleted` images differ **only** in the owner metadata columns (`ContentVersion`, `ContentLastModifiedAt`, `ContentCreatedAt`): the generated value diff omits all three. This tightens the existing "no-op updates are not representation changes" rule from [update-tracking.md](update-tracking.md) §"Stamping rules" and is the mechanism that keeps nested-trigger fire safe when a child / `_ext` trigger writes the root stamps.
-6. On SQL Server, the root-resource and descriptor content stamps MUST be **skipped outright** — not merely evaluated to an empty workset — when the firing cannot change anything. Invariant 5 makes the workset empty; it does not stop the optimizer from resolving the join against `dms.Document` to discover that, and that resolution takes update locks on rows the statement will never modify. The guard is `IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(<stored column>) OR …)`, which closes two cases in one predicate: a pure `INSERT`, where both `affectedDocs` branches require a matching `deleted` row; and a stamp-only re-firing, where `deleted` is non-empty but no stored column appears in the `SET` clause. `UPDATE(column)` is a **performance pre-filter only** — it reports SET-clause membership, not value change — so it MUST range over exactly the stored columns the invariant-5 value diff uses (never the three owner metadata columns), and that diff remains authoritative. The child / `_ext` shape is deliberately unguarded: its inserted-side branch legitimately matches pure inserts, because a new collection row must stamp its root document.
-7. On SQL Server, the owner stamp `UPDATE` MUST retain `WITH (FORCESEEK)`. It joins the owner table to a table variable; without the hint, the fixed cardinality estimate can permit a scan and take update locks across untouched owners. The target needs an index whose leading key is the joined `DocumentId`. Ordinary roots provide that primary key; the compact descriptor provides a unique document-association index even though its primary key is `DescriptorId`. Preserve that access path and the existing projection-work locking strategy. A missing usable index makes the hint fail with error 8622; changing the primary key alone is no reason to remove this protection.
+5. The search for changed documents inside each `*_Stamp` trigger MUST exclude rows whose `inserted` / `deleted` images differ **only** in the owner metadata columns (`ContentVersion`, `ContentLastModifiedAt`, `ContentCreatedAt`): the generated value diff omits all three. This tightens the existing "no-op updates are not representation changes" rule from [update-tracking.md](update-tracking.md) §"Stamping rules" and is the mechanism that keeps nested-trigger fire safe when a child / `_ext` trigger writes the root stamps.
+6. On SQL Server, the root-resource and descriptor content stamps MUST be **skipped outright** — not merely evaluated to an empty workset — when the firing cannot change anything. Invariant 5 makes the workset empty; it does not stop the optimizer from resolving the join against `dms.Document` to discover that, and that resolution takes update locks on rows the statement will never modify. Two firings cannot change anything: a pure `INSERT`, and a stamp-only re-firing, where no stored column appears in the `SET` clause. The root trigger updates no document in its insert branch, and its update branch returns at `IF NOT (UPDATE(<stored column>) OR …) RETURN`. The descriptor trigger does not branch, so it guards its stamp with `IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(<stored column>) OR …)`. `UPDATE(column)` is a **performance pre-filter only** — it reports SET-clause membership, not value change — so it MUST range over exactly the stored columns the invariant-5 value diff uses (never the three owner metadata columns), and that diff remains authoritative. The child / `_ext` triggers need no such guard: no owner stamp touches a child table, so nothing re-fires them without a change. Root and child triggers then read the lowest and the highest changed document, with the same value diff. When they are the same document, as for most statements, that document is stamped by its id; when there is none, nothing is stamped; and only a statement that changed rows of several documents runs the set-based statements, which sort and need a memory grant.
+7. On SQL Server, the owner stamp `UPDATE` MUST retain `WITH (FORCESEEK)`. A trigger keeps the plan of whichever firing compiled it, and the descriptor trigger joins a table variable; without the hint, the cardinality estimate can permit a scan and take update locks across untouched owners. The target needs an index whose leading key is the `DocumentId` the owner is found by. Ordinary roots provide that primary key; the compact descriptor provides a unique document-association index even though its primary key is `DescriptorId`. Preserve that access path and the existing projection-work locking strategy. A missing usable index makes the hint fail with error 8622; changing the primary key alone is no reason to remove this protection.
 
 **MSSQL column additions** — illustrated on `edfi.Student`:
 
@@ -1342,9 +1342,9 @@ The `ContentCreatedAt` default only satisfies `NOT NULL` before the stamping tri
 
 Every SQL Server `*_Stamp` trigger owner stamp takes its timestamp from a transaction-stable clock, matching PostgreSQL's `now()`: the first trigger stamp in a transaction reads `sysutcdatetime()` and stores it in the session context keyed by `CURRENT_TRANSACTION_ID()`, and later trigger stamps in that transaction reuse it. A stamp can still follow an earlier one in a transaction, for example a firing that writes a tracked-change row, or a document stamped again after another. Without the shared value, such a stamp in a creating transaction would leave the root's `ContentLastModifiedAt` later than its `ContentCreatedAt`.
 
-The mirror `ContentVersion` default is a non-null sentinel, not a real change-version allocation. The production write path always goes through the `*_Stamp` trigger. Root-resource and descriptor inserts copy the existing document version initialized by its default and initialize the owner timestamp. Updates, deletes, child writes, and `_ext` writes allocate a fresh `dms.Document.ContentVersion` and mirror that captured value to surviving owners while generating their timestamps, unless the firing touches only a document the transaction has already stamped (see "Stamp marker" below). A deleted root/descriptor has no owner timestamp to update; its allocated version still feeds history.
+The mirror `ContentVersion` default is a non-null sentinel, not a real change-version allocation. The write path sets it itself for a resource document it creates; everything else goes through the `*_Stamp` trigger. There, root-resource and descriptor inserts copy the existing document version initialized by its default and initialize the owner timestamp. Updates, deletes, child writes, and `_ext` writes allocate a fresh `dms.Document.ContentVersion` and mirror that captured value to surviving owners while generating their timestamps, unless the firing touches only a document the transaction has already stamped (see "Stamp marker" below). A deleted root/descriptor has no owner timestamp to update; its allocated version still feeds history.
 
-**Stamp marker (one stamp per document per transaction).** The first stamp of a document in a transaction records a marker: the transaction, the document and the version it was given. A later firing in the same transaction returns before any other work when every row it sees belongs to the marker document and a seek by `DocumentId` shows that `dms.Document` still holds the marker version. One API write that changes several tables of a document therefore allocates one version and fires the projection-enqueue trigger once. The version is allocated at the first of those statements; see [Disregarding uncommitted transactions](#disregarding-uncommitted-transactions) for what that means for extraction tools.
+**Stamp marker (one stamp per document per transaction).** The first stamp of a document in a transaction records a marker: the transaction, the document and the version it was given. A later firing in the same transaction returns without a stamp when every row it sees belongs to the marker document and a seek by `DocumentId` shows that `dms.Document` still holds the marker version. One API write that changes several tables of a document therefore allocates one version and fires the projection-enqueue trigger once. The version is allocated at the first of those statements; see [Disregarding uncommitted transactions](#disregarding-uncommitted-transactions) for what that means for extraction tools.
 
 - **PostgreSQL** keeps the marker in the transaction-local settings `dms.stamped_transaction`, `dms.stamped_document` and `dms.stamped_version`. A session can set the same names itself, and such a value outlives its transaction. A firing therefore reads the document and the version only when `dms.stamped_transaction` equals `pg_current_xact_id_if_assigned()`. That comparison is text against text, and the two casts are statements of their own behind it, so a value that does not carry the current transaction's id can neither match nor fail a cast.
 - **SQL Server** keeps it in the session-context keys `dms.MarkerTransactionId`, `dms.MarkerDatabaseId`, `dms.MarkerDocumentId` and `dms.MarkerContentVersion`, separate from the stamp clock's keys. A hit requires `CURRENT_TRANSACTION_ID()` and `DB_ID()` to match: session context belongs to the connection, and one transaction can change two DMS databases.
@@ -1417,6 +1417,9 @@ Descriptor paths use the table-level `TrackedChangeDescriptorJoinInfo` entries t
 
 People `SecurableElements` paths use table-level `TrackedChangePersonJoinInfo` entries to seek the people resource by the unique id already present on the row and store the person `DocumentId`. Value columns identify the needed person join by `PersonJoinName`. The derivation pass uses the same chain resolution as `ResolveSecurableElementColumnPath` to name the column; see [auth.md](auth.md) for more information.
 
+The SQL Server excerpt shows the trigger of a root table, without the write counters. The trigger of a child /
+_ext table has the same two early exits, and then the last branch without its key changes and its column guard.
+
 <details>
   <summary>MSSQL trigger definition excerpt for the Grade resource: (Click to expand)</summary>
 
@@ -1428,156 +1431,43 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    -- The document that the write path creates has its stamps (see update-tracking.md, "Stamp updates").
+    DECLARE @writerDocumentId bigint;
+    IF CAST(SESSION_CONTEXT(N'dms.WriterTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+        AND CAST(SESSION_CONTEXT(N'dms.WriterDatabaseId') AS int) = DB_ID()
+        SET @writerDocumentId = CAST(SESSION_CONTEXT(N'dms.WriterDocumentId') AS bigint);
+    IF @writerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @writerDocumentId OR [DocumentId] IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
     IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
         RETURN;
 
-    -- Stamp marker. An UPDATE firing returns here when the current transaction, in this
-    -- database, has already stamped the one document it touches, no identity column changed
-    -- and dms.Document still holds the marker version. Root INSERT and DELETE firings never
-    -- take this exit. Child / _ext triggers run the same check for all three firing kinds,
-    -- without the identity term.
-    IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
+    DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
+    DECLARE @stampedAt datetime2(7);
+
+    IF NOT EXISTS (SELECT 1 FROM deleted)
     BEGIN
-        DECLARE @markerDocumentId bigint;
-        DECLARE @markerContentVersion bigint;
-        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
-            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
-        BEGIN
-            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
-            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
-        END
-        IF @markerDocumentId IS NOT NULL
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
-                AND NOT EXISTS (
-                    SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-                    WHERE (i.[GradeTypeDescriptor_DescriptorId] <> del.[GradeTypeDescriptor_DescriptorId]
-                            OR (i.[GradeTypeDescriptor_DescriptorId] IS NULL AND del.[GradeTypeDescriptor_DescriptorId] IS NOT NULL)
-                            OR (i.[GradeTypeDescriptor_DescriptorId] IS NOT NULL AND del.[GradeTypeDescriptor_DescriptorId] IS NULL))
-                        -- OR the same comparison for each of the other identity projection columns
-                    )
-                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
-                RETURN;
-        END
+        -- Added rows. Each takes the version its document has, and both timestamps from one clock reading.
+        -- Set @stampedAt as below. For a single row, also record the marker (both omitted here).
+        UPDATE r
+        SET r.[ContentVersion] = d.[ContentVersion],
+            r.[ContentCreatedAt] = @stampedAt,
+            r.[ContentLastModifiedAt] = @stampedAt
+        FROM inserted a
+        INNER LOOP JOIN [edfi].[Grade] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+        OPTION (FORCE ORDER);
     END
-
-    DECLARE @stamped TABLE (
-        [DocumentId] bigint NOT NULL PRIMARY KEY,
-        [ContentVersion] bigint NOT NULL
-    );
-
-    -- Root-resource INSERT rows copy the dms.Document defaults that were allocated when
-    -- the document row was created. Child / _ext INSERT rows flow through affectedDocs
-    -- below because they change an existing root document, unless that document holds the
-    -- stamp marker: they then return at the marker check and stamp nothing.
-    INSERT INTO @stamped ([DocumentId], [ContentVersion])
-    SELECT d.[DocumentId], d.[ContentVersion]
-    FROM [dms].[Document] d
-    INNER JOIN inserted i ON d.[DocumentId] = i.[DocumentId]
-    LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-    WHERE del.[DocumentId] IS NULL;
-
-    -- Invariant 6. Skips the workset outright when the firing cannot change anything: a pure
-    -- INSERT (both branches below require a matching deleted row) and a stamp-only re-firing
-    -- (deleted is non-empty, but no stored column appears in the SET clause). UPDATE(column) is
-    -- a performance pre-filter over exactly the stored columns the diff below uses; that diff
-    -- stays authoritative. Generated for the root and descriptor shapes only - the child / _ext
-    -- shape's inserted-side branch legitimately matches pure inserts.
-    IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE([DocumentId]) OR UPDATE([SchoolId_Unified]))
+    ELSE IF NOT EXISTS (SELECT 1 FROM inserted)
     BEGIN
-        ;WITH affectedDocs AS (
-            -- Avoids mirror-stamp self-fires; see "Concrete-resource version mirror and authoritative timestamp" above).
-            SELECT i.[DocumentId]
-            FROM inserted i
-            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
-            WHERE del.[DocumentId] IS NOT NULL AND (
-                -- Generated null-safe representation-diff predicate across all non-stamp columns.
-                (i.[DocumentId] <> del.[DocumentId] OR (i.[DocumentId] IS NULL AND del.[DocumentId] IS NOT NULL) OR (i.[DocumentId] IS NOT NULL AND del.[DocumentId] IS NULL))
-                OR (i.[SchoolId_Unified] <> del.[SchoolId_Unified] OR (i.[SchoolId_Unified] IS NULL AND del.[SchoolId_Unified] IS NOT NULL) OR (i.[SchoolId_Unified] IS NOT NULL AND del.[SchoolId_Unified] IS NULL))
-                -- Other generated non-stamp column predicates omitted.
-            )
-            -- Root branches are disjoint (inserted-side takes changed updates, deleted-side pure
-            -- deletes), so the root shape uses UNION ALL. The child shape keeps UNION's dedup
-            -- because child rows map many-to-one onto the root document.
-            UNION ALL
-            SELECT del.[DocumentId]
-            FROM deleted del
-            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
-            WHERE i.[DocumentId] IS NULL
-        )
+        -- Deleted rows. The tombstone carries the new version of the document, which is deleted next.
         UPDATE d
         SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
-        OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
-        FROM [dms].[Document] d
-        INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
-    END
+        FROM deleted del
+        INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = del.[DocumentId]
+        OPTION (FORCE ORDER);
 
-    -- Copy the version and generate the timestamp on StampTargetTable from this trigger's DbTriggerInfo.
-    -- For TR_Grade_Stamp the target is [edfi].[Grade] itself; for child / _ext stamping triggers
-    -- the target is the resource's root table (e.g. TR_SchoolAddress_Stamp targets [edfi].[School]).
-    --
-    -- The @stamped guard bounds direct recursion: statement triggers fire on zero affected rows,
-    -- so without it this self-UPDATE re-fires the trigger on an empty workset and recurses to the
-    -- nesting limit where RECURSIVE_TRIGGERS is ON. Invariant 7: FORCESEEK forbids a scan of the
-    -- mirror table, which a table-variable cardinality estimate would otherwise permit.
-    --
-    -- @stampedAt is one value per transaction (the transaction-stable clock described above).
-    -- Root and descriptor triggers split the owner stamp by firing kind. Update and delete
-    -- firings never assign ContentCreatedAt. An insert firing (empty deleted) assigns both
-    -- timestamps, because the column defaults read the clock separately.
-    -- Child / _ext triggers keep only the first UPDATE: their insert firings stamp an existing
-    -- root and must never touch its creation time.
-    IF EXISTS (SELECT 1 FROM @stamped)
-    BEGIN
-        DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID();
-        DECLARE @stampedAt datetime2(7) = CASE
-            WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
-            THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
-        END;
-        IF @stampedAt IS NULL
-        BEGIN
-            SET @stampedAt = sysutcdatetime();
-            EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
-            EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
-        END
-        -- A stamp of one document records the marker before the owner UPDATE below, so the
-        -- root-trigger firing that UPDATE causes returns at the marker check. A root DELETE
-        -- firing records nothing; child / _ext triggers omit the inserted test.
-        IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted)
-        BEGIN
-            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
-            DECLARE @newMarkerDatabaseId int = DB_ID();
-            DECLARE @newMarkerDocumentId bigint;
-            DECLARE @newMarkerContentVersion bigint;
-            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
-            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
-        END
-        IF EXISTS (SELECT 1 FROM deleted)
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt
-            FROM [edfi].[Grade] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
-        ELSE
-        BEGIN
-            UPDATE r
-            SET r.[ContentVersion] = s.[ContentVersion],
-                r.[ContentLastModifiedAt] = @stampedAt,
-                r.[ContentCreatedAt] = @stampedAt
-            FROM [edfi].[Grade] r WITH (FORCESEEK)
-            INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
-        END
-    END
-
-    IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)
-    BEGIN
-        -- Store tombstone
         INSERT INTO [tracked_changes_edfi].[Grade] (
             [OldGradeTypeDescriptor_Namespace],
             [OldGradeTypeDescriptor_CodeValue],
@@ -1619,17 +1509,117 @@ BEGIN
         INNER JOIN [dms].[Descriptor] oldDj1 ON oldDj1.[DescriptorId] = del.[GradingPeriodGradingPeriod_GradingPeriodDescriptor_DescriptorId]
         INNER JOIN [edfi].[Student] oldPj0 ON oldPj0.[StudentUniqueId] = del.[StudentSectionAssociation_StudentUniqueId];
     END
-    IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)
+    ELSE
     BEGIN
-        DECLARE @changedDocs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
-        INSERT INTO @changedDocs ([DocumentId])
-        SELECT i.[DocumentId]
-        FROM inserted i INNER JOIN deleted d ON d.[DocumentId] = i.[DocumentId]
-        -- Generated null-safe value-diff predicates continue for every identity projection column.
-        WHERE (i.[GradeTypeDescriptor_DescriptorId] <> d.[GradeTypeDescriptor_DescriptorId] OR (i.[GradeTypeDescriptor_DescriptorId] IS NULL AND d.[GradeTypeDescriptor_DescriptorId] IS NOT NULL) OR (i.[GradeTypeDescriptor_DescriptorId] IS NOT NULL AND d.[GradeTypeDescriptor_DescriptorId] IS NULL));
-        IF EXISTS (SELECT 1 FROM @changedDocs)
+        -- Invariant 6. The owner stamps of the child tables fire this trigger and set none of these columns.
+        IF NOT (UPDATE([DocumentId]) OR UPDATE([SchoolId_Unified]) /* OR the other stored columns */)
+            RETURN;
+
+        DECLARE @keyChanges int;
+        SELECT @keyChanges = COUNT(*)
+        FROM inserted i
+        INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            AND (i.[SchoolId_Unified] <> del.[SchoolId_Unified] /* OR the other identity columns */);
+
+        -- Stamp marker. The firing returns here when the current transaction, in this database, has
+        -- already stamped the one document it touches, no identity changed and dms.Document still holds
+        -- the marker version. Child / _ext triggers have no key-change term.
+        DECLARE @markerDocumentId bigint;
+        DECLARE @markerContentVersion bigint;
+        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
         BEGIN
-            -- Store key change
+            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
+            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
+        END
+        IF @markerDocumentId IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND @keyChanges = 0
+                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
+                RETURN;
+        END
+
+        -- The changed documents: rows without an old image, rows whose stored values differ, and rows
+        -- whose old document lost them. Lowest and highest need no sort.
+        DECLARE @firstDocumentId bigint;
+        DECLARE @lastDocumentId bigint;
+        SELECT @firstDocumentId = MIN(a.[DocumentId]), @lastDocumentId = MAX(a.[DocumentId])
+        FROM (
+            SELECT i.[DocumentId]
+            FROM inserted i
+            LEFT JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+            WHERE del.[DocumentId] IS NULL
+                -- Generated null-safe comparison of every stored column except the stamps.
+                OR (i.[SchoolId_Unified] <> del.[SchoolId_Unified]
+                    OR (i.[SchoolId_Unified] IS NULL AND del.[SchoolId_Unified] IS NOT NULL)
+                    OR (i.[SchoolId_Unified] IS NOT NULL AND del.[SchoolId_Unified] IS NULL))
+            UNION ALL
+            SELECT del.[DocumentId]
+            FROM deleted del
+            LEFT JOIN inserted i ON i.[DocumentId] = del.[DocumentId]
+            WHERE i.[DocumentId] IS NULL OR i.[DocumentId] <> del.[DocumentId]
+        ) a;
+
+        IF @firstDocumentId IS NOT NULL
+        BEGIN
+            -- One value per transaction (the transaction-stable clock described above).
+            SET @stampedAt = CASE
+                WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId
+                THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7))
+            END;
+            IF @stampedAt IS NULL
+            BEGIN
+                SET @stampedAt = sysutcdatetime();
+                EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
+                EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
+            END
+
+            IF @firstDocumentId = @lastDocumentId
+            BEGIN
+                -- One document. The root row is missing when a root delete cascades to child rows.
+                -- For a child / _ext trigger r is the resource's root table (its StampTargetTable).
+                DECLARE @newContentVersion bigint;
+                UPDATE d
+                SET @newContentVersion = d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM [dms].[Document] d
+                WHERE d.[DocumentId] = @firstDocumentId
+                AND EXISTS (SELECT 1 FROM [edfi].[Grade] r WHERE r.[DocumentId] = @firstDocumentId);
+
+                IF @newContentVersion IS NOT NULL
+                BEGIN
+                    -- Record the marker (four sp_set_session_context calls, omitted here).
+                    UPDATE r
+                    SET r.[ContentVersion] = @newContentVersion,
+                        r.[ContentLastModifiedAt] = @stampedAt
+                    FROM [edfi].[Grade] r WITH (FORCESEEK)
+                    WHERE r.[DocumentId] = @firstDocumentId;
+                END
+            END
+            ELSE
+            BEGIN
+                -- Several documents. Both statements read the changed documents as above, with UNION, so
+                -- each document gets one version.
+                UPDATE d
+                SET d.[ContentVersion] = NEXT VALUE FOR [dms].[ChangeVersionSequence]
+                FROM ( /* changed documents */ ) a
+                INNER LOOP JOIN [edfi].[Grade] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+
+                UPDATE r
+                SET r.[ContentVersion] = d.[ContentVersion],
+                    r.[ContentLastModifiedAt] = @stampedAt
+                FROM ( /* changed documents */ ) a
+                INNER LOOP JOIN [edfi].[Grade] r WITH (FORCESEEK) ON r.[DocumentId] = a.[DocumentId]
+                INNER LOOP JOIN [dms].[Document] d WITH (FORCESEEK) ON d.[DocumentId] = a.[DocumentId]
+                OPTION (FORCE ORDER);
+            END
+        END
+
+        IF @keyChanges > 0
+        BEGIN
             INSERT INTO [tracked_changes_edfi].[Grade] (
                 [OldGradeTypeDescriptor_Namespace],
                 [OldGradeTypeDescriptor_CodeValue],
@@ -1691,9 +1681,9 @@ BEGIN
                 doc.[DocumentUuid],
                 doc.[ContentVersion],
                 i.[DocumentId]
-            FROM @changedDocs cd
-            INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]
+            FROM inserted i
             INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                AND (i.[SchoolId_Unified] <> del.[SchoolId_Unified] /* OR the other identity columns */)
             INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId]
             INNER JOIN [dms].[Descriptor] oldDj0 ON oldDj0.[DescriptorId] = del.[GradeTypeDescriptor_DescriptorId]
             INNER JOIN [dms].[Descriptor] oldDj1 ON oldDj1.[DescriptorId] = del.[GradingPeriodGradingPeriod_GradingPeriodDescriptor_DescriptorId]

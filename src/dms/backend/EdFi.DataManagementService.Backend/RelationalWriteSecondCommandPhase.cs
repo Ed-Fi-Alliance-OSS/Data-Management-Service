@@ -123,6 +123,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     private const string ProposedCustomViewAuthorizationAfterNamespaceLabel =
         "proposed-custom-view-authorization-after-namespace";
     private const string DocumentInsertLabel = "document-insert";
+    private const string WriterStampResumeLabel = "writer-stamp-resume";
     private const string ContentVersionReadLabel = "content-version-read";
 
     /// <summary>
@@ -133,10 +134,10 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     private const int DocumentInsertParameterCount = 3;
 
     /// <summary>
-    /// Stands in for the created document id's subquery while a statement's parameter count is measured. Only
-    /// the count matters there, and the real expression's parameter name is not allocated until emission.
+    /// The one parameter with which a later command of the same create reads the write stamp back. Every
+    /// statement of a create is charged for it, since any of them can be the first of such a command.
     /// </summary>
-    private const string ProbeDocumentIdExpression = "(SELECT 0)";
+    private const int WriterStampResumeParameterCount = 1;
 
     private readonly IRelationalParameterConfigurator _relationalParameterConfigurator =
         relationalParameterConfigurator ?? DefaultRelationalParameterConfigurator.Instance;
@@ -703,19 +704,25 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             packedCommands.Count
         );
         DmlOutcomeLocations locations = new();
+        var writerStampOpened = false;
 
         for (var commandIndex = 0; commandIndex < packedCommands.Count; commandIndex++)
         {
             var builder = CreateBuilder(request);
             DmlEmitContext context = new(
                 builder,
-                // The derived document id binds one uuid parameter per command, so each command gets its own
-                // carrier rather than reusing the previous command's issued name.
-                DocumentIdCarrier.For(request.MappingSet.Key.Dialect, RequireTargetContext(request)),
+                RootDocumentIdSource(RequireTargetContext(request)),
                 preparation.CollectionItemIdBindings,
                 commandIndex,
                 locations
             );
+
+            if (
+                writerStampOpened && request.TargetContext is RelationalWriteTargetContext.CreateNew createNew
+            )
+            {
+                AppendWriterStampResume(builder, createNew.DocumentUuid);
+            }
 
             foreach (var group in packedCommands[commandIndex])
             {
@@ -739,6 +746,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             }
 
             outcomesByCommand.Add(run.Outcomes);
+            writerStampOpened |= context.WriterStampOpened;
         }
 
         return new SecondCommandExecution(
@@ -982,7 +990,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     /// </summary>
     private sealed class DmlEmitContext(
         RelationalCompositeCommandBuilder builder,
-        DocumentIdCarrier documentId,
+        RelationalWriteRootDocumentIdSource documentId,
         RelationalWriteCollectionItemIdBindings collectionItemIdBindings,
         int commandIndex,
         DmlOutcomeLocations locations
@@ -990,13 +998,18 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     {
         public RelationalCompositeCommandBuilder Builder => builder;
 
-        public DocumentIdCarrier DocumentId => documentId;
+        public RelationalWriteRootDocumentIdSource DocumentId => documentId;
 
         public RelationalWriteCollectionItemIdBindings CollectionItemIdBindings => collectionItemIdBindings;
 
         public int CommandIndex => commandIndex;
 
         public DmlOutcomeLocations Locations => locations;
+
+        /// <summary>
+        /// Set when this command emitted the statement that allocates the write stamp.
+        /// </summary>
+        public bool WriterStampOpened { get; set; }
 
         public NamespaceStatementPlan? EmittedNamespacePlan { get; set; }
 
@@ -1112,7 +1125,6 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     )
     {
         var targetContext = RequireTargetContext(request);
-        var dialect = request.MappingSet.Key.Dialect;
         List<DmlEmitUnit> units = [];
 
         AddCustomViewUnit(
@@ -1180,17 +1192,19 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                         FixedParameterCount: DocumentInsertParameterCount
                     ),
                     (context, _, _) =>
+                    {
                         context.Locations.RecordDocumentInsert(
                             context.CommandIndex,
                             AppendDocumentInsert(context.Builder, request, createNew)
-                        )
+                        );
+                        context.WriterStampOpened = true;
+                    }
                 )
             );
         }
 
-        // A create's statements each need room for the command's single bound document uuid. Charging every
-        // one of them for it over-counts by a parameter or two rather than risking a command that overflows.
-        var derivedDocumentIdParameterCount = targetContext is RelationalWriteTargetContext.CreateNew ? 1 : 0;
+        var resumeParameterCount =
+            targetContext is RelationalWriteTargetContext.CreateNew ? WriterStampResumeParameterCount : 0;
 
         foreach (var statement in preparation.Plan.StatementsInOrder)
         {
@@ -1207,7 +1221,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                             targetContext,
                             preparation.CollectionItemIdBindings
                         ),
-                        derivedDocumentIdParameterCount
+                        resumeParameterCount
                     ),
                     (context, rowOffset, rowCount) =>
                         AppendDataModifyingStatement(
@@ -1228,12 +1242,13 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     ContentVersionReadLabel,
                     RowCount: 0,
                     ParametersPerRow: 0,
-                    FixedParameterCount: 1
+                    // The document id and the two outcome codes.
+                    FixedParameterCount: 3 + resumeParameterCount
                 ),
                 (context, _, _) =>
                     context.Locations.RecordContentVersionRead(
                         context.CommandIndex,
-                        AppendContentVersionRead(context.Builder, dialect, context.DocumentId)
+                        AppendContentVersionRead(context.Builder, context.DocumentId)
                     )
             )
         );
@@ -1259,10 +1274,6 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         RelationalWriteCollectionItemIdBindings collectionItemIdBindings
     )
     {
-        RelationalWriteRootDocumentIdSource probeSource = targetContext
-            is RelationalWriteTargetContext.ExistingDocument existing
-            ? new RelationalWriteRootDocumentIdSource.Bound(existing.DocumentId)
-            : new RelationalWriteRootDocumentIdSource.Derived(ProbeDocumentIdExpression);
         var parametersPerRow = DropUnreferencedParameters(
             dialect,
             RelationalWriteRowStatements.BuildRowCommand(
@@ -1270,7 +1281,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 statement.TableWritePlan,
                 statement.SingleRowSql,
                 statement.Rows[0],
-                probeSource,
+                RootDocumentIdSource(targetContext),
                 collectionItemIdBindings,
                 statement.SingleRowOmittedBindingIndexes
             )
@@ -1320,9 +1331,9 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         RelationalWriteTargetContext.CreateNew createNew
     )
     {
+        var writerStamp = WriterStampSql.For(builder.Allocator.Dialect);
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
-            RelationalDocumentRowCommandBuilder.BuildInsertCommand(
-                request.MappingSet.Key.Dialect,
+            writerStamp.BuildDocumentInsertCommand(
                 createNew.DocumentUuid,
                 RelationalWriteSupport.GetResourceKeyIdOrThrow(
                     request.MappingSet,
@@ -1331,7 +1342,8 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 request.CreatorOwnershipTokenId
             ),
             builder.Allocator,
-            builder.NextOrdinal
+            builder.NextOrdinal,
+            writerStamp.Substitutions
         );
 
         return builder.Append(
@@ -1347,11 +1359,10 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         RelationalWriteDmlStatement statement,
         int rowOffset,
         int rowCount,
-        DocumentIdCarrier documentId,
+        RelationalWriteRootDocumentIdSource documentId,
         RelationalWriteCollectionItemIdBindings collectionItemIdBindings
     )
     {
-        var statementDocumentId = documentId.ForStatement(builder);
         var dialect = builder.Allocator.Dialect;
         var command =
             rowCount == 1
@@ -1360,7 +1371,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     statement.TableWritePlan,
                     statement.SingleRowSql,
                     statement.Rows[rowOffset],
-                    statementDocumentId.Source,
+                    documentId,
                     collectionItemIdBindings,
                     statement.SingleRowOmittedBindingIndexes
                 )
@@ -1371,20 +1382,51 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     statement.Rows,
                     rowOffset,
                     rowCount,
-                    statementDocumentId.Source,
+                    documentId,
                     collectionItemIdBindings
                 );
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
             DropUnreferencedParameters(dialect, command),
             builder.Allocator,
             builder.NextOrdinal,
-            statementDocumentId.Substitutions
+            WriterStampSql.For(dialect).Substitutions
         );
 
         builder.Append(
             statement.Label,
             rewritten.Sql,
-            documentId.CombineBinding(rewritten.Sql, rewritten.Parameters),
+            rewritten.Parameters,
+            RelationalCompositeResultShape.Sentinel
+        );
+    }
+
+    /// <summary>
+    /// Appends the statement that makes the write stamp available to a later command of the same create, where
+    /// the database needs one.
+    /// </summary>
+    private static void AppendWriterStampResume(
+        RelationalCompositeCommandBuilder builder,
+        DocumentUuid documentUuid
+    )
+    {
+        var writerStamp = WriterStampSql.For(builder.Allocator.Dialect);
+
+        if (writerStamp.BuildResumeCommand(documentUuid) is not { } resumeCommand)
+        {
+            return;
+        }
+
+        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+            resumeCommand,
+            builder.Allocator,
+            builder.NextOrdinal,
+            writerStamp.Substitutions
+        );
+
+        builder.Append(
+            WriterStampResumeLabel,
+            rewritten.Sql,
+            rewritten.Parameters,
             RelationalCompositeResultShape.Sentinel
         );
     }
@@ -1419,36 +1461,33 @@ internal sealed class CompositeRelationalWriteSecondCommand(
 
     private static int AppendContentVersionRead(
         RelationalCompositeCommandBuilder builder,
-        SqlDialect dialect,
-        DocumentIdCarrier documentId
+        RelationalWriteRootDocumentIdSource documentId
     )
     {
-        var statementDocumentId = documentId.ForStatement(builder);
-        var command = statementDocumentId.Source switch
+        var writerStamp = WriterStampSql.For(builder.Allocator.Dialect);
+        var command = documentId switch
         {
             RelationalWriteRootDocumentIdSource.Bound bound =>
                 RelationalDocumentLockCommandBuilder.BuildContentVersionWithDocumentCacheEnqueueOutcomeCommand(
-                    dialect,
+                    builder.Allocator.Dialect,
                     bound.DocumentId
                 ),
-            RelationalWriteRootDocumentIdSource.Derived derived =>
-                RelationalDocumentLockCommandBuilder.BuildContentVersionWithDocumentCacheEnqueueOutcomeCommand(
-                    dialect,
-                    derived.Sql
-                ),
-            _ => throw new ArgumentOutOfRangeException(nameof(documentId), statementDocumentId.Source, null),
+            // A create's version is the one this write allocated, so it needs no read of the row back.
+            RelationalWriteRootDocumentIdSource.Derived =>
+                writerStamp.BuildCreatedDocumentObservationCommand(),
+            _ => throw new ArgumentOutOfRangeException(nameof(documentId), documentId, null),
         };
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
             command,
             builder.Allocator,
             builder.NextOrdinal,
-            statementDocumentId.Substitutions
+            writerStamp.Substitutions
         );
 
         return builder.Append(
             ContentVersionReadLabel,
             rewritten.Sql,
-            documentId.CombineBinding(rewritten.Sql, rewritten.Parameters),
+            rewritten.Parameters,
             RelationalCompositeResultShape.Rows,
             ReadPersistObservationAsync
         );
@@ -1488,119 +1527,22 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     }
 
     /// <summary>
-    /// What one statement needs in order to reach the root document id: the source the row builder emits and
-    /// the substitution that lets the composite rewriter explain the derived expression's bind marker.
+    /// Where the statements of a write take the root document id from: the value the first phase already
+    /// decoded for an existing target, or the write stamp for a create, whose id <c>dms.Document</c> generates
+    /// inside this write.
     /// </summary>
-    private sealed record StatementDocumentId(
-        RelationalWriteRootDocumentIdSource Source,
-        IReadOnlyDictionary<string, string>? Substitutions
-    );
-
-    /// <summary>
-    /// Supplies the root document id to every statement of one composite command: the value the first
-    /// phase already decoded for an existing target, or a scalar subquery on the unique
-    /// <c>DocumentUuid</c> for a create whose identity <c>dms.Document</c> generates inside this command.
-    /// </summary>
-    /// <remarks>
-    /// The derived form binds the uuid exactly once per command. The name is allocated on first use, so it
-    /// is bound by a statement whose own SQL references it, and every later statement reuses that name
-    /// rather than binding another copy of the same value.
-    /// </remarks>
-    private sealed class DocumentIdCarrier
-    {
-        private const string CreatedDocumentUuidParameterBaseName = "dmsCreatedDocumentUuid";
-
-        private readonly SqlDialect _dialect;
-        private readonly Guid _createdDocumentUuid;
-
-        private string? _issuedUuidParameterName;
-        private bool _bound;
-
-        private DocumentIdCarrier(SqlDialect dialect, long? knownDocumentId, Guid createdDocumentUuid)
+    private static RelationalWriteRootDocumentIdSource RootDocumentIdSource(
+        RelationalWriteTargetContext targetContext
+    ) =>
+        targetContext switch
         {
-            _dialect = dialect;
-            _createdDocumentUuid = createdDocumentUuid;
-            KnownDocumentId = knownDocumentId;
-        }
-
-        /// <summary>The already-known document id, or <see langword="null"/> when this command creates it.</summary>
-        public long? KnownDocumentId { get; }
-
-        public static DocumentIdCarrier For(SqlDialect dialect, RelationalWriteTargetContext targetContext) =>
-            targetContext switch
-            {
-                RelationalWriteTargetContext.ExistingDocument existing => new DocumentIdCarrier(
-                    dialect,
-                    existing.DocumentId,
-                    Guid.Empty
-                ),
-                RelationalWriteTargetContext.CreateNew createNew => new DocumentIdCarrier(
-                    dialect,
-                    null,
-                    createNew.DocumentUuid.Value
-                ),
-                _ => throw new ArgumentOutOfRangeException(nameof(targetContext), targetContext, null),
-            };
-
-        public StatementDocumentId ForStatement(RelationalCompositeCommandBuilder builder)
-        {
-            ArgumentNullException.ThrowIfNull(builder);
-
-            if (KnownDocumentId is { } knownDocumentId)
-            {
-                return new StatementDocumentId(
-                    new RelationalWriteRootDocumentIdSource.Bound(knownDocumentId),
-                    null
-                );
-            }
-
-            _issuedUuidParameterName ??= builder.Allocator.AllocateStatementScoped(
-                CreatedDocumentUuidParameterBaseName,
-                builder.NextOrdinal
-            );
-
-            return new StatementDocumentId(
-                new RelationalWriteRootDocumentIdSource.Derived(
-                    RelationalDocumentRowCommandBuilder.BuildDocumentIdSubquery(
-                        _dialect,
-                        _issuedUuidParameterName
-                    )
-                ),
-                // The allocator already issued the final name, so the rewriter needs an identity
-                // substitution rather than a rename: without it the token would look undeclared.
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [RelationalParameterTokenRewriter.BareName(_issuedUuidParameterName)] =
-                        _issuedUuidParameterName,
-                }
-            );
-        }
-
-        /// <summary>
-        /// Adds the command's single created-document-uuid parameter to the first statement whose emitted SQL
-        /// actually references it. Binding it on a statement that does not would leave the parameter
-        /// unreferenced by its own statement, and binding it on every statement would bind the same value
-        /// repeatedly under different names.
-        /// </summary>
-        public IReadOnlyList<RelationalParameter> CombineBinding(
-            string sql,
-            IReadOnlyList<RelationalParameter> parameters
-        )
-        {
-            if (
-                _bound
-                || _issuedUuidParameterName is null
-                || !sql.Contains(_issuedUuidParameterName, StringComparison.OrdinalIgnoreCase)
-            )
-            {
-                return parameters;
-            }
-
-            _bound = true;
-
-            return [.. parameters, new RelationalParameter(_issuedUuidParameterName, _createdDocumentUuid)];
-        }
-    }
+            RelationalWriteTargetContext.ExistingDocument existing =>
+                new RelationalWriteRootDocumentIdSource.Bound(existing.DocumentId),
+            RelationalWriteTargetContext.CreateNew => new RelationalWriteRootDocumentIdSource.Derived(
+                $"@{WriterStamp.DocumentIdName}"
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(targetContext), targetContext, null),
+        };
 
     private async Task<RelationalWriteExecutorResult?> ExecuteStandaloneRelationshipAsync(
         RelationalWriteExecutorRequest request,

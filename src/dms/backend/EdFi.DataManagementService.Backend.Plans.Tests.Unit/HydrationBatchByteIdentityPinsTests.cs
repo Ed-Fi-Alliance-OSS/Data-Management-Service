@@ -18,11 +18,13 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
 
 /// <summary>
-/// Characterization guards: the SHA-256 of every hydration batch text and binding that must stay
-/// byte-identical to <c>main</c> (SQL Server resource GET-many, selected pages, the guarded and
-/// non-fast single-document batches, and the single-document fast path on both engines), computed at
-/// <c>cc179e722</c>. They are guards, not revert-sensitive tests: they pass before and after a change that
-/// keeps these texts and bindings intact, and fail on any drift.
+/// Characterization guards: the SHA-256 of every hydration batch text and binding that must not change by
+/// accident (SQL Server resource GET-many, selected pages, the guarded and non-fast single-document
+/// batches, and the single-document fast path on both engines). They are guards, not revert-sensitive
+/// tests: they pass before and after a change that keeps these texts and bindings intact, and fail on any
+/// drift. The SQL Server page batches were pinned again when their joins started from the page (see
+/// <see cref="MssqlPagePlanning" />); the fast path and every binding are still as computed at
+/// <c>cc179e722</c>.
 /// </summary>
 /// <remarks>
 /// The fixture is the authoritative DS 5.2 <c>StudentSchoolAssociation</c>, chosen because its compiled
@@ -43,8 +45,7 @@ public class Given_Hydration_Batches_Pinned_Against_Main
     private static readonly Guid _collisionValue = Guid.Parse("6f1c2a63-6d1e-4c43-9a52-3d1f2a7b9c10");
 
     /// <summary>
-    /// Pin id to the SHA-256 (lowercase hex) of the pinned text, computed on <c>main</c> at
-    /// <c>cc179e722</c>.
+    /// Pin id to the SHA-256 (lowercase hex) of the pinned text.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> _pins = new Dictionary<string, string>(
         StringComparer.Ordinal
@@ -82,88 +83,88 @@ public class Given_Hydration_Batches_Pinned_Against_Main
         ["mssql.query.cursor.contentversion.pagesize500.binding"] =
             "7c4bb5ee8d6b4a2402926c849aaef33c04b44a75d7e67c14029acb33821d2bd7",
         ["mssql.query.cursor.contentversion.pagesize500.build"] =
-            "177f97b56110f4c8dcb3ae449773aaebb4beb3d6163d9f08c63f352f491bf2c2",
+            "a873a5270b8c3183deb5ec746daca15117823d3d869a3d2665cca79ae05aaea6",
         ["mssql.query.cursor.contentversion.pagesize500.consistent"] =
-            "baa2ded71b448e07a212e4efb1da9d5efa255eea448d166b1edfaba673dc778e",
+            "a7b4d4c47c5c53af795c5b659fbafebcf9b94ef0599c43b584cc88d88338a64c",
         ["mssql.query.cursor.documentid.pagesize25.binding"] =
             "a5c3c41d7feaa3006457a9a5a787d5e8724259375677d5eade72c77dd0afa859",
         ["mssql.query.cursor.documentid.pagesize25.build"] =
-            "3e61d8bcb41037906180b78108e6fff0b941b71e200c3eb47120a2d5576f662f",
+            "f3e28de4abeccd76383e9592309f55c6ae91b55063e54acd99a3c784333725d7",
         ["mssql.query.cursor.documentid.pagesize25.consistent"] =
-            "8a7c10eddb59909201ba347082b876ffb49000520febf3f25ee235fd1a5d4429",
+            "aa788e947cddc98cbab5c4ac9117c809d4bb2380ef9ac843ab826530210f83c5",
         ["mssql.query.cursor.documentid.zero.binding"] =
             "bdafea677e40c52ba87faf171a374de9e899a29656974d19c81d501afda3aa08",
         ["mssql.query.cursor.documentid.zero.build"] =
-            "39e505628982e7170825f51f2e6329b9fb55c05bafa63c3a3d24e320692e2951",
+            "2e727539f93848f732a4e4aaacb3150792386aa22bfbd61de0c979c2baeb448b",
         ["mssql.query.cursor.documentid.zero.consistent"] =
-            "567bee54ab8b83ac8a20f078a4ae95b88311b886d027339f9a760d1b3bb078dd",
+            "7ca628b92abea4104aea4679f06a855b408bce11584e2015b0ed51c11c174fd8",
         ["mssql.query.traditional.collision.page_keyset.binding"] =
             "88de3309111fd1141e5a7049e54835d5f7c1030368751077471d707d1ee3e5e3",
         ["mssql.query.traditional.collision.Page_Keyset.binding"] =
             "ad5e1b63a9f196c2b81872697fdf8163461ca76c4238985a3af196b3fcb6d279",
         ["mssql.query.traditional.collision.Page_Keyset.build"] =
-            "23babc49d363149ec841d44d1437fc07383a139066a191f86c1035db9d6844ba",
+            "48aaf2b7145e35e8fc3a7e891f03c26f1d19e600be75962e341db3955b78248d",
         ["mssql.query.traditional.collision.page_keyset.build"] =
-            "7070c47caec19e3c8c1fa33574f6a4335ba979f92e7c335e9b120ea60e6ade91",
+            "eca842bd9b00701073a4ca866a9eb90fc0488b3cad074c81a0b785b66de115ae",
         ["mssql.query.traditional.collision.Page_Keyset.consistent"] =
-            "65a1247638dadfea98792876ad6070417998131d345a2711e2d02a00795fb684",
+            "a7a7ba96f766b63fc6d0eb84226dc60adeadc4e1065e459f31b75630513e7da9",
         ["mssql.query.traditional.collision.page_keyset.consistent"] =
-            "dbdfa5a6de3d9c5c08d8285ee61d94ce4a4cbbeab1cc64dbd71ac5596460811f",
+            "8a5e3a5006a1d5702867f03d220815dc575fb394a641fca691ef724d0d245991",
         ["mssql.query.traditional.contentversion.count.limit25.binding"] =
             "757a84600a9288195fa21abc3f30708c56156350f62ad7fe9e45c97aad38e717",
         ["mssql.query.traditional.contentversion.count.limit25.build"] =
-            "0185cc6ca751ab622b868d700fc4ccc6d9f435c232dd6d84a63e09993e59540b",
+            "e1f1748d2a8341cb2ce90b49c2d7b4869053091d9fc2ed407ee500e039d89aba",
         ["mssql.query.traditional.contentversion.count.limit25.consistent"] =
-            "0656bc4d5acaa703f3097241db85cf7478645c042b76dd4df37515f05fc69422",
+            "aa0fe03613eb0040e422f6dc2fffef0e4c9f82c7e27ae17cbf412aa2219f5cee",
         ["mssql.query.traditional.contentversion.count.zero.binding"] =
             "d14daf1608168d788150c3a546f1b3b5b4c6255ef6a5aa8c7adf5bf95884121f",
         ["mssql.query.traditional.contentversion.count.zero.build"] =
-            "3716f436e47eb999378053ad141b675156f883da50d6589bfbc74d1d3a3476f7",
+            "a65d6fc210ec0befbfa63d1e39c75f48966455af4d688518dc44063e1d5c3e37",
         ["mssql.query.traditional.contentversion.count.zero.consistent"] =
-            "2c47709c11ac6793ebb11f02277b103a0b4b57bbf5b34eb00e60de34cccbf1ff",
+            "8b646e0cfbe38db8488a23fd16ea8950c3a4b42599f408a542c8e12d121693ed",
         ["mssql.query.traditional.documentid.count.limit25.binding"] =
             "757a84600a9288195fa21abc3f30708c56156350f62ad7fe9e45c97aad38e717",
         ["mssql.query.traditional.documentid.count.limit25.build"] =
-            "2ed3841369ea569dae4374eff92cb4040c5a57bd91d5dc61bf3ba25d689615b6",
+            "450be70ba0f3d4e56d35918ba430aedef2b1c62d6d6b6620d56456fc37d460ff",
         ["mssql.query.traditional.documentid.count.limit25.consistent"] =
-            "73324ace32cdb4dfa14291f71d37e9c575a5ac13fee14f73cac4b66ea5c689be",
+            "f3809261540a827a3d127caad0bd54a1dbae305db9098a749ab147ded9059c7b",
         ["mssql.query.traditional.documentid.count.limit500.binding"] =
             "514086b433d7f911f0229906e21265daec9bb2ce56742e4211b5aa26277d142d",
         ["mssql.query.traditional.documentid.count.limit500.build"] =
-            "2ed3841369ea569dae4374eff92cb4040c5a57bd91d5dc61bf3ba25d689615b6",
+            "450be70ba0f3d4e56d35918ba430aedef2b1c62d6d6b6620d56456fc37d460ff",
         ["mssql.query.traditional.documentid.count.limit500.consistent"] =
-            "73324ace32cdb4dfa14291f71d37e9c575a5ac13fee14f73cac4b66ea5c689be",
+            "f3809261540a827a3d127caad0bd54a1dbae305db9098a749ab147ded9059c7b",
         ["mssql.query.traditional.documentid.count.zero.binding"] =
             "d14daf1608168d788150c3a546f1b3b5b4c6255ef6a5aa8c7adf5bf95884121f",
         ["mssql.query.traditional.documentid.count.zero.build"] =
-            "b89a6e61db38caaa1f2c8f8b107e3b91454667ea70688383ecf2da670f9b1d9c",
+            "7670556261fb721d2a8a89bf99a63c2998a8ca9c75c3056a5cb4324c872143ca",
         ["mssql.query.traditional.documentid.count.zero.consistent"] =
-            "4953ba6e175e0c50f09b06ef240ccd49aee5726675ca61fa6814d37e5115fe44",
+            "2637d580b3854f875c1e53d7452de9597cc1c7f51a946d35e5263e00e5a7a36e",
         ["mssql.query.traditional.documentid.nocount.limit25.binding"] =
             "757a84600a9288195fa21abc3f30708c56156350f62ad7fe9e45c97aad38e717",
         ["mssql.query.traditional.documentid.nocount.limit25.build"] =
-            "786d5cb4d6112fd7a084f3f738f5bd3d336a83b72ce6b911cb49edadc8d35a5f",
+            "daf8cb5ede80102abe2469135ee436eeeeca0316b176b8f3da35f6d099077e08",
         ["mssql.query.traditional.documentid.nocount.limit25.consistent"] =
-            "4bd85fd5fb07a81a87edbf9cc92882100d630c89724aec1dbc5f96edcbf33ba6",
+            "0ace71a10f863093421370db89a60a0a34d6d0bb46efb7a19a54affa159f6017",
         ["mssql.selected.0.binding"] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        ["mssql.selected.0.build"] = "9da10c8409aaca1629e13d76e5ec766c4d1ebd240bd740396268f781465df391",
-        ["mssql.selected.0.consistent"] = "1766c0fa4f7c181366e9ba0bc40aed10d8d3530d80584ebf648075b18c219d6c",
+        ["mssql.selected.0.build"] = "5472325dbd732e432235dd7097125e849983d036e3f75ec4286da5ed599f3dce",
+        ["mssql.selected.0.consistent"] = "bbe1b5675d6ff49de6ff72e0416600ec052144369fd129ecd8502c98a1d5298b",
         ["mssql.selected.1.binding"] = "e8f5edf05c29bf003235b034b1d4f33ed60f35385c1e92d41a035932de1f0917",
-        ["mssql.selected.1.build"] = "b1dc41c015e9bb9bb9b3cd6e39442120433014863e6c3db8c06b07bedead6746",
-        ["mssql.selected.1.consistent"] = "32d1079acb086817b60b6d92ed71a6a142a12f5ce982114424ec0f7d3e6b83f8",
+        ["mssql.selected.1.build"] = "206076ae83c2a0af8796212028c8c5714df1ed246ebf606a0507733607001a49",
+        ["mssql.selected.1.consistent"] = "dfdab9c4670583ff32cac0563c707b1723fc360a24b404510f425030bddfb341",
         ["mssql.selected.25.binding"] = "5b3ff978db5a8b713a559d81cfece91e977362340fdd46b4860e4d522ff794c9",
-        ["mssql.selected.25.build"] = "b1dc41c015e9bb9bb9b3cd6e39442120433014863e6c3db8c06b07bedead6746",
-        ["mssql.selected.25.consistent"] = "32d1079acb086817b60b6d92ed71a6a142a12f5ce982114424ec0f7d3e6b83f8",
+        ["mssql.selected.25.build"] = "206076ae83c2a0af8796212028c8c5714df1ed246ebf606a0507733607001a49",
+        ["mssql.selected.25.consistent"] = "dfdab9c4670583ff32cac0563c707b1723fc360a24b404510f425030bddfb341",
         ["mssql.selected.500.binding"] = "8e6321fb1be97505491caac060c20db9afebef0467ca1db764d5b7b37da40f6d",
-        ["mssql.selected.500.build"] = "b1dc41c015e9bb9bb9b3cd6e39442120433014863e6c3db8c06b07bedead6746",
+        ["mssql.selected.500.build"] = "206076ae83c2a0af8796212028c8c5714df1ed246ebf606a0507733607001a49",
         ["mssql.selected.500.consistent"] =
-            "32d1079acb086817b60b6d92ed71a6a142a12f5ce982114424ec0f7d3e6b83f8",
+            "dfdab9c4670583ff32cac0563c707b1723fc360a24b404510f425030bddfb341",
         ["mssql.single.guarded.nonfast.build"] =
-            "cc279baa2d20bf3e08030bfa6c0a3265a8e3c1c4ddfa92f6965d3b7ada609ca4",
+            "5db9e6ae0ecf6f999f9990c131fa1ae7e8f186a0cf10391b8f473534a5108493",
         ["mssql.single.nonfast.binding"] = "d905d8da3d6cf4da90d9d8d4b752926a406f57c38d34d7b577b47446fee1786e",
-        ["mssql.single.nonfast.build"] = "24f6cd8d04e5745bae603194570796c95e46913826b0333832822d940f664344",
+        ["mssql.single.nonfast.build"] = "15e07972032702bb4226b6775ab1c169565e776eb72b0d251e04dd6aa62a7efa",
         ["mssql.single.nonfast.consistent"] =
-            "675874f197c266ad28939a05d7d0c88675391d8baa1525fffcb66bac742569f5",
+            "29d135470b86f26cefdca053151c825d2bd9d25cc66bce9c4269ecd15efc7ece",
         ["pgsql.fastpath.binding"] = "4e5d4aabb81f97bea5a71551e12a91022e095e73a1ed9556ca6776ceccfa6102",
         ["pgsql.fastpath.descriptors-false.references-false.build"] =
             "804db6b567e3755e74d4b5c47a5980eff3001174decacff803e5267418e273a3",
@@ -252,9 +253,7 @@ public class Given_Hydration_Batches_Pinned_Against_Main
         var text = _producers[pinId]();
         var actual = Sha256(text);
 
-        actual
-            .Should()
-            .Be(_pins[pinId], $"pin '{pinId}' must stay byte-identical to main; actual text:\n{text}");
+        actual.Should().Be(_pins[pinId], $"pin '{pinId}' must stay as pinned; actual text:\n{text}");
     }
 
     /// <summary>

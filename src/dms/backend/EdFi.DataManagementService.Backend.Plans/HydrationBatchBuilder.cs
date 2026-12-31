@@ -259,7 +259,15 @@ public static class HydrationBatchBuilder
             .AppendLine(")")
             .Append("SELECT ")
             .AppendParameter(carrier)
-            .AppendLine($" = (SELECT {columns} FROM page_ids FOR JSON PATH);")
+            .Append($" = (SELECT {columns} FROM page_ids FOR JSON PATH)");
+
+        if (!HasZeroPageSelectionSize(query))
+        {
+            AppendPageStatementOption(writer, query);
+        }
+
+        writer
+            .AppendLine(";")
             .Append($"SELECT {keyColumns} FROM OPENJSON(")
             .AppendParameter(carrier)
             .AppendLine($") WITH ({jsonColumns}) k;");
@@ -1217,24 +1225,29 @@ public static class HydrationBatchBuilder
             writer.AppendLine();
         }
 
+        DbTableName documentTable = new(new("dms"), "Document");
+        writer.Append($"SELECT d.{id}, d.{version} ");
+
+        if (!singleDocument)
+        {
+            PageJoinSql.AppendFrom(
+                writer,
+                keysetTable,
+                "k",
+                documentTable,
+                "d",
+                new DbColumnName("DocumentId")
+            );
+            PageJoinSql.AppendEnd(writer);
+            writer.AppendLine();
+            return;
+        }
+
         writer
-            .Append($"SELECT d.{id}, d.{version} FROM ")
-            .AppendTable(new(new("dms"), "Document"))
-            .Append(" d");
-        if (singleDocument)
-        {
-            writer
-                .Append($" WHERE d.{id} = ")
-                .AppendParameter(HydrationSqlConventions.SingleDocumentIdParameterName);
-        }
-        else
-        {
-            writer
-                .Append(" INNER JOIN ")
-                .AppendRelation(keysetTable.Table)
-                .Append($" k ON d.{id} = k.")
-                .AppendQuoted(keysetTable.DocumentIdColumnName.Value);
-        }
+            .Append("FROM ")
+            .AppendTable(documentTable)
+            .Append($" d WHERE d.{id} = ")
+            .AppendParameter(HydrationSqlConventions.SingleDocumentIdParameterName);
         writer.AppendLine(";").AppendLine();
     }
 
@@ -1461,7 +1474,17 @@ public static class HydrationBatchBuilder
             .Append(insertColumns)
             .AppendLine(")");
         MssqlPlanDialect.AppendKeysetSelectedIdOutputClause(writer, keyset, carriesAnchor);
-        writer.Append("SELECT ").Append(insertColumns).AppendLine(" FROM page_ids;");
+        writer.Append("SELECT ").Append(insertColumns).Append(" FROM page_ids");
+        AppendPageStatementOption(writer, query);
+        writer.AppendLine(";");
+    }
+
+    private static void AppendPageStatementOption(SqlWriter writer, PageKeysetSpec.Query query)
+    {
+        if (query.Plan.PageStatementOptionSql is { } option)
+        {
+            writer.AppendLine().Append(option);
+        }
     }
 
     /// <summary>

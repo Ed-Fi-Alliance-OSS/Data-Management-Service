@@ -4458,24 +4458,13 @@ public sealed class RelationalDocumentStoreRepository(
                 );
             }
 
+            // The hydrator returns a representation only when the document kept one content version from the
+            // batch's first statement to its last. When that is also the version authorization observed, the
+            // representation is the authorized one, and looking the document up once more proves nothing new.
             if (
                 authorizationOutcome.ObservedContentVersion is { } observedContentVersion
                 && documentMetadata.ContentVersion != observedContentVersion
             )
-            {
-                continue;
-            }
-
-            var shouldRetryPostHydrationReadBoundary = await ShouldRetryPostHydrationReadBoundaryAsync(
-                    mappingSet,
-                    resource,
-                    existingDocument,
-                    authorizationOutcome.ObservedContentVersion,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            if (shouldRetryPostHydrationReadBoundary)
             {
                 continue;
             }
@@ -4764,39 +4753,6 @@ public sealed class RelationalDocumentStoreRepository(
             && metadata.ResourceKeyId == candidate.ResourceKeyId
             && metadata.ContentVersion == candidate.ContentVersion
             && metadata.ContentLastModifiedAt == candidate.ContentLastModifiedAt;
-    }
-
-    private async Task<bool> ShouldRetryPostHydrationReadBoundaryAsync(
-        MappingSet mappingSet,
-        QualifiedResourceName resource,
-        RelationalReadTargetLookupResult.ExistingDocument expectedDocument,
-        long? observedContentVersion,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (observedContentVersion is null)
-        {
-            return false;
-        }
-
-        var targetLookupResult = await _readTargetLookupService
-            .ResolveForGetByIdAsync(mappingSet, resource, expectedDocument.DocumentUuid, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (targetLookupResult is not RelationalReadTargetLookupResult.ExistingDocument currentDocument)
-        {
-            return true;
-        }
-
-        if (
-            currentDocument.DocumentId != expectedDocument.DocumentId
-            || currentDocument.DocumentUuid != expectedDocument.DocumentUuid
-        )
-        {
-            return true;
-        }
-
-        return currentDocument.ContentVersion != observedContentVersion.Value;
     }
 
     /// <summary>
@@ -5406,8 +5362,8 @@ public sealed class RelationalDocumentStoreRepository(
         }
 
         // The AND checks read the stored row but report no content version, so their decisions are only
-        // valid for the version that drove this attempt. The served representation, the relationship
-        // boundary, and the post-hydration boundary must all agree on that one version; otherwise a
+        // valid for the version that drove this attempt. The served representation and the relationship
+        // boundary must both agree on that one version; otherwise a
         // mutation interleaving with the authorization sequence could change a namespace or a basis value
         // and serve a representation those checks never validated.
         return AnchorStoredAndFilterReadBoundary(relationshipOutcome, storedContentVersion);
@@ -5654,7 +5610,7 @@ public sealed class RelationalDocumentStoreRepository(
         // The AND checks ran against the stored row but report no version, so their decisions are only
         // valid for the stored content version. When the relationship boundary either reported no version
         // (a no-op OR group) or reported the same stored version, pin the read boundary to that version so
-        // hydration and the post-hydration boundary serve exactly the representation those checks saw.
+        // hydration serves exactly the representation those checks saw.
         if (
             authorized.ObservedContentVersion is null
             || authorized.ObservedContentVersion == storedContentVersion

@@ -474,19 +474,21 @@ internal static class TrackedChangeTriggerBodyEmitter
     /// <summary>
     /// Emits a SQL Server <c>INSERT INTO … SELECT</c> statement that writes a key-change row into the
     /// tracked-change table when a document's identity columns change. The SELECT joins
-    /// <c>@changedDocs cd</c> to <c>inserted i</c>, <c>deleted del</c>, and
-    /// <c>dms.Document doc</c>; old values come from <c>del</c>, new from <c>i</c>;
-    /// <c>ChangeVersion</c> is read from the post-stamp <c>doc.[ContentVersion]</c>.
+    /// <c>inserted i</c> to <c>deleted del</c> and <c>dms.Document doc</c>; old values come from
+    /// <c>del</c>, new from <c>i</c>; <c>ChangeVersion</c> is read from the post-stamp
+    /// <c>doc.[ContentVersion]</c>.
     /// </summary>
     /// <param name="writer">The <see cref="SqlWriter"/> to append the statement to.</param>
     /// <param name="dialect">The SQL dialect for identifier quoting and table qualification.</param>
     /// <param name="plan">The resolved insert plan produced by <see cref="BuildPlan"/>.</param>
     /// <param name="keyColumn">The physical FK column on the source table that joins to <c>dms.Document</c>.</param>
+    /// <param name="identityChangedSql">The predicate that is true when the identities of <c>i</c> and <c>del</c> differ.</param>
     internal static void EmitMssqlKeyChangeInsert(
         SqlWriter writer,
         ISqlDialect dialect,
         TrackedChangeInsertPlan plan,
-        DbColumnName keyColumn
+        DbColumnName keyColumn,
+        string identityChangedSql
     )
     {
         // INSERT INTO <qualified tracked table> (
@@ -502,13 +504,12 @@ internal static class TrackedChangeTriggerBodyEmitter
             documentIdSql: $"{MssqlNewImage.RowRef}.{dialect.QuoteIdentifier(keyColumn.Value)}"
         );
 
-        // FROM @changedDocs cd … fixed joins … old-image and new-image joins
+        // FROM inserted i … fixed joins … old-image and new-image joins
         // The terminating `;` is appended to the last line of the block, not on its own line.
         var fixedLines = new[]
         {
-            "FROM @changedDocs cd",
-            $"INNER JOIN inserted i ON i.{dialect.QuoteIdentifier(keyColumn.Value)} = cd.{dialect.QuoteIdentifier("DocumentId")}",
-            $"INNER JOIN deleted del ON del.{dialect.QuoteIdentifier(keyColumn.Value)} = i.{dialect.QuoteIdentifier(keyColumn.Value)}",
+            "FROM inserted i",
+            $"INNER JOIN deleted del ON del.{dialect.QuoteIdentifier(keyColumn.Value)} = i.{dialect.QuoteIdentifier(keyColumn.Value)} AND ({identityChangedSql})",
             $"INNER JOIN {dialect.QualifyTable(DmsTableNames.Document)} doc ON doc.{dialect.QuoteIdentifier("DocumentId")} = i.{dialect.QuoteIdentifier(keyColumn.Value)}",
         };
         EmitMssqlFromJoinBlock(writer, dialect, plan, fixedLines, MssqlOldImage, MssqlNewImage);

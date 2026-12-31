@@ -19,7 +19,7 @@
                   "schema": "edfi",
                   "name": "ProjectionExample"
                 },
-                "insert_sql_sha256": "5924f5602151f5447d88efa6cb1bd1b6fec94cef706cdc4dcb6ea363b27ee6f1",
+                "insert_sql_sha256": "a65d18e59a2cdde3066892ca27bf01dc92549b095231e5bd1c3cab2dd3caeac4",
                 "update_sql_sha256": "7a17b62476e1512b80349962be145bb7cb34d0a98885517cf481240ddcabf071",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -152,7 +152,7 @@
                   "schema": "edfi",
                   "name": "ProjectionExample"
                 },
-                "select_by_keyset_sql_sha256": "2c7d98f089384050c948d49eb68e15fa993f19e9ca25a0a2ebde51897df7e673",
+                "select_by_keyset_sql_sha256": "f4dea86f216b06f986f87b67f9aa62c3b97207bda3c010607d64cd1ce80d55c3",
                 "select_by_single_document_sql_sha256": "14a334f243b4db067057019cd0e57c05294a4b731fd6b50f1ddb834c84f4121d",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -208,7 +208,7 @@
             ],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "d1d5343eb91bbfe437afccfd7ff5e666e42df70e731c1be922e4c6f58e1c81b5",
+                "select_by_keyset_sql_sha256": "409c452584290da15bd702f454f7b718d7dc99042bf5acf38c4bddde310523e7",
                 "select_by_single_document_sql_sha256": "578723be0a1b17673b0159f7d6cb48eab3641c519c432f727a51bc724e651a02",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,
@@ -291,7 +291,7 @@
                   "schema": "edfi",
                   "name": "SessionTerm"
                 },
-                "insert_sql_sha256": "dc427e59baf1b3e8ebc0c6b1db908c73dc88c1d7006a301e70a8990c7f3215cc",
+                "insert_sql_sha256": "f8fb86101e0f36a2c65568306e4503a20f220044921d78361f369369d6c12ec3",
                 "update_sql_sha256": "21887d38a32c45ff114de24c1816f06d18b41c4a91027e72a9c0fe6890bd0a73",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -355,7 +355,7 @@
                   "schema": "edfi",
                   "name": "SessionTerm"
                 },
-                "select_by_keyset_sql_sha256": "bec8ae3389118e038717d6329dc2a01b2957f1f3859a00baec4d7432338e9fac",
+                "select_by_keyset_sql_sha256": "f19f1f44874c4a5b42eb508633e81861ec22450d05b703ceb28f00c430f47a54",
                 "select_by_single_document_sql_sha256": "4634acb6a38ad2cdc7bfb8f6f83cc9c241a55b647735e8675f3e3fa9004a0b72",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -403,7 +403,7 @@
                   "schema": "edfi",
                   "name": "ProjectionExample"
                 },
-                "insert_sql_sha256": "b3d95cd26b1624c6d52c40f96aaabe414959426b1157ee878b7a16202f33ca5b",
+                "insert_sql_sha256": "9f4136cf7c98c47131418836bf64d6e43322106171039625d5aa7e8a63ebc9f3",
                 "update_sql_sha256": "d324ba6aa7b892fe64ae000a950bcf0d002ff5759eba186a6959049e6ab830aa",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -538,7 +538,7 @@
                   "schema": "edfi",
                   "name": "ProjectionExample"
                 },
-                "select_by_keyset_sql_sha256": "34707ecfebeda2cc3f0d716183256717477bc5754c7ee3835ece362ada52edd3",
+                "select_by_keyset_sql_sha256": "dbab3d0eccab7080a4567b9974ac321db2b77b914a2fe07d40c4a408986cdf81",
                 "select_by_single_document_sql_sha256": "251ae61ef4e41f545bed368333c1c4d66e244a5c795860646f2adbcc29492882",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -594,7 +594,7 @@
             ],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "8e2acf3db7b6a069563ce57dd658bac46975f97e021550ab23339b7d3e696618",
+                "select_by_keyset_sql_sha256": "946757dcac1a490893c5ed7267e525728481252ec62b3f9eb3776c973287f4a0",
                 "select_by_single_document_sql_sha256": "46c06af3c513ba8c42de9c56a281f5802ae8de3758e64e152035603866f2a1fe",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,
@@ -677,7 +677,7 @@
                   "schema": "edfi",
                   "name": "SessionTerm"
                 },
-                "insert_sql_sha256": "893c39a4ac831a3ac4b202dae36575f1ea0f4d5913c306f00a05332e8258c963",
+                "insert_sql_sha256": "e32c4ced4fff71db835ba0ca7c0cb9e1748effebec9b067d932c2fbd4925f14d",
                 "update_sql_sha256": "072cf0be392120f2ded52b8af036d1cb774d2ec865d215613a927ef47d3274f7",
                 "delete_by_parent_sql_sha256": null,
                 "collection_merge_plan": null,
@@ -743,7 +743,7 @@
                   "schema": "edfi",
                   "name": "SessionTerm"
                 },
-                "select_by_keyset_sql_sha256": "8ffb517d633cfda1ece2c4f3a93bc63b423029d007634aa51c87cfdc85ae15dd",
+                "select_by_keyset_sql_sha256": "bdfd96098efff6a213570ba0d31410d71c7ed2c2bb697f170d929502b1e4e6bc",
                 "select_by_single_document_sql_sha256": "ed42f1f1f0e1b4e9c5e4c7fee3278600d8514a5c76bfa8fcd12bb9e0c77b855c",
                 "select_list_columns_in_order": [
                   "DocumentId",

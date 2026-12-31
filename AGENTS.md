@@ -18,9 +18,11 @@
 
 `SchemaHashConstants.RelationalMappingVersion` tracks the DMS release line.
 
-- Bump at most once per release, only when relational mapping changes; never lower the value.
-- Keep `v3` throughout DMS 8.1. The next eligible bump is `v4` at the first qualifying mapping
-  change after 8.1 ships. Do not infer the release line from `src/dms/Directory.Build.props`.
+- Bump at most once per release, only when relational mapping changes; never lower the value. A patch
+  release counts as a release.
+- 8.1.0 shipped with `v3`, and 8.1.1 uses `v4` (DMS-1746). Keep `v4` until 8.1.1 ships. The next
+  eligible bump is `v5` at the first qualifying mapping change after that. Do not infer the release
+  line from `src/dms/Directory.Build.props`.
 - Each bump changes `EffectiveSchemaHash` for every dialect and forces database reprovisioning.
   Mapping-only physical changes can require reprovisioning even when the hash is unchanged,
   because generated DDL and mapping-set output are not hash inputs.

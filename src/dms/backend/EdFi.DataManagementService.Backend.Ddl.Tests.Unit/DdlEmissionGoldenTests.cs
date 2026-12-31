@@ -312,20 +312,26 @@ public class Given_DdlEmitter_With_NestedCollections_For_Mssql : DdlEmissionGold
 
         foreach (string trigger in triggerBodies)
         {
-            int stampUpdate = trigger.IndexOf(
-                "OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped",
-                StringComparison.Ordinal
-            );
-            int stampCapture = trigger.IndexOf(
-                "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();",
-                StringComparison.Ordinal
-            );
-            stampUpdate.Should().BeGreaterOrEqualTo(0);
-            stampCapture.Should().BeGreaterThan(stampUpdate);
-            int mirrorUpdate = trigger.IndexOf("WITH (FORCESEEK)", stampCapture, StringComparison.Ordinal);
-            mirrorUpdate.Should().BeGreaterThan(stampCapture);
             trigger.Should().Contain("SESSION_CONTEXT(N'edfi.dms.canonical_write')");
             trigger.Should().Contain("RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1,");
+
+            const string StampUpdate = "d.[ContentVersion] = NEXT VALUE FOR";
+            const string StampCapture = "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();";
+            const string OwnerUpdate = "UPDATE r\n";
+
+            string[] stamps = trigger.Split(StampUpdate, StringSplitOptions.None).Skip(1).ToArray();
+            stamps.Should().OnlyContain(static stamp => stamp.Contains(StampCapture));
+
+            // One document and several documents have a stamp of their own, each with its owner update. The
+            // stamp for the deleted rows of a root has none, because the owner row is gone.
+            string[] ownerStamps = stamps.Where(static stamp => stamp.Contains(OwnerUpdate)).ToArray();
+            ownerStamps.Should().HaveCount(2);
+            ownerStamps
+                .Should()
+                .OnlyContain(static stamp =>
+                    stamp.IndexOf(StampCapture, StringComparison.Ordinal)
+                    < stamp.IndexOf(OwnerUpdate, StringComparison.Ordinal)
+                );
         }
     }
 }

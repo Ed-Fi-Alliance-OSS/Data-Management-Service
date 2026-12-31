@@ -319,6 +319,10 @@ public static class AuthObjectDefinitions
         // Arms use plain SELECT (no DISTINCT): every consumer probes these views with IN/EXISTS
         // membership predicates, where duplicate (edOrg, person) pairs cannot affect results, and
         // dedup prevents PostgreSQL from flattening the view into the probing query (DMS-1329).
+        //
+        // Arms start at the person's association and end at the EdOrg hierarchy. On SQL Server the
+        // single-record check uses FORCE ORDER, which joins in the order written here: starting from the
+        // person reads a few rows, starting from the hierarchy reads everyone below the claims.
 
         // 1. EducationOrganizationIdToContactDocumentId — single arm
         var contactView = new AuthPeopleAuthViewDefinition(
@@ -330,8 +334,8 @@ public static class AuthObjectDefinitions
                 [
                     new AuthViewArm(
                         SelectDistinct: false,
-                        SourceAlias: edOrgAlias,
-                        SourceTable: authEdOrgTable,
+                        SourceAlias: "sca",
+                        SourceTable: new DbTableName(edfi, "StudentContactAssociation"),
                         OutputColumns:
                         [
                             new AuthViewOutputColumn(edOrgAlias, sourceCol),
@@ -342,12 +346,12 @@ public static class AuthObjectDefinitions
                             new AuthViewJoin(
                                 "ssa",
                                 new DbTableName(edfi, "StudentSchoolAssociation"),
-                                [new AuthViewJoinPredicate(edOrgAlias, targetCol, "ssa", schoolIdUnified)]
+                                [new AuthViewJoinPredicate("sca", studentDocId, "ssa", studentDocId)]
                             ),
                             new AuthViewJoin(
-                                "sca",
-                                new DbTableName(edfi, "StudentContactAssociation"),
-                                [new AuthViewJoinPredicate("ssa", studentDocId, "sca", studentDocId)]
+                                edOrgAlias,
+                                authEdOrgTable,
+                                [new AuthViewJoinPredicate("ssa", schoolIdUnified, edOrgAlias, targetCol)]
                             ),
                         ]
                     ),
@@ -378,8 +382,8 @@ public static class AuthObjectDefinitions
                 [
                     new AuthViewArm(
                         SelectDistinct: false,
-                        SourceAlias: edOrgAlias,
-                        SourceTable: authEdOrgTable,
+                        SourceAlias: "seoaa",
+                        SourceTable: new DbTableName(edfi, "StaffEducationOrganizationAssignmentAssociation"),
                         OutputColumns:
                         [
                             new AuthViewOutputColumn(edOrgAlias, sourceCol),
@@ -388,16 +392,16 @@ public static class AuthObjectDefinitions
                         Joins:
                         [
                             new AuthViewJoin(
-                                "seoaa",
-                                new DbTableName(edfi, "StaffEducationOrganizationAssignmentAssociation"),
-                                [new AuthViewJoinPredicate(edOrgAlias, targetCol, "seoaa", edOrgEdOrgId)]
+                                edOrgAlias,
+                                authEdOrgTable,
+                                [new AuthViewJoinPredicate("seoaa", edOrgEdOrgId, edOrgAlias, targetCol)]
                             ),
                         ]
                     ),
                     new AuthViewArm(
                         SelectDistinct: false,
-                        SourceAlias: edOrgAlias,
-                        SourceTable: authEdOrgTable,
+                        SourceAlias: "seoea",
+                        SourceTable: new DbTableName(edfi, "StaffEducationOrganizationEmploymentAssociation"),
                         OutputColumns:
                         [
                             new AuthViewOutputColumn(edOrgAlias, sourceCol),
@@ -406,9 +410,9 @@ public static class AuthObjectDefinitions
                         Joins:
                         [
                             new AuthViewJoin(
-                                "seoea",
-                                new DbTableName(edfi, "StaffEducationOrganizationEmploymentAssociation"),
-                                [new AuthViewJoinPredicate(edOrgAlias, targetCol, "seoea", edOrgEdOrgId)]
+                                edOrgAlias,
+                                authEdOrgTable,
+                                [new AuthViewJoinPredicate("seoea", edOrgEdOrgId, edOrgAlias, targetCol)]
                             ),
                         ]
                     ),
@@ -429,8 +433,8 @@ public static class AuthObjectDefinitions
                 [
                     new AuthViewArm(
                         SelectDistinct: false,
-                        SourceAlias: edOrgAlias,
-                        SourceTable: authEdOrgTable,
+                        SourceAlias: "ssa",
+                        SourceTable: new DbTableName(edfi, "StudentSchoolAssociation"),
                         OutputColumns:
                         [
                             new AuthViewOutputColumn(edOrgAlias, sourceCol),
@@ -439,9 +443,9 @@ public static class AuthObjectDefinitions
                         Joins:
                         [
                             new AuthViewJoin(
-                                "ssa",
-                                new DbTableName(edfi, "StudentSchoolAssociation"),
-                                [new AuthViewJoinPredicate(edOrgAlias, targetCol, "ssa", schoolIdUnified)]
+                                edOrgAlias,
+                                authEdOrgTable,
+                                [new AuthViewJoinPredicate("ssa", schoolIdUnified, edOrgAlias, targetCol)]
                             ),
                         ]
                     ),
@@ -465,8 +469,11 @@ public static class AuthObjectDefinitions
                 [
                     new AuthViewArm(
                         SelectDistinct: false,
-                        SourceAlias: edOrgAlias,
-                        SourceTable: authEdOrgTable,
+                        SourceAlias: "seora",
+                        SourceTable: new DbTableName(
+                            edfi,
+                            "StudentEducationOrganizationResponsibilityAssociation"
+                        ),
                         OutputColumns:
                         [
                             new AuthViewOutputColumn(edOrgAlias, sourceCol),
@@ -475,12 +482,9 @@ public static class AuthObjectDefinitions
                         Joins:
                         [
                             new AuthViewJoin(
-                                "seora",
-                                new DbTableName(
-                                    edfi,
-                                    "StudentEducationOrganizationResponsibilityAssociation"
-                                ),
-                                [new AuthViewJoinPredicate(edOrgAlias, targetCol, "seora", edOrgEdOrgId)]
+                                edOrgAlias,
+                                authEdOrgTable,
+                                [new AuthViewJoinPredicate("seora", edOrgEdOrgId, edOrgAlias, targetCol)]
                             ),
                         ]
                     ),
@@ -502,6 +506,10 @@ public static class AuthObjectDefinitions
     /// <c>SELECT</c> with <c>UNION</c> (not <c>UNION ALL</c>) so duplicate authorization pairs
     /// across arms are eliminated. See <c>change-queries.md</c> ("Authorization views") for design.
     /// </summary>
+    /// <remarks>
+    /// Unlike in the people auth views, the join order inside these arms does not matter: the Change Query
+    /// statements check many rows at once and leave the order to the database.
+    /// </remarks>
     private static IReadOnlyList<ReadChangesAuthorizationViewInfo> BuildReadChangesAuthorizationViewDefinitions()
     {
         // Built locally (not read from the PeopleAuthViewDefinitions field) so this builder is safe

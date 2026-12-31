@@ -3589,8 +3589,8 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             $"        d.{contentVersion},",
             $"        r.{QuoteIdentifier(dialect, "LocalEducationAgencyId")},",
             $"        r.{QuoteIdentifier(dialect, "SchoolId")}",
-            $"    FROM {QuoteRelation(dialect, schoolTable)} r",
-            $"    INNER JOIN {QuoteRelation(dialect, documentTable)} d",
+            $"    FROM {QuoteRelation(dialect, schoolTable)} r{SeekHint(dialect)}",
+            $"    INNER JOIN {QuoteRelation(dialect, documentTable)} d{SeekHint(dialect)}",
             $"        ON d.{documentId} = r.{documentId}",
             $"    WHERE r.{documentId} = @DocumentId",
             "),",
@@ -3603,7 +3603,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             "        0,",
             "        0,",
             $"        CASE WHEN target.{schoolId} IS NULL THEN 's' ELSE 'n' END,",
-            $"        CASE WHEN target.{schoolId} IS NULL OR NOT (target.{schoolId}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_0 WHERE a0_0.{targetEdOrgId} = target.{schoolId} AND a0_0.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
+            $"        CASE WHEN target.{schoolId} IS NULL OR NOT (target.{schoolId}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_0{SeekHint(dialect)} WHERE a0_0.{targetEdOrgId} = target.{schoolId} AND a0_0.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
             "",
             "    FROM target",
             "    UNION ALL",
@@ -3611,7 +3611,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             "        0,",
             "        1,",
             $"        CASE WHEN target.{localEducationAgencyId} IS NULL THEN 's' ELSE 'n' END,",
-            $"        CASE WHEN target.{localEducationAgencyId} IS NULL OR NOT (target.{localEducationAgencyId}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_1 WHERE a0_1.{targetEdOrgId} = target.{localEducationAgencyId} AND a0_1.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
+            $"        CASE WHEN target.{localEducationAgencyId} IS NULL OR NOT (target.{localEducationAgencyId}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_1{SeekHint(dialect)} WHERE a0_1.{targetEdOrgId} = target.{localEducationAgencyId} AND a0_1.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
             "",
             "    FROM target",
             "),"
@@ -3642,7 +3642,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
                     $"    ELSE {auth1AbortSql}",
                     $"END AS {authorizationResult},",
                     contentVersion,
-                    "FROM target;"
+                    $"FROM target{PinnedPlanOption(dialect)};"
                 ) + "\n"
             );
     }
@@ -3686,7 +3686,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             .Contain("IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1)");
         plan.AuthorizationSql.Should()
             .Contain(
-                "CASE WHEN target.[SchoolId] IS NULL OR NOT (target.[SchoolId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1) OR EXISTS (SELECT 1 FROM [auth].[EducationOrganizationIdToEducationOrganizationId] a0_0 WHERE a0_0.[SourceEducationOrganizationId] = target.[SchoolId] AND a0_0.[TargetEducationOrganizationId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1))) THEN 1 ELSE 0 END"
+                "CASE WHEN target.[SchoolId] IS NULL OR NOT (target.[SchoolId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1) OR EXISTS (SELECT 1 FROM [auth].[EducationOrganizationIdToEducationOrganizationId] a0_0 WITH (FORCESEEK) WHERE a0_0.[SourceEducationOrganizationId] = target.[SchoolId] AND a0_0.[TargetEducationOrganizationId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1))) THEN 1 ELSE 0 END"
             );
         plan.AuthorizationSql.Should().Contain("[SourceEducationOrganizationId] = target.[SchoolId]");
         plan.AuthorizationSql.Should().Contain("[TargetEducationOrganizationId] IN");
@@ -3829,7 +3829,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             "        0,",
             "        0,",
             $"        CASE WHEN target.{subjectColumn} IS NULL THEN 's' ELSE 'n' END,",
-            $"        CASE WHEN NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0 WHERE a0_0.{subjectValueColumn} = target.{subjectColumn} AND a0_0.{claimEducationOrganizationIdColumn}{ClaimEducationOrganizationIdFilterFragment(dialect)}) THEN 1 ELSE 0 END",
+            $"        CASE WHEN NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{subjectValueColumn} = target.{subjectColumn} AND a0_0.{claimEducationOrganizationIdColumn}{ClaimEducationOrganizationIdFilterFragment(dialect)}) THEN 1 ELSE 0 END",
             "",
             "    FROM target",
             "),"
@@ -3839,7 +3839,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             .Contain($"CASE WHEN target.{subjectColumn} IS NULL THEN 's' ELSE 'n' END");
         plan.AuthorizationSql.Should()
             .Contain(
-                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0 WHERE a0_0.{QuoteIdentifier(dialect, authObject.SubjectValueColumn.Value)} = target.{subjectColumn} AND a0_0.{QuoteIdentifier(dialect, authObject.ClaimEducationOrganizationIdColumn.Value)}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
+                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{QuoteIdentifier(dialect, authObject.SubjectValueColumn.Value)} = target.{subjectColumn} AND a0_0.{QuoteIdentifier(dialect, authObject.ClaimEducationOrganizationIdColumn.Value)}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
             );
         plan.AuthorizationSql.Should().Contain(expectedSubjectFailureSelect);
         plan.AuthorizationSql.Should().NotContain("UniqueId");
@@ -3922,7 +3922,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             authObject.ClaimEducationOrganizationIdColumn.Value
         );
         var authorizationSuccessSql =
-            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0 WHERE a0_0.{subjectValueColumn} = target.{documentId} AND a0_0.{claimEducationOrganizationIdColumn}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
+            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, authObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{subjectValueColumn} = target.{documentId} AND a0_0.{claimEducationOrganizationIdColumn}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
 
         plan.AuthorizationSql.Should().Contain($"FROM {QuoteRelation(dialect, rootTable)} r");
         plan.AuthorizationSql.Should()
@@ -3994,9 +3994,9 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
         var studentDocumentId = QuoteIdentifier(dialect, AuthNames.StudentDocumentId.Value);
         var sourceEdOrgId = QuoteIdentifier(dialect, AuthNames.SourceEdOrgId.Value);
         var pathExistsSql =
-            $"SELECT 1 FROM {QuoteRelation(dialect, rootTable)} p0_0_0 JOIN {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_1 ON p0_0_1.{documentId} = p0_0_0.{firstHopColumn} WHERE p0_0_0.{documentId} = target.{documentId} AND p0_0_1.{studentDocumentId} IS NOT NULL";
+            $"SELECT 1 FROM {QuoteRelation(dialect, rootTable)} p0_0_0{SeekHint(dialect)} JOIN {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_1{SeekHint(dialect)} ON p0_0_1.{documentId} = p0_0_0.{firstHopColumn} WHERE p0_0_0.{documentId} = target.{documentId} AND p0_0_1.{studentDocumentId} IS NOT NULL";
         var authorizationExistsSql =
-            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0 WHERE a0_0.{studentDocumentId} = p0_0_1.{studentDocumentId} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
+            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{studentDocumentId} = p0_0_1.{studentDocumentId} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
 
         plan.AuthorizationSql.Should()
             .Contain($"CASE WHEN NOT EXISTS ({pathExistsSql}) THEN 's' ELSE 'n' END");
@@ -4245,7 +4245,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
         plan.AuthorizationSql.Should().Contain($"CASE WHEN {proposedValue} IS NULL THEN 'p' ELSE 'n' END");
         plan.AuthorizationSql.Should()
             .Contain(
-                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0 WHERE a0_0.{studentDocumentId} = {proposedValue} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
+                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{studentDocumentId} = {proposedValue} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
             );
         plan.AuthorizationSql.Should().NotContain("UniqueId");
         plan.AuthorizationSql.Should().NotContain("USI");
@@ -4296,7 +4296,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
         plan.AuthorizationSql.Should().Contain($"CASE WHEN {proposedValue} IS NULL THEN 'p' ELSE 'n' END");
         plan.AuthorizationSql.Should()
             .Contain(
-                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0 WHERE a0_0.{studentDocumentId} = {proposedValue} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
+                $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{studentDocumentId} = {proposedValue} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})"
             );
         plan.AuthorizationSql.Should().NotContain("UniqueId");
         plan.AuthorizationSql.Should().NotContain("USI");
@@ -4376,9 +4376,9 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
         var sourceEdOrgId = QuoteIdentifier(dialect, AuthNames.SourceEdOrgId.Value);
         var invalidDataColumn = QuoteIdentifier(dialect, "InvalidData");
         var invalidDataPathPredicate =
-            $"{proposedValue} IS NULL OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0 JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1 ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL)";
+            $"{proposedValue} IS NULL OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0{SeekHint(dialect)} JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1{SeekHint(dialect)} ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL)";
         var authorizationExistsSql =
-            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0 WHERE a0_0.{studentDocumentId} = p0_0_1.{studentDocumentId} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
+            $"EXISTS (SELECT 1 FROM {QuoteRelation(dialect, subject.AuthObject.Name)} a0_0{SeekHint(dialect)} WHERE a0_0.{studentDocumentId} = p0_0_1.{studentDocumentId} AND a0_0.{sourceEdOrgId}{ClaimEducationOrganizationIdFilterFragment(dialect)})";
 
         plan.AuthorizationSql.Should()
             .Contain($"SELECT CASE WHEN {invalidDataPathPredicate} THEN 1 ELSE 0 END AS {invalidDataColumn}");
@@ -4386,7 +4386,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             .Contain($"CASE WHEN invalid_data.{invalidDataColumn} = 1 THEN 'p' ELSE 'n' END");
         plan.AuthorizationSql.Should()
             .Contain(
-                $"CASE WHEN invalid_data.{invalidDataColumn} = 1 OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0 JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1 ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL AND {authorizationExistsSql}) THEN 1 ELSE 0 END"
+                $"CASE WHEN invalid_data.{invalidDataColumn} = 1 OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0{SeekHint(dialect)} JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1{SeekHint(dialect)} ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL AND {authorizationExistsSql}) THEN 1 ELSE 0 END"
             );
         plan.AuthorizationSql.Should()
             .Contain(
@@ -4396,7 +4396,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
                     "        0,",
                     "        0,",
                     $"        CASE WHEN invalid_data.{invalidDataColumn} = 1 THEN 'p' ELSE 'n' END,",
-                    $"        CASE WHEN invalid_data.{invalidDataColumn} = 1 OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0 JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1 ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL AND {authorizationExistsSql}) THEN 1 ELSE 0 END",
+                    $"        CASE WHEN invalid_data.{invalidDataColumn} = 1 OR NOT EXISTS (SELECT 1 FROM {QuoteRelation(dialect, studentAcademicRecordTable)} p0_0_0{SeekHint(dialect)} JOIN {QuoteRelation(dialect, studentSchoolAssociationTable)} p0_0_1{SeekHint(dialect)} ON p0_0_1.{documentId} = p0_0_0.{secondHopDocumentId} WHERE p0_0_0.{documentId} = {proposedValue} AND p0_0_1.{studentDocumentId} IS NOT NULL AND {authorizationExistsSql}) THEN 1 ELSE 0 END",
                     "",
                     "    FROM (",
                     $"        SELECT CASE WHEN {invalidDataPathPredicate} THEN 1 ELSE 0 END AS {invalidDataColumn}",
@@ -4638,7 +4638,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             .Contain("CASE WHEN @relationshipAuthorization_0_0_schoolId_2 IS NULL THEN 'p' ELSE 'n' END");
         plan.AuthorizationSql.Should()
             .Contain(
-                "CASE WHEN @relationshipAuthorization_0_0_schoolId_2 IS NULL OR NOT (@relationshipAuthorization_0_0_schoolId_2 IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1) OR EXISTS (SELECT 1 FROM [auth].[EducationOrganizationIdToEducationOrganizationId] a0_0 WHERE a0_0.[TargetEducationOrganizationId] = @relationshipAuthorization_0_0_schoolId_2 AND a0_0.[SourceEducationOrganizationId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1))) THEN 1 ELSE 0 END"
+                "CASE WHEN @relationshipAuthorization_0_0_schoolId_2 IS NULL OR NOT (@relationshipAuthorization_0_0_schoolId_2 IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1) OR EXISTS (SELECT 1 FROM [auth].[EducationOrganizationIdToEducationOrganizationId] a0_0 WITH (FORCESEEK) WHERE a0_0.[TargetEducationOrganizationId] = @relationshipAuthorization_0_0_schoolId_2 AND a0_0.[SourceEducationOrganizationId] IN (@ClaimEducationOrganizationIds_0, @ClaimEducationOrganizationIds_1))) THEN 1 ELSE 0 END"
             );
         plan.AuthorizationSql.Should()
             .Contain("[TargetEducationOrganizationId] = @relationshipAuthorization_0_0_schoolId_2");
@@ -4799,14 +4799,14 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
                     "        0,",
                     "        0,",
                     $"        CASE WHEN {firstProposedValue} IS NULL THEN 'p' ELSE 'n' END,",
-                    $"        CASE WHEN {firstProposedValue} IS NULL OR NOT ({firstProposedValue}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_0 WHERE a0_0.{targetEdOrgId} = {firstProposedValue} AND a0_0.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
+                    $"        CASE WHEN {firstProposedValue} IS NULL OR NOT ({firstProposedValue}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a0_0{SeekHint(dialect)} WHERE a0_0.{targetEdOrgId} = {firstProposedValue} AND a0_0.{sourceEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
                     "",
                     "    UNION ALL",
                     "    SELECT",
                     "        1,",
                     "        0,",
                     $"        CASE WHEN {secondProposedValue} IS NULL THEN 'p' ELSE 'n' END,",
-                    $"        CASE WHEN {secondProposedValue} IS NULL OR NOT ({secondProposedValue}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a1_0 WHERE a1_0.{sourceEdOrgId} = {secondProposedValue} AND a1_0.{targetEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
+                    $"        CASE WHEN {secondProposedValue} IS NULL OR NOT ({secondProposedValue}{claimEdOrgFilter} OR EXISTS (SELECT 1 FROM {edOrgAuthRelation} a1_0{SeekHint(dialect)} WHERE a1_0.{sourceEdOrgId} = {secondProposedValue} AND a1_0.{targetEdOrgId}{claimEdOrgFilter})) THEN 1 ELSE 0 END",
                     "",
                     "),"
                 )
@@ -4835,7 +4835,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
                     $"    WHEN {authorizationSuccessSql} THEN 1",
                     $"    ELSE {auth1AbortSql}",
                     $"END AS {authorizationResult}",
-                    ";"
+                    $"{PinnedPlanOption(dialect)};"
                 ) + "\n"
             );
         plan.AuthorizationSql.Should().NotContain(QuoteIdentifier(dialect, "ContentVersion"));
@@ -5988,6 +5988,12 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
 
     private static string QuoteIdentifier(SqlDialect dialect, string identifier) =>
         dialect is SqlDialect.Pgsql ? $"\"{identifier}\"" : $"[{identifier}]";
+
+    private static string SeekHint(SqlDialect dialect) =>
+        dialect is SqlDialect.Mssql ? " WITH (FORCESEEK)" : "";
+
+    private static string PinnedPlanOption(SqlDialect dialect) =>
+        dialect is SqlDialect.Mssql ? "\nOPTION (FORCE ORDER, LOOP JOIN, KEEPFIXED PLAN)" : "";
 
     private static string QuoteRelation(SqlDialect dialect, DbTableName table) =>
         $"{QuoteIdentifier(dialect, table.Schema.Value)}.{QuoteIdentifier(dialect, table.Name)}";

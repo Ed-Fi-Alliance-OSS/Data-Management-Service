@@ -78,7 +78,7 @@ lowered-URI descriptor probe. Flattening, descriptor-valued filters and hydratio
 UUIDs, locking, metadata, cache work and restamping bind the document key. URI consumers
 reconstruct the whole `Namespace + '#' + CodeValue`, retaining existing transformations.
 `dms.Document.ContentVersion` remains authoritative for concurrency and enqueueing; the
-root/descriptor owns `ContentLastModifiedAt` in the combined DMS-1401 schema. Mapping version `v3` and hash equality do not prove physical-schema compatibility;
+root/descriptor owns `ContentLastModifiedAt` in the combined DMS-1401 schema. A matching mapping version and hash do not prove physical-schema compatibility;
 see the [reprovisioning and template handoff](../../../../docs/RELATIONAL-BACKEND.md#descriptor-catalog-checks-and-template-handoff).
 
 ### 2.1 Keys and effective schema summary
