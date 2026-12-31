@@ -68,7 +68,7 @@ The design is in [design.md, Exclude an Extension](./design.md#exclude-an-extens
 
 - `docs/CONFIGURATION.md` describes the setting.
 - `reference/adr-etag-from-content-version.md` says that the exclusion is part of the `_etag`, and that `If-Match` compares it.
-- The operator guide describes how to stop offering an extension. It says that removing the package answers 503, that CDC messages still contain the extension's data, when that data is lost, and that clients must read documents again after the setting changes. For clients that follow Change Queries, it describes the restamp and the full read.
+- The operator guide describes how to stop offering an extension. It says that removing the package answers 503, that CDC messages still contain the extension's data, when that data is lost, that a load through the API does not copy it to another database, and that clients must read documents again after the setting changes. For clients that follow Change Queries, it describes the restamp and the full read.
 - FR-SCHEMA-5 in the PRD gets the exception in [PRD Change](./design.md#prd-change).
 
 ## Tasks

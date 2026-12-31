@@ -63,7 +63,7 @@ The design is in [design.md](./design.md):
 - With `--reference-connection-string`, the tool uses that database, creates none, and leaves it empty. It refuses a database that is not empty.
 - On both engines, the comparison covers every property that the engine would script for a column, a constraint or an index, as in the [design's table](./design.md#check-3-real-database). This includes identity columns and the precision of date and time types. Only the differences that the design lists are accepted.
 - The redundant index that the design allows, and harmless extra objects, are kept and reported.
-- A column that is nullable in the database and `NOT NULL` in the expected schema is reported before the first write. A new difference of this kind before the commit rolls everything back.
+- A column in the schema of an extension that is nullable in the database and `NOT NULL` in the expected schema is reported before the first write. In any other schema it is refused. A new difference of this kind before the commit rolls everything back.
 
 **Refusals**
 
@@ -92,7 +92,8 @@ The design is in [design.md](./design.md):
     - Adding Sample to Data Standard 5.2 core and TPDM is refused, because it moves ids. Story 03 changes this test.
     - Damaged `dms.ResourceKey` rows are refused, not repaired. A missing row in `dms.DataStoreIdentity` or `dms.DocumentCacheState` is refused too: on a first run before any write, on a second run, and with `--dry-run`.
     - A database with a missing constraint, a changed column, a computed column with a different expression, or a check constraint with the same name and a different expression is refused before any write. The same is true for a `DocumentId` that is an identity column by mistake, and for a date and time column with another precision, such as `datetime2(0)` or `timestamp(0)`.
-    - A database with a harmless extra column is accepted, and the column is reported.
+    - A database with a harmless extra column, such as `dms.Document.CreatedAt`, is accepted, and the column is reported.
+    - A database with a nullable `dms.DocumentCache.ComputedAt` is refused before any write, and so is one with an extra nullable column in `dms.DocumentCache`.
     - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
     - `--dry-run` leaves the database as it was, and a document can be created while it runs.
     - A database with `dms.CdcHeartbeat` is refused. On SQL Server, a database that has CDC enabled but no heartbeat table is refused too.
