@@ -44,8 +44,8 @@ The design is in [design.md](./design.md):
 - `ddl extend` accepts `--schema`, `--connection-string`, `--dialect`, `--timeout`, `--dry-run`, `--reference-connection-string` and `--offline-writer-admission`.
 - Without `--offline-writer-admission closedAndDrained`, it stops before it writes. `--dry-run` does not need the option.
 - `--dry-run` prints the new tables, the changes to existing tables, the refused differences and the extra objects, and leaves the DMS database as it was. It uses the reference database, like a real run, but takes no locks.
-- It finds the starting schema by hash, and also compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`.
-- The tool looks for the target first. A database that already has the target schema is a success, and nothing is written. Its rows and its real tables are checked too. If they do not match, the command refuses and lists the differences.
+- It finds the starting schema by hash, and then runs the preflight of `ddl provision` with it. The preflight compares the stored seed hash, the count, and the rows of `dms.ResourceKey` and `dms.SchemaComponent`, and requires the rows of `dms.DataStoreIdentity` and `dms.DocumentCacheState`.
+- The tool looks for the target first. A database that already has the target schema is a success, and nothing is written. The same preflight and the comparison of the real tables run there too. If they do not match, the command refuses and lists the differences.
 
 **Transaction**
 
@@ -90,7 +90,7 @@ The design is in [design.md](./design.md):
     - An extended database equals a fresh one, except for column position and the redundant index.
     - Adding an extension named `Alpha` to the core moves no id.
     - Adding Sample to Data Standard 5.2 core and TPDM is refused, because it moves ids. Story 03 changes this test.
-    - Damaged `dms.ResourceKey` rows are refused, not repaired.
+    - Damaged `dms.ResourceKey` rows are refused, not repaired. A missing row in `dms.DataStoreIdentity` or `dms.DocumentCacheState` is refused too: on a first run before any write, on a second run, and with `--dry-run`.
     - A database with a missing constraint, a changed column, a computed column with a different expression, or a check constraint with the same name and a different expression is refused before any write. The same is true for a `DocumentId` that is an identity column by mistake, and for a date and time column with another precision, such as `datetime2(0)` or `timestamp(0)`.
     - A database with a harmless extra column is accepted, and the column is reported.
     - A database built from the 8.1.0 DDL with Sample, and then upgraded to this release, can be extended. Its nullable `OnBusRoute` columns are reported.
@@ -116,7 +116,7 @@ The design is in [design.md](./design.md):
 
 1. Add the command, the starting-schema check and the refusal messages.
 2. Add the table model check, with the rules for unique constraints and indexes.
-3. Extend the introspector: the missing details, and an overload that uses an open transaction.
+3. Extend the introspector with the missing details. Add an overload that uses an open transaction to the introspector and to the preflight of `ddl provision`.
 4. Add the reference database and the comparison.
 5. Add the transaction, with the unique constraints and the widened indexes of existing tables before the target DDL.
 6. Change the messages for a schema-hash mismatch.

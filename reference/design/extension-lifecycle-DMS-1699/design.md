@@ -499,7 +499,7 @@ Each run changes one database.
 | `--dry-run` | Runs the checks, prints the result and does not change the DMS database. It still needs the reference database. |
 
 **The tool looks for the target first.**
-It compares the hash, the count, the seed hash, and the rows of `dms.ResourceKey` and `dms.SchemaComponent` with the target. If they are equal, it runs check 3 against the target schema.
+It compares the stored hash with the target's. If they are equal, it runs the [preflight](#preflight) with the target schema, and then check 3 against the target schema.
 If everything matches, it reports success and writes nothing, whatever `--current-schema` has, and it does not run the migration script.
 If the hash is the target's but something else differs, it refuses and lists the differences.
 Only when the hash is not the target's does it look for the starting schema.
@@ -510,7 +510,7 @@ Only when the hash is not the target's does it look for the starting schema.
 2. Without `--current-schema`, it takes the target packages and drops the projects that the database does not list.
    With `--current-schema`, it takes those packages.
 3. It computes the schema hash of that set. The hash must equal the one in `dms.EffectiveSchema`.
-4. It derives the resource keys and components of that set. They must equal the rows in `dms.ResourceKey` and `dms.SchemaComponent`, and the stored count and seed hash.
+4. It runs the [preflight](#preflight) with that set.
 
 The hash does not include the id order (`src/dms/core/EdFi.DataManagementService.Core/Startup/EffectiveSchemaSetBuilder.cs:43-50`), so step 4 is needed.
 When the hash does not match, the tool cannot say which package is wrong, because `dms.SchemaComponent` stores the version of each project but not its hash.
@@ -521,6 +521,17 @@ There are only three outcomes:
 | Exactly the target | Do nothing, and report success |
 | Exactly the starting schema | Extend it |
 | Anything else | Refuse without writing |
+
+#### Preflight
+
+**The tool uses the check that `ddl provision` already has for a completed database**, `PreflightSeedValidation` (`src/dms/clis/EdFi.DataManagementService.SchemaTools/Provisioning/DatabaseProvisionerBase.cs:136`).
+
+- It compares the resource keys and components of the schema with the rows in `dms.ResourceKey` and `dms.SchemaComponent`, and with the stored count and seed hash.
+- It requires the single rows of `dms.DataStoreIdentity` and `dms.DocumentCacheState`. It checks that they exist and are valid, and does not compare them with the reference database.
+  Without the row in `dms.DocumentCacheState`, every write of a document fails, also when the cache is disabled (`src/dms/backend/EdFi.DataManagementService.Backend.Ddl/CoreDdlEmitter.cs:1338-1349`). Check 3 does not find this, because it reads only the catalog.
+
+The preflight runs before the first write, so the dry run shows these problems too.
+It opens its own connection today, so it needs an overload that uses the open transaction, for [step 1](#transaction-steps-d3).
 
 ### Transaction Steps (D3)
 
@@ -662,8 +673,10 @@ DMS adds safety: the script, the id move and the final check are one transaction
 - **New required reference or descriptor whose type is also new.** Not supported in one update in the first version when existing rows need a value. The script runs before the keys of new resources exist, so it cannot create the values.
   The operator makes two updates: first a version where the property is optional, and then, after the values are loaded through the API, the version that requires it, with a script for that change.
 - **Different JSON for old documents.** If a `GET` of an old document returns different JSON after the update, the operator must run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource. Otherwise the `ContentVersion` does not change, and clients that follow Change Queries do not see the new content.
-  This happens when a property is removed, renamed or moved, or when its type changes. It also happens when the script only renames the column, or when the new version keeps the old column with `relational.nameOverrides` and no row changes. In a test on both engines, filling a new column or a new child table from an old column left the `ContentVersion` as it was.
-  The tool names each resource where an existing property was removed or changed its type, because check 1 finds them. A renamed property counts as removed. For `_ext` data, the resource to restamp is the core one, for example `Ed-Fi` `Contact`.
+  This happens when a property is removed, renamed or moved, when its type changes, or when the script fills a new required property. It also happens when the script only renames the column, or when the new version keeps the old column with `relational.nameOverrides` and no row changes. In a test on both engines, filling a new column or a new child table from an old column left the `ContentVersion` as it was.
+  The tool names each resource where check 1 or 2 refuses a difference, with two exceptions: a validation rule that keeps the type, such as a higher `minItems`, and an existing optional property that becomes required. In the second case the column already exists, so each document that the script changes gets a new `ContentVersion`. A kind of change that nobody thought of is then named too.
+  The list has only concrete resources of the target schema, because the restamp refuses any other name (`src/dms/backend/EdFi.DataManagementService.Backend/RepresentationRestampStoreHelpers.cs:21-37`). For `_ext` data, also when the update removes the whole extension of a core resource, the tool names the core one, for example `Ed-Fi` `Contact`. A removed resource has no documents left, so the tool shows it only with the changes and not in this list.
+  The tool does not know what else the script fills. If the script fills a new optional column or a new child table, the operator must restamp that resource too.
 - **Still refused, with or without a script:** a change to the core package, and a CDC-enabled database.
 
 **The script cannot end the transaction.**
@@ -732,6 +745,7 @@ The message lists what was found and what to do next:
 | An installed extension is missing from `--schema` | Keep its package loaded |
 | The real tables do not match the starting schema, or the target schema when the database already has its hash | Lists the differences. Upgrade the database to this release first, or use a fresh database (D8). |
 | The packages do not match the stored hash | Shows the stored and the computed hash. Pass the exact core and extension packages that the database has now, in `--current-schema` (from story 04) for an extension update. Two builds with the same version can have different content. If the packages are right, the database is from another release. Upgrade it first. |
+| A fixed row is missing or damaged, for example in `dms.ResourceKey`, `dms.DataStoreIdentity` or `dms.DocumentCacheState` | Names it. Restore a backup that has it, or use a fresh database (D8). The message must not repeat the advice of `ddl provision` to drop the database. |
 | Any other refusal, such as a changed core package | Use a fresh database (D8). If only the build of the core package is different, pass the build that the database has now. |
 
 `ddl re-stamp` accepts only a change that keeps the format version, the project versions and every resource key (`src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md:217-229`).
@@ -754,13 +768,16 @@ It cannot prove step 7 or the final check, because it does not run the DDL.
 
 **Failure.**
 Any error before the commit rolls back everything, and the old packages still work.
+One thing can stay after a failed migration script: the change versions that it used, because neither engine gives sequence values back.
+`newestChangeVersion` can then be higher than before, with no changed document.
+This does no harm, and any write that is rolled back does the same (`docs/RELATIONAL-BACKEND.md:1059-1061`).
 
 **Lost connection during the commit.**
 The tool cannot know whether the database committed, and it says so.
 The operator keeps DMS stopped and runs the same command again.
 It finds either the target, and does nothing, or the starting schema, and extends it.
 This works with the same `--current-schema` and `--migration-script`, because the tool [looks for the target first](#the-command-d2). The script does not run twice.
-The repeated command still names the resources that need the [restamp](#migration-script-d10), because check 1 needs only the two sets of packages.
+The repeated command still names the resources that need the [restamp](#migration-script-d10), because checks 1 and 2 need only the two sets of packages.
 `ddl re-stamp` already works this way.
 
 **Output of a successful run.**
@@ -874,35 +891,42 @@ A claim set that already has a grant on an existing parent, such as `SISVendor`,
 **A new or moved claim must not give a claim set more than a new deployment would give it.**
 A claim inherits the grants of its parents, so adding or moving one can open access that nobody asked for.
 The merge checks this with `AuthorizationMetadataResolver`, the code that already computes the access of each claim set (`src/config/backend/EdFi.DmsConfigurationService.Claims/AuthorizationMetadata/AuthorizationMetadataResolver.cs`).
+
+**The rule:** after the merge, a claim set may have only access that it had before the merge, or that the composed document gives it.
+Access is a claim, an action and its strategies.
+
+- **Which claim sets:** every one in the composed document, and every system-reserved one in the database. One that the composed document does not have can keep its access, but cannot gain any.
+- **Before the merge:** a claim set that is not registered yet has no access, even when old grants with its name are still in the hierarchy.
+- **Which claims:** every claim that has no children after the merge, except a parent that the merge itself left empty. The resolver lists such a parent as a claim with access, but it is not a resource.
+
 If the check fails, nothing is written, and an error names the claim, the claim set and the fix:
 
 - For a claim that the composed document has: move the claim, or give it its own grant.
 - For a claim that only the database has: list it in the fragment, under its parent. The composed document then has it too, so the fragment gives that access openly. The Management API cannot add a grant here, because the claim sets of fragments are system-reserved (`docs/CLAIMS-LOADING-GUIDE.md:215`).
+- For a claim set that no file defines any more: define it in a fragment again. If no application uses it, delete its row instead, as the claims guide describes for the `E2E-*` claim sets (`docs/CLAIMS-LOADING-GUIDE.md:674-708`).
 
-The three cases:
+Examples:
 
-1. **Added claims.**
-   For each added claim and each claim set in the composed document, the merged result must not have more actions, or other strategies, than the composed document.
-   Example: a stored Data Standard 6.1 `surveyDomain` has the API Publisher Reader grant.
-   In a new deployment with `Hybrid`, that grant moves to the survey claims when an extension adds a claim there (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/SurveyReaderPolicy.cs:50-57`).
-   A merge by name alone would leave it on the domain, and the Reader would get access to the extension's resource.
-2. **Moved claims.**
-   A moved claim, and every claim below it, inherits the grants of the new parent and no longer those of the old one.
-   For each claim set in the composed document, the move must not add an action or another strategy that the composed document does not give it.
-   Grants that an administrator made on the claim itself move with it. They are not new access, so they do not stop the move.
-3. **Grants and default strategies on stored claims.**
-   The grants and default strategies that a fragment sets can land on stored claims, and every claim below them inherits them.
-   The merge checks every stored claim that has no children, not only the added and moved ones.
-   For each claim set in the composed document, it compares the access before and after the merge.
-   If the claim set would get a claim, an action or another strategy that the composed document does not give it, the merge stops.
-   Access that the merge does not change never stops it.
-   This covers a custom claim that an administrator added under a domain.
-   Example: a new fragment changes the strategy of `Read` on that domain to `NoFurtherAuthorizationRequired`. No action is new, but the clients could read every record of the custom claim's resource.
-   It also covers old grants that stayed in the hierarchy after their claim set was deleted, because a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
+- **An added claim: refused.**
+  A stored Data Standard 6.1 `surveyDomain` has the API Publisher Reader grant.
+  In a new deployment with `Hybrid`, that grant moves to the survey claims when an extension adds a claim there (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/SurveyReaderPolicy.cs:50-57`).
+  A merge by name alone would leave it on the domain, and the Reader would get access to the extension's resource.
+- **The claim set of a removed fragment: refused.**
+  Its registration and its grants stay in the database. If it can read `domains/systemDescriptors`, it would also get every descriptor that a new extension adds there. A new deployment does not have this claim set.
+- **A moved claim: depends on the new parent.**
+  A moved claim, and every claim below it, inherits the grants of the new parent and no longer those of the old one. The merge stops if that is new access that the composed document does not give.
+  Grants on the claim itself move with it. They are not new access, so they do not stop the move.
+- **A changed strategy on a stored domain: refused when only the database has a claim below it.**
+  An administrator added a custom claim under the domain, and a new fragment changes the strategy of `Read` on the domain to `NoFurtherAuthorizationRequired`. No action is new, but the clients could read every record of the custom claim's resource. The same is true for a default strategy.
+- **Old grants of a deleted claim set: refused.**
+  They stayed in the hierarchy, and a new claim set with the same name would get them back (`docs/CLAIMS-LOADING-GUIDE.md:712-714`).
+
+The rule was tested on 2026-12-31 for all these examples, with the real composer and resolver and a model of the merge.
+It also accepts Sample on the Data Standard 6.1 claims that releases 8.0.0 and 8.1.0 stored.
 
 **What is not a conflict:**
 
-- A claim set that only an administrator defined inherits from the parent as usual.
+- A claim set that a user created, which is one that is not system-reserved, inherits from the parent as usual.
 - If the stored default strategies of a base claim differ from the composed ones, the stored ones apply. The merge logs a warning.
 - If the merged result gives less access than the composed document, for example because an administrator removed a grant, the merge continues and logs a warning.
 
@@ -1081,6 +1105,7 @@ It is story 06. No other story depends on it.
 - **Make sure that DMS reads the package list.** The container uses `SCHEMA_PACKAGES` only with `USE_API_SCHEMA_PATH=true`, and `API_SCHEMA_PATH` must then name a folder that it can write (`src/dms/run.sh:104-114`). Without it, DMS loads its built-in schema, and every request to the extended database gets 503.
   The list must have the core and every extension, not only the new one, because the container builds its schema from this list alone. If DMS reads a prepared folder instead, add the extension there and to its `bootstrap-api-schema-manifest.json`.
 - **Keep the build of the core package, and of every extension that you do not update, that the database has now.** Two builds with the same version can have different content, and then the schema hash does not match.
+- **Give every profile rule for an extension resource its `logicalSchema`**, for example `<Resource name="Bus" logicalSchema="Sample">`. Without it, the rule works only while one extension has a resource with that name and the core has none. With it, the rule means the same before and after the change, so you can add it while DMS is running.
 - **Change every data store behind the same DMS deployment.** One that was not extended answers 503.
 - **After an upgrade of the Configuration Service, start it once before you change a fragment file or change `Embedded` to `Hybrid`.** That first start only adds claims, and in `Embedded` it only records the base claims (see [Applied Once](#applied-once)). A fragment that is new or changes in the same restart is recorded in the journal, but its grants on stored claims are not applied.
 - **Databases with CDC are refused.** None of these procedures applies to them, not even the fresh database (D6).
@@ -1141,7 +1166,7 @@ Data stores that the Configuration Service created earlier are extended like any
 2. Write the script for the refused changes. To compare, provision a blank database with the new packages.
 3. Try it first on a restored copy of the production database.
 4. Continue as in procedure 2, and add `--migration-script <file>`.
-5. If old documents return different JSON after the update, run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for each of those resources before DMS starts. `ddl extend` names them (see [Migration Script](#migration-script-d10)). Configure the restamp tool with the same packages as DMS (`AppSettings:ApiSchema:UseCustomPath`), or it refuses the database.
+5. If old documents return different JSON after the update, run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for each of those resources before DMS starts. `ddl extend` names the ones that it can find. Add each resource where your script fills a new optional column or a new child table (see [Migration Script](#migration-script-d10)). Configure the restamp tool with the same packages as DMS (`AppSettings:ApiSchema:UseCustomPath`), or it refuses the database.
 6. If the update removed or renamed something, correct the profiles that name it in the Configuration Service, after the old DMS is stopped and before the new one starts (see [side effects](#side-effects)).
 
 ### Procedure 5: Fresh Database (D8)
@@ -1223,7 +1248,7 @@ These apply to every procedure that uses `ddl extend`:
 | **Snapshots answer 503.** They have the old schema. | Create them again. A read replica that copies the primary continuously needs nothing. |
 | **A separate runtime account has no rights on the new schemas**, for example `sample` and `tracked_changes_sample`. Roles that cover the whole SQL Server database, such as `db_datareader`, need nothing. | Grant the same rights as on the existing schemas. The same is true for read-only accounts. |
 | **On PostgreSQL, a separate account has no rights on new tables in an existing schema.** An update adds such tables. Without the grant, requests to the new resource answer 500. | Run the grants again for each existing schema that got new tables. |
-| **A profile that names something the update removed or renamed is rejected.** Every resource request from its clients gets 406, also for core resources (`docs/changelog/8.1.1.md:14-16`). An additive update does not cause this. | Correct those profiles in the Configuration Service before DMS starts. |
+| **A profile that names something the update removed or renamed is rejected.** Every resource request from its clients gets 406, also for core resources (`docs/changelog/8.1.1.md:14-16`). An additive change causes it in one case: a new resource has the same name as a resource of another extension, and a profile names it without `logicalSchema` (`src/dms/core/EdFi.DataManagementService.Core/Profile/ProfileResourceBinder.cs:94-117`). | Correct those profiles in the Configuration Service before DMS starts. Add the `logicalSchema` before the change (see [Before Any Procedure](#before-any-procedure)). |
 
 ### PRD Change
 
