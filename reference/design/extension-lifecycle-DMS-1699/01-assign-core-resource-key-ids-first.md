@@ -23,6 +23,7 @@ It goes first, so that `ddl extend` (story 02) knows only one id order.
 **Standard databases are not affected.**
 Both schema sets that the 8.1.1 upgrade utility accepts, and every published template, list `Ed-Fi` first, so their ids do not change.
 A database with a project that sorts before `Ed-Fi`, such as `Alpha`, answers 503 after this change and must be created again. This is a breaking change.
+An established CDC deployment with such a project cannot do that, so it must stay on its current release.
 
 The design is in [design.md, Core Ids First](./design.md#core-ids-first-d9).
 
@@ -41,7 +42,7 @@ The design is in [design.md, Core Ids First](./design.md#core-ids-first-d9).
 - `ddl-generation.md:661` and `:669` have the new text from the design.
 - `ddl-generation.md:623` and `:736`, and `data-model.md:45-46`, agree with it.
 - The comments in `ResourceKeySeedProvider.cs` and `IResourceKeySeedProvider.cs` describe the new order.
-- `docs/changelog/8.2.0.md` lists the change under "Breaking changes", and says which databases must be created again.
+- `docs/changelog/8.2.0.md` lists the change under "Breaking changes", and says which databases must be created again. It has the query from the design that finds an affected database before the upgrade, and says that an established CDC deployment has no supported upgrade for this change.
 
 **Tests**
 

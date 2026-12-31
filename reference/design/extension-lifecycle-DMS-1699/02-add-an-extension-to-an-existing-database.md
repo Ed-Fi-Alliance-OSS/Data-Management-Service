@@ -74,7 +74,7 @@ The design is in [design.md](./design.md):
 
 **DMS**
 
-- For a primary database, the 503 message and the startup log message for a schema-hash mismatch name `ddl extend` as well as a fresh database.
+- For a primary database, the 503 message and the startup log message for a schema-hash mismatch name `ddl extend` as well as a fresh database. They also say to check that DMS loads the same packages.
 - For a snapshot or read replica, the 503 message for a schema-hash mismatch says to create the snapshot again after the primary was extended. It also says to register a copy of the new database if the data store now uses another one.
 - The messages for a resource-key mismatch do not change, because `ddl extend` refuses that database.
 

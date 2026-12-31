@@ -116,7 +116,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 
 > When the claims tables are already populated, compose the base claims and the fragments as the initial load does, and apply to the stored claims the fragments that were not applied before. The rules are in design.md of DMS-1699, "Claims Changes (D7)".
 >
-> - Applied once: a new table, `dmscs.ClaimsFragmentJournal`, records the path, the content hash and the time of each applied fragment. The path is relative to the claims directory, with `/` as the separator, because fragments are also read from subfolders. A fragment that is in the journal is not applied again. If its content changed, log a warning that it needs a new file name or folder.
+> - Applied once: a new table, `dmscs.ClaimsFragmentJournal`, records the path, the content and the time of each applied fragment. The path is relative to the claims directory, with `/` as the separator, because fragments are also read from subfolders. A fragment that is in the journal is not applied again. If its content changed, compose with the content from the journal, also when another fragment is applied, and log a warning that it needs a new file name or folder.
 > - Resource claims: add each claim that a new fragment sets and that is not stored, under the same parent, with its default strategies and grants. Compare names without case.
 > - Moves: if a claim that a new fragment sets is stored under another parent, move it to the parent in the fragment, with the claims below it and its stored grants. Log the old and the new parent. A fragment cannot move a core claim: if a claim that it sets is twice in the composed document, write nothing and log an error.
 > - Claim sets: register each claim set that a new fragment defines and that is not stored, as system-reserved. If a stored claim set has the same name and is not system-reserved, a user created it: write nothing and log an error that names it.
@@ -133,7 +133,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 > 1. New extension, existing deployment: with claims already loaded, adding an extension's fragment and restarting adds its claims. `GET /v3/authorizationMetadata` shows the access of each claim set that the fragment names, also on claims that existed before.
 > 2. Applied once: another restart with the same fragments changes nothing, adds no duplicates, and leaves `LastModifiedDate` unchanged.
 > 3. Admin changes survive: claim sets, claims and grants that are created, edited or removed after a fragment was applied are identical after a restart.
-> 4. Changed fragments: a fragment with changed content and the same path changes nothing and logs a warning.
+> 4. Changed fragments: a fragment with changed content and the same path changes nothing and logs a warning, also when a new fragment is applied in the same start.
 > 5. New version: a fragment with a new path overwrites the grants that it names, and only those. A grant that the base claims or an earlier fragment already have on that claim, for the same claim set, stays as it is, and a warning names it. A claim that it puts under another parent moves there, with the claims below it. The log lists the old values and the old parent.
 > 6. No wider access: a merge that would give a claim set more access than a new deployment is refused, and nothing is written. More access means a claim, an action or another strategy. This covers an added claim, a moved claim and the claims below it, and the grants and default strategies that a fragment sets on stored claims.
 > 7. Two instances: two instances that start together against one database both start, and leave one correct document with no duplicates and nothing lost. This includes a fragment that defines a new claim set, and missing `dmscs.ResourceClaim` rows.
@@ -147,6 +147,7 @@ The title and the Executive Summary say "add missing claims at every startup". T
 
 > - Unit: a second run changes nothing, and a new claim set gets its grants on existing claims.
 > - Unit: a fragment with changed content and the same path changes nothing, and one with a new path overwrites only what it names.
+> - Unit: an applied fragment that was edited in place, together with a new fragment. One edit adds a grant on a claim that the new fragment adds, and another adds a grant that the new fragment also has. The result is the same as without the edit, and the journal keeps the old content.
 > - Unit: two fragments with the same file name in different folders are both applied.
 > - Unit: a fragment that grants a claim set access to a claim where the base claims already have a grant for it changes nothing, and logs a warning.
 > - Unit: a fragment with a new path moves a stored claim to another parent, with the claims below it and an administrator's grant on it. A move that gives a claim set more access than a new deployment is refused.

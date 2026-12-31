@@ -37,6 +37,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 - The real tables must match the target schema at the end, or everything rolls back.
 - The output lists the differences that no table can prove, such as a higher `minItems`.
+- The output names each resource where an existing property was removed or changed its type, because its old documents need the representation restamp. A renamed property counts as removed.
 - If a row still uses the id of a removed resource, the command refuses, and names the resource and the number of rows.
 - If the script leaves the tables of a removed resource, or its table in `tracked_changes_*`, everything rolls back.
 - The tool deletes the `dms.ResourceKey` row of a removed resource, also when no other id moves.
@@ -55,6 +56,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
     - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script that creates a check constraint with the right name and a wrong condition, a script with `COMMIT`, and a script with `ROLLBACK`.
     - A script moves a value to a new column. After the restamp, the document has a new `ContentVersion`.
+    - A property is renamed, once with a renamed column and once with the same column (`relational.nameOverrides`). The output names the resource. After the restamp, a Change Queries read that starts before the update returns the document with the new name.
     - A removed resource is refused while its documents exist, and accepted after the script deletes them and drops the resource's tables, including the one in `tracked_changes_*`. Test it also with the resource that has the highest id, because then no id moves.
 - Integration on SQL Server: a batch with `TRY`/`CATCH` and `IF @@TRANCOUNT > 0 ROLLBACK`, followed by a write, rolls back everything.
 - API integration on both engines: DMS starts on the migrated database, and the old documents can be read and updated.
