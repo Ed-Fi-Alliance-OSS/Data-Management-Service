@@ -17,7 +17,7 @@ Describe "Azure VM lifecycle safety" {
         $script:composeFilesSource = Join-Path $script:azureVmRoot "compose/compose-files.sh"
         # Matches the pin in compose/keycloak.compose.yml, as `docker compose config --images` and
         # `docker inspect --format {{.Config.Image}}` both report a tag@digest reference.
-        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43"
+        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.4-0@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504"
     }
 
     BeforeEach {
@@ -55,8 +55,8 @@ Describe "Azure VM lifecycle safety" {
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 
 state="${DOCKER_STATE_DIR:?}"
-configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
-deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43}"
+configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.4-0@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504}"
+deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.4-0@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504}"
 
 if [ "${1:-}" = "compose" ] && [[ "$*" == *" config --images"* ]]; then
   printf '%s\n' "$configured" "${DOCKER_CONFIGURED_POSTGRES-postgres:18.6-alpine}"
@@ -505,7 +505,7 @@ services:
         & bash (Join-Path $script:composeRoot "up.sh") 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
 
-        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-4@sha256:$('0' * 64)"
+        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.4-0@sha256:$('0' * 64)"
         $env:SKIP_GIT = "1"
         Set-Content -LiteralPath $script:dockerLog -Value "" -NoNewline
 
