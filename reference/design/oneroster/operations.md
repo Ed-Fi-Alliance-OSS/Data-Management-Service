@@ -99,7 +99,8 @@ uniqueness, deterministic ordering and consistent results on both engines.
 
 ## Verification plan
 
-Run the following cases as implementation acceptance tests. The [source access tests](README.md#why-retain-source-facts)
+Run the following cases as implementation acceptance tests. The
+[source access, refresh and query measurements](../../README.md#oneroster)
 used experimental queries and simulated assignments. Their results alone cannot establish
 these outcomes.
 
