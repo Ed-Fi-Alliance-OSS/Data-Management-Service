@@ -117,7 +117,8 @@ for deployed behavior. Add independent expected business outcomes for all disput
 At OR12, measure preparation, item lookup, count and ordered page times for a representative
 school and district on both engines. At OR14, repeat count and page measurements with shared
 people, narrow grants and multi-district access. Inspect plans for excessive scans or joins
-that multiply rows. Use the results to revise estimates before expanding resource coverage.
+that multiply rows. After each milestone, use the results to revisit estimates for the
+remaining stories. Independent work can proceed in parallel as the [story dependencies](backlog.md#sequencing-and-review) allow.
 
 At OR25, run deployment-scale imports concurrent with writes against local and separate
 managed targets on both engines, including SQL Server without snapshot isolation. Report
