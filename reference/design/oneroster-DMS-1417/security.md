@@ -48,6 +48,13 @@ tokens and assignment revision. For clients with a roster grant, include the sou
 set ID, its effective Read rules and the assigned profile definitions in the same consistent
 CMS read. Advance the revision on a move or material assignment change.
 
+CMS currently creates [default credentials](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApplicationModule.cs#L367-L435)
+before it has an application ID and updates the provider before saving a
+[client move](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApiClientModule.cs#L1020-L1108).
+Enable new roster access only when the provider and the saved CMS assignment agree on the
+application and revision. After a failed save, use the existing rollback or retry path
+to restore that agreement. A token for an uncommitted assignment grants no access.
+
 Use one [application cache](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CachedApplicationContextProvider.cs)
 entry per tenant and client. Reload the assignment as a unit. Once DMS observes a move,
 reject tokens from the previous application.

@@ -170,8 +170,10 @@ in an unrestricted Node.js roster.
   school entry grade at that school, with descriptor code as the tie-breaker.
 - For email, discard inaccessible facts and suppressed addresses **before ranking**.
   Prefer the row's school, then an eligible ancestor. Within a level prefer Home/Personal
-  for students and Work for staff, then type and address. For contacts require a primary
-  address explicitly marked publishable. Student and staff candidates allow an unset
+  for students and Work for staff, then type and address. The 5.2 staff association has
+  no email type. At equal organization priority, use the first address in ascending order
+  regardless of contact type or title. For contacts require a primary address explicitly
+  marked publishable. Student and staff candidates allow an unset
   suppression flag where the source permits it. Never fall back to a different district.
 - Use the selected address for `email` and `username`. With no publishable address omit
   email and keep the ODS/API empty username convention. Do not populate passwords.

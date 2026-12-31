@@ -13,7 +13,11 @@
    Verify the [Course Read strategies](security.md#ancestor-owned-courses) with a school-only
    client, especially on 5.2. Avoid granting the whole district to make a Course visible.
 3. Provision the projection schema and distinct builder, scheduler and reader credentials.
-   Restrict the prepare operation to the trusted worker. Enable CMS scheduling and workers.
+   Restrict the prepare operation to the trusted worker. Keep the [education organization
+   reader settings required at CMS worker startup](../../../docs/CONFIGURATION-SERVICE-BACKGROUND-JOBS.md#components)
+   separate from OneRoster credentials. Enable CMS workers and verify that
+   [each supports the job type and payload version](../../../docs/CONFIGURATION-SERVICE-BACKGROUND-JOBS.md#deployment)
+   before enabling OneRoster scheduling or manual refresh.
    Test the assigned target with distinguishable synthetic data before admitting real traffic.
 4. Agree on the permitted delay for membership and consent changes. Cap the maximum source
    age accordingly. Set the refresh schedule to allow for extraction, retries, the
@@ -40,6 +44,11 @@ engines and prepare replacement data. Switch compatible readers and publication 
 together, or temporarily disable the affected operations during rollout. Do not let an old
 instance interpret a new generation with an old plan. Keep the previous compatible version
 through catalog expiry and request drain as specified in [scheduled refresh](data-access.md#scheduled-refresh).
+
+Before downgrading CMS, stop new OneRoster jobs by pausing schedules and manual retries.
+Let compatible workers drain outstanding OneRoster jobs, including queued retries.
+An older worker can permanently fail a job it does not recognize.
+
 Roll back by restoring the matching release, assignment and still-valid data. If age or
 origin validation fails, rebuild before resuming reads.
 
