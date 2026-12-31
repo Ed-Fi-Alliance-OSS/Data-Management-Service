@@ -64,6 +64,7 @@ ODS paths name their repository, and these are the commits:
   - [No Wider Access](#no-wider-access)
   - [Saving the Merge](#saving-the-merge)
   - [Startup Behavior](#startup-behavior)
+  - [Claims State and Failure Matrix](#claims-state-and-failure-matrix)
   - [What the Operator Must Know](#what-the-operator-must-know)
   - [Tenants and DMS-1757](#tenants-and-dms-1757)
 - [Exclude an Extension (D11)](#exclude-an-extension-d11)
@@ -180,7 +181,7 @@ What the operator gets in each case:
 | Change the grants of an installed extension | A new script overwrites the grants that it names. Edits that an administrator makes later stay. | A fragment with a new file name or folder overwrites the grants that it names. Edits that an administrator makes later stay (D7). | Yes, except for a grant that the base claims already have. The composer keeps that one, also in a new deployment. |
 | A new script or fragment puts an extension's existing claim under another parent | The script moves the claim | The fragment moves the claim (D7) | Yes, unless the move would give wider access. DMS then refuses it. |
 | A new script or fragment puts a core claim under another parent | The script moves the claim | Refused (D7) | **No.** A DMS fragment cannot move a core claim in a new deployment either: the composer keeps it in both places. |
-| A new script or fragment defines a claim set that a user already created with the same name | The script writes into it. Each tenant has its own security database. | Refused (D7) | **No.** In DMS all tenants share one set of names, and that claim set belongs to one tenant. |
+| A new script or fragment defines a claim set that a user already created with the same name, or gives a grant to it | The script writes into it. Each tenant has its own security database. | Refused (D7) | **No.** In DMS all tenants share one set of names, and that claim set belongs to one tenant. |
 | Update an extension, additive change | In place, with a migration that the operator writes | In place, automatic | Yes, with less work |
 | Update an extension, any other change | In place, with a migration that the operator writes | In place, with a migration that the operator writes (D10). A fresh database (D8) is the other choice. | Yes, with two exceptions in the first version. A renamed resource needs a fresh database. A new required reference or descriptor whose type is also new needs two updates. |
 | Stop offering an extension in the API | `ExcludedExtensions`. The tables and data stay. | `ExcludedExtensions` (D11). The tables and data stay. | Yes, with two differences. ODS can also remove the extension's files. In DMS the package must stay loaded, because the schema hash includes it. After the setting changes, DMS answers 412 to an old `_etag`, to protect the extension's data. ODS accepts it, because its `_etag` is only the last modified date. |
@@ -466,7 +467,7 @@ The test helper `DmsTargetComparison` already reads the index and trigger detail
 
 #### Comparison Rules
 
-- Functions, views and triggers are compared by name only, because the target DDL replaces their bodies.
+- Functions, views and triggers are compared by name only, because the target DDL replaces their bodies. A migration script runs before that DDL, so the tool replaces them once more, before the script (see [step 2](#transaction-steps-d3)).
 - The definitions are compared as text. On PostgreSQL 18.6, all 6,609 column definitions and all the index definitions of a database with Data Standard 5.2 and Sample were the same after a dump and restore.
 - Column position is ignored, because `ALTER TABLE` adds columns at the end.
 - A column in the schema of an extension that is nullable in the database and `NOT NULL` in the expected schema is reported, not refused. In any other schema it is refused. Before the commit, only the columns that were already reported may still differ, so a migration script that forgets a `NOT NULL` still fails.
@@ -551,7 +552,8 @@ DMS is already stopped at that point, so this work is part of the outage. Story 
    Look for the target again on the locked rows, and then repeat the whole starting-schema check.
    Then run check 3 against the starting schema.
 2. **Run the migration script, if there is one** (D10).
-   Then check that the transaction is still open, and that no row uses the id of a removed resource.
+   First run the DDL of the starting schema, as `ddl provision` does on a finished database. Check 3 has just proved that every table is there, so this only replaces the functions, views and triggers.
+   After the script, check that the transaction is still open, and that no row uses the id of a removed resource.
 3. **If ids move, move them** (D4).
    Drop the foreign keys on `ResourceKeyId`, disable the triggers on the affected tables, update the ids, and enable the triggers.
 4. **Prepare `dms.ResourceKey`.**
@@ -673,6 +675,9 @@ DMS adds safety: the script, the id move and the final check are one transaction
 
 - **What the script covers.** Only the differences that checks 1 and 2 refuse. `--dry-run` lists them, and names the ones that need two updates (see below). The tool still makes the additive changes, and skips those that the script already made. The operator can also compare with a blank database of the target version, as in ODS.
 - **When it runs.** In step 2, after the starting-schema check and before the ids move. The triggers are still enabled, but they know only the old columns. A document gets a new `ContentVersion` only when the script changes a column that already exists.
+  **The triggers must be the ones of this release.** A database can keep old ones after an upgrade (`docs/changelog/8.1.1.md:473-474`), and check 3 compares only their names. The tool therefore runs the DDL of the starting schema before the script.
+  In a test on PostgreSQL 18.6 and SQL Server 2025, a stamp trigger that did not look at a column missed the script's change to it: no document got a new `ContentVersion`. With that DDL first, every changed document got one. It took 2.3 seconds on PostgreSQL and 43 seconds on SQL Server with Data Standard 5.2 and TPDM, and this is part of the outage.
+  No released database is known to have such a trigger: the ones of 8.1.0 look at the same columns as today's. It can happen when somebody added a column by hand and did not run `ddl provision` afterward.
 - **New columns and tables.** They do not exist yet when the script runs. A script that needs one must create it, with the definition from `ddl emit`.
 - **How the result is proven.** Checks 1 and 2 report instead of refusing. Check 3 still decides: the real tables must match the target schema, or everything rolls back.
 - **What the tool cannot prove.** A difference that exists only in the schema file, such as a higher `minItems` or a new `pattern`, has no table to check. The tool lists these differences, and the operator is responsible for the data. The tool also cannot know whether the values that the script wrote are right. ODS has the same limits.
@@ -704,7 +709,7 @@ DMS adds safety: the script, the id move and the final check are one transaction
   The operator makes two updates: first a version where the property is optional, and then, after the values are loaded through the API, the version that requires it, with a script for that change.
 - **Different JSON for old documents.** If a `GET` of an old document returns different JSON after the update, the operator must run the [representation restamp](../../../src/dms/clis/EdFi.DataManagementService.DocumentCacheAdmin/README.md#representation-restamp) for that resource. Otherwise the `ContentVersion` does not change, and clients that follow Change Queries do not see the new content.
   This happens when a property is removed, renamed or moved, when its type changes, or when the script fills a new required property. It also happens when the script only renames the column, or when the new version keeps the old column with `relational.nameOverrides` and no row changes. In a test on both engines, filling a new column or a new child table from an old column left the `ContentVersion` as it was.
-  The tool names each resource where check 1 or 2 refuses a difference, with two exceptions: a validation rule that keeps the type, such as a higher `minItems`, and an existing optional property that becomes required. In the second case the column already exists, so each document that the script changes gets a new `ContentVersion`. A kind of change that nobody thought of is then named too.
+  The tool names each resource where check 1 or 2 refuses a difference, with two exceptions: a validation rule that keeps the type, such as a higher `minItems`, and an existing optional property that becomes required. In the second case the column already exists and the tool has just replaced the triggers, so each document that the script changes gets a new `ContentVersion`. A kind of change that nobody thought of is then named too.
   The list has only concrete resources of the target schema, because the restamp refuses any other name (`src/dms/backend/EdFi.DataManagementService.Backend/RepresentationRestampStoreHelpers.cs:21-37`). For `_ext` data, also when the update removes the whole extension of a core resource, the tool names the core one, for example `Ed-Fi` `Contact`. A removed resource has no documents left, so the tool shows it only with the changes and not in this list.
   The tool does not know what else the script fills. If the script fills a new optional column or a new child table, the operator must restamp that resource too.
 - **Still refused, with or without a script:** a change to the core package, and a CDC-enabled database.
@@ -859,7 +864,7 @@ An operator who adds an extension to a running deployment gets no access to the 
 ### Applied Once
 
 A new table, `dmscs.ClaimsFragmentJournal`, records each fragment that was applied: its path, its content, and the time.
-The path is relative to the claims directory, with `/` as the separator.
+The path is relative to the claims directory, with `/` as the separator. Paths are compared exactly, so on SQL Server the column needs a binary collation. Linux can have two files whose names differ only by case.
 The service also reads fragments from subfolders (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsCompositionFileSystem.cs:36`), so two extensions can have files with the same name.
 It does the work of `DeployJournal` in ODS.
 It also gets one entry for the base claims, even when there are no fragments.
@@ -874,12 +879,17 @@ An empty journal therefore means only one thing: the claims were stored before t
 - **To change the claims of an extension**, the operator replaces the old file with one that has a new name or folder, for example with the version in it. The old file must go, because the composer adds the same claims twice when it reads both. The file name must still end in `-claims.json`, because the service does not read other files (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:276`).
 - **A new fragment that defines a claim set must have a top-level `name`.** Without it, the claim set takes the name of the file (`ClaimsFragmentComposer.cs:428`). A new file name would then create a second claim set, and the applications would stay on the old one. When claims are already stored, such a fragment is a conflict. The error tells the operator to add the `name` that the claim set has now. The initial load still accepts it, as today.
 - **A claim that an administrator removes stays removed**, because its fragment is not applied again.
+- **The journal always changes in the same transaction as the hierarchy**, in the merge, in the initial load and in `reload-claims`. If the base claims were saved alone and the old journal stayed, a corrected fragment at the same path would never be applied.
+  Today `reload-claims` commits the claims first, adds the metadata rows after that, and can then still report a failure (`src/config/backend/EdFi.DmsConfigurationService.Backend/ClaimsDataLoader/ClaimsDataLoader.cs:350-386`). The journal must not wait for that step. `upload-claims` uses the same method, `ReplaceClaimsDocument`, so only `reload-claims` gives it the journal entries.
+- **The initial load is one transaction**: the claim sets, the hierarchy, the metadata rows and the journal. It runs when there is no stored hierarchy. It takes the same locks as the merge, and then checks this again.
+  Today each claim set is saved alone, before the hierarchy (`src/config/backend/EdFi.DmsConfigurationService.Backend/ClaimsDataLoader/ClaimsDataLoader.cs:101-107`). If a later write fails, the claim sets stay, and the next start skips the initial load because the tables are not empty. The hierarchy would then be missing for good, and with the journal there is one more write that can fail.
+  The new condition also repairs a database where an older release failed in this way: the load adds only the claim sets that are missing. If a stored claim set has the name of one in the files and another `isSystemReserved` value, nothing is written, and an error names it.
 - **The initial load and `reload-claims`** write the journal for the base claims and for the fragments that they apply. `reload-claims` deletes all the journal entries and writes the new ones, because it replaces the stored document. If either one drops the fragments because one is invalid, it records only the base claims, and the next start tries the fragments again. `upload-claims` does not change the journal.
 - **The first merge after an upgrade only adds.** Claims are stored and the journal is still empty, so the service cannot know which fragments were applied before. It adds the claims that are missing, and the claim sets that are missing with all their grants. It overwrites nothing and moves nothing. The log lists each difference that it left. Then it records the base claims and every fragment.
   Without this rule, the upgrade would overwrite edits that were made before the journal existed.
   To apply a difference from the log, the operator gives that fragment a new file name or folder.
 - **In `Embedded`, when claims are stored and the journal is empty, the service adds only the entry for the base claims.** It reads no fragments, so there is nothing else to record. Without this rule, the journal would stay empty until the change to `Hybrid`, and the first extension's fragment would only add.
-  One side effect: a service that once used `Hybrid` and later changed to `Embedded` applies its old fragments in full when it returns to `Hybrid`. They then overwrite later edits on the grants that they name.
+  One side effect: a service that once used `Hybrid` and later changed to `Embedded` applies its old fragments in full when it returns to `Hybrid`. They then overwrite later edits on the grants that they name. To keep those edits, write the current grants into the old files before the change.
 
 ### What the Merge Changes
 
@@ -894,24 +904,33 @@ Then the merge takes what the new fragments set in the composed document, and co
 | --- | --- | --- |
 | A claim | Missing | Added under the same parent, with its default strategies and all its grants |
 | A claim | Exists under another parent | Moved to the parent in the fragment, with the claims below it and its stored grants |
-| A claim set | Missing | Registered as system-reserved |
-| A claim set | Exists and is not system-reserved | Conflict. Nothing is written. |
+| A claim set that it defines | Missing | Registered as system-reserved |
+| A claim set that it defines, or that a parent lists in `claimSets[]` | Exists and is not system-reserved | Conflict. Nothing is written. |
+| A claim set that a parent lists in `claimSets[]` | Missing, and this merge does not register it | Conflict. Nothing is written. |
 | Default strategies of a claim that the fragment adds | Exist and differ | Overwritten |
-| The grant of a claim set on a claim | Exists and differs | Overwritten, for that claim set on that claim, unless the composer skipped the grant (see below) |
+| The grant of a claim set on a claim | Exists and differs | Overwritten, for that claim set on that claim, unless the base claims have the grant (see below) |
 
-In the first merge after an upgrade, only the two rows with "Missing" and the conflict apply (see [Applied Once](#applied-once)).
+The first merge after an upgrade only adds missing claims and claim sets, so the two conflicts then cover only what it adds (see [Applied Once](#applied-once)).
 
 **Nothing else changes.**
 The grants of other claim sets, the claims and grants that no new fragment sets, and the claims from the base document stay as they are.
 
 - **Names are compared without case.** Two claims whose names differ only by case are the same claim.
 - **Only a claim that the fragment places can move.** That is a child in the fragment, or a new domain, which goes to the root. An `isParent` entry for a claim of the base document only says where its children go, so it moves nothing.
-- **The first grant wins.** If the base claims or an earlier fragment already have a grant for that claim set on that claim, the composer skips the new one (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:779-788`). The merge keeps the stored grant and logs a warning that names the fragment, the claim and the claim set. The composer does not report a skipped grant today, so DMS-1603 must add that.
-- **A claim set that a user created is a conflict.** If a stored claim set has the name of the fragment's claim set and is not system-reserved, nothing is written, and an error names it. Without this rule, the clients of one tenant would get the access that the fragment defines. Migration `0043` also leaves such a claim set unchanged (`docs/CLAIMS-LOADING-GUIDE.md:772-773`).
+- **The first grant wins.** If the base claims or an earlier fragment already have a grant for that claim set on that claim, the composer skips the new one (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:779-788`). The composer does not report a skipped grant today, so DMS-1603 must add that.
+    - **The base claims have it:** the merge keeps the stored grant. A warning names the fragment, the claim, the claim set and the stored grant, or says that none is stored. No change to the file can help here, so it is not a conflict.
+    - **Another fragment has it, with other values:** it is a conflict. This happens when the old file of an extension is still there. The journal would record the new file, and it would do nothing, also after the old file is removed. The error names both files.
+- **A new fragment can name only system-reserved claim sets.** It names a claim set when it defines it, and when a parent lists it in `claimSets[]`. After the merge, each of these claim sets must be system-reserved. If one is not, nothing is written, and an error names the fragment, the claim and the claim set. There are two cases:
+    - **The stored claim set is not system-reserved**, so a user created it. Without this rule, the clients of one tenant would get the access that the fragment defines. If the fragment defines the claim set, it needs another name. If a parent lists it, the operator removes that grant from the fragment, and can add it with the Management API. Migration `0043` also leaves such a claim set unchanged (`docs/CLAIMS-LOADING-GUIDE.md:772-773`).
+    - **No claim set has that name.** It can be a typing error. It can also be a name that a tenant uses later, and that tenant would then get the access.
+
+  The composer reports neither case. In a test with the Homograph fragment and the name `LocalReporting` in place of `EdFiSandbox`, a stored claim set with that name got access to all seven Homograph claims. The offline `merge` command already refuses a name that no file defines (`src/config/clis/EdFi.DmsConfigurationService.SecurityMetadataTools/CompleteClaimsDocumentValidator.cs`).
+  In the first merge after an upgrade, the rule covers only the claims and claim sets that the merge adds. Otherwise an old fragment that already has such a grant would block every later merge. The initial load and `reload-claims` do not check this, as today.
+  All the base claim sets of 8.0.0, 8.1.0 and this commit are system-reserved, and the Sample and Homograph fragments pass.
 - **A claim in two places is a conflict.** When a fragment lists a core claim under another parent, the composer adds a second copy and keeps the first one (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:571-578`). The same happens when the old and the new fragment file of an extension are both there. If a claim that a new fragment sets is twice in the composed document, nothing is written, and an error names it.
 - **A missing or impossible parent is a conflict.** If the parent of a new or moved claim is not in the database and is not new, or is below the claim that moves, nothing is written, and an error names it.
 - **A new fragment that cannot be applied completely is a conflict.** Today the composer skips a grant on a claim that does not exist, logs a warning and reports success (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:711-728`). The journal would then record the fragment, and a corrected file with the same path would do nothing.
-  The composer already marks such a problem and names the file (`ClaimsCompositionDiagnostic.IsIncomplete`), and the offline `merge` command refuses it. If the file is a new fragment, nothing is written, and an error names the fragment, the claim and the claim set. A problem in a fragment that was applied before does not stop the merge. A grant that is skipped because the first one wins is not such a problem.
+  The composer already marks such a problem and names the file (`ClaimsCompositionDiagnostic.IsIncomplete`), and the offline `merge` command refuses it. If the file is a new fragment, nothing is written, and an error names the fragment, the claim and the claim set. A problem in a fragment that was applied before does not stop the merge. A grant that is skipped because the base claims have it is not such a problem.
   The first merge after an upgrade only logs it, because the old release already loaded the fragment in the same way. The initial load and `reload-claims` also only log it, as today. All three record the fragment, so its correction needs a new file name or folder.
   The Sample and Homograph fragments that ship today have no such problem on Data Standard 5.2 and 6.1.
 - **It is all or nothing.** One conflict stops the whole merge, and no fragment is recorded in the journal. The next start tries again.
@@ -961,9 +980,10 @@ It also accepts Sample on the Data Standard 6.1 claims that releases 8.0.0 and 8
 
 **What is not a conflict:**
 
-- A claim set that a user created, which is one that is not system-reserved, inherits from the parent as usual.
+- A claim set that a user created, which is one that is not system-reserved, inherits from the parent as usual. Only a fragment that names it is refused.
 - If the stored default strategies of a base claim differ from the composed ones, the stored ones apply. The merge logs a warning.
 - If the merged result gives less access than the composed document, for example because an administrator removed a grant, the merge continues and logs a warning.
+- If a new fragment lists a claim, and no longer has a grant or the default strategies that are stored on it, they stay, as in ODS. The merge logs a warning that names them, because a new deployment would not have them.
 
 ### Saving the Merge
 
@@ -978,6 +998,10 @@ The initial load, `reload-claims`, `upload-claims` and the offline tool use the 
 `string.Length` counts as SQL Server does, and is never less than what PostgreSQL counts.
 A `maxLength` in the JSON schema is not enough, because it counts visible characters: in a test, it accepted a name of 256 that ends in `e` and a combining accent, and PostgreSQL refused it.
 The longest name that ships today has 110 characters.
+
+**A document that has the same claim twice is invalid too**, ignoring case. DMS-1603 adds this check to the same class.
+The merge already refuses it, but the initial load and `reload-claims` would store both copies when the old and the new file of an extension are there. In the test of the [matrix](#claims-state-and-failure-matrix), every later merge could then be refused. The offline `merge` command already has this check, with case.
+The base claims of 8.0.0, 8.1.0 and this commit have no such claim, also with Sample and Homograph. A claim that an older release stored twice makes the merge fail with an error that names it. `reload-claims` with correct files repairs it.
 
 1. Compare the fragment files with the journal. If there is nothing to apply and the journal is not empty, go to step 5.
 2. Open a transaction. Lock `ClaimSet` and then `ClaimsHierarchy`, and read both and the journal again. If another instance applied the fragments, go to step 5. If not, compare and run the access check.
@@ -1023,7 +1047,7 @@ That must stay true.
 | Invalid fragment | Hybrid and Filesystem use the base claims only, with a warning, for most errors | Error in the log. Nothing is written. The service starts. |
 | Claims directory missing, or the survey access check cannot run | The service stops | Error in the log. Nothing is written. The service starts. |
 | Merge conflict | Does not apply | Error in the log. Nothing is written. The service starts. |
-| The database refuses a write of the merge (steps 3 and 4 of [Saving the Merge](#saving-the-merge)) | Does not apply | Error in the log. Everything is rolled back. The service starts. |
+| The database refuses a write of the merge (steps 3 and 4 of [Saving the Merge](#saving-the-merge)), or of the initial load | The service stops. Everything is rolled back, and the next start loads again. | Error in the log. Everything is rolled back. The service starts. |
 | A stored claim cannot get its metadata row (step 5 of [Saving the Merge](#saving-the-merge)) | Does not apply | Error in the log that names the claim. The other rows are added. The service starts. |
 | Any other database error, such as no connection | The service stops | The service stops |
 
@@ -1050,10 +1074,59 @@ A deployment with extensions needs fragments, so DMS-1603 changes that guide.
 `Embedded` stays the default for a deployment without extensions.
 
 `POST /management/reload-claims` and `POST /management/upload-claims` still replace the whole stored document.
-The only change is that `reload-claims` also replaces the journal (see [Applied Once](#applied-once)).
+The only change is that `reload-claims` also replaces the journal, in the same transaction (see [Applied Once](#applied-once)).
 
 DMS keeps claim sets in a cache for 10 minutes by default (`docs/CACHING-STRATEGY.md:148`).
 It sees the new claims after that time, or after a restart.
+
+### Claims State and Failure Matrix
+
+**These rules must hold after every start, whatever the files contain:**
+
+1. **They agree.** The claim sets, the hierarchy, the metadata rows and the journal change in one transaction.
+2. **Once, and complete.** A fragment in the journal was applied completely, or the log says what was not applied and why.
+3. **Nothing else changes.** A grant or claim that no new fragment sets stays as it is.
+4. **No hidden access.** A claim set never gets access that it did not have and that the files do not give. No fragment gives access to a claim set that a user created.
+5. **The service starts** when claims are stored. A refused merge writes nothing, and the next start tries again.
+6. **There is always a way out.** The operator can always solve a refused merge by changing the files. If a file that was already applied is the cause, a new name for it is enough.
+
+**What each change does:**
+
+| Change | The journal has entries | The journal is empty (first start after an upgrade) |
+| --- | --- | --- |
+| No file changed | Nothing | Adds what is missing, logs the differences, and records every file |
+| A new file | Applied in full | Only missing claims and claim sets are added. The log lists the rest. |
+| An applied file is edited | Nothing, with a warning. Later merges use the content in the journal. | Does not apply |
+| An applied file is removed | Nothing. Its claims stay, and later merges are composed without it. | Does not apply |
+| An applied file is renamed or moved | Applied again, over later edits | Does not apply |
+| An old file that was applied before comes back | Nothing, because its path is in the journal. It needs a new name. | Does not apply |
+| The old and the new file are both there | Conflict | Conflict |
+| A new file no longer has a grant or default strategies that are stored | They stay, with a warning | They stay, and the log lists them |
+| `reload-claims` in `Hybrid` or `Filesystem` | Replaces the claims and the journal | The same |
+| `upload-claims` | Replaces the claims. The journal stays, so fragments that are in it are not applied again. | The same. The next start is still the first one. |
+| `Hybrid` to `Embedded` | Nothing | Records the base claims |
+| `Embedded` to `Hybrid` | Every file that is not in the journal is applied in full | The same as a first start in `Hybrid` |
+| SQL deletes the row of a claim set | A new fragment that names it only in `claimSets[]` is refused. One that defines it registers it again, unless it would get old grants back that the files do not give. | The same, for the claims that the merge adds |
+| A backup is restored | The claims and the journal go back together. The operator must put the files back too. | The same |
+
+**What each failure does:**
+
+| Failure | Result |
+| --- | --- |
+| A new file is invalid, incomplete or in conflict | Nothing is written. The service starts with the stored claims, and the next start tries again. |
+| The content of an applied file is no longer valid, for example because a later release checks more | The same. An edit at the same path does not help, because the merge uses the journal. The error says to give the file a new name. |
+| The first merge after an upgrade fails | The same, and the journal stays empty. The next start is still the first one, so **a file that is added before the cause is corrected is only recorded, not applied in full.** The error says so. |
+| The database refuses a write, or the connection is lost before the commit | Everything is rolled back, and the next start tries again |
+| The connection is lost during the commit | The journal shows at the next start if the merge was saved |
+| The initial load fails | Everything is rolled back, and the service stops. The next start loads again. |
+| An older release failed in its initial load, and left claim sets without a hierarchy | The service runs the initial load again, and adds only the claim sets that are missing |
+| Two instances start together | The second one waits for the locks, reads the journal again, and finds nothing to do |
+
+**How this was checked.**
+On 2026-12-31, a model of the merge ran random sequences against the real composer, validator and resolver, with small base claims. The sequences add, edit, remove and bring back files, change the mode, reload, delete a claim set with SQL, change grants as a tenant, refuse a write, and start with or without a journal. The model did not use a database. Uploads, restored backups, locks, lost connections, the initial load and content that a later release refuses were checked only by reading.
+The rules above come from that test: the earlier ones had three cases that broke rule 2 or 6. With the current rules, 84,453 sequences with 32,566 merges broke none of the rules 2 to 6.
+To prove that the test can fail, one rule was removed at a time: the access check, the check of claim-set names, and the use of the journal content. The test found an error each time.
+DMS-1603 must have the same test for the real code, with CsCheck, as in the [authorization metadata tests](../../../docs/property-based-testing/AUTHORIZATION-METADATA-PROPERTY-TESTING.md).
 
 ### What the Operator Must Know
 
@@ -1068,6 +1141,11 @@ The exception is a grant that the base claims already have: the fragment does no
 It also moves a claim that it puts under another parent, and that claim then inherits the grants of the new parent.
 The log lists the old values and the old parent.
 
+**A new fragment cannot remove access.**
+A grant that is missing in the new file stays in the database, and the log has a warning.
+To give a claim set less access, list it with fewer actions: the new grant replaces the whole old one.
+To remove it completely, use `reload-claims`, which replaces all the stored claims and also deletes the claim sets that users created (`docs/CLAIMS-LOADING-GUIDE.md:714-716`).
+
 **To verify the result, use `GET /v3/authorizationMetadata`.**
 It reads the database.
 `GET /management/current-claims` returns the document that the process composed from the files.
@@ -1076,7 +1154,7 @@ It reads the database.
 
 The hierarchy is one row for the whole deployment, and claim-set names are unique across all tenants.
 Claim sets from fragments are system-reserved, so every tenant can use them.
-If a tenant already created a claim set with that name, the merge stops (see [What the Merge Changes](#what-the-merge-changes)).
+If a tenant already created a claim set with a name that a new fragment uses, the merge stops (see [What the Merge Changes](#what-the-merge-changes)).
 One merge at startup therefore covers all tenants.
 
 [DMS-1757](https://edfi.atlassian.net/browse/DMS-1757) may change this storage, for example to one hierarchy for each tenant.
@@ -1143,7 +1221,7 @@ It is story 06. No other story depends on it.
 - **Keep the build of the core package, and of every extension that you do not update, that the database has now.** Two builds with the same version can have different content, and then the schema hash does not match.
 - **Give every profile rule for an extension resource its `logicalSchema`**, for example `<Resource name="Bus" logicalSchema="Sample">`. Without it, the rule works only while one extension has a resource with that name and the core has none. With it, the rule means the same before and after the change, so you can add it while DMS is running.
 - **Change every data store behind the same DMS deployment.** One that was not extended answers 503.
-- **After an upgrade of the Configuration Service, start it once before you change a fragment file or change `Embedded` to `Hybrid`.** That first start only adds claims, and in `Embedded` it only records the base claims (see [Applied Once](#applied-once)). A fragment that is new or changes in the same restart is recorded in the journal, but its grants on stored claims are not applied.
+- **After an upgrade of the Configuration Service, start it once before you change a fragment file or change `Embedded` to `Hybrid`.** That first start only adds claims, and in `Embedded` it only records the base claims (see [Applied Once](#applied-once)). Check that `dmscs.ClaimsFragmentJournal` has entries afterward. If it is empty, that start failed: correct the cause in the log first. A fragment that is new or changes in the same restart is recorded in the journal, but its grants on stored claims are not applied.
 - **Databases with CDC are refused.** None of these procedures applies to them, not even the fresh database (D6).
 
 ### Procedure 1: Add an Extension
@@ -1159,14 +1237,15 @@ It is story 06. No other story depends on it.
    ```
 
 3. If DMS uses its own database account, give it the same rights on the new schemas that it has on the existing ones (see [side effects](#side-effects)).
-4. Put the extension's fragment file in the claims directory. If the service uses `Embedded`, change it to `Hybrid` and set `ClaimsOptions:ClaimsDirectory`, which is blank by default. Restart the Configuration Service. Check the log for a merge error.
+4. Put the extension's fragment file in the claims directory. If the service uses `Embedded`, change it to `Hybrid` and set `ClaimsOptions:ClaimsDirectory`, which is blank by default. Fragments that are already in that directory are then applied too (see [Applied Once](#applied-once)). Restart the Configuration Service. Check the log for a merge error.
 5. Add the extension's package to `SCHEMA_PACKAGES`, check that DMS reads that list (see [Before Any Procedure](#before-any-procedure)), and start DMS.
 6. Verify: read a document that existed before, read a resource of the extension, and check the access with `GET /v3/authorizationMetadata`.
 7. Do the follow-up work in [side effects](#side-effects): the document cache and the snapshots.
 
 If step 2 fails for a data store, that database did not change, but the ones before it did. Fix the cause and run the command again.
 To go back instead, restore the backups of the data stores that were already extended, and then start the old packages.
-If a later step fails and cannot be repaired, restore the backups and start the old packages.
+If a later step fails and cannot be repaired, restore the backups, put the fragment files back as they were, and start the old packages.
+Without the old files, the Configuration Service would apply the new fragment again to the restored database.
 
 ### Procedure 2: Update an Extension, Additive Change
 
@@ -1212,58 +1291,88 @@ Data stores that the Configuration Service created earlier are extended like any
 **This is the fallback when a change is not additive and the operator does not want to write a script.**
 It is the only way for a renamed resource in the first version.
 
+**Clients have no access from step 3 until step 8**, not even to read. This can take long on a large database.
+The old and the new version share the Configuration Service, so a change for one of them also reaches the other. With no clients connected, nobody can be affected, and one backup undoes everything (see [Going back](#going-back)).
+
+**Before the outage**
+
 1. Provision a new database with the new packages, under a new name.
-2. Register the new database in the Configuration Service as a second data store, with the same route context as the old one. Create an API client that is assigned only to it, for an application without a profile.
-   Do not assign the second data store to an existing client. A client with two data stores on the same route gets 400 on every request.
-3. Replace the extension's fragment file and restart the Configuration Service, as in step 4 of procedure 2. Without this, the load gets 403 for every new or renamed resource.
-   **The old deployment uses the same claims**, and follows within 10 minutes by default. The merge removes no claim, but a changed grant on a shared parent, such as `domains/sample`, also reaches the old resources.
-   If the new fragment gives less access or moves a claim, clients of the old deployment could get 403 before the switch. In that case, keep the old file until step 6, and add a temporary fragment with only the claims that are new, under the same parents. Its path must sort after the old file's, because the composer applies fragments in path order.
-   When the log of the Configuration Service shows no merge error, start a second DMS deployment with the new packages and without `ExcludedExtensions`, also if the old deployment uses that setting. Do not start it earlier: DMS loads the claims when it starts and keeps them for 10 minutes by default, so the load would get 403 for the new resources.
-4. Stop the writers on the old deployment, wait until every running write has ended, and load the new database.
-   **The writers stay stopped until step 7 is done.** Nobody can write during the whole copy, the checks and the switch. This can take long on a large database. Clients can still read from the old deployment. Until the switch in step 6, the operator can go back by starting the writers again.
+   List every resource and property that the update renames or moves, with its old and new name, and every resource that only one version has. Steps 5 and 6 need these lists.
+2. In the Configuration Service, add what the load needs. Nothing here changes what the existing clients use.
+    - Register the new database as a second data store, with the same route context as the old one. Do not assign it to an existing client: a client with two data stores on the same route gets 400 on every request.
+    - Create a temporary vendor, with an application without a profile and a client that is assigned only to the new data store. For the API Publisher, add a second application of the same kind, with a client that is assigned only to the old data store.
+      Do not use an existing vendor. The load needs access to all the data (step 5), and a changed namespace prefix reaches every client of the vendor (`src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/VendorModule.cs:236-262`).
+    - Run the access check of step 5 with the source client. While clients write, a small difference is normal. It is better to find missing access now than during the outage. If the old deployment uses `ExcludedExtensions`, the resources of those extensions can be checked only in step 5.
+
+**The outage**
+
+3. Close the access of all clients to the old deployment, wait until every running request has ended, and stop DMS. Then **back up the Configuration Service database**.
+4. Change the Configuration Service to the new version:
+    - Replace the extension's fragment file, as in step 4 of [procedure 2](#procedure-2-update-an-extension-additive-change), and restart the service.
+      **Check that the fragment was applied.** Its path must be in `dmscs.ClaimsFragmentJournal`, the log must show no merge error, and `GET /v3/authorizationMetadata` must show the access that it gives. When a merge is refused, the service still starts, with the old claims. Correct the cause and restart it, or go back.
+    - Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)).
+    - Remove the read replica and the snapshot of the old data store with `/v3/dataStoreDerivatives` ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)). They are separate registrations and use the old database. The Publisher would read from the replica, which can be behind.
+    - Start two DMS deployments that only the operator can reach: one with the old release and packages, for the API Publisher, and one with the new packages. Start both without `ExcludedExtensions`, also if the setting is in use. Do not start them earlier, because DMS loads the claims when it starts and keeps them for 10 minutes by default.
+5. Load the new database.
    The data can come from the source systems, or from the old deployment with the API Publisher. **In both cases, load the descriptors and the school years first.** The new database has neither, and DMS refuses a document that refers to a missing one.
+
+   **The Publisher copies only what its clients can see, and hidden data gives no error.** The new database would then never have that data. Give the temporary clients access to all of it:
+    - **Claim sets.** Both clients need a claim set that covers the extension's own resources. The shipped Sample and Homograph fragments give access to those only to `EdFiSandbox`. That claim set cannot create school years, so load those with another temporary client, for example with `EdFiAPIPublisherWriter`. If no claim set is enough, copy one with `POST /v3/claimSets/copy` and give the copy what the load needs.
+    - **Education organizations.** Both applications need every top-level education organization of the data. The shipped claim sets read students, staff and contacts by their relationships, so a missing organization hides its people. A person without such a relationship is hidden too, for example a student without an enrollment. A claim set that reads with `NoFurtherAuthorizationRequired` avoids this.
+    - **Namespaces.** The temporary vendor needs a prefix for every namespace in the data. `EdFiSandbox` writes descriptors, and reads and writes surveys, assessments and gradebook entries, by namespace. A missing prefix gives 403 on a write. A read of many records leaves the hidden ones out without an error. `SELECT DISTINCT "Namespace" FROM dms."Descriptor"` on the old database lists the ones of the descriptors.
+    - **Profiles.** The application of the source client must have no profile. DMS applies a profile even when the request does not name it, if it is the only one for that resource (`src/dms/core/EdFi.DataManagementService.Core/Profile/CachedProfileService.cs:583-588`).
+
+   **Check the access before the copy.** For each resource, compare the total that the source client gets (`?limit=0&totalCount=true`) with the number of documents in the old database. Nobody writes, so the two must be equal. A lower total means that documents are hidden, whatever the reason. This does not find a hidden field, so the rules for profiles and `ExcludedExtensions` still apply. For the target, compare the prefixes of the temporary vendor with the namespaces in the data. After a correction in the Configuration Service, restart both DMS deployments and get new tokens.
+
    For the API Publisher ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#using-the-ed-fi-api-publisher)):
     - **School years.** Copy `/ed-fi/schoolYearTypes` through the API before the run. The Publisher never copies them, with any option.
     - **Options.** Run it with `--includeDescriptors=true` and `--ignoreIsolation=true`. By default it skips the descriptors, and it reads from a snapshot. No snapshot is needed here, because nothing writes. One run is enough, except after a failure or with some renames (see below).
     - **Resources that only the new version has.** Name them in `--excludeOnly`, for example `/sample/buses`. The Publisher takes its list of resources from the new deployment. The old one answers 404 for a new or renamed resource, and the run then ends as failed, although it copied the rest.
-    - **Renames.** Before the outage, list every resource and property that the update renames or moves, with its old and new name. The Publisher does not copy a renamed resource, because it matches resources by name. It sends a renamed property with the old name, and DMS removes a property that it does not know, without an error (`src/dms/core/EdFi.DataManagementService.Core/Validation/DocumentValidator.cs:172-181`). The value is then lost, or the document is refused if the property is required. The operator must transform and load this data, in this order:
+    - **Renames.** The Publisher does not copy a renamed resource, because it matches resources by name. It sends a renamed property with the old name, and DMS removes a property that it does not know, without an error (`src/dms/core/EdFi.DataManagementService.Core/Validation/DocumentValidator.cs:172-181`). The value is then lost, or the document is refused if the property is required. The operator must transform and load this data, in this order:
         1. Run the Publisher. Also leave out the resources with a renamed required property (`--excludeOnly`). Documents that refer to a resource that is not there yet can fail here.
         2. Load the renamed resources and the ones that were left out through the API, with the new names.
         3. If documents failed, run the Publisher again.
         4. Write the values of the other renamed properties. This must come last, because a new run of the Publisher would remove them again.
-    - **Read replica.** If the old data store has one, remove its registration before the writers stop, and wait until DMS stops using it (up to 10 minutes by default, or restart the old DMS). The Publisher would read from it, and it can be behind.
-
-   **The Publisher copies only what its clients can see, and hidden data gives no error.** The new database would then never have that data.
-    - **Claim sets.** Both clients need a claim set that covers the extension's own resources. The shipped Sample and Homograph fragments give access to those only to `EdFiSandbox`. That claim set cannot create school years, so load those with another client, for example with `EdFiAPIPublisherWriter`.
-    - **Education organizations.** Both applications need every top-level education organization of the data. The shipped claim sets read students, staff and contacts by their relationships, so a missing organization hides its people. A person without such a relationship is hidden too, for example a student without an enrollment. A claim set that reads with `NoFurtherAuthorizationRequired` avoids this.
-    - **Namespaces.** Both applications belong to a vendor, and that vendor needs a prefix for every namespace in the data. `EdFiSandbox` writes descriptors, and reads and writes surveys, assessments and gradebook entries, by namespace. A missing prefix gives 403 on a write. A read of many records leaves the hidden ones out without an error. `SELECT DISTINCT "Namespace" FROM dms."Descriptor"` on the old database lists the ones of the descriptors.
-    - **Profiles.** The application of the source client must have no profile. DMS applies a profile even when the request does not name it, if it is the only one for that resource (`src/dms/core/EdFi.DataManagementService.Core/Profile/CachedProfileService.cs:583-588`).
-    - **Excluded extensions.** If the old deployment uses `ExcludedExtensions`, start one more instance of the old release without the setting, and let only the Publisher use it. Nothing changes for the other clients.
-
-   **Check the access before the writers stop.** For each resource, compare the total that the source client gets (`?limit=0&totalCount=true`) with the number of documents in the old database. A lower total means that documents are hidden, whatever the reason. While clients write, a small difference is normal. This does not find a hidden field, so the rules for profiles and excluded extensions still apply. For the target, compare the prefixes of its vendor with the namespaces in the data.
 
    If the run fails, correct the cause and run it again. The old data does not change, so a repeated copy does no harm.
    A run that copies extension resources was not tested. Story 02 must run this procedure once. The README of the [Publisher test harness](../../../eng/verification/PublisherSnapshotInterop/README.md) lists what else a run between two DMS data stores needs.
-5. Compare the two databases before the switch.
+6. Compare the two databases.
    Compare the number of documents of each resource that both versions have (`dms.Document` joined with `dms.ResourceKey`, by `ProjectName` and `ResourceName`). This includes the descriptors and the school years.
-   **Then account for every resource that only one version has.** It must be new, removed on purpose, or in the list of renames from step 4. For each rename, compare the old name with the new one: the number of documents, or the number of rows that have a value in the property. Compare the keys too, because an equal number does not prove that they are the same records.
-   Compare also the number of rows in each extension table that both versions have. The document count does not show missing `_ext` data, because a resource extension has no resource key (`src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:46-50`). These counts do not show one missing field in a row, so they do not replace the rules in step 4.
-   **If a number or a key differs and the operator cannot explain it, do not switch.**
-6. Correct the profiles that name something the update removed or renamed (see [side effects](#side-effects)). Do it now and not earlier, because the old deployment uses the same profiles. If step 3 used a temporary fragment, remove it and the old file, add the new one, and restart the Configuration Service. Point the data store to the new database with `PUT /v3/dataStores/{id}`, and replace its read replica and snapshot (see the next paragraph). Restart DMS with the new packages. Then remove the temporary client and the second data store.
-   **The read replica and the snapshot do not move with the data store.** They are separate registrations and still use the old database, so every read that uses them would get 503. DMS does not use the primary instead. Let running extractions finish. Before the restart, remove these registrations, or point them to copies of the new database, with `/v3/dataStoreDerivatives` ([snapshot guide](../../../docs/SNAPSHOTS-AND-READ-REPLICAS.md#registering-replacing-and-removing-a-derivative)). Without a read replica, reads use the primary.
-   For a data store that the Configuration Service created, `PUT /v3/dataStores/{id}` answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, and remove only the temporary client. Assign that data store to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so the clients need a new token. The second data store has no read replica or snapshot. If the old one had them, register new ones.
-7. Verify the new database with an ordinary `GET`, and with `Use-Snapshot: true` if you offer snapshots. Then start the writers. From then on, going back to the old database loses the new writes. Keep the old database and its connection strings until this step is done, because the Configuration Service returns them encrypted. If the Configuration Service uses the same database, do not drop it.
+   **Then account for every resource that only one version has.** It must be new, removed on purpose, or in the list of renames. For each rename, compare the old name with the new one: the number of documents, or the number of rows that have a value in the property. Compare the keys too, because an equal number does not prove that they are the same records.
+   Compare also the number of rows in each extension table that both versions have. The document count does not show missing `_ext` data, because a resource extension has no resource key (`src/dms/core/EdFi.DataManagementService.Core/Startup/ResourceKeySeedProvider.cs:46-50`). These counts do not show one missing field in a row, so they do not replace the rules in step 5.
+   **If a number or a key differs and the operator cannot explain it, go back.**
+7. Switch to the new database.
+   Point the data store to it with `PUT /v3/dataStores/{id}`. If you offer a read replica or snapshots, register copies of the new database. Without a read replica, reads use the primary.
+   For a data store that the Configuration Service created, `PUT /v3/dataStores/{id}` answers 409 (`docs/CMS-MANAGED-DATA-STORES.md:120`). Keep the second data store instead, also in step 8. Assign it to each API client, in place of the old one, with `PUT /v3/apiClients/{id}`, which replaces the client's whole `dataStoreIds` list (`docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md:109`). The list is a claim in the token, so these clients need a new token.
+   Stop both DMS deployments, and start the new version with its normal settings. Verify it with an ordinary `GET`, and with `Use-Snapshot: true` if you offer snapshots.
+8. Open the access again. From here, going back loses the new writes.
+   Then remove the temporary vendor with its applications and clients, the copied claim set if there is one, and the second data store. Keep the old database and the backup until you are sure that you do not need them. If the Configuration Service uses the same database as the old data store, do not drop it.
+
+#### Going Back
+
+This works at any moment from step 3 until the access opens in step 8, and it loses no data:
+
+1. Stop DMS and the Configuration Service.
+2. Restore the backup of step 3, and put the fragment files back as they were. This brings back the claims, the journal, the profiles and all the registrations together. Putting back only the old file does not undo the claims, because its path is already in the journal.
+3. Start the Configuration Service.
+   If step 7 assigned another data store to API clients and the identity provider is Keycloak, send `PUT /v3/apiClients/{id}` again with the old list. Keycloak has its own copy, and the backup does not restore it. A client that already has a token with the new list needs a new one.
+4. Start the old DMS, read one document, and open the access. Then remove the temporary vendor and the second data store.
+
+#### What Is Kept
 
 | Kept | Lost |
 | --- | --- |
-| The data that the load can see (step 4) | The `id` of every resource |
+| The data that the load can see (step 5) | The `id` of every resource |
 | Vendors, applications, credentials and claims, which are in the Configuration Service | Change versions, so every Change Queries client must start with a full load |
 | | Record ownership |
 
-**Why the data is copied only once.**
-A first copy while clients write, and a second one for the last changes, would make the outage shorter.
-But a record that is renamed once before the first copy and again after it would stay in the new database under its middle name. In a test on PostgreSQL 18.6 with a class period, DMS returned the two changes as one, from the first name to the last. The new database had only the middle name, so there was nothing to rename.
-The Publisher also never copies the delete of a descriptor.
+#### Why Clients Have No Access
+
+Two ways to make the outage shorter were rejected for the first version:
+
+- **Let clients read from the old deployment.** It needs a temporary fragment, a check of the journal, separate registrations and different ways back for each step, because the old deployment uses the same claims, profiles and data stores.
+- **Copy while clients write, and copy the last changes later.** A record that is renamed once before the first copy and again after it would stay in the new database under its middle name. In a test on PostgreSQL 18.6 with a class period, DMS returned the two changes as one, from the first name to the last. The new database had only the middle name, so there was nothing to rename. The Publisher also never copies the delete of a descriptor.
+
 A shorter outage needs its own story, with its own tests.
 
 This procedure loses more than procedure 4, so procedure 4 is better for most deployments.
@@ -1276,7 +1385,7 @@ This procedure loses more than procedure 4, so procedure 4 is better for most de
 To offer it again, remove it from the setting and restart.
 If clients follow Change Queries, choose between the two options below first, because one of them must run before DMS starts.
 The data is still there, except on collection items that were removed, or whose key changed, while the extension was excluded (see [Exclude an Extension](#exclude-an-extension-d11)).
-A load through the API does not copy the hidden data to another database (see step 4 of [procedure 5](#procedure-5-fresh-database-d8)).
+A load through the API does not copy the hidden data to another database (see step 5 of [procedure 5](#procedure-5-fresh-database-d8)).
 
 Each time the setting changes, saved ETags of the resources that the extension extends stop matching, so a `PUT` or `DELETE` with an old `If-Match` gets 412.
 After the extension is offered again, clients must read a document again before they update it. An update without the extension's data deletes that data, as for any installed extension.
@@ -1354,7 +1463,7 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | 05 | The new guide and the tool README | Procedure 4 and `--migration-script` |
 | 05 | `docs/RELATIONAL-BACKEND.md:1229-1240` | When to use `ddl extend` and when to use `ddl re-stamp` |
 | 05 | The same PRD as story 02 | The part of NFR-OPS-2 about the migration script and its limits |
-| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:222`, `:671-672`, `:725`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once. Only the base claims still need an empty database. |
+| DMS-1603 | `docs/CLAIMS-LOADING-GUIDE.md:511-512`, `:213-215`, `:222`, `:671-672`, `:725`, `:895` and the troubleshooting items on fragments | Startup now applies new fragments, once. Only the base claims still need an empty database. A fragment that is applied to stored claims can name only system-reserved claim sets. |
 | DMS-1603 | `src/config/backend/EdFi.DmsConfigurationService.Backend/Deploy/AdditionalClaims/README.md:132-140` | "Adding New Fragments" needs the applied-once rule |
 | DMS-1603 | `reference/design/backend-redesign/design-docs/bootstrap/bootstrap-design.md:793-797`, `:811-813` and `:1621-1624` | Claims no longer load only into empty tables. The teardown rule can stay, but it needs a new reason. |
 | DMS-1603 | `reference/cdc-documentation/operations-runbook.md:806-810` | A restart can now supply the claims of fragments that the first start did not have |
@@ -1388,5 +1497,6 @@ The procedures above become one new operator guide, `docs/ADD-OR-UPDATE-AN-EXTEN
 | **Never overwrite a stored grant** | The operator could not change the grants of an installed extension, because its claim set is system-reserved. ODS overwrites them. |
 | **Take a skipped grant from the fragment file**, which is closer to ODS | A new deployment and `reload-claims` would give a different result from the merge, unless the composer changes too. |
 | **Leave a stored claim under its old parent**, with a warning | The operator could not move an extension's claim without a reload, which replaces every stored claim. The ODS script moves it. |
-| **Copy the data twice in procedure 5**, first while clients write and then the last changes | A renamed record can keep an old name in the new database. See [Procedure 5](#procedure-5-fresh-database-d8). |
+| **Let clients read from the old deployment during procedure 5** | Both versions use the same claims, profiles and data stores, so each step needs its own protection and its own way back. See [Why Clients Have No Access](#why-clients-have-no-access). |
+| **Copy the data twice in procedure 5**, first while clients write and then the last changes | A renamed record can keep an old name in the new database. See [Why Clients Have No Access](#why-clients-have-no-access). |
 | **Remove an extension's claims to block access** | It hides only the extension's own resources. Its `_ext` data on core resources stays visible, because DMS authorizes a request by the resource in the URL. No endpoint removes one claim. |

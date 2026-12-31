@@ -114,10 +114,12 @@ The design is in [design.md](./design.md):
 - [Procedure 5](./design.md#procedure-5-fresh-database-d8) is run once by hand on PostgreSQL, from start to finish, and the operator guide is corrected with what the run shows. An automated test of it is not part of this story.
 - The old database has data and Sample, with rows in Sample's own resources and `_ext` data on core resources. The new one has the same packages and one more extension, for example Homograph.
 - The run covers the descriptors, the school years, the claims and the resources that only the new database has.
-- The data has a second namespace, in a descriptor and in a survey or an assessment. Before the writers stop, the access check of the procedure is run once without that prefix, and finds the missing data. The copy then runs with the prefix.
+- The data has a second namespace, in a descriptor and in a survey or an assessment. Before the outage, the access check of the procedure is run once without that prefix, and finds the missing data. The copy then runs with the prefix.
 - The Publisher ends without an error. The document counts and the extension row counts are equal, and a sample of the `_ext` data is the same in both. After the switch, clients can read and write on the new database.
-- The story records how long the writers were stopped, the number of documents, and each correction to the guide.
-- This does not need DMS-1603. If it is not ready, load both fragments into an empty Configuration Service database before the run, and record that the claims step was not tested.
+- The claims merge of step 4 fails once, for example because the new fragment has a grant to a claim set that does not exist. The check in that step finds it.
+- After step 7 and before the access opens, the run goes back once, as [Going Back](./design.md#going-back) describes. The old deployment works, and `GET /v3/authorizationMetadata` gives the same access as before the run. Then the run is done again until the end.
+- The story records how long clients had no access, the number of documents, and each correction to the guide.
+- This does not need DMS-1603. If it is not ready, load both fragments into an empty Configuration Service database before the run, and record that the claims step, the failed merge and going back to the old claims were not tested.
 - The story also records that the run does not cover a renamed resource or property, because adding an extension renames nothing.
 
 The harness in `eng/verification/PublisherSnapshotInterop` can help, but it uses one DMS for both data stores. This run needs two, because each DMS loads only one set of packages.

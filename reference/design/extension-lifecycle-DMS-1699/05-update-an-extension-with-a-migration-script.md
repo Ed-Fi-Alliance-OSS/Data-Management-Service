@@ -28,7 +28,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 **Script**
 
-- The script runs after the starting-schema check and before the ids move, with the triggers enabled.
+- The script runs after the starting-schema check and before the ids move, with the triggers enabled. Before it, the tool runs the DDL of the starting schema, so these are the triggers of this release.
 - SQL Server scripts can use `GO`.
 - The refusal message for an update that is not additive names `--migration-script` and the fresh database.
 - `--dry-run` lists the changes that the script must cover. It names a new required reference or descriptor whose type is also new, and says that it needs two updates when existing rows need a value.
@@ -60,6 +60,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 - Integration on both engines:
     - An optional property becomes required. The script fills the empty values and changes the column. The ids, the other documents and their `ContentVersion` do not change.
     - Each of these rolls back everything: a script that fails, a script that leaves a table different from the target, a script that creates a check constraint with the right name and a wrong condition, a script that creates a resource table with an identity `DocumentId`, a script with `COMMIT`, and a script with `ROLLBACK`. Compare the schema, the rows, the `ContentVersion` values, the change history and the stored hash. Do not compare the change-version sequence, because a rollback does not give its values back.
+    - A stamp trigger has the right name, but does not look at an optional column that becomes required. The script fills that column. Each document that it changed gets a new `ContentVersion`, and a Change Queries read that starts before the update returns it, without a restamp.
     - A script moves a value to a new column. After the restamp, the document has a new `ContentVersion`.
     - A script adds a new required property, fills it on existing rows and changes no other column. The output names the resource, also when the command runs again. After the restamp, a Change Queries read that starts before the update returns the document.
     - A property is renamed, once with a renamed column and once with the same column (`relational.nameOverrides`). The output names the resource. After the restamp, a Change Queries read that starts before the update returns the document with the new name.
@@ -81,7 +82,7 @@ The design is in [design.md, Migration Script](./design.md#migration-script-d10)
 
 ## Tasks
 
-1. Add the option, and run the script on each engine so that it cannot end the transaction.
+1. Add the option. Run the DDL of the starting schema and then the script, on each engine so that the script cannot end the transaction.
 2. Make checks 1 and 2 report instead of refusing when there is a script.
 3. Add the check for rows of removed resources, and the check of the document cache state.
 4. Before the target DDL, drop the old triggers, and correct the hierarchy and the abstract identity tables.
