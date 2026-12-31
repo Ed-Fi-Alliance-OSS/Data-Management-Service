@@ -193,8 +193,8 @@ What the operator gets in each case:
 
 ## Evidence
 
-All numbers come from throwaway prototypes.
-None of that code is in the repository.
+The database numbers come from throwaway prototypes. That code is not in the repository.
+The model of the claims merge is in [ClaimsMergeModel](../../spikes/DMS-1699/experiments/ClaimsMergeModel/README.md).
 
 ### Database Prototype
 
@@ -919,7 +919,8 @@ The grants of other claim sets, the claims and grants that no new fragment sets,
 - **Only a claim that the fragment places can move.** That is a child in the fragment, or a new domain, which goes to the root. An `isParent` entry for a claim of the base document only says where its children go, so it moves nothing.
 - **The first grant wins.** If the base claims or an earlier fragment already have a grant for that claim set on that claim, the composer skips the new one (`src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/ClaimsFragmentComposer.cs:779-788`). The composer does not report a skipped grant today, so DMS-1603 must add that.
     - **The base claims have it:** the merge keeps the stored grant. A warning names the fragment, the claim, the claim set and the stored grant, or says that none is stored. No change to the file can help here, so it is not a conflict.
-    - **Another fragment has it, with other values:** it is a conflict. This happens when the old file of an extension is still there. The journal would record the new file, and it would do nothing, also after the old file is removed. The error names both files.
+    - **Another fragment has it, with other values:** it is a conflict. This happens when the old file of an extension is still there. The journal would record the new file, and it would do nothing, also after the old file is removed. The error names both files. The same is true when one file has the grant twice, with different values.
+- **A grant on a claim that the database does not have is a conflict**, when no new fragment adds the claim. This can happen after `upload-claims`, which replaces the claims and keeps the journal: an applied file still has the claim, but the database does not. The error names the claim. The file that defines it needs a new name, so that it is applied again.
 - **A new fragment can name only system-reserved claim sets.** It names a claim set when it defines it, and when a parent lists it in `claimSets[]`. After the merge, each of these claim sets must be system-reserved. If one is not, nothing is written, and an error names the fragment, the claim and the claim set. There are two cases:
     - **The stored claim set is not system-reserved**, so a user created it. Without this rule, the clients of one tenant would get the access that the fragment defines. If the fragment defines the claim set, it needs another name. If a parent lists it, the operator removes that grant from the fragment, and can add it with the Management API. Migration `0043` also leaves such a claim set unchanged (`docs/CLAIMS-LOADING-GUIDE.md:772-773`).
     - **No claim set has that name.** It can be a typing error. It can also be a name that a tenant uses later, and that tenant would then get the access.
@@ -1099,11 +1100,11 @@ It sees the new claims after that time, or after a restart.
 | An applied file is edited | Nothing, with a warning. Later merges use the content in the journal. | Does not apply |
 | An applied file is removed | Nothing. Its claims stay, and later merges are composed without it. | Does not apply |
 | An applied file is renamed or moved | Applied again, over later edits | Does not apply |
-| An old file that was applied before comes back | Nothing, because its path is in the journal. It needs a new name. | Does not apply |
+| An old file that was applied before comes back | Nothing, because its path is in the journal. It needs a new name. If the newer file is still there too, the next merge is refused until one of them is removed. | Does not apply |
 | The old and the new file are both there | Conflict | Conflict |
 | A new file no longer has a grant or default strategies that are stored | They stay, with a warning | They stay, and the log lists them |
 | `reload-claims` in `Hybrid` or `Filesystem` | Replaces the claims and the journal | The same |
-| `upload-claims` | Replaces the claims. The journal stays, so fragments that are in it are not applied again. | The same. The next start is still the first one. |
+| `upload-claims` | Replaces the claims. The journal stays, so fragments that are in it are not applied again. A new fragment with a grant on one of their claims is refused if the upload does not have that claim. | The same. The next start is still the first one. |
 | `Hybrid` to `Embedded` | Nothing | Records the base claims |
 | `Embedded` to `Hybrid` | Every file that is not in the journal is applied in full | The same as a first start in `Hybrid` |
 | SQL deletes the row of a claim set | A new fragment that names it only in `claimSets[]` is refused. One that defines it registers it again, unless it would get old grants back that the files do not give. | The same, for the claims that the merge adds |
@@ -1123,9 +1124,10 @@ It sees the new claims after that time, or after a restart.
 | Two instances start together | The second one waits for the locks, reads the journal again, and finds nothing to do |
 
 **How this was checked.**
-On 2026-12-31, a model of the merge ran random sequences against the real composer, validator and resolver, with small base claims. The sequences add, edit, remove and bring back files, change the mode, reload, delete a claim set with SQL, change grants as a tenant, refuse a write, and start with or without a journal. The model did not use a database. Uploads, restored backups, locks, lost connections, the initial load and content that a later release refuses were checked only by reading.
-The rules above come from that test: the earlier ones had three cases that broke rule 2 or 6. With the current rules, 84,453 sequences with 32,566 merges broke none of the rules 2 to 6.
-To prove that the test can fail, one rule was removed at a time: the access check, the check of claim-set names, and the use of the journal content. The test found an error each time.
+[ClaimsMergeModel](../../spikes/DMS-1699/experiments/ClaimsMergeModel/README.md) runs random sequences of these changes on a model of the merge, with the real composer, validator and resolver and small base claims.
+It found four cases where an earlier version of these rules broke rule 2 or 6. With the current rules, 40,000 sequences (20,000 each with seeds 1 and 2) broke none of the rules 2 to 6.
+The program also leaves out seven of the merge rules, one at a time, and it found an error each time.
+The model has no database. Locks, two instances, lost connections, restored backups, metadata rows, `Filesystem` mode and content that a later release refuses were checked only by reading.
 DMS-1603 must have the same test for the real code, with CsCheck, as in the [authorization metadata tests](../../../docs/property-based-testing/AUTHORIZATION-METADATA-PROPERTY-TESTING.md).
 
 ### What the Operator Must Know
