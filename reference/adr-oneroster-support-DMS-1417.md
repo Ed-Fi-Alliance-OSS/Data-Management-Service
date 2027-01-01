@@ -157,6 +157,9 @@ stores, even when a list is empty. Never substitute the application's broader gr
 3. Resolve applicable profiles per source from trusted assignments. A OneRoster `Accept` header
    cannot select Ed-Fi profiles. Apply profile, relationship, ownership and namespace restrictions
    **before** using facts in joins, fallbacks, aggregates, filters, sorts, counts or pages.
+   Reading a source record includes its modification time unless explicitly restricted.
+   An edit to an omitted property of that record can advance the timestamp. Exclude the
+   timestamps of records the caller cannot read, including those in other organizations.
 4. Allow a school to use ancestor-owned reference data, such as a district's Course, when
    the source policy permits it. This grants no access to the district's other schools,
    people or rosters. Keep organizations within the authorized roster hierarchy.
@@ -164,10 +167,12 @@ stores, even when a list is empty. Never substitute the application's broader gr
    removes its Classes and their Enrollments from the caller's results. Omit optional values
    only under a declared rule. Apply these checks to items, nested parents, references and collections.
 
-Use one consistent client assignment for the token grants, store, organization limits and
-source policy. [Issued tokens can outlive a client move][client-move]. Reject a token from
-the previous application. Decline the operation if DMS cannot verify the assignment, resolve
-the policy and profiles unambiguously, or enforce an applicable restriction.
+Use one consistent client assignment for OneRoster grants, store, organization limits and
+source policy. Decline the operation if DMS cannot verify the assignment, resolve the policy
+and profiles unambiguously, or enforce an applicable restriction. Once DMS observes a
+[client move][client-move], reject OneRoster tokens from the previous application. Reject
+Ed-Fi tokens on every protected Ed-Fi route if access was removed. If both applications
+allow Ed-Fi access, existing Ed-Fi tokens can retain their claims until expiry.
 
 Suppose a staff member works in districts A and B. In 6.1, changing B's
 StaffDirectory email must leave the record, order and pages unchanged for an A-only caller.
@@ -287,7 +292,7 @@ changes during retrieval when deciding whether to act on missing records.
 3. **Multi-school access.** Test shared people and demographics across tenants, districts and
    profiles. On 5.2 and 6.1, verify a school can read Classes and Enrollments with an authorized
    district Course and loses them when the Course is hidden. Check sibling isolation and
-   verify hidden facts cannot affect visible values, timestamps, references, totals or pages.
+   verify hidden records cannot affect visible values, timestamps, references, totals or pages.
 4. **Full reads.** With fixed data, mappings and permissions, verify each ID appears once per
    collection, totals match and references resolve. With scheduled refreshes, verify that
    ordinary edits wait for publication. Compare offset and ID range paging across a refresh
