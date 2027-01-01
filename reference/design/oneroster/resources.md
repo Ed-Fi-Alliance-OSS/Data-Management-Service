@@ -92,13 +92,18 @@ Project one **AcademicSession** per school Session. Use the term descriptor's co
 Require a mapped type and an end date on or after the start date. Terms selects `term` and
 GradingPeriods selects `gradingPeriod`. A semester remains available in AcademicSessions.
 
-Also derive one `schoolYear` per visible district and ending year. Within each school and
-year take the first and last instructional CalendarDate across calendars using the translated
-calendar events. Use the most frequent first and last days across visible schools, breaking
-ties toward the earlier date on both engines. Use the selected last instructional day
-as `endDate` without adding a day. Title year 2027 as `2026-2027`. Use the maximum visible
-Session stamp for that district and year. Omit the synthetic row if dates, district or stamp
-are unavailable. Link a Session to that year only when the year is visible.
+Also derive one [district `schoolYear`](security.md#district-school-years) per LEA and
+ending year. Within each authorized school and year take the first and last instructional
+CalendarDate across calendars using the translated calendar events. Use the most frequent
+first and last days across those schools, breaking ties toward the earlier date on both
+engines. Use the selected last instructional day as `endDate` without adding a day. Title
+year 2027 as `2026-2027`. Use the maximum authorized Session stamp from those schools for
+that year. Set a Session's `parent` only when the district year is visible.
+
+Check the selected dates together because they can come from different calendars. If the
+end precedes the start, or if dates, district or stamp are unavailable, omit the district
+year and its links (`Session.parent` and `Course.schoolYear`). Keep otherwise eligible
+Sessions and Courses. Equal start and end dates are valid.
 
 ## Courses
 
@@ -107,9 +112,9 @@ Project one **Course** per owning organization and course code. Require `courseT
 even when the owner is outside the caller's roster. Include `org` only if the owner is
 independently visible. See the [compatibility gap](#known-compatibility-gaps).
 Find the latest year among visible offerings of that exact Course.
-For an LEA owner or a school with a visible LEA, link to the corresponding visible synthetic
-year if available. Omit the year for a state-owned Course. Repeated codes in two districts
-must never share offerings.
+For an LEA or school owner, set `schoolYear` to the corresponding visible district year
+even if the district Org is hidden. Omit the link for a state-owned Course or an unavailable
+year. Repeated codes in two districts must never share offerings.
 
 ## Classes
 
@@ -183,9 +188,9 @@ in an unrestricted Node.js roster.
 | --- | --- | --- |
 | Student email | StudentEducationOrganizationAssociation | StudentDirectory |
 | Student local IDs | StudentEducationOrganizationAssociation | StudentIdentificationCode with its organization |
-| Staff email | StaffEducationOrganizationContactAssociation for scoped addresses. Exclude unscoped Staff email by default. | StaffDirectory with its organization |
-| Staff identification codes | Exclude unscoped Staff codes by default | StaffIdentificationCode with its organization |
-| Contact email | Contact, only through a permitted contact relationship and person-level property grant | Same rule |
+| Staff email | StaffEducationOrganizationContactAssociation for scoped addresses. Exclude unscoped Staff email. | StaffDirectory with its organization |
+| Staff identification codes | Exclude unscoped Staff codes | StaffIdentificationCode with its organization |
+| Contact email | Require Contact Read, an authorized relationship and a publishable primary address permitted by applicable profiles. | Same rule |
 
 In 5.2, editing an omitted `Staff.electronicMails` entry can advance a readable Staff
 record's timestamp and affect timestamp queries. The address stays hidden. In 6.1,

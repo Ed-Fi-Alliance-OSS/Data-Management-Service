@@ -10,8 +10,10 @@
 2. Select the tenant, route context, supported model, operations and logical stores. Validate
    the compiled mappings against each installed model. Review coverage diagnostics for
    required descriptors, district-owned courses, contact relationships and source grants.
-   Verify the [Course Read strategies](security.md#ancestor-owned-courses) with a school-only
-   client, especially on 5.2. Avoid granting the whole district to make a Course visible.
+   Check the [example source claim set](security.md#example-source-claim-sets) for that standard.
+   Verify [district Course access](security.md#ancestor-owned-courses) and district years
+   with a school-only client, especially on 5.2.
+   Avoid granting the whole district to make a Course visible.
 3. Provision the projection schema and distinct builder, scheduler and reader credentials.
    Restrict the prepare operation to the trusted worker. Keep the [education organization
    reader settings required at CMS worker startup](../../../docs/CONFIGURATION-SERVICE-BACKGROUND-JOBS.md#components)
@@ -80,7 +82,11 @@ research. Neither service is required to run in DMS CI.
 | --- | --- | --- |
 | REST | 24 GET operations, wrapper names, offset and ID range paging, multi-field sorting, [bounded filters][query], timestamp filters and open-ended enrollment date searches | Return 400 for invalid sort paths that Node.js skips. Follow the binding's selection guidance for unknown fields. Field selection never widens data permissions. |
 | Access | Three requested scopes and organization-limited reads | CMS owns grants and source policy. Keep separate API purposes and require permission before combining facts. This prevents hidden districts changing the output. |
-| Mapping | School-specific students and staff, Class title fallback and the [six baseline translation sets](mappings.md#descriptor-handling) | Use bundled translations only. Withhold records missing required links and [unassigned people][report]. Keep Courses with [hidden owners](resources.md#known-compatibility-gaps). Prefer local demographic evidence. Limit the [teacher fallback][staff] to evidence at the same school. |
+| District years | School-only clients can read [authorized district years](security.md#district-school-years) and follow Session and Course links. | The [Node.js view][years] aggregates across a district. DMS uses only authorized schools, so dates and timestamps can differ for the same year without revealing changes at hidden schools. |
+| Mapping | School-specific students and staff and Class title fallback | Withhold records missing required links and [unassigned people][report]. Keep Courses with [hidden owners](resources.md#known-compatibility-gaps). Limit the [teacher fallback][staff] to evidence at the same school. |
+| Student grades | Use the latest entry grade. | [Node.js][grades] repeats the student's latest grade across schools. DMS uses the latest visible grade at each school so another school's enrollment cannot change it. |
+| Demographics | Use the school-specific student ID and preserve explicit `"false"` values. | [Node.js][demographics] returns a row for every student and defaults missing race and ethnicity flags to `"false"`. DMS [prefers local evidence](resources.md#demographics) and omits unknown flags to distinguish them from reported negatives. It emits a row only when the caller can see at least one demographic or birth value. |
+| Descriptors | [Six baseline translation sets](mappings.md#descriptor-handling) | DMS ignores local `DescriptorMapping` rows so translations are versioned and tested with each release. An unmapped custom term hides its Sessions, Classes and Enrollments until the source uses a mapped term or DMS ships the translation. |
 | Refresh | Scheduled publication, practical import windows and independent collection refresh | [Captured relationships](security.md#when-changes-take-effect) can delay revocation compared with Node.js checks on current views. Stop serving expired data or metadata. Defer the port's optional refresh skipping until dependency coverage is proven. |
 | Interoperability | Public IDs and resolvable references where inputs agree | Standardize formatting across engines. Document exceptions in [identity rules](resources.md#identity-and-references). |
 
@@ -108,7 +114,7 @@ these outcomes.
 | --- | --- |
 | Model binding | PostgreSQL and SQL Server × 5.2, 6.1 and validated 6.2 × core and Sample extension where available. Obsolete path, changed cardinality, missing guard, ambiguous reference, unsupported model and revision mismatch tests. Ed-Fi stays usable on failure. |
 | Protocol | Each collection and item, subset mismatch, required values, query and error schema, no-store, public links through a proxy, both discovery filenames and exact enabled operation IDs. Validate the OpenAPI 3.0 document. |
-| Identity providers | With real OpenIddict and Keycloak credentials, test explicit, empty, mixed, partial and ungranted scopes, tokens issued before a move and cross-API use including Change Queries. Test direct issuance during [grant removal and recovery](security.md#changing-to-roster-only-access). Verify [OpenIddict introspection and revocation](security.md#introspection-and-revocation). |
+| Identity providers | With real OpenIddict and Keycloak credentials, test explicit, empty, mixed, partial and ungranted scopes and cross-API use including Change Queries. After a move, verify rejection of previous OneRoster tokens and unchanged Ed-Fi token behavior when both applications allow Ed-Fi access. Test old and directly issued Ed-Fi tokens during [grant removal and recovery](security.md#changing-to-roster-only-access). Verify [OpenIddict introspection and revocation](security.md#introspection-and-revocation). |
 | Source access | Two districts sharing people, clients authorized for A, B, both and neither. Edit email, codes, demographics and membership in B-only records. Assert identical A-only values, timestamps, filters, ordering, references, totals and pages. Verify the [5.2 Staff stamp](resources.md#fields-and-precedence) can advance without exposing an omitted address. Include ownership, profiles, namespace limits and equal IDs in different tenants. |
 | Course access | With a school grant on 5.2 and 6.1, verify an allowed district Course, hidden owner link, visible Class and Enrollment, and no sibling access. Deny the ancestor relationship and verify all dependent rows disappear. Missing Course Read returns 403. |
 | Publication | Scheduled run without manual trigger, mid-import refresh, overlapping workers, abandoned attempt, replay and compatible schema with wrong origin. With controlled clocks, miss a refresh, fail a retry, serve the previous generation until expiry, return 503 at expiry and recover on activation. |
@@ -154,5 +160,8 @@ jurisdiction-specific timelines with product.
 [port]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/tree/9339c9de29f5c86945b77703d89615d943e6ac55
 [query]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L500
 [staff]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L290-L324
+[years]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/academic_sessions.sql#L43-L87
+[grades]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/users.sql#L122-L142
+[demographics]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/standard/6.1.0/artifacts/pgsql/core/demographics.sql#L55-L98
 [report]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/docs/design/dms-parity-report.md
 [cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert

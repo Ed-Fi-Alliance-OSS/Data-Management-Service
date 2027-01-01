@@ -162,13 +162,20 @@ The OAuth token endpoint retains its own OAuth error contract.
 
 | HTTP | Minor code | Condition |
 | --- | --- | --- |
-| 400 | `invalid_filter_field`, `invalid_selection_field` or `invaliddata` | Bad filter, blank selection, unsupported sort or malformed query |
+| 400 | `invalid_filter_field` | Unknown filter field |
+| 400 | `invalid_selection_field` | Blank entry in `fields` |
+| 400 | Omit | Other query errors, including malformed filters and unsupported sorts |
 | 401 | `unauthorisedrequest` | Missing, invalid, expired or wrong-purpose bearer token |
 | 403 | `forbidden` | Missing grant or required source Read, or disallowed assignment |
-| 404 | `unknownobject` | Unknown route, missing or invisible item, or no authorized matching store |
+| 404 | `unknownobject` | Unknown or disabled route regardless of method, missing or invisible item, or no authorized matching store |
+| 405 | Omit | Unsupported method on an enabled collection or item path. Include [`Allow: GET`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1). |
 | 429 | `server_busy` | Request limit exceeded |
 | 503 | `server_busy` | Unverifiable target, expired publication or unavailable required catalog or access data. Document as a DMS availability response. |
 | 500 | `internal_server_error` | Unexpected implementation failure |
+
+Use the [REST binding's `imsx_StatusInfo` body][current-binding] for roster errors, including
+405. Omit the optional [`imsx_CodeMinor`][model] when no minor code applies. Otherwise use
+the structured code even where Node.js returns a flat code.
 
 For example, an invisible item and an absent item both produce the following body.
 
@@ -185,12 +192,11 @@ For example, an invisible item and an absent item both produce the following bod
 }
 ```
 
-Use the [binding's structured error schema][rest] even where the Node.js service returns a
-flat minor code. Keep raw predicates, bearer tokens, connection strings and source data out
-of errors and logs.
+Keep raw predicates, bearer tokens, connection strings and source data out of errors and logs.
 
 [rest]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html
 [current-binding]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/services/rostering/rest
+[model]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/services/rostering/im
 [cert]: https://standards.1edtech.org/oneroster/specifications/standards/v1p2/cert
 [query]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js
 [sort]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/OneRosterQueryService.js#L196-L216

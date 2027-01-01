@@ -37,8 +37,7 @@ Retain the existing claim-set setting for ordinary Ed-Fi requests.
 Never copy roster scopes into the Ed-Fi claim-set list or infer grants from a claim-set
 name. The [6.1 claims](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds61/Claims.json)
 include OneRoster operation claims without the OAuth suffix. The [5.2 claims](../../../src/config/backend/EdFi.DmsConfigurationService.Claims/Claims/Standards/ds52/Claims.json)
-lack that branch. Neither proves source access. Check, for example, StudentDemographic
-Read explicitly even for a 6.1 RosterVendor application.
+lack that branch. Neither proves [source access](#source-access-matrix).
 
 Use the existing [client restrictions](../../../docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md#api-client-education-organization-scope).
 Extend the CMS read used by [DMS application resolution](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/ConfigurationServiceApplicationProvider.cs)
@@ -53,11 +52,11 @@ before it has an application ID and updates the provider before saving a
 [client move](../../../src/config/frontend/EdFi.DmsConfigurationService.Frontend.AspNetCore/Modules/ApiClientModule.cs#L1020-L1108).
 Enable new roster access only when the provider and the saved CMS assignment agree on the
 application and revision. After a failed save, use the existing rollback or retry path
-to restore that agreement. A token for an uncommitted assignment grants no access.
+to restore that agreement. Reject OneRoster tokens for uncommitted assignments.
 
 Use one [application cache](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CachedApplicationContextProvider.cs)
 entry per tenant and client. Reload the assignment as a unit. Once DMS observes a move,
-reject tokens from the previous application.
+reject OneRoster tokens from the previous application.
 
 Protect CMS writes using the existing secured endpoint helpers. Use limited-access mappings
 only for the reads DMS performs. CMS tenant selection partitions management data. Its
@@ -144,10 +143,15 @@ grant can allow access until the [application cache](#when-changes-take-effect) 
 expires. Once DMS sees the removal, it rejects old and newly issued Ed-Fi tokens alike.
 After synchronization, the provider must also deny direct requests for Ed-Fi tokens.
 
+If both applications allow Ed-Fi access, a move preserves [existing Ed-Fi token
+behavior](../../../docs/API-CLIENT-AND-INSTANCE-CONFIGURATION.md#when-changes-reach-a-token).
+An issued token can retain its previous scopes, organizations and stores until expiry.
+Binding Ed-Fi tokens to the application and revision would be a separate security change.
+
 ## Read authorization
 
 Authenticate with [DMS JWT validation](../../../src/dms/core/EdFi.DataManagementService.Core/Security/JwtValidationService.cs).
-Then perform the following checks on every request, including an item by known ID.
+Then perform the following checks on every OneRoster request, including an item by known ID.
 
 1. Match signed purpose, tenant, audience and client. Confirm application, revision, active
    client and grants against the effective assignment. Reload once on a revision mismatch.
@@ -170,7 +174,8 @@ Then perform the following checks on every request, including an item by known I
    ownership, namespace, relationships and organization scope at each contributing source.
    Restrict roster rows to the client's authorized hierarchy. An ancestor can supply
    person facts only with an explicit grant for that ancestor. Evaluate
-   [ancestor-owned Courses](#ancestor-owned-courses) separately.
+   [ancestor-owned Courses](#ancestor-owned-courses) and [district school years](#district-school-years)
+   separately.
 5. Apply the [resource rules](resources.md) to the remaining inputs, then the public query.
    A caller with a restricted list covering all currently loaded schools still goes through
    the same checks. A person ID alone never authorizes all that person's records.
@@ -196,6 +201,15 @@ Permission to read a Course conveys no permission to read its owner Org, other s
 offerings or people. Resolve those separately. Keep an authorized Course when its owner
 is hidden and omit the link. This is a [known conformance gap](resources.md#known-compatibility-gaps).
 
+### District school years
+
+Like [ODS/API][ods-year] and the [DMS port][port-year], allow a school-only client to read
+its district's [synthetic school year](resources.md#academic-sessions) when the source policy
+permits reading the LEA and the school's link to it. This grants no access to the district
+Org, sibling schools or people. Only authorized schools contribute calendar dates and
+Session stamps. School Sessions, including Year Round, always require access to their
+own school.
+
 ## Source access matrix
 
 Required resources need Read. An absent required grant returns 403. A required record or
@@ -208,7 +222,7 @@ namespace access before applying a [bundled translation](mappings.md#descriptor-
 | --- | --- | --- |
 | Org | Corresponding School, LocalEducationAgency or StateEducationAgency | Parent and child sources |
 | Session | Session, School and TermDescriptor | District year |
-| District year | LocalEducationAgency, School, CalendarDate with instructional events, CalendarEventDescriptor and Session | Additional visible schools |
+| District year | [Linked LocalEducationAgency](#district-school-years), School, CalendarDate with instructional events, CalendarEventDescriptor and Session | Additional visible schools |
 | Course | Course under its effective Read policy, including any [ancestor access](#ancestor-owned-courses) | Owner Org link, CourseOffering and district year |
 | Class | Section, CourseOffering, Course, School, Session and TermDescriptor | Location and period references where permitted |
 | Student | Student, StudentSchoolAssociation, School | Entry grade, identification and email sources |
@@ -224,10 +238,26 @@ school. A missing optional grant, hidden link or link at another school cannot s
 evidence. Apply the same rule when resolving a staff user for an Enrollment. Include
 profile and negative access cases in each operation's policy tests.
 
+### Example source claim sets
+
+Document and test a read-only `DistrictRosterReader` example against this matrix for each
+supported standard. Leave stock claim sets unchanged. On both 5.2 and 6.1, `RosterVendor`
+lacks Read on TermDescriptor, CalendarDate, CalendarEventDescriptor, StaffSchoolAssociation,
+StaffClassificationDescriptor, Contact and StudentContactAssociation. It also lacks Read
+on StudentEducationOrganizationAssociation in 5.2 and StudentDemographic in 6.1.
+Missing TermDescriptor alone makes Classes return 403.
+
+Include those permissions and the [5.2 Course override](#ancestor-owned-courses).
+For optional fields, add Read on the relevant [directory and identification
+sources](resources.md#fields-and-precedence) and descriptors such as RaceDescriptor,
+SexDescriptor and ClassroomPositionDescriptor. Operators can omit optional grants to
+limit the fields returned.
+
 ## When changes take effect
 
-**Client access.** Both APIs check the effective CMS assignment on every request. Use the
-existing application cache (`ApplicationContextCacheExpirationSeconds`, default 600 seconds).
+**Client access.** Check the OneRoster assignment or the Ed-Fi access flag on each
+protected request, depending on the API. Use the existing application cache
+(`ApplicationContextCacheExpirationSeconds`, default 600 seconds).
 This adds a CMS dependency on cache misses for Ed-Fi routes that previously relied on the
 token alone. Roster rules and profiles expire with the assignment. Ordinary Ed-Fi claim set
 and profile caches keep their existing [lifetimes](../../../src/dms/core/EdFi.DataManagementService.Core/Configuration/CacheSettings.cs#L14-L19).
@@ -260,5 +290,7 @@ Keep this behavior initially. Filtering by current dates would also hide histori
 [binding]: https://www.imsglobal.org/sites/default/files/spec/oneroster/v1p2/rostering-restbinding/OneRosterv1p2RosteringService_RESTBindv1p0.html#Main4p3
 [ods-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L291-L323
 [port-course]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L326-L353
+[ods-year]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L406-L445
+[port-year]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L436-L470
 [ods-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/83c898001fd556214364af5168f06b7283291db6/src/services/database/AuthorizationQueryService.js#L221-L400
 [port-people]: https://github.com/Ed-Fi-Alliance-OSS/edfi-oneroster/blob/9339c9de29f5c86945b77703d89615d943e6ac55/src/services/database/AuthorizationQueryService.js#L256-L430

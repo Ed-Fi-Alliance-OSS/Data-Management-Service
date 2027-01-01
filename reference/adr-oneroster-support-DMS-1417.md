@@ -167,10 +167,12 @@ stores, even when a list is empty. Never substitute the application's broader gr
    removes its Classes and their Enrollments from the caller's results. Omit optional values
    only under a declared rule. Apply these checks to items, nested parents, references and collections.
 
-Use one consistent client assignment for the token grants, store, organization limits and
-source policy. [Issued tokens can outlive a client move][client-move]. Reject a token from
-the previous application. Decline the operation if DMS cannot verify the assignment, resolve
-the policy and profiles unambiguously, or enforce an applicable restriction.
+Use one consistent client assignment for OneRoster grants, store, organization limits and
+source policy. Decline the operation if DMS cannot verify the assignment, resolve the policy
+and profiles unambiguously, or enforce an applicable restriction. Once DMS observes a
+[client move][client-move], reject OneRoster tokens from the previous application. Reject
+Ed-Fi tokens on every protected Ed-Fi route if access was removed. If both applications
+allow Ed-Fi access, existing Ed-Fi tokens can retain their claims until expiry.
 
 Suppose a staff member works in districts A and B. In 6.1, changing B's
 StaffDirectory email must leave the record, order and pages unchanged for an A-only caller.
